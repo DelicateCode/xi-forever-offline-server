@@ -40,7 +40,7 @@ xi.settings.main =
 
     -- MOG HOUSE
     ENABLE_MOG_HOUSE_2F = 1, -- Enables Access to Mog House 2F / Mog Safe 2.
-    ENABLE_MOG_GARDEN   = 1, -- Enables Access to Mog Garden, will send player to the area they entered from if disabled.
+    ENABLE_MOG_GARDEN   = 0, -- Enables Access to Mog Garden, will send player to the area they entered from if disabled. (XI: Forever Offline, as Phoenix: out of era; was 1)
 
     -- FIELDS OF VALOR/Grounds of Valor settings
     ENABLE_FIELD_MANUALS  = 1, -- Enables Fields of Valor
@@ -65,7 +65,7 @@ xi.settings.main =
     ENABLE_AMAN_TROVE = 1, -- Enables Greyson, the Mars and Venus Orb battlefields and their monthly records.
 
     -- Records of Eminence
-    ENABLE_ROE            = 1, -- Enable Records of Eminence
+    ENABLE_ROE            = 0, -- Enable Records of Eminence (XI: Forever Offline, as Phoenix: out of era; was 1)
     ENABLE_ROE_TIMED      = 1, -- Enable 4-hour timed records
     ENABLE_EXCHANGE_LIMIT = 1, -- Enable Maximum limit of sparks spent per Week (default retail behavior: 1)
 
@@ -78,7 +78,7 @@ xi.settings.main =
     CAP_CURRENCY_VALOR     = 50000,
 
     -- Magian Trials
-    ENABLE_MAGIAN_TRIALS = 1,
+    ENABLE_MAGIAN_TRIALS = 0, -- (XI: Forever Offline, as Phoenix: out of era; was 1)
 
     -- VoidWalker
     ENABLE_VOIDWALKER = 1,
@@ -87,7 +87,7 @@ xi.settings.main =
     ENABLE_MMM = 0,
 
     -- Monstrosity
-    ENABLE_MONSTROSITY = 1,
+    ENABLE_MONSTROSITY = 0, -- (XI: Forever Offline, as Phoenix: out of era; was 1)
 
     -- TREASURE CASKETS
     -- Retail droprate = 0.1 (10%) with no other effects active
@@ -146,17 +146,17 @@ xi.settings.main =
     BLUE_SKILL_IS_BLUE_ATTACK = false,
 
     -- STR:ATT/RATT ratios. For players only. Mobs are hardcoded to 0.5
-    TWO_HANDED_STR_ATTACK_MULTIPLIER         = 1.0,  -- 1.0: 1 STR = 1 Attack. This has been 0.5 and 0.75 in previous eras
-    HAND_TO_HAND_STR_ATTACK_MULTIPLIER       = 1.0,  -- 1.0: 1 STR = 1 Attack. This has been 0.5 and 0.625 in previous eras.
-    ONE_HAND_MAIN_HAND_STR_ATTACK_MULTIPLIER = 0.75, -- 0.75: 1 STR = 0.75 Attack. This has been 0.5 in previous eras.
+    TWO_HANDED_STR_ATTACK_MULTIPLIER         = 0.5,  -- 1.0: 1 STR = 1 Attack. This has been 0.5 and 0.75 in previous eras (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 1.0)
+    HAND_TO_HAND_STR_ATTACK_MULTIPLIER       = 0.5,  -- 1.0: 1 STR = 1 Attack. This has been 0.5 and 0.625 in previous eras. (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 1.0)
+    ONE_HAND_MAIN_HAND_STR_ATTACK_MULTIPLIER = 0.5, -- 0.75: 1 STR = 0.75 Attack. This has been 0.5 in previous eras. (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 0.75)
     ONE_HAND_OFF_HAND_STR_ATTACK_MULTIPLIER  = 0.5,  -- 0.5: 1 STR = 0.5 Attack. This has always been 0.5 but is provided anyway.
-    RANGED_STR_ATTACK_MULTIPLIER             = 1.0,  -- 1.0: 1 STR = 1.0 Ranged Attack. This has been 0.5 and 0.75 in previous eras.
+    RANGED_STR_ATTACK_MULTIPLIER             = 0.5,  -- 1.0: 1 STR = 1.0 Ranged Attack. This has been 0.5 and 0.75 in previous eras. (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 1.0)
 
     -- DEX:ACC ratios. For players only. Mobs are hardcoded to 0.5
-    TWO_HANDED_DEX_ACCURACY_MULTIPLIER         = 0.75, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 and 0.75 in previous eras
-    HAND_TO_HAND_DEX_ACCURACY_MULTIPLIER       = 0.75, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 in previous eras.
-    ONE_HAND_MAIN_HAND_DEX_ACCURACY_MULTIPLIER = 0.75, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 in previous eras.
-    ONE_HAND_OFF_HAND_DEX_ACCURACY_MULTIPLIER  = 0.75, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 in previous eras.
+    TWO_HANDED_DEX_ACCURACY_MULTIPLIER         = 0.5, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 and 0.75 in previous eras (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 0.75)
+    HAND_TO_HAND_DEX_ACCURACY_MULTIPLIER       = 0.5, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 in previous eras. (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 0.75)
+    ONE_HAND_MAIN_HAND_DEX_ACCURACY_MULTIPLIER = 0.5, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 in previous eras. (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 0.75)
+    ONE_HAND_OFF_HAND_DEX_ACCURACY_MULTIPLIER  = 0.5, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 in previous eras. (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 0.75)
 
     -- AGI:RACC ratio. Mobs are hardcoded to 0.5
     RANGED_AGI_ACCURACY_MULTIPLIER = 0.75, -- 0.75: 1 AGI = 0.75 Ranged Accuracy. This has been 0.5 in previous eras.
@@ -238,7 +238,13 @@ xi.settings.main =
     FREE_COP_DYNAMIS            = 0,        -- Authorize player to entering inside COP Dynamis without completing COP mission (1 = enable 0 = disable)
 
     -- LIMBUS SETTINGS
-    COSMO_CLEANSE_BASE_COST     = 15000,    -- Base gil cost for a Cosmo Cleanse from Sagheera
+    COSMO_CLEANSE_BASE_COST     = 30000,    -- Base gil cost for a Cosmo Cleanse from Sagheera (XI: Forever Offline, as Phoenix: Limbus entry 30,000 gil; was 15000)
+    COSMO_CLEANSE_WAIT_HOURS    = 71,       -- (XI: Forever Offline, as Phoenix) hours between two Cosmo Cleanses, so one Limbus entry every 71 hours. Upstream: 20. Rhapsody in Mauve still makes it 1 hour.
+
+    -- (XI: Forever Offline, as Phoenix) Level Sync: less experience when your own level is more than 10 above the sync target.
+    -- Tenths of a percent per level of the difference, once past 10 levels (15 = 1.5%: 11 levels = 16%, 20 levels = 30%), at most 50%. 0 = none.
+    -- Phoenix scales it with its population (0 below 500 players online); a world of your own uses Phoenix's first step. custom/late/level_sync_penalty_offline.lua
+    LEVEL_SYNC_EXP_PENALTY      = 15,
 
     -- QUEST/MISSION SPECIFIC SETTINGS
     AF1_QUEST_LEVEL = 40,    -- Minimum level to start AF1 quest

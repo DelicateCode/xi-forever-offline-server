@@ -89,7 +89,7 @@ xi.settings.map =
     LEVEL_SYNC_ENABLE = true,
 
     -- Disables ability to equip higher level gear when level cap/sync effect is on player.
-    DISABLE_GEAR_SCALING = false,
+    DISABLE_GEAR_SCALING = true, -- (XI: Forever Offline, as Phoenix: gear above your synced or capped level comes off; was false)
 
     -- Disables Treasure Hunter procs (Era behavior wants this true). XI: Forever Offline: era, so TH stays at the gear and trait level and hits never raise it
     DISABLE_TREASURE_HUNTER_PROCS = true,
