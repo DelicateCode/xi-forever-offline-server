@@ -851,6 +851,22 @@ think = function(bot, token)
 
     if bot:isDead() and not (st.hunt and hunt) then
         st.deadAt = st.deadAt or os.time()
+        -- (2026-11-28, Discord "Telling a Squad member to raise is not working") a Raise (or its own Reraise) offered: accept it
+        -- after a short pause, as a player does. Nothing accepted it before: the bot stayed down, and every later Raise on it
+        -- was refused while that menu stood open.
+        local okR, offered = pcall(function() return bot:hasRaiseTractorMenu() end)
+        if okR and offered and BotAcceptRaise then
+            st.raiseSeen = st.raiseSeen or (os.time() + math.random(3, 8))
+            if os.time() >= st.raiseSeen then
+                st.raiseSeen = nil
+                if BotAcceptRaise(id) then
+                    st.deadAt, st.deadWait = nil, nil
+                end
+            end
+        else
+            st.raiseSeen = nil
+        end
+
         local wait = leader and (partyCanRaise(bot) and DEAD_WITH_YOU or DEAD_NO_RAISE) or (st.deadWait or math.random(DEAD_ALONE[1], DEAD_ALONE[2]))
         if st.releaseNow then
             wait, st.releaseNow = 0, nil -- (you said "release" in party chat)

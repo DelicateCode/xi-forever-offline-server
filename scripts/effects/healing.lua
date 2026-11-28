@@ -92,6 +92,21 @@ effectObject.onEffectTick = function(target, effect)
                 xi.roe.onRecordTrigger(target, 4)
             end
 
+            -- XI: Forever Offline (2026-11-28, Discord "rest HP"): a player's max HP and MP grow with map.PLAYER_HP_MULTIPLIER /
+            -- PLAYER_MP_MULTIPLIER (charutils.cpp), the resting ticks did not, so at 2x HP a full rest took twice as long. Above
+            -- 1.0 the ticks now grow with the same multiplier; at 1.0 (the default) or below they stay the retail amounts.
+            if target:getObjType() == xi.objType.PC then
+                local hpRate = tonumber(xi.settings.map.PLAYER_HP_MULTIPLIER) or 1
+                local mpRate = tonumber(xi.settings.map.PLAYER_MP_MULTIPLIER) or 1
+                if hpRate > 1 then
+                    healHP = math.floor(healHP * hpRate)
+                end
+
+                if mpRate > 1 then
+                    healMP = math.floor(healMP * mpRate)
+                end
+            end
+
             target:addHPLeaveSleeping(healHP)
             target:updateEnmityFromCure(target, healHP)
             target:addMP(healMP)

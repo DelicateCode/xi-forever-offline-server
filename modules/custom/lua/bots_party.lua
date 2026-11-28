@@ -7,6 +7,8 @@
 -- monster is not on the tank, Berserk when it is not up, Dia on the target, and so on. The bot checks them in
 -- order (about every 2 seconds) and does the first one that fits, through the same packets a player sends
 -- (spells it really knows, its MP, its job abilities). Weapon skills and skillchains stay with the fight brain.
+-- (2026-11-28) Job abilities follow their own recast, spells that only go on their caster are cast on the bot, and the
+-- targets know Ranged, lowest HP first and a Rule Set's include / exclude roles, as the squad mates' engine does.
 -- Mages that do not melee (WHM, BLM, SMN, BRD) stay behind you instead of running to the monster.
 -----------------------------------
 local P = {}
@@ -14,7 +16,8 @@ local P = {}
 local CHECK_EVERY = 2      -- seconds between two decisions
 local CAST_WAIT   = 5      -- seconds after a spell before the next action
 local JA_WAIT     = 2
-local JA_RECAST   = 60     -- seconds before the same job ability is tried again (the server refuses earlier ones anyway)
+local JA_RECAST   = 60     -- seconds before a job ability the server refused is tried again (or any, without a recast id)
+local JA_RETRY    = 5      -- (2026-11-28) seconds after a use before its recast is looked at (it starts when the ability goes)
 local RANGE       = 20     -- yalms: party members it helps
 
 local NO_MELEE = { [3] = true, [4] = true, [10] = true, [15] = true } -- WHM, BLM, BRD, SMN
@@ -429,7 +432,76 @@ end
 -----------------------------------
 -- targets and actions
 -----------------------------------
-local function candidates(bot, target, ctx)
+-- (2026-11-28, Discord, SprinklesAK: "bots don't follow the gambits like squad mates") the roles as the squad engine counts
+-- them (squad_jobs.lua J.inRole: an explicit party role decides, else the main job: Tank PLD/RUN, Ranged RNG/COR ...)
+local okJobs, Jobs = pcall(require, 'modules/custom/lua/squad_jobs')
+local ROLE_BIT = { 1, 2, 4, 8 } -- tank, melee, caster, ranged (squad_rulesets.lua R.ROLE_BITS)
+
+local function inRole(m, role)
+    if okJobs and type(Jobs) == 'table' and type(Jobs.inRole) == 'function' then
+        local ok, yes = pcall(Jobs.inRole, m, role)
+        if ok then
+            return yes == true
+        end
+    end
+
+    local own, job = roleOf(m), m:getMainJob() -- (without squad_jobs: the bots' own groups, as before)
+    if own ~= 0 then
+        return own == role
+    end
+
+    return (role == 1 and TANKS[job] == true) or (role == 2 and not CASTERS[job]) or (role == 3 and CASTERS[job] == true)
+        or (role == 4 and (job == 11 or job == 17))
+end
+
+local function roleBits(m)
+    local bits = 0
+    for role = 1, 4 do
+        if inRole(m, role) then
+            bits = bits + ROLE_BIT[role]
+        end
+    end
+
+    return bits
+end
+
+-- a Rule Set's include / exclude roles ride in the target's high bits (target | include << 8 | exclude << 12)
+local function splitTarget(target)
+    target = tonumber(target) or 0
+    return target % 256, math.floor(target / 256) % 16, math.floor(target / 4096) % 16
+end
+
+local function hasAnyBit(bits, mask)
+    for _, b in ipairs(ROLE_BIT) do
+        if mask % (b * 2) >= b and bits % (b * 2) >= b then
+            return true
+        end
+    end
+
+    return false
+end
+
+local candidates0 -- the members a plain target names (below)
+
+local function candidates(bot, rawTarget, ctx)
+    local target, include, exclude = splitTarget(rawTarget)
+    local list = candidates0(bot, target, ctx)
+    if include == 0 and exclude == 0 then
+        return list
+    end
+
+    local out = {}
+    for _, m in ipairs(list) do
+        local bits = roleBits(m)
+        if (include == 0 or hasAnyBit(bits, include)) and not hasAnyBit(bits, exclude) then
+            out[#out + 1] = m
+        end
+    end
+
+    return out
+end
+
+candidates0 = function(bot, target, ctx)
     local T = ai.t
     if target == T.SELF or target == T.TRIGGER_TARGET_ACTION_SELF then
         return { bot }
@@ -444,13 +516,12 @@ local function candidates(bot, target, ctx)
         return t and { t } or {}
     end
 
+    -- (2026-11-28) PARTY_LOWEST_HPP is PARTY here (P.act tries the most hurt first anyway); RANGED as the squad engine has it
+    local everyone = target == T.PARTY or target == T.PARTY_MULTI or (T.PARTY_LOWEST_HPP ~= nil and target == T.PARTY_LOWEST_HPP)
     local out = {}
     for _, m in ipairs(ctx.members) do
-        local job = m:getMainJob()
-        local role = roleOf(m) -- (a role you set decides; else the job, as before)
-        local melee = (role == 0 and not CASTERS[job]) or role == 1 or role == 2
-        local caster = (role == 0 and CASTERS[job]) or role == 3
-        if target == T.PARTY or target == T.PARTY_MULTI or (target == T.MELEE and melee) or (target == T.CASTER and caster) then
+        if everyone or (target == T.MELEE and inRole(m, 2)) or (target == T.CASTER and inRole(m, 3))
+            or (T.RANGED ~= nil and target == T.RANGED and inRole(m, 4)) then
             out[#out + 1] = m
         end
     end
@@ -480,6 +551,39 @@ local function bestNuke(bot)
     return nil
 end
 
+-- the recast id of a job ability (nil when unknown)
+local recastIds = {}
+local function abilityRecast(abilityId)
+    if recastIds[abilityId] == nil then
+        local ok, rid = pcall(function()
+            local a = GetAbility(abilityId)
+            return a and a:getRecastID() or nil
+        end)
+        recastIds[abilityId] = (ok and tonumber(rid)) or false
+    end
+
+    return recastIds[abilityId] or nil
+end
+
+-- does this spell go only on its caster? (squad.cpp SquadSpellOnCaster; an older xi_map: SquadSpellKind 'self', else no)
+local casterOnly = {}
+local function onCaster(spellId)
+    if casterOnly[spellId] == nil then
+        local yes = false
+        if type(rawget(_G, 'SquadSpellOnCaster')) == 'function' then
+            local ok, r = pcall(SquadSpellOnCaster, spellId)
+            yes = ok and r == true
+        elseif type(rawget(_G, 'SquadSpellKind')) == 'function' then
+            local ok, r = pcall(SquadSpellKind, spellId)
+            yes = ok and r == 'self'
+        end
+
+        casterOnly[spellId] = yes
+    end
+
+    return casterOnly[spellId]
+end
+
 local function doAction(bot, st, action, who)
     local R, S = ai.r, ai.s
     local id = bot:getID()
@@ -504,6 +608,12 @@ local function doAction(bot, st, action, who)
         end
 
         if spell then
+            -- (2026-11-28, SprinklesAK) a spell that only goes on its caster (Protectra, Shellra, Blink, Stoneskin, a song) is cast
+            -- on the bot itself; aimed at the member the rule names, the server refused it and the lower rules waited for nothing
+            if onCaster(spell) then
+                who = bot
+            end
+
             BotCast(id, spell, who)
             st.partyWait = now() + CAST_WAIT
             return true
@@ -523,13 +633,32 @@ local function doAction(bot, st, action, who)
             return true
         end
     elseif action[1] == R.JA and action[2] == S.SPECIFIC then
-        st.jaUsed = st.jaUsed or {}
-        if now() >= (st.jaUsed[action[3]] or 0) then
-            st.jaUsed[action[3]] = now() + JA_RECAST
-            BotAbility(id, action[3], who)
-            st.partyWait = now() + JA_WAIT
-            return true
+        -- (2026-11-28, SprinklesAK: "a bot uses an ability once a minute at most") the ability's own recast decides, as for a
+        -- player: tried again as soon as its recast is over. One the server refused (no recast started: not learned, wrong
+        -- target, too low) waits JA_RECAST, as every ability did before. Without a recast id: the old 60 s lock.
+        local ja = action[3]
+        st.jaUsed, st.jaTried = st.jaUsed or {}, st.jaTried or {}
+        local recastId = abilityRecast(ja)
+        if recastId ~= nil and xi.recast ~= nil and bot:hasRecast(xi.recast.ABILITY, recastId) then
+            st.jaTried[ja] = nil -- (it went: its recast runs)
+            return false
         end
+
+        if now() < (st.jaUsed[ja] or 0) then
+            return false
+        end
+
+        if st.jaTried[ja] then
+            st.jaTried[ja] = nil
+            st.jaUsed[ja] = now() + JA_RECAST -- (tried and no recast came: refused)
+            return false
+        end
+
+        st.jaUsed[ja] = now() + (recastId ~= nil and JA_RETRY or JA_RECAST)
+        st.jaTried[ja] = recastId ~= nil or nil
+        BotAbility(id, ja, who)
+        st.partyWait = now() + JA_WAIT
+        return true
     end
 
     return false

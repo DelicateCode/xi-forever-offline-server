@@ -142,7 +142,10 @@ D.FAMILIES = {
     escape = { name = 'Escape', spells = { 'ESCAPE' }, kind = 'party', roles = { 4 }, words = { 'escape' } },
     -- not a spell: the squad mates eat now (the food rules of squad.lua decide what and whether)
     food = { name = 'Food', kind = 'food', spells = {}, roles = {}, words = { 'food', 'eat', 'feed', 'snack', 'meal', 'lunch', 'dinner', 'chow' } },
-    reraise = { name = 'Reraise', kind = 'caster', spells = {}, roles = {}, words = { 'reraise' }, refuse = 'Reraise only lands on the caster, I cannot put it on you.' },
+    -- (2026-11-28, Discord) Reraise lands only on its caster, like Blink: "reraise" asks every mate that knows it to put it on
+    -- herself (best tier first), "Ayame reraise" is Ayame only. "reraise me" gets the self-only answer. Before, it was always
+    -- refused, so no mate ever cast it.
+    reraise = { name = 'Reraise', spells = tiers('RERAISE', 3), effect = 'RERAISE', kind = 'own', roles = { 3, 20 }, words = { 'reraise' } },
 }
 
 -- one word, several requests, one caster, one after the other

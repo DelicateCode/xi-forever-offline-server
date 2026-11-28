@@ -164,6 +164,12 @@ local fallbackLines =
     spellnotready = { 'I cannot cast {spell} right now (not enough MP, or it is still recasting).', 'Not ready for {spell} yet.' },
     spellnotarget = { 'There is nothing to cast {spell} on.', 'I need a target for {spell}.' },
     spellbusy = { 'Give me a moment, I am busy.', 'Hold on, I cannot cast that this second.' },
+    -- (2026-11-28) the target does not take it (squad.cpp "refused"); spellraisewaiting: a Raise is already waiting on them
+    spellrefused = { '{spell} will not take on that target right now.', 'I cannot get {spell} onto them right now.' },
+    spellraisewaiting = { 'They already have a Raise waiting, they have to take that one first.', 'Someone already offered them a Raise.' },
+    spellrefusedtarget = { 'I cannot target them with {spell}.', '{spell} cannot be aimed at them.' },
+    spellrefusedreach = { 'They are too far away for {spell}.' },
+    spellrefusedscript = { '{spell} will not work on them right now (the spell itself refuses).' },
     abilitycast = { '{ability}!', 'Using {ability}!', '{ability}, here we go!' },
     abilityunknown = { '{ability} is not one of my abilities.', 'I cannot use {ability} as a {job}.' },
     abilitynotready = { '{ability} is not ready yet, it is still recharging.', 'I already used {ability}. Give it time.' },
@@ -287,7 +293,7 @@ local function usage(player)
     say(player, '!squad spells   - spells your squad learned from scrolls (when the launcher option is on; trade scrolls to a mate)')
     say(player, '!squad juice   - the juices each mate carries (trade juices to a mate: it drinks one when its MP runs low)')
     say(player, '!squad meds    - the medicines each mate carries (trade Echo Drops, Antidotes, Eye Drops, Holy Water, Remedies: used when the healers cannot cure it in time)')
-    say(player, '!squad delay <slot> <0-10>   - seconds a mate waits before joining a fight (let the tank get hate first)')
+    say(player, '!squad delay <slot> <0-10>   - seconds a mate waits before joining a fight (let the tank get hate first; mages: 3 unless you choose)')
     say(player, '!squad blu <slot> [set | unset <spell>] | clear | auto | save | load <name> | builds   - a Blue Mage mate\'s set blue magic (automatic until you pick)')
     say(player, '!squad follow close | normal | far   - how closely your mates follow you')
     say(player, '!squad town on | off   - on (the default): mates wait outside towns and rejoin you when you leave, no call timer')
@@ -1379,6 +1385,17 @@ local function campPick(player, c)
                     end
                 end
 
+                -- (2026-11-28, Discord "Squad Members pulling from below ground", Beadeaux) a monster the camp has no walkable
+                -- way to, or only a way far longer than the straight line (a room under the floor), is not picked. Only asked of
+                -- the one that would be picked (a few path searches per pick); SquadPathLength missing or unsure: as before.
+                if free and score < bestD and type(rawget(_G, 'SquadPathLength')) == 'function' then
+                    local okP, walk = pcall(SquadPathLength, player, c.x, c.y, c.z, pos.x, pos.y, pos.z)
+                    if okP and type(walk) == 'number' and (walk == -1 or (walk >= 0 and walk > math.max(d * 2.5, d + 40))) then
+                        free = false
+                        dg.unreachable = (dg.unreachable or 0) + 1
+                    end
+                end
+
                 if free and score < bestD then
                     best, bestD = mob, score
                 end
@@ -1934,6 +1951,11 @@ local function campTick(mob)
     end
 
     puller:setLocalVar('SQUAD_PULL_TARGET', target:getTargID())
+    -- (2026-11-28, Discord "Squad Puller Range") every pull starts with its own three shots: the count was kept per monster
+    -- id, and a respawned monster has the same id, so after three pulls of one spawn the puller never shot it again and
+    -- walked in (only a re-call of the mate cleared it)
+    puller:setLocalVar('SQUAD_PULL_SHOT_AT', 0)
+    puller:setLocalVar('SQUAD_PULL_SHOTS', 0)
     puller:setLocalVar('SQUAD_PULL_PHASE', 1)
     c.state, c.since = 'pulling', now
     c.pullStart, c.targetEnt, c.lastPos, c.lastLogAt, c.logAt = now, target, nil, nil, now
@@ -4019,6 +4041,25 @@ end
 -- setting decides about the avatar). On by default; !squad idlerest off turns it off (SQUAD_IDLEREST_OFF).
 -- Global table: this file is at Lua's limit for locals.
 -----------------------------------
+-- XI: Forever Offline (2026-11-28, Discord "mage threat"): the engage delay (!squad delay). A mate whose player never chose
+-- one waits by its job: the mages 3 s, so the tank's first hits land before their first cure or debuff draws the monster.
+-- A choice the player made, 0 included, always wins (char var SQUAD_DELAYSET_<id> = 1 marks it as chosen; a delay above 0
+-- set before this marker existed counts as chosen too).
+SQUAD_DELAY = SQUAD_DELAY or {}
+SQUAD_DELAY.MAGE_SECS = 3
+SQUAD_DELAY.MAGE_JOBS = { [3] = true, [4] = true, [5] = true, [20] = true, [21] = true } -- WHM BLM RDM SCH GEO
+
+function SQUAD_DELAY.chosen(player, mateId)
+    return player:getCharVar('SQUAD_DELAYSET_' .. mateId) ~= 0 or player:getCharVar('SQUAD_DELAY_' .. mateId) ~= 0
+end
+
+function SQUAD_DELAY.secs(player, mateId, job)
+    if SQUAD_DELAY.chosen(player, mateId) then
+        return player:getCharVar('SQUAD_DELAY_' .. mateId)
+    end
+    return SQUAD_DELAY.MAGE_JOBS[job or 0] and SQUAD_DELAY.MAGE_SECS or 0
+end
+
 SQUAD_IDLEREST = SQUAD_IDLEREST or {}
 SQUAD_IDLEREST.STILL_SEC = 5
 SQUAD_IDLEREST.MOVE      = 2
@@ -4238,8 +4279,12 @@ xi.squad.onSpellCommand = function(player, trust, spellName, result)
     -- (B9 / B11) far / approach / stepin come from the rebuilt squad.cpp; squad_requests.lua says them in its own words, and with
     -- its fixes off they map to the nearest old line
     local events = { cast = 'spellcast', unknown = 'spellunknown', notready = 'spellnotready', notarget = 'spellnotarget', busy = 'spellbusy',
-        far = 'spellnotarget', approach = 'spellcast', stepin = 'spellcast' }
+        far = 'spellnotarget', approach = 'spellcast', stepin = 'spellcast', refused = 'spellrefused' }
     local event = events[result]
+    if result == 'refused' then
+        -- (squad.cpp trySquadCast: SQUAD_REFUSED_WHY 1 a Raise waiting, 2 not a valid target, 3 out of reach, 4 the spell's script)
+        event = ({ [1] = 'spellraisewaiting', [2] = 'spellrefusedtarget', [3] = 'spellrefusedreach', [4] = 'spellrefusedscript' })[trust:getLocalVar('SQUAD_REFUSED_WHY')] or event
+    end
     if event ~= nil then
         speak(player, trust:getPacketName(), event, { spell = prettySpellName(spellName) })
     end
@@ -4867,7 +4912,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local pullLow, pullHigh, pullOwn = squadCampLevels(player)
         say(player, string.format('squadpanel:plvl|%d|%d|%d', pullLow, pullHigh, pullOwn and 1 or 0))
         for _, mate in ipairs(squad) do
-            say(player, string.format('squadpanel:delay|%d|%d', mate.slot, player:getCharVar('SQUAD_DELAY_' .. mate.id)))
+            say(player, string.format('squadpanel:delay|%d|%d', mate.slot, SQUAD_DELAY.secs(player, mate.id, mate.mjob)))
         end
         -- (servermenu 1.12) cd|<slot>|<seconds before this mate can be called again>: a mate who is away waits that long; for a
         -- mate who is out (1.13) it is how long before a dismiss and call works straight away
@@ -6384,6 +6429,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_RANGE_' .. mate.id, 0)
         player:setCharVar('SQUAD_POS_' .. mate.id, 0)
         player:setCharVar('SQUAD_DELAY_' .. mate.id, 0)
+        player:setCharVar('SQUAD_DELAYSET_' .. mate.id, 0)
         -- (2026-11-27) and the rest of what is kept per mate: rest in fights, role and mode, the switches, the call timer
         player:setCharVar('SQUAD_RESTFIGHT_' .. mate.id, 0)
         player:setCharVar('SQUAD_AI_' .. mate.id, 0)
@@ -6633,13 +6679,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- Seconds this mate waits after you engage before joining (trust_controller.cpp reads local var SQUAD_ENGAGE_DELAY, ms)
         local secs = tonumber(arg2 or '')
         if secs == nil or secs < 0 or secs > 10 then
-            say(player, string.format('!squad delay <slot> <0-10>   - seconds %s waits before joining a fight. Now: %d', mate.name,
-                player:getCharVar('SQUAD_DELAY_' .. mate.id)))
+            say(player, string.format('!squad delay <slot> <0-10>   - seconds %s waits before joining a fight. Now: %d%s', mate.name,
+                SQUAD_DELAY.secs(player, mate.id, mate.mjob),
+                SQUAD_DELAY.chosen(player, mate.id) and '' or ' (job default)'))
             return
         end
 
         secs = math.floor(secs)
         player:setCharVar('SQUAD_DELAY_' .. mate.id, secs)
+        player:setCharVar('SQUAD_DELAYSET_' .. mate.id, 1)
         say(player, string.format('%s %s. Dismiss and call them again to apply it.', mate.name,
             secs == 0 and 'joins fights right away' or ('waits ' .. secs .. (secs == 1 and ' second' or ' seconds') .. ' before joining a fight')))
         return
@@ -7574,7 +7622,8 @@ jobs[jobIds.RNG] =
 {
     ja = function(mob)
         addJA(mob, 20, 'SHARPSHOT', ai.t.SELF, ai.c.NOT_STATUS, 'SHARPSHOT')
-        addGambit(mob, ai.t.TARGET, cond(ai.c.ALWAYS, 0), { ai.r.RATTACK, 0, 0 }, 10)
+        -- (2026-11-28, Discord: "a Ranger shoots every 10-12 s") 3 s: the shot's own delay paces it, as a player's /ra does
+        addGambit(mob, ai.t.TARGET, cond(ai.c.ALWAYS, 0), { ai.r.RATTACK, 0, 0 }, 3)
     end,
     stance = function(mob)
         mob:setAutoAttackEnabled(false)
@@ -7674,7 +7723,8 @@ jobs[jobIds.COR] =
             addJA(mob, 11, 'HUNTERS_ROLL', ai.t.SELF, ai.c.NOT_STATUS, 'HUNTERS_ROLL')
         end
 
-        addGambit(mob, ai.t.TARGET, cond(ai.c.ALWAYS, 0), { ai.r.RATTACK, 0, 0 }, 15)
+        -- (2026-11-28) 8 s, was 15: a Corsair fights up close, so it still swings between shots
+        addGambit(mob, ai.t.TARGET, cond(ai.c.ALWAYS, 0), { ai.r.RATTACK, 0, 0 }, 8)
     end,
     stance = function(mob)
         mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.MELEE)
@@ -8043,7 +8093,7 @@ local function squadSpawn(mob)
     -- Engage delay the player chose for this mate (!squad delay), in ms for trust_controller.cpp
     local delayMaster = mob:getMaster()
     if delayMaster then
-        mob:setLocalVar('SQUAD_ENGAGE_DELAY', delayMaster:getCharVar('SQUAD_DELAY_' .. mob:getLocalVar('SQUAD_ID')) * 1000)
+        mob:setLocalVar('SQUAD_ENGAGE_DELAY', SQUAD_DELAY.secs(delayMaster, mob:getLocalVar('SQUAD_ID'), mob:getMainJob()) * 1000)
     end
 
     -- (2026-11-25, Frost, Norrec: a Ranger set to mid or far range shot once and then never again) A squad mate is a
@@ -8076,7 +8126,7 @@ local function squadSpawn(mob)
             end
             local okSk, skill = pcall(function() return m:getWeaponSkillType(xi.slot.RANGED) end)
             if okSk and (skill == xi.skill.ARCHERY or skill == xi.skill.MARKSMANSHIP or skill == xi.skill.THROWING) then
-                m:addGambit(ai.t.TARGET, shootCond, { ai.r.RATTACK, 0, 0 }, 10)
+                m:addGambit(ai.t.TARGET, shootCond, { ai.r.RATTACK, 0, 0 }, 3) -- (2026-11-28, was 10: see the Ranger's rule)
             end
         end)
     end

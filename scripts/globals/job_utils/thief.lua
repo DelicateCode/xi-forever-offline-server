@@ -382,7 +382,13 @@ xi.job_utils.thief.useMug = function(player, target, ability, action)
         else
             gil = gil * (1 + player:getMod(xi.mod.MUG_EFFECT))
 
-            player:addGil(gil)
+            -- XI: Forever Offline (2026-11-28, Discord "squad steal"): a trust's Mug goes to its master, as Despoil does (a trust
+            -- has no purse: the gil was lost)
+            if player:getObjType() == xi.objType.TRUST and player:getMaster() then
+                player:getMaster():addGil(gil)
+            else
+                player:addGil(gil)
+            end
             target:setMobMod(xi.mobMod.MUG_GIL, target:getMobMod(xi.mobMod.MUG_GIL) - gil)
             ability:setMsg(xi.msg.basic.MUG_SUCCESS)
         end
@@ -413,6 +419,9 @@ xi.job_utils.thief.useSteal = function(player, target, ability, action)
     local stolen      = action:getParam(target:getID())
     local stealMod    = player:getMod(xi.mod.STEAL)
     local stealChance = 50 + stealMod * 2 + thfLevel - target:getMainLvl()
+    -- XI: Forever Offline (2026-11-28, Discord "squad steal"): a trust's Steal goes to its master, as Despoil does (a trust has
+    -- no inventory: the item was lost); the rare check asks the master too
+    local receiver = (player:getObjType() == xi.objType.TRUST and player:getMaster()) or player
 
     if stolen == 0 then
         stolen = target:getStealItem()
@@ -426,14 +435,14 @@ xi.job_utils.thief.useSteal = function(player, target, ability, action)
         if
             stolenItem and
             bit.band(stolenItemFlags, xi.itemFlag.RARE) ~= 0 and
-            player:hasItem(stolen)
+            receiver:hasItem(stolen)
         then
             stolen = 0 -- Failed to steal rare item the player already has
         end
     end
 
     if target:isMob() and math.randomInt(1, 100) <= stealChance and stolen ~= 0 then
-        player:addItem(stolen)
+        receiver:addItem(stolen)
         target:itemStolen(true)
         ability:setMsg(xi.msg.basic.STEAL_SUCCESS) -- Item stolen successfully
         target:triggerListener('ITEM_STOLEN', target, player, stolen)

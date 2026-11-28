@@ -296,17 +296,20 @@ function S.packSettings(t)
     end
 
     return 1 + (t.engage == false and 2 or 0) + rage * 4 + ward * 16 + between * 64 + (t.idle and 256 or 0)
-        + (t.ruleSwitch == false and 512 or 0)
+        + (t.ruleSwitch == false and 512 or 0) + (t.ruleSwitch ~= false and t.switchAll == true and 1024 or 0)
 end
 
 function S.unpackSettings(v)
     v = tonumber(v) or 0
     if v <= 0 or v % 2 == 0 then
-        return { engage = true, rage = 0, ward = 0, between = 0, idle = false, ruleSwitch = true, stored = false }
+        return { engage = true, rage = 0, ward = 0, between = 0, idle = false, ruleSwitch = true, switchAll = false, stored = false }
     end
 
+    -- (2026-11-28, Ruri) "Rules may switch" has three steps: off (bit 9), buffs only (the default) and all pacts (bit 10)
+    local ruleSwitch = bits(v, 9, 1) == 0
     return { engage = bits(v, 1, 1) == 0, rage = math.min(2, bits(v, 2, 2)), ward = math.min(2, bits(v, 4, 2)),
-             between = math.min(2, bits(v, 6, 2)), idle = bits(v, 8, 1) == 1, ruleSwitch = bits(v, 9, 1) == 0, stored = true }
+             between = math.min(2, bits(v, 6, 2)), idle = bits(v, 8, 1) == 1, ruleSwitch = ruleSwitch,
+             switchAll = ruleSwitch and bits(v, 10, 1) == 1, stored = true }
 end
 
 function S.getSettings(master, mateId)
@@ -1080,10 +1083,19 @@ local function chooseRule(mob, master, target, rules, settings, level, has, now,
     -- missing buff calls that avatar first, and the fixed one comes as soon as the buff is done (no extra Shiva summon in
     -- between); a Rage or Astral Flow pact of another avatar is not used (the fixed avatar fights with its own)
     local fixed = S.AVATARS[master:getCharVar(S.choiceVar(mateId))]
-    local fixedOk = fixed ~= nil and S.allowed(fixed, level, has)
+    -- (2026-11-28, Ruri) "Rules may switch: all pacts" lifts that once the fixed avatar is out: any pact rule may borrow its
+    -- avatar, which goes back to the fixed one as soon as the pact is done (SMN_BORROWED), as a buff does. With no avatar out
+    -- it is the same as Buffs only, so the fixed avatar still comes first (a missing buff's avatar before it)
+    local fixedOk = fixed ~= nil and S.allowed(fixed, level, has) and not (settings.switchAll and current ~= nil)
     for i, r in ipairs(rules) do
         local entry = S.PACTS[r.pact]
         if fixedOk and entry and entry[1] ~= fixed and entry[2] ~= 'ward' then
+            entry = nil
+        end
+        -- (All pacts) a Rage pact of another avatar borrows it only when its timer is ready now: an intent waiting for the timer
+        -- would keep the borrowed avatar out, and the fixed one would never come back
+        if entry and fixed ~= nil and settings.switchAll and entry[1] ~= fixed and entry[2] == 'rage'
+            and mob:getLocalVar(timerVar('rage')) > now then
             entry = nil
         end
         local whenOk = (fighting and (r.when == 'COMBAT' or r.when == 'ANY'))
