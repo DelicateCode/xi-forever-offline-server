@@ -19,6 +19,8 @@
 --     unlocked, Byakko Zilart done (Awakening), Omega Chains of Promathia done (Dawn), Phuabo all three Promyvions
 --     (The Mothercrystals), Moogle rank 10 + Zilart + two jobs at 75
 --   Magic Pot: your first Garrison won.  Doll: talking to a Doll Festival moogle during the festival.
+--   Spectral Chair: 20 online Tetra Master matches in the XIFO app (the hub's reports, counted by the launcher in the
+--     char var TM_PVP). It is also in the hardcore pool below.
 --   Hardcore (Iron / Steel / Silver / Randomized): each 10-level milestone on a job also gives one random out-of-era
 --     mount you don't have (Tulfaire, War Machine, Xzomit, ...). Those are hardcore only.
 --   Randomized characters: every source above gives a random mount they don't have yet (any mount) instead.
@@ -69,6 +71,7 @@ M.HOW =
     [11] = 'beetles (8%)',
     [12] = 'rank 10, the Zilart missions and two jobs at level 75',
     [13] = 'win your first Garrison',
+    [18] = 'play 20 online Tetra Master matches in the XIFO app',
     [20] = 'finish the Chains of Promathia missions',
     [21] = 'coeurls (5%)',
     [22] = 'goobbues (5%)',
@@ -83,7 +86,7 @@ M.HOW =
     [36] = 'clear all three Promyvions',
     [39] = 'crabs (1%)',
 }
-M.ORDER = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 21, 22, 25, 26, 27, 28, 29, 31, 33, 34, 36, 39 }
+M.ORDER = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 18, 20, 21, 22, 25, 26, 27, 28, 29, 31, 33, 34, 36, 39 }
 
 -- family drops: family id -> { { mount, chance in % }, ... }
 local FAMILY = xi.mobFamily or {}
@@ -98,6 +101,7 @@ M.FAMILY_DROPS =
 }
 local BOMB_FAMILY = FAMILY.BOMB or 22
 local BOMB_KILLS  = 200
+M.TETRA_PVP_MATCHES = 20
 
 -- NM drops by monster name
 local function nmList(names, mount, chance)
@@ -155,6 +159,12 @@ local function say(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
 end
 
+-- the launcher switch (settings main.MOUNTS, 1 = on, the default; a missing setting counts as on)
+M.enabled = function()
+    local v = xi.settings and xi.settings.main and xi.settings.main.MOUNTS
+    return v == nil or v == true or (type(v) == 'number' and v ~= 0)
+end
+
 local function isBot(player)
     if player:getCharVar('[Bot]Started') ~= 0 then
         return true
@@ -200,7 +210,7 @@ end
 
 -- gives the mount (no source bookkeeping). Returns true if a new mount was added.
 M.give = function(player, mount, why)
-    if M.has(player, mount) then
+    if not M.enabled() or M.has(player, mount) then
         return false
     end
 
@@ -219,7 +229,7 @@ end
 
 -- a source pays once. Randomized characters get a random mount they don't have instead of the set one.
 M.earn = function(player, source, mount, why)
-    if isBot(player) or player:getCharVar(VAR_SRC .. source) ~= 0 then
+    if not M.enabled() or isBot(player) or player:getCharVar(VAR_SRC .. source) ~= 0 then
         return false
     end
 
@@ -260,7 +270,7 @@ end
 -- milestones (log in / change areas)
 -----------------------------------
 M.checkMilestones = function(player)
-    if isBot(player) then
+    if not M.enabled() or isBot(player) then
         return
     end
 
@@ -298,6 +308,10 @@ M.checkMilestones = function(player)
         M.earn(player, 'Fenrir', 10, 'Fenrir')
     end
 
+    if player:getCharVar('TM_PVP') >= M.TETRA_PVP_MATCHES then
+        M.earn(player, 'TetraPvP', 18, M.TETRA_PVP_MATCHES .. ' online Tetra Master matches')
+    end
+
     if rank >= 10 and zilart then
         local at75 = 0
         for job = 1, 22 do
@@ -332,7 +346,7 @@ m:addOverride('xi.mob.onMobDeathEx', function(mob, player, isKiller, isWeaponSki
     super(mob, player, isKiller, isWeaponSkillKill)
 
     local ok, err = pcall(function()
-        if player == nil or not player:isPC() or mob:getMaster() ~= nil or isBot(player) then
+        if not M.enabled() or player == nil or not player:isPC() or mob:getMaster() ~= nil or isBot(player) then
             return
         end
 
@@ -440,7 +454,7 @@ m:addOverride('xi.player.onPlayerLevelUp', function(player)
 
     local ok, err = pcall(function()
         local mode, H = hardcoreMode(player)
-        if mode == 0 or H == nil or isBot(player) then
+        if not M.enabled() or mode == 0 or H == nil or isBot(player) then
             return
         end
 
@@ -469,12 +483,34 @@ m:addOverride('xi.player.onPlayerLevelUp', function(player)
 end)
 
 -----------------------------------
+-- switched off: only chocobos can be ridden (the mounts you have stay, for when it's on again)
+-----------------------------------
+m:addOverride('xi.player.onPlayerMount', function(player)
+    super(player)
+
+    if M.enabled() then
+        return
+    end
+
+    local effect = player:getStatusEffect(xi.effect.MOUNTED)
+    if effect and effect:getPower() ~= (xi.mount and xi.mount.CHOCOBO or 0) then
+        player:delStatusEffectSilent(xi.effect.MOUNTED)
+        say(player, 'Mounts are turned off on this world (launcher switch). Only chocobos can be ridden.')
+    end
+end)
+
+-----------------------------------
 -- !mounts
 -----------------------------------
 local cmd = {}
 cmd.cmdprops = { permission = 0, parameters = '' }
 
 cmd.onTrigger = function(player)
+    if not M.enabled() then
+        say(player, 'Mounts are turned off on this world (launcher switch). Chocobos can still be ridden.')
+        return
+    end
+
     local have, missing = {}, {}
     for id = 2, 39 do
         if M.has(player, id) then
