@@ -1181,6 +1181,20 @@ H.randomSquadCommand = function(player, arg)
         randomSquadSwitch(player, false)
     else
         tell(player, string.format('Random squad is %s. !squad random on | off', H.randomSquadOn(player) and 'on' or 'off'))
+        -- (2026-11-28, Hasuko, Billy: hard to tell which jobs a randomized mate got) each mate's rolled jobs
+        if H.randomSquadOn(player) and type(GetSquad) == 'function' then
+            for _, mate in ipairs(GetSquad(player:getID()) or {}) do
+                local mask, names = player:getCharVar(rsVar('Jobs', mate.id)), {}
+                for job = 1, 22 do
+                    if hasBit(mask, job) then
+                        names[#names + 1] = jobName(job)
+                    end
+                end
+
+                tell(player, string.format('%s: %s', tostring(mate.name or mate.id),
+                    #names > 0 and table.concat(names, ', ') or 'no job yet (rolled when first called)'))
+            end
+        end
     end
 end
 

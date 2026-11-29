@@ -44,6 +44,7 @@ xi.settings.main =
 
     -- FIELDS OF VALOR/Grounds of Valor settings
     ENABLE_FIELD_MANUALS  = 1, -- Enables Fields of Valor
+    ENABLE_FIELD_SUPPORT  = 0, -- (XI: Forever Offline) 1 = the Field Manuals' Field Support (Regen, Refresh, Protect, Shell, Reraise, food...) can be bought with tabs. 0 = off, the era feel (modules/custom/lua/fov_no_buffs.lua).
     ENABLE_GROUNDS_TOMES  = 1, -- Enables Grounds of Valor
     ENABLE_SURVIVAL_GUIDE = 1, -- Enables Survival Guides (Not Implemented)
     REGIME_WAIT           = 1, -- Make people wait till 00:00 game time as in retail. If it's 0, there is no wait time.
@@ -120,6 +121,7 @@ xi.settings.main =
     UNLOCK_OUTPOST_WARPS           = 0,   -- Set to 1 to give starting characters all outpost warps.  2 to add Tu'Lia and Tavnazia.
 
     SHOP_PRICE          = 1.000, -- Multiplies prices in NPC shops.
+    NPC_SELL_RATE       = 1.000, -- (XI: Forever Offline) Multiplies the gil NPC shops pay for your items. 1 = retail. Iron/Steel/Silver characters always get 1 (modules/custom/late/npc_sell_rate.lua).
     GIL_RATE            = 1.000, -- Multiplies gil earned from quests.  Won't always display in game.
     AH_PRICE_RATE       = 1.000, -- XI: Forever Offline: auction house prices (the simulator's listings and bot players' sales). 1 = as they are.
     AH_OUT_OF_ERA       = 0,     -- XI: Forever Offline: 1 = the auction house simulator also stocks items newer than the era (ah_sim.py reads it from the launcher's rates.json).
@@ -227,6 +229,7 @@ xi.settings.main =
 
     -- DYNAMIS SETTINGS
     BETWEEN_2DYNA_WAIT_TIME     = 24,       -- Hours before player can re-enter Dynamis. Default is 1 Earthday (24 hours).
+    DYNAMIS_LOCKOUT             = 1,        -- (XI: Forever Offline) 1 = the 72-hour wait between Dynamis runs (as Phoenix). 0 = no wait (modules/custom/late/dynamis_lockout_toggle.lua).
     DYNA_MIDNIGHT_RESET         = true,     -- If true, makes the wait time count by number of server midnights instead of full 24 hour intervals
     DYNA_LEVEL_MIN              = 65,       -- Level min for entering in Dynamis
     TIMELESS_HOURGLASS_COST     = 500000,   -- Refund for the timeless hourglass for Dynamis.

@@ -14,6 +14,7 @@
 -- then capped like one era kill (200 up to level 50, 250 at 51-60, 300 at 61-75).
 -- Squad mates out with you get the page's exp too (capped for their level); needs squad.lua 1.7+ (xi.squad.grantExp).
 -- Picking a turned-off option in the book costs nothing and says so.
+-- (2026-11-28) The launcher's "Field Support" switch (main.ENABLE_FIELD_SUPPORT) turns the Field Support buffs and food back on.
 -----------------------------------
 require('modules/module_utils')
 require('scripts/globals/regimes')
@@ -39,6 +40,12 @@ local blocked =
     },
 }
 
+local trustCipher =
+{
+    [xi.regime.type.FIELDS]  = { [181] = true, [197] = true },
+    [xi.regime.type.GROUNDS] = { [292] = true, [308] = true },
+}
+
 local prowessEffects =
 {
     'PROWESS_CASKET_RATE', 'PROWESS_SKILL_RATE', 'PROWESS_CRYSTAL_YIELD', 'PROWESS_TH', 'PROWESS_ATTACK_SPEED',
@@ -49,6 +56,12 @@ local prowessEffects =
 m:addOverride('xi.regime.bookOnEventFinish', function(player, option, regimeType)
     local opt  = bit.band(option, 0x7FFFFFFF)
     local list = blocked[regimeType]
+    -- (2026-11-28, RoflPidgey) the launcher's "Field Support" switch (main.ENABLE_FIELD_SUPPORT, off by default) lets the
+    -- buffs and food be bought again; the trust ciphers stay off (no Trusts here)
+    if list and list[opt] and (tonumber(xi.settings.main.ENABLE_FIELD_SUPPORT) or 0) == 1 and not trustCipher[regimeType][opt] then
+        return super(player, option, regimeType)
+    end
+
     if list and list[opt] then
         player:printToPlayer('That option is turned off on this server. No tabs were spent.', xi.msg.channel.SYSTEM_3)
         return
