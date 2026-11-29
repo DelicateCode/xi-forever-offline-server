@@ -1098,6 +1098,17 @@ void doSynthSkillUp(CCharEntity* PChar)
             }
         }
 
+        // (XI: Forever Offline, 2026-11-29, Albe) like combat skill-ups (the launcher's SKILLUP_AMOUNT_MULTIPLIER): a crafting
+        // rate of 10x or more also makes each skill-up bigger, by rate / 5 more (10x = three times, 20x = five times).
+        // The rate is the character's own (Hardcore rates included); still capped by the recipe below.
+        {
+            const auto craftAmountMultiplier = static_cast<uint8>(std::clamp(static_cast<int>(craftChanceMultiplier / 5.0), 0, 20));
+            if (craftAmountMultiplier > 1)
+            {
+                skillUpAmount = static_cast<uint8>(std::min<int>(255, skillUpAmount + skillUpAmount * craftAmountMultiplier));
+            }
+        }
+
         skillUpAmount = static_cast<uint8>(std::min<uint16>(skillUpAmount, maxSkillUp - charSkill));
 
         //------------------------------
