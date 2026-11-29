@@ -361,6 +361,7 @@ xi.settings.main =
     SQUAD_UNLIMITED_JUICE        = 0,     -- 1 = on, 0 = off (default). A squad mate with none of the juices you gave it drinks one for its level, free. modules/custom/lua/squad_juice.lua
     SQUAD_MATES_RAISABLE         = 1,     -- 1 = on (default), 0 = off. A fallen squad mate stays where it fell for 5 minutes and can be Raised. src/map/entities/trust_entity.cpp, modules/custom/lua/squad.lua
     MOUNTS                       = 1,     -- 1 = on (default), 0 = off. Mounts earned in classic content (drops, NMs, battlefields, milestones) and ridden with /mount; off = none earned and only chocobos can be ridden. modules/custom/lua/mounts.lua
+    CHOCOBO_RAISING_PACE         = 0,     -- 0 = the era (default): one Chocobo Raising day is one Earth day; 1 = a Vana'diel week (7 h 41 min); 2 = a Vana'diel day (58 min). A chocobo being raised keeps its age when this changes. modules/custom/lua/chocobo_raising_pace.lua
     ZONE_AUTO_DISMOUNT           = 0,     -- 1 = riding a rental chocobo into a town (or anywhere riding isn't allowed) drops you off and lets you through, like retail today; 0 = era: the zone line refuses (2026-11-29, Josh)
     EXP_CHAIN_TIME_MULTIPLIER    = 1.000, -- Multiplies the time you have to keep an experience chain going (1 = the era). scripts/globals/experience_points.lua
     PLAYER_DAMAGE_TAKEN_MULTIPLIER = 1.000, -- Multiplies the damage players and squad mates take (0.5 = half, 2 = double; 1 = the era). modules/custom/late/comforts.lua

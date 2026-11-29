@@ -195,6 +195,8 @@ custom/lua/chocobo_egg_gift.lua
 custom/lua/chocobo_companion.lua
 # Mounts: retail /mount with every mount earned in classic content (drops, milestones, battlefields); !mounts
 custom/lua/mounts.lua
+# Chocobo Raising pace: launcher Rules > Travel (0 = the era, a real day a raising day)
+custom/lua/chocobo_raising_pace.lua
 custom/sql/forever_patch.sql
 custom/lua/forever_patch.lua
 custom/sql/forever_jeans.sql
