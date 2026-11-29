@@ -145,6 +145,7 @@ end
 xi = xi or {}
 xi.squad = xi.squad or {}
 xi.squad.MAX_ACTIVE = MAX_ACTIVE -- (Call all reads it here: its function is at Lua's 60-upvalue limit)
+xi.squad.MAX_SLOTS = MAX_SLOTS   -- (2026-11-29) read by hardcore.lua: a random squad fills every free slot
 do
     local okPack, pack = pcall(require, 'modules/custom/lua/squad_pack')
     if okPack and type(pack) == 'table' then

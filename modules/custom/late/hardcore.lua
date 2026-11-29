@@ -1128,8 +1128,63 @@ H.randomSquadPrepare = function(player, mate)
     }
 end
 
+-- (2026-11-29, the user: "when you choose random ... make all the available squaddies and random roll them") turning
+-- the random squad on fills every free squad slot (squad.lua MAX_SLOTS, 9) with a new level 1 mate under a made-up
+-- name; each rolls its own looks and jobs below like the others. Mates you already have are kept as they are.
+local MATE_SYL1 = { 'Al', 'Bra', 'Cel', 'Dar', 'El', 'Fa', 'Gi', 'Ha', 'Is', 'Jo', 'Ka', 'Le', 'Ma', 'Ne', 'Or', 'Pa', 'Ri', 'Sa', 'Te', 'Va', 'Yo', 'Zu' }
+local MATE_SYL2 = { 'ran', 'lia', 'dor', 'mir', 'ten', 'sha', 'rik', 'nel', 'vos', 'ria', 'ton', 'na', 'bel', 'kas', 'dri', 'mo' }
+
+local function newMateName(used)
+    for _ = 1, 200 do
+        local name = MATE_SYL1[math.random(#MATE_SYL1)] .. MATE_SYL2[math.random(#MATE_SYL2)]
+        if not used[name:lower()] then
+            used[name:lower()] = true
+            return name
+        end
+    end
+    return nil
+end
+
+H.fillRandomSquad = function(player)
+    if type(GetSquad) ~= 'function' or type(SaveSquadMate) ~= 'function' or type(SetSquadJob) ~= 'function' then
+        return 0
+    end
+
+    local charId = player:getID()
+    local squad = GetSquad(charId) or {}
+    local taken, used = {}, {}
+    for _, mate in ipairs(squad) do
+        taken[mate.slot] = true
+        used[string.lower(tostring(mate.name or ''))] = true
+    end
+    used[string.lower(player:getName())] = true
+
+    local made = 0
+    for slot = 1, (xi.squad and xi.squad.MAX_SLOTS) or 9 do
+        if not taken[slot] then
+            local name = newMateName(used)
+            if not name then
+                break
+            end
+            local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = 0, mjob = 1, sjob = 0, template = 0 })
+            if id then
+                SetSquadJob(id, 1, 1, 0)
+                made = made + 1
+            end
+        end
+    end
+
+    return made
+end
+
 local function randomSquadSwitch(player, on)
     player:setCharVar(VAR_RSQUAD, on and 1 or 0)
+    if on then
+        local ok, made = pcall(H.fillRandomSquad, player)
+        if ok and made > 0 then
+            tell(player, string.format('Fate gathered %d new squad mate%s to fill your squad.', made, made == 1 and '' or 's'))
+        end
+    end
     local squad = type(GetSquad) == 'function' and GetSquad(player:getID()) or {}
     local lines = {}
     for _, mate in ipairs(squad) do

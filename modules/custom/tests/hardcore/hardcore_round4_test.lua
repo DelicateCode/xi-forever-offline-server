@@ -176,4 +176,31 @@ for trial = 1, 20 do
     for _, c in pairs(models) do assert(c == 1, 'two mates share a race and gender') end
 end
 check(true, 'first roll: the first five mates are five different races, a sixth a different race and gender (20 squads)')
+-- (2026-11-29) turning the random squad on fills every free squad slot with a new level 1 mate; mates already there stay
+do
+    xi.squad = xi.squad or {}; xi.squad.MAX_SLOTS = 9
+    local roster = { { id = 801, slot = 3, name = 'Kept', mjob = 5, sjob = 0, race = 1, face = 0, jobs = {} } }
+    local nextId, levels = 900, {}
+    GetSquad = function() return roster end
+    SaveSquadMate = function(cid, slot, m)
+        for _, r in ipairs(roster) do if r.slot == slot then r.mjob, r.sjob = m.mjob, m.sjob; return r.id end end
+        nextId = nextId + 1
+        roster[#roster + 1] = { id = nextId, slot = slot, name = m.name, mjob = m.mjob, sjob = m.sjob, race = 1, face = 0, jobs = {} }
+        return nextId
+    end
+    SetSquadJob = function(id, job, level) levels[id] = { job, level } end
+    local fp = newPlayer(150, 'Fillme'); fp.vars['[HC]Mode'] = 4
+    H.randomSquadCommand(fp, 'on')
+    local slots, names = {}, {}
+    for _, r in ipairs(roster) do slots[r.slot] = true; names[r.name] = true end
+    local n = 0; for _ in pairs(names) do n = n + 1 end
+    check(#roster == 9 and n == 9, 'random squad on: all 9 slots filled, every name different')
+    for s = 1, 9 do assert(slots[s], 'slot ' .. s .. ' empty') end
+    check(roster[1].name == 'Kept' and roster[1].slot == 3, 'the mate already there is kept in its slot')
+    local lv1 = true; for id, v in pairs(levels) do if v[2] ~= 1 then lv1 = false end end
+    check(lv1, 'the new mates start at level 1')
+    local before = #roster; H.randomSquadCommand(fp, 'off'); H.randomSquadCommand(fp, 'on')
+    check(#roster == before, 'turning it on again with a full squad makes no more')
+    SetSquadJob = nil
+end
 print('ROUND4 PASSED')
