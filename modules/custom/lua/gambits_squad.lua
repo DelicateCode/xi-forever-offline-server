@@ -1360,7 +1360,7 @@ function G.mateSpells(player, mjob, main, sub, subLevel)
     local flags = (tonumber(data.version) or 1) >= 2 -- (version 1 has no group or scroll flags: nothing can be confirmed)
     local scrollsKnown, scrolls = type(rawget(_G, 'squadScrollsOn')) == 'function', false
     if scrollsKnown then
-        local okS, on = pcall(squadScrollsOn)
+        local okS, on = pcall(squadScrollsOn, player) -- (2026-11-30: the player's own rule, Hardcore or not)
         scrollsKnown, scrolls = okS, okS and on == true
     end
 
