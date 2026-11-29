@@ -154,7 +154,8 @@ m:addOverride('xi.ancestryMoogle.onTrigger', function(player, npc)
     -- they were numbered before the November 2026 game update, which moved this moogle's number by one. Its window
     -- is then looked up under the wrong NPC and the game waits for it for good. Until the era files catch up, this
     -- one moogle only says where the working ones are. (Port Bastok's and Port San d'Oria's numbers did not move.)
-    if player:getZoneID() == xi.zone.WINDURST_WALLS then
+    -- (2026-11-28) back on: the launcher gives the era event files the November numbers at PLAY (launcher_era_shift.py)
+    if false and player:getZoneID() == xi.zone.WINDURST_WALLS then
         player:printToPlayer('This Ancestry Moogle is out of order for now (the era game files). ' ..
             'The Ancestry Moogles in Port Bastok and Port San d\'Oria can help you.', xi.msg.channel.SYSTEM_3)
         return

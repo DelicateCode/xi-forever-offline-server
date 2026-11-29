@@ -358,9 +358,14 @@ local function homepointTeleport(player, from, to)
     -- instantly. Play the Warp spell's animation (261) on the player, then move after it.
     player:setFreezeFlag(true)
     player:injectActionPacket(player:getID(), 4, 261, 0, 0, 0, 0, 0)
+    -- (2026-11-28, Scraggs, K-Andy: the knock-out sound as the screen went black) the freeze was let go in the same
+    -- moment as the move (and the menu let it go once more as it closed), so the game got a status change while it was
+    -- already leaving the area. Let go first, move a moment later.
     player:timer(2500, function(entity)
         entity:setFreezeFlag(false)
-        entity:setPos(target.pos[1], target.pos[2], target.pos[3], target.pos[4], target.zone)
+        entity:timer(800, function(e)
+            e:setPos(target.pos[1], target.pos[2], target.pos[3], target.pos[4], target.zone)
+        end)
     end)
 end
 
@@ -661,7 +666,10 @@ local function guideTeleport(player, guideId)
 
     player:delGil(cost)
     player:setFreezeFlag(false)
-    player:setPos(guide.posX, guide.posY, guide.posZ, guide.posRot, guide.zoneId)
+    -- (2026-11-28) a moment after the freeze is let go (and the menu has closed): see homepointTeleport
+    player:timer(800, function(entity)
+        entity:setPos(guide.posX, guide.posY, guide.posZ, guide.posRot, guide.zoneId)
+    end)
 end
 
 local function guideDestinations(player, currentZone, group)
@@ -749,7 +757,9 @@ local SURVIVAL_TEXT_ZONES =
     -- era event file of Northern San d'Oria still has the guide's window under the old id (17723825; the server's
     -- guide is 17723824 now), so the retail window cannot open there: the same fault as Windurst Walls' Ancestry
     -- Moogle, which locked the game (Ruri). Our own menu needs nothing from the game files.
-    [xi.zone.NORTHERN_SAN_DORIA] = true,
+    -- (2026-11-28, the user: "make them go through the game") the launcher now gives the era event files the November
+    -- numbers at PLAY (launcher_era_shift.py), so the game's own window opens here again.
+    -- [xi.zone.NORTHERN_SAN_DORIA] = true,
 }
 
 local function guideTextMenu(player, zoneId, guide, ownLines)
