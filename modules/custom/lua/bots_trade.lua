@@ -260,7 +260,14 @@ local function newBuy(e, zoneId)
         return nil
     end
 
-    local o = { kind = 'buy', zone = zoneId, item = got.id, name = NAMES[got.id], price = round(got.single * (0.95 + math.random() * 0.15)),
+    -- (2026-11-28) a WTB offer never pays more than an NPC shop asks for the item
+    local offer = round(got.single * (0.95 + math.random() * 0.15))
+    local cap = type(craft.npcCap) == 'function' and craft.npcCap(got.id) or nil
+    if cap and offer > cap then
+        offer = cap
+    end
+
+    local o = { kind = 'buy', zone = zoneId, item = got.id, name = NAMES[got.id], price = offer,
                 qty = 1, untilT = t + rnd(LIFE[1], LIFE[2]), nextShout = t + rnd(RESHOUT[1], RESHOUT[2]) }
     offers[id] = o
     print(string.format('[bots] trade: %s wants %s for up to %d gil (zone %d)', e:getName(), o.name, o.price, zoneId))

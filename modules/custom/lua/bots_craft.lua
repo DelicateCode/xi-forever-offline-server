@@ -279,17 +279,45 @@ local function priceRate()
     return math.max(0.1, math.min(10, r))
 end
 
+-- (2026-11-28, the user: "some items can be bought from NPCs and sold for more on the auction house") the lowest NPC
+-- shop price of each item (bots_npc_prices.lua, made by the kit's dev/ah/make_npc_prices.py --lua): a bot never
+-- prices, sells or buys anything above it, as the AH simulator does (ah_sim.py)
+local npcCaps
+local function npcCap(id)
+    if npcCaps == nil then
+        local ok, d = pcall(require, 'modules/custom/lua/bots_npc_prices')
+        npcCaps = (ok and type(d) == 'table') and d or {}
+        if not ok then
+            print('[bots] NPC shop prices missing (bots_npc_prices.lua): bot prices are not capped: ' .. tostring(d))
+        end
+    end
+
+    return npcCaps[id]
+end
+
 local function priceOf(id)
     local it = craftData().items[id]
     local rate = priceRate()
     local single = it and it[1] or nil
     local stack = it and it[2] or nil
+    local size = it and it[3] or 1
     if rate ~= 1 then
         single = single and math.max(1, math.floor(single * rate)) or nil
         stack = stack and math.max(1, math.floor(stack * rate)) or nil
     end
 
-    return single, stack, it and it[3] or 1, it and it[4] == 1
+    local cap = npcCap(id)
+    if cap then
+        if single and single > cap then
+            single = cap
+        end
+
+        if stack and stack > cap * size then
+            stack = cap * size
+        end
+    end
+
+    return single, stack, size, it and it[4] == 1
 end
 
 -- seals (traded to Shami for orbs, bots_bcnm.lua) and the orbs themselves are never put on the auction house
@@ -301,6 +329,11 @@ local KEEP_FOR_ORBS = {
 -- fair single price of an item (for other modules: bots_bcnm.lua's orbs)
 function C.priceOf(id)
     return (priceOf(id))
+end
+
+-- the lowest NPC shop price of an item, or nil (bots_trade.lua: a WTB offer never goes above it)
+function C.npcCap(id)
+    return npcCap(id)
 end
 
 -- items it would put on the auction house: crafted, gathered or looted things with a known fair price
@@ -638,6 +671,11 @@ local function marketStep(bot, task)
         local fair = l.stack and stackPrice or single
         if fair and fair > 0 and l.price <= budget then
             local limit = keep[l.id] and fair * 1.05 or fair * (0.85 - (task.thrift - 1) * 0.1)
+            local cap = npcCap(l.id)
+            if cap then
+                -- never more than an NPC shop asks (materials at 1.05 x fair could go above it)
+                limit = math.min(limit, l.stack and cap * (select(3, priceOf(l.id)) or 1) or cap)
+            end
             if l.price <= limit and (keep[l.id] or math.random() < 0.4) then
                 if BotAucBuy(id, l.id, l.price, l.stack) then
                     note(string.format('%s bids %d gil for item %d%s (seller %d)', bot:getName(), l.price, l.id, l.stack and ' (stack)' or '', l.seller))
