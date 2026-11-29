@@ -135,7 +135,10 @@ local function tweakNewCaskets(player, zone, since)
                 fillChest(npc, { utils.randomEntry(loot.cosmetics), 0, 0, 0 }, rollGil(level, SUPER_GIL))
                 say(player, '...and it is a golden super casket!')
             elseif locked then
-                fillChest(npc, randomized(player, rollItems(poolFor(loot.brown, level), BROWN_COUNTS)), rollGil(level, BROWN_GIL))
+                -- (2026-11-29, Hasuko; the user: "brown chests should be giving gear") a brown casket keeps its weapons
+                -- and armour for a Randomized character too: they are already a random pick at the monster's level.
+                -- Only blue caskets swap their items for the area's (randomized() below).
+                fillChest(npc, rollItems(poolFor(loot.brown, level), BROWN_COUNTS), rollGil(level, BROWN_GIL))
             else
                 fillChest(npc, randomized(player, rollItems(poolFor(loot.blue, level), BLUE_COUNTS)), rollGil(level, BLUE_GIL))
             end
