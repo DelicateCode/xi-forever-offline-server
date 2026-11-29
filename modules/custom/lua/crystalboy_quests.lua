@@ -708,9 +708,25 @@ m:addOverride('xi.server.onServerStart', function()
 
     local full = bags.full()
     for partNo, p in ipairs(parts) do
-        if full or p.reward then -- (classic bags: parts VI-X stay the game's own bag quests)
+        if p.reward then
             xi.module.modifyInteractionEntry('scripts/quests/jeuno/' .. p.file, function(quest)
                 quest.sections = buildSections(quest, p, partNo)
+            end)
+        else
+            -- (2026-11-29, Trinity: Part IX, bag at 70, one of each item, Bluffnix only repeats himself) parts VI-X stay
+            -- the game's own bag quests and answer whoever earns their bags: classic bags, and Steel and Silver, which
+            -- never get full bags even when the server has them on. Before, full bags on the server replaced these parts
+            -- with sections that never answer, so an earning character could not finish them. A character with full bags
+            -- (80 slots already) is left out here, as before.
+            xi.module.modifyInteractionEntry('scripts/quests/jeuno/' .. p.file, function(quest)
+                for _, section in ipairs(quest.sections or {}) do
+                    local check = section.check
+                    if type(check) == 'function' then
+                        section.check = function(player, status, vars)
+                            return not bags.full(player) and check(player, status, vars)
+                        end
+                    end
+                end
             end)
         end
     end

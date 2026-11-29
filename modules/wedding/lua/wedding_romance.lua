@@ -640,6 +640,14 @@ R.gift = function(player, p, itemId)
 end
 
 R.giftable = function(p, itemId)
+    -- (2026-11-29, mark devlin's Onyx Earring, Altair's Linen Slacks) gear is never a gift: the kinds match words in the
+    -- item's name, so ONYX_EARRING, LINEN_SLACKS, SILK_HAT, FEATHER_COLLAR... were kept as gifts instead of going to the
+    -- squad collection. Anything the squad can wear goes on to the squad's own trade.
+    local okInfo, info = pcall(rawget(_G, 'GetSquadItemInfo') or function() return nil end, itemId)
+    if okInfo and type(info) == 'table' and info.valid then
+        return false
+    end
+
     local kind = R.kindOf(itemId)
     if kind == nil then
         return false

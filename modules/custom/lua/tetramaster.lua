@@ -1034,7 +1034,21 @@ local function wrapInteraction()
     local original = InteractionGlobal.onTrigger
     InteractionGlobal.onTrigger = function(player, npc, fallbackFn)
         local id = shopNpcs[D.JEUNO.shop]
+        -- (2026-11-29, Jaymz and Meribela) Lure of the Wildcat (Jeuno): while it is under way and Luto has not been
+        -- talked to for it yet (bit 7 of the quest's Prog), her click goes to the quest's own scene first, so she counts
+        -- again; after that she is the card dealer as before
+        local wildcat = false
         if id and npc and player and npc:getID() == id then
+            pcall(function()
+                local qid = xi.quest.id.jeuno.LURE_OF_THE_WILDCAT
+                if player:getQuestStatus(xi.questLog.JEUNO, qid) == xi.questStatus.QUEST_ACCEPTED then
+                    local prog = player:getVar(Quest.getVarPrefix(xi.questLog.JEUNO, qid) .. 'Prog')
+                    wildcat = bit.band(prog, bit.lshift(1, 7)) == 0
+                end
+            end)
+        end
+
+        if id and npc and player and npc:getID() == id and not wildcat then
             local ok, err = pcall(onShopTrigger, player, npc, D.JEUNO.shop)
             if ok then
                 return 0
