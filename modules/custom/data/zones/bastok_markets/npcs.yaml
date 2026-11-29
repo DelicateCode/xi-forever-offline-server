@@ -14,3 +14,7 @@ npcs:
 
   17739864:
     content: null
+
+  # XI: Forever Offline (2026-11-29): the tutorial NPC Gulldago (the retail tutorial, with our own steps: modules/custom/lua/tutorial_forever.lua)
+  17739939:
+    content: null

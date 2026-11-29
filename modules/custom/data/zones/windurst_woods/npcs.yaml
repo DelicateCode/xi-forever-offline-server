@@ -14,3 +14,7 @@ npcs:
 
   17764540:
     content: null
+
+  # XI: Forever Offline (2026-11-29): the tutorial NPC Selele (the retail tutorial, with our own steps: modules/custom/lua/tutorial_forever.lua)
+  17764600:
+    content: null

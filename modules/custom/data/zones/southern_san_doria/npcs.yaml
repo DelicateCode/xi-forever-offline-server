@@ -14,3 +14,7 @@ npcs:
 
   17719435:
     content: null
+
+  # XI: Forever Offline (2026-11-29): the tutorial NPC Alaune (the retail tutorial, with our own steps: modules/custom/lua/tutorial_forever.lua)
+  17719618:
+    content: null

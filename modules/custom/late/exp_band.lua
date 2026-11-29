@@ -13,6 +13,7 @@
 --   * buying or recharging one counts for the conquest period: once per period (char var CONQUEST_RING_RECHARGE until
 --     the next tally), so a band bought this period can't be recharged until the next one.
 --
+-- The tutorial's Conquest Promotion Voucher (Alaune / Gulldago / Selele) pays for one band of your choice.
 -- Buying: the era game's overseer list has lines for the Chariot and Empress Bands (not the Emperor Band, and the
 -- prices it shows are the era's). Picking either line opens this server's own band list with all three bands and the
 -- prices above. Recharging: trade the band to a Conquest Overseer; a part-used band costs that share of the price.
@@ -137,13 +138,21 @@ local function buy(player, b)
         return false
     end
 
-    if player:getCP() < b.price then
+    -- the tutorial's Conquest Promotion Voucher pays for one band (as in retail; it still counts for the period)
+    local voucher = player:hasKeyItem(xi.keyItem.CONQUEST_PROMOTION_VOUCHER)
+    if not voucher and player:getCP() < b.price then
         say(player, string.format('The %s costs %d conquest points (you have %d).', b.name, b.price, player:getCP()))
         return false
     end
 
     if npcUtil.giveItem(player, b.id) then
-        player:delCP(b.price)
+        if voucher then
+            player:delKeyItem(xi.keyItem.CONQUEST_PROMOTION_VOUCHER)
+            say(player, 'Your Conquest Promotion Voucher paid for it.')
+        else
+            player:delCP(b.price)
+        end
+
         freshBand(player)
         say(player, string.format('%s: +%d%% experience for up to %d min (at most %d bonus experience), %d charges, %s between uses.',
             b.name, b.power, b.minutes, b.cap, b.charges, everyText(b)))
@@ -156,7 +165,8 @@ end
 local function bandList(player)
     local options = {}
     for _, b in ipairs(BANDS) do
-        table.insert(options, { string.format('%s: +%d%%, %d CP', b.name, b.power, b.price), function(p)
+        local cost = player:hasKeyItem(xi.keyItem.CONQUEST_PROMOTION_VOUCHER) and 'voucher' or string.format('%d CP', b.price)
+        table.insert(options, { string.format('%s: +%d%%, %s', b.name, b.power, cost), function(p)
             buy(p, b)
         end })
     end
