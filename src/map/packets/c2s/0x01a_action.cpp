@@ -630,48 +630,57 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                 // called with the Chocobo Whistle from Chocobo Raising: it must be in the inventory or a wardrobe with
                 // a charge left, and each call uses one (recharged at the stables), so mounts never undercut the
                 // rental chocobos.
-                constexpr uint16 kChocoboWhistle = 15533;
-                CItemUsable*     PWhistle        = nullptr;
-                CONTAINER_ID     whistleLoc      = LOC_INVENTORY;
-                uint8            whistleSlot     = 0;
-                bool             anyWhistle      = false;
-                for (const CONTAINER_ID loc : { LOC_INVENTORY, LOC_WARDROBE, LOC_WARDROBE2, LOC_WARDROBE3, LOC_WARDROBE4,
-                                                LOC_WARDROBE5, LOC_WARDROBE6, LOC_WARDROBE7, LOC_WARDROBE8 })
+                // The Forever Whistle (23875, the beta gift; modules/custom/lua/forever_whistle.lua) counts too and is
+                // used first, so the Chocobo Whistle keeps its charges for the raised chocobo.
+                CItemUsable* PWhistle    = nullptr;
+                CONTAINER_ID whistleLoc  = LOC_INVENTORY;
+                uint8        whistleSlot = 0;
+                bool         anyWhistle  = false;
+                for (const uint16 kWhistle : { static_cast<uint16>(23875), static_cast<uint16>(15533) })
                 {
-                    auto* PContainer = PChar->getStorage(loc);
-                    if (PContainer == nullptr)
+                    if (PWhistle != nullptr)
                     {
-                        continue;
+                        break;
                     }
 
-                    for (const uint8 slot : PContainer->SearchItems(kChocoboWhistle))
+                    for (const CONTAINER_ID loc : { LOC_INVENTORY, LOC_WARDROBE, LOC_WARDROBE2, LOC_WARDROBE3, LOC_WARDROBE4,
+                                                    LOC_WARDROBE5, LOC_WARDROBE6, LOC_WARDROBE7, LOC_WARDROBE8 })
                     {
-                        auto* PItem = dynamic_cast<CItemUsable*>(PContainer->GetItem(slot));
-                        if (PItem == nullptr)
+                        auto* PContainer = PChar->getStorage(loc);
+                        if (PContainer == nullptr)
                         {
                             continue;
                         }
 
-                        anyWhistle = true;
-                        if (PItem->getCurrentCharges() > 0)
+                        for (const uint8 slot : PContainer->SearchItems(kWhistle))
                         {
-                            PWhistle    = PItem;
-                            whistleLoc  = loc;
-                            whistleSlot = slot;
+                            auto* PItem = dynamic_cast<CItemUsable*>(PContainer->GetItem(slot));
+                            if (PItem == nullptr)
+                            {
+                                continue;
+                            }
+
+                            anyWhistle = true;
+                            if (PItem->getCurrentCharges() > 0)
+                            {
+                                PWhistle    = PItem;
+                                whistleLoc  = loc;
+                                whistleSlot = slot;
+                                break;
+                            }
+                        }
+
+                        if (PWhistle != nullptr)
+                        {
                             break;
                         }
-                    }
-
-                    if (PWhistle != nullptr)
-                    {
-                        break;
                     }
                 }
 
                 if (PWhistle == nullptr)
                 {
                     PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3,
-                                                                anyWhistle ? "Your Chocobo Whistle has no charges left. Recharge it at a chocobo stable to call your mount."
+                                                                anyWhistle ? "Your whistle has no charges left. Recharge it at a chocobo stable to call your mount."
                                                                            : "You need a Chocobo Whistle to call a mount. Raise and register a chocobo at a stable to get one.");
                     return;
                 }

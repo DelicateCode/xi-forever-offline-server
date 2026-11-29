@@ -31,6 +31,7 @@ local GIFTS =
     { id = 23867, name = 'Forever Patch',       marker = '[FPatch]Given'  },
     { id = 23868, name = 'Forever Track Pants', marker = '[FJeans]Given'  },
     { id = 23869, name = 'Forever Gloves',      marker = '[FGloves]Given' },
+    { id = 23875, name = 'Forever Whistle',     marker = '[FWhistle]Given', noSquad = true }, -- (2026-11-29) mounts, not squad gear
 }
 local TOLD = '[FGifts]SquadTold' -- the one-time line about the squad having them
 
@@ -73,7 +74,7 @@ local function unlockForSquad(player)
 
     local added = 0
     for _, gift in ipairs(GIFTS) do
-        if not unlocked[gift.id] and exists(gift.id) then
+        if not gift.noSquad and not unlocked[gift.id] and exists(gift.id) then
             if pcall(UnlockSquadItem, player:getID(), gift.id) then
                 added = added + 1
             end

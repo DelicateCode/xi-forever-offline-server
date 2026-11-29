@@ -561,7 +561,7 @@ cmd.onTrigger = function(player)
     if not player:hasKeyItem(xi.keyItem.CHOCOBO_LICENSE) then
         say(player, 'You need a Chocobo License (and level 20) to ride any of them.')
     end
-    if not player:hasItem(15533) then
+    if not player:hasItem(15533) and not player:hasItem(23875) then
         say(player, 'Mounts are called with a Chocobo Whistle (one charge a ride): raise and register a chocobo at a stable to get one.')
     end
 
