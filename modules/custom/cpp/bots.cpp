@@ -931,7 +931,7 @@ void stepMovement(Bot* b, float dt)
         position_t checked = pos;
         auto* nav = PChar->loc.zone->navMesh();
         checked = wanted;
-        if (enhanced && (!nav || !botnav::groundStep(pos, wanted, checked, [nav, PChar](const position_t& from, const position_t& to, position_t& result)
+        if (enhanced && (!nav || !botnav::groundStep(pos, wanted, checked, [nav](const position_t& from, const position_t& to, position_t& result)
             { return nav->moveAlongSurface(from, to, result); })))
         {
             b->path.clear();
