@@ -2,14 +2,14 @@
 -- Squad BARD WALK (Jon + Deed, 2026-11-21): fresh start, movement only. Songs stay Hurami's / Gambits'.
 -- While you fight, a squad bard walks to her song spot and stands there (the same rules as the Bard write-up). First stop: next to the DDs and the tank.
 --   party has casters   behind the casters, on their far side from the foe, at least `safe` yalms from the foe, pulled in until
---                       every caster is within `range` yalms (songs reach about 9 to 10)
+--                       every caster is within `range` yalms (a squad bard's songs reach 20 since 2026-11-28)
 --   no casters          the party middle, at least `mid` yalms from the foe
 --                       (retail area range: and where every fighter is within `range` of her, so each one hears the song)
 -- Out of a fight she is released to the stock AI.
 -- Check it: !bard debug prints where she goes and how far; (debug on) if she does not close in for 5 passes it says NOT MOVING and what holds her.
 --   Automatic: it starts by itself when a bard mate is switched on (Actions ON in the Squads window, or the actions pass).
 --   !bard on | off | debug | (nothing = status)      `!bard off` keeps it off until `!bard on`.
---   Tune live: SQUAD_BARD_WALK.cfg.safe = 14, .behind = 3, .range = 9
+--   Tune live: SQUAD_BARD_WALK.cfg.safe = 14, .behind = 3, .range = 19
 -- One owner: this file only walks. It does not engage, cast, or touch auto attack. TRUST_DISTANCE = NO_MOVE is held while she
 -- walks/stands so the stock controller does not pull her back; the old value is restored the moment the fight ends.
 -- One init.txt line: custom/lua/squad_bard_walk.lua
@@ -22,7 +22,8 @@ SQUAD_BARD_WALK = SQUAD_BARD_WALK or {}
 local W = SQUAD_BARD_WALK
 W.cfg = W.cfg or {}
 -- (v0.3.3a) mageSwitch is ON by default: a party with casters gets the caster spot (the group switch below). SQUAD_BARD_WALK.cfg.mageSwitch = false puts a bard back beside the fighters only.
-for k, v in pairs({ safe = 14, behind = 3, range = 9, mid = 5, arrive = 1.5, every = 1000, stuck = 5, mageSwitch = true, retarget = 5, castGate = true }) do
+-- (2026-11-28) range 19: a squad bard's buff songs reach 20 yalms now (scripts/combat/basic/magic_aoe.lua), not 10
+for k, v in pairs({ safe = 14, behind = 3, range = 19, mid = 5, arrive = 1.5, every = 1000, stuck = 5, mageSwitch = true, retarget = 5, castGate = true }) do
     if W.cfg[k] == nil then W.cfg[k] = v end
 end
 local C = W.cfg

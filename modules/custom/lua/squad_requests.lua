@@ -88,7 +88,7 @@ end
 
 -- the failure that explains most: not ready beats too far beats no target beats busy beats "I do not know that" (the same order as
 -- squad_logic.lua; "far" is B9, 2026-11-27: a valid target out of the spell's reach)
-local RANK = { notready = 5, far = 4, notarget = 3, busy = 2 }
+local RANK = { notready = 5, far = 4, refused = 3, notarget = 3, busy = 2 } -- (refused, 2026-11-28: the target does not take it)
 
 local function rank(result)
     return RANK[result] or 1
@@ -784,6 +784,23 @@ end
 R.BUSY_RETRIES = 12
 R.MAX_UNITS = 12 -- most casts of one request
 
+-- (2026-11-28, Discord: "my request waits while the rules keep acting") a mate that is busy when your request comes pauses its
+-- own rules (gambits_container.cpp reads SQUAD_REQ_HOLD, os.time() seconds) until the request has its cast. Renewed on every
+-- retry, so it runs out by itself R.HOLD_SECS after the last one (a request that gives up never leaves the rules paused).
+R.HOLD_SECS = 3
+
+function R.holdRules(mate)
+    if mate ~= nil and type(mate.setLocalVar) == 'function' then
+        mate:setLocalVar('SQUAD_REQ_HOLD', os.time() + R.HOLD_SECS)
+    end
+end
+
+function R.releaseRules(mate)
+    if mate ~= nil and type(mate.setLocalVar) == 'function' and mate:getLocalVar('SQUAD_REQ_HOLD') ~= 0 then
+        mate:setLocalVar('SQUAD_REQ_HOLD', 0)
+    end
+end
+
 local function isPlayer(entity)
     local ok, kind = pcall(function()
         return entity:getObjType()
@@ -1009,31 +1026,38 @@ end
 
 -- the mates of `list` in order, every tier best first; 'cast' (and who, and which spell), 'busy', or 'failed' (and why, and who)
 local function tryList(req, unit, list)
-    local sawBusy, worst, worstMate = false, 'unknown', nil
+    local sawBusy, worst, worstMate, worstTier = false, 'unknown', nil, nil
     for _, mate in ipairs(list) do
-        local mateWorst = 'unknown'
+        local mateWorst, mateTier = 'unknown', nil
         for _, tier in ipairs(unit.tiers) do
             local result = SquadCastSpell(req.player, mate, tier.id, unit.named)
             if result == 'cast' then
+                R.releaseRules(mate)
                 return 'cast', mate, tier
             elseif result == 'approach' or result == 'stepin' then
+                R.releaseRules(mate)
                 return 'cast', mate, tier, result -- (B9 / B11) accepted; the cast comes later (R.awaitDeferred)
             elseif result == 'far' then
                 mateWorst = 'far' -- (B9) every tier has the same reach
                 break
             elseif result == 'busy' then
                 sawBusy = true
+                R.holdRules(mate)
                 break -- she is casting: no other tier changes that
-            elseif result == 'notarget' then
-                mateWorst = 'notarget'
+            elseif result == 'notarget' or result == 'refused' then
+                mateWorst = result -- (refused: the target does not take it; no other tier changes that)
+                mateTier = tier.name -- (2026-11-28: the answer names this tier, not the best one asked for)
                 break
             elseif rank(result) > rank(mateWorst) then
                 mateWorst = result -- not enough MP or recasting: the next tier down may still work
+                mateTier = tier.name -- (2026-11-28: "Reraise III is not ready" when Reraise I lacked the MP: name the tier that said so)
+            elseif result == 'unknown' and mateWorst == 'unknown' then
+                mateTier = tier.name -- (none known: the answer names the lowest tier, "I have not learned Reraise")
             end
         end
 
         if rank(mateWorst) > rank(worst) or worstMate == nil then
-            worst, worstMate = mateWorst, mate
+            worst, worstMate, worstTier = mateWorst, mate, mateTier
         end
     end
 
@@ -1041,7 +1065,7 @@ local function tryList(req, unit, list)
         return 'busy'
     end
 
-    return 'failed', worst, worstMate
+    return 'failed', worst, worstMate, nil, worstTier
 end
 
 -----------------------------------
@@ -1082,7 +1106,7 @@ local function step(req)
             if R.takenFamily(req.player, unit) then
                 unit.state = 'taken'
             else
-                local result, a, b, how = tryUnit(req, unit)
+                local result, a, b, how, tierName = tryUnit(req, unit)
                 if result == 'cast' then
                     req.speaker = req.speaker or a
                     unit.state, unit.id, unit.spellName = 'casting', b.id, b.name
@@ -1101,6 +1125,7 @@ local function step(req)
                     waiting = true
                 else
                     unit.state, unit.why, unit.mate = 'failed', a, b
+                    unit.spellName = tierName or unit.spellName
                 end
             end
         end

@@ -69,7 +69,11 @@
 #include "map/ai/helpers/gambits_container.h"
 #include "map/ai/helpers/squad_cast_approach.h"
 #include "map/ai/helpers/squad_spell_kind.h"
+#include "map/ai/helpers/pathfind/path_builder.h" // (SquadPathLength)
+#include "map/zone.h"
 #include "map/ai/states/magic_state.h"
+#include "map/ai/states/attack_state.h" // (trySquadCast: free to act while engaged)
+#include "map/lua/luautils.h"           // (trySquadCast: why a cast is refused)
 #include "map/packets/c2s/0x032_trade_req.h"
 #include "map/packets/c2s/0x0b5_chat_std.h"
 #include "map/packets/c2s/0x036_item_transfer.h"
@@ -158,6 +162,15 @@ auto outfitLook(const sol::table& equip) -> OutfitLook
                 break;
             case 1: look.sub = withSlot(0x7000); break;
             case 2: look.ranged = withSlot(0x8000); break;
+            case 3:
+                // (2026-11-28, Discord "Ranger squadmate sings when throwing ammo") throwing ammo (shuriken, darts, pebbles) with
+                // nothing in the ranged slot is drawn there, as charutils does for a player (look.ranged = the ammo's model when
+                // the ranged slot is empty). Without it the client had no throwing weapon to animate and fell back to the song pose.
+                if (const auto* thrown = dynamic_cast<const CItemWeapon*>(item); look.ranged == 0 && thrown != nullptr && thrown->isThrowing())
+                {
+                    look.ranged = withSlot(0x8000);
+                }
+                break;
             case 4: look.head = withSlot(0x1000); break;
             case 5: look.body = withSlot(0x2000); break;
             case 6: look.hands = withSlot(0x3000); break;
@@ -588,6 +601,24 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
         for (const auto& s : skills)
         {
             usable.push_back(s.skill_id);
+        }
+    }
+
+    // (2026-11-28, Discord: "a Ranger should only use ranged weapon skills") a Ranger with a bow, gun or throwing weapon uses
+    // only that weapon's weapon skills, wherever it stands; its dagger or axe ones stay choosable with !squad ws (the list
+    // above is kept for that). Only when it has at least one ranged weapon skill now; other jobs are unchanged.
+    if (job == xi::Job::RNG && rangedType != 0 && onlyWs == 0)
+    {
+        const auto isRanged = [rangedType](const gambits::TrustSkill_t& s)
+        {
+            const auto* ws = battleutils::GetWeaponSkill(s.skill_id);
+            return ws != nullptr && ws->getType() == rangedType;
+        };
+
+        if (std::any_of(skills.begin(), skills.end(), isRanged))
+        {
+            std::erase_if(skills, [&isRanged](const gambits::TrustSkill_t& s) { return !isRanged(s); });
+            kept += " (Ranger: only the ranged ones are used)";
         }
     }
 
@@ -1462,6 +1493,8 @@ enum class SpellCastResult
     Far,      // (B9, 2026-11-27) a valid target out of the spell's reach, and no walking in now (a fight, a camp, too far)
     Approach, // (B9) out of reach: the mate walks in and casts; the outcome comes on its local vars (squad_cast_approach.h)
     StepIn,   // (B11) an area spell waits for its caster to step in; the outcome comes the same way
+    Refused,  // (2026-11-28) the mate is free to act, yet the cast was refused: the target does not take it (a Raise
+              // already waiting on it, ...). Before, this was answered "busy" and asked again for 12 s.
 };
 
 auto spellResultName(const SpellCastResult result) -> const char*
@@ -1475,6 +1508,7 @@ auto spellResultName(const SpellCastResult result) -> const char*
         case SpellCastResult::Far: return "far";
         case SpellCastResult::Approach: return "approach";
         case SpellCastResult::StepIn: return "stepin";
+        case SpellCastResult::Refused: return "refused";
         default: return "busy";
     }
 }
@@ -1538,6 +1572,17 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
         return SpellCastResult::NotReady; // not enough MP, or the spell is still recasting
     }
 
+    // (2026-11-28, Discord "Telling a Squad member to raise is not working") a fallen character with a Raise or Tractor already
+    // offered takes no other (raise.lua): said so, not "busy" for 12 s. SQUAD_REFUSED_WHY 1 = a Raise is already waiting.
+    if (forTheDead)
+    {
+        if (const auto* PDeadChar = dynamic_cast<const CCharEntity*>(PTarget); PDeadChar != nullptr && (PDeadChar->m_hasRaise != 0 || PDeadChar->m_hasTractor != 0))
+        {
+            PTrust->SetLocalVar("SQUAD_REFUSED_WHY", 1);
+            return SpellCastResult::Refused;
+        }
+    }
+
     auto* controller = dynamic_cast<CTrustController*>(PTrust->PAI->GetController());
     if (controller == nullptr)
     {
@@ -1585,6 +1630,48 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
     {
         controller->DeferResult(spellId, static_cast<uint8>(squad::castapproach::State::Waiting), 0);
         return SpellCastResult::StepIn;
+    }
+
+    // (2026-11-28) "busy" only when something does hold the mate: an action under way (or asleep, stunned ...), or another mate
+    // casting (the buff and cure gate of CTrustController::Cast). Free to act and still refused: the target does not take the
+    // spell (SQUAD_REFUSED_WHY 0 = no reason known), answered once instead of "busy" for 12 s.
+    const auto* PState  = PTrust->PAI->GetCurrentState();
+    const bool  occupied = PState != nullptr && !PTrust->PAI->IsCurrentState<CAttackState>();
+    bool        mateCasting = false;
+    // clang-format off
+    PChar->ForPartyWithTrusts([&](const CBattleEntity* PMember)
+    {
+        mateCasting = mateCasting || (PMember != PTrust && PMember->objtype == TYPE_TRUST && PMember->PAI->IsCurrentState<CMagicState>());
+    });
+    // clang-format on
+    if (!occupied && !mateCasting)
+    {
+        // (2026-11-28, Rysan: "Liro raise Tyraravenlocke" on a fallen squad mate, "busy" every time) which of the cast's own
+        // checks refuses it, asked the same way CMagicState::init does, said by the mate and written to the server log:
+        // SQUAD_REFUSED_WHY 2 = not a valid target for the spell, 3 = out of the spell's reach, 4 = the spell's script refuses
+        // it (its message id in SQUAD_REFUSED_MSG), 0 = none of these (the state change itself was refused)
+        uint32 why = 0;
+        int32  scriptMsg = 0;
+        if (PTrust->PAI->TargetFind->getValidTarget(PTarget, PSpell->getValidTarget()) == nullptr)
+        {
+            why = 2;
+        }
+        else if (distance(PTrust->loc.p, PTarget->loc.p) > PSpell->getRange() + PTarget->modelHitboxSize + PTrust->modelHitboxSize)
+        {
+            why = 3;
+        }
+        else if (scriptMsg = luautils::OnMagicCastingCheck(PTrust, PTarget, PSpell); scriptMsg != 0)
+        {
+            why = 4;
+        }
+
+        PTrust->SetLocalVar("SQUAD_REFUSED_WHY", why);
+        PTrust->SetLocalVar("SQUAD_REFUSED_MSG", static_cast<uint32>(scriptMsg));
+        ShowInfo("[SQUAD] %s: %s on %s refused (why %u: 2 target, 3 reach, 4 script msg %d, 0 state; target dead %d, behaviour %u, %.1f yalms)",
+                 PTrust->getName().c_str(), PSpell->getName().c_str(), PTarget->getName().c_str(), why, scriptMsg, PTarget->isDead() ? 1 : 0,
+                 dynamic_cast<const CMobEntity*>(PTarget) != nullptr ? static_cast<unsigned>(static_cast<const CMobEntity*>(PTarget)->m_Behavior) : 0u,
+                 distance(PTrust->loc.p, PTarget->loc.p));
+        return SpellCastResult::Refused;
     }
 
     return SpellCastResult::Busy;
@@ -1904,6 +1991,59 @@ auto squadSpellKind(const uint16 spellId) -> std::string
     };
 
     return squad::spellkind::Name(squad::spellkind::Classify(facts));
+}
+
+// Lua: SquadSpellOnCaster(spellId) -> true when the spell can only be cast on its caster: its valid target is the caster alone
+// (Protectra, Shellra, Blink, Stoneskin, Reraise, Warp), or it is a song (sung on the singer; Pianissimo aside).
+// (2026-11-28) bots_party.lua aims such a spell at the bot itself instead of the party member its rule names.
+auto squadSpellOnCaster(const uint16 spellId) -> bool
+{
+    const CSpell* PSpell = spell::GetSpell(static_cast<SpellID>(spellId));
+    if (PSpell == nullptr || PSpell->canTargetEnemy())
+    {
+        return false;
+    }
+
+    return PSpell->getSpellGroup() == SPELLGROUP_SONG || PSpell->getValidTarget() == TARGET_SELF;
+}
+
+// Lua: SquadPathLength(player, x1, y1, z1, x2, y2, z2) -> yalms walked along the navmesh from the first point to the second;
+// -1 when there is no path at all, -2 when it could not be told (no navmesh in the zone, or a partial path of a long walk).
+// (2026-11-28, Discord "Squad Members pulling from below ground", Beadeaux) the camp's pull pick skips a monster with no
+// walkable way to it, or one whose way is far longer than the straight line (a room under the floor).
+auto squadPathLength(CLuaBaseEntity* player, const float x1, const float y1, const float z1, const float x2, const float y2, const float z2) -> float
+{
+    auto* PEntity = player != nullptr ? player->GetBaseEntity() : nullptr;
+    auto* PZone   = PEntity != nullptr ? PEntity->loc.zone : nullptr;
+    auto* PMesh   = PZone != nullptr ? PZone->navMesh() : nullptr;
+    if (PMesh == nullptr)
+    {
+        return -2.0f;
+    }
+
+    const position_t from{ x1, y1, z1, 0, 0 };
+    const position_t to{ x2, y2, z2, 0, 0 };
+    const pathfind::NavPathBuilder builder{ *PMesh };
+    const auto                     built = builder.findPath(from, to, 0.5f, AvoidLinks{ false });
+    if (!built.has_value())
+    {
+        return -1.0f;
+    }
+
+    if (built->isPartial)
+    {
+        return -2.0f;
+    }
+
+    float      length = 0.0f;
+    position_t last   = from;
+    for (const auto& point : built->points)
+    {
+        length += distance(last, point.position);
+        last = point.position;
+    }
+
+    return length;
 }
 
 // Lua: SquadPartyFoes(player, x, y, z, radius) -> count, name of the nearest ("" when none), its targid (0 when none)
@@ -2233,6 +2373,8 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadTwoHourAbilityId", squadTwoHourAbilityId);
         ::lua.set_function("SquadCastSpell", squadCastSpell);
         ::lua.set_function("SquadSpellKind", squadSpellKind);
+        ::lua.set_function("SquadSpellOnCaster", squadSpellOnCaster); // (2026-11-28) bots: self-only spells on themselves
+        ::lua.set_function("SquadPathLength", squadPathLength);       // (2026-11-28) the pull pick: a walkable way to it
         ::lua.set_function("SquadPartyFoes", squadPartyFoes); // (B1) links and pets still on the party at camp
         ::lua.set_function("SquadFoesOn", squadFoesOn);       // (F18) monsters on one mate
         // (2026-11-27, feedback batch B7-F24) marker: this xi_map has condition subjects (F22), ERASABLE (F20), the ENEMY_ADD target

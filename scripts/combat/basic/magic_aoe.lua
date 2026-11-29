@@ -142,7 +142,20 @@ xi.combat.magicAoE.calculateTypeAndRadius = function(caster, spell)
             return { xi.magic.aoe.NONE, 0 }
         end
 
-        return { xi.magic.aoe.RADIAL, xi.combat.magicAoE.calculateSongRadius(caster, spell) }
+        local songRadius = xi.combat.magicAoE.calculateSongRadius(caster, spell)
+
+        -- XI: Forever Offline (2026-11-28, Discord: the Ranger at the back never heard the songs) a squad Bard's buff songs
+        -- (the Pianissimo kind; Lullaby and Elegy are not) reach 20 yalms instead of 10, so the party heard them from where
+        -- each one stands. Must match gambits_container.cpp (kSquadSongReach). Player Bards and other trusts unchanged.
+        if
+            baseType == xi.magic.aoe.PIANISSIMO and
+            caster:isTrust() and
+            caster:getLocalVar('SQUAD_ID') ~= 0
+        then
+            songRadius = math.max(songRadius, 20)
+        end
+
+        return { xi.magic.aoe.RADIAL, songRadius }
     end
 
     -- Diffusion converts eligible spells to 10y AoE

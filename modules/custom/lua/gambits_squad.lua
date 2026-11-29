@@ -1051,6 +1051,7 @@ function G.caps()
         if type(Smn.replaceAll) == 'function' then
             words[#words + 1] = 'smn1' -- (a starter saved as one change: smb / smbs / smbr / smbc / smba)
             words[#words + 1] = 'smn2' -- (B8: smbs avatar "-" keeps the mate's avatar choice)
+            words[#words + 1] = 'smn3' -- (2026-11-28: rswitch 2 = all pacts; the smn line ends with switchAll 0/1)
         end
     end
 
@@ -1733,7 +1734,7 @@ local function replySmn(player, id, Smn, mate)
     G.reply(player, id, 'smn', mate.slot, jobName(mate.mjob), player:getCharVar(Smn.choiceVar(mate.id)), s.engage and 1 or 0,
         s.rage, s.ward, s.between, s.idle and 1 or 0, s.ruleSwitch and 1 or 0, trust and 1 or 0,
         live and live.avatar or '-', live and (live.intent or live.sent) or '-', live and live.mp or '-', live and live.maxmp or '-',
-        Smn.engineReady() and 1 or 0)
+        Smn.engineReady() and 1 or 0, s.switchAll and 1 or 0) -- (cap smn3: the last field, an older editor ignores it)
     local rules = Smn.getRules(player, mate.id)
     for i, r in ipairs(rules) do
         G.reply(player, id, 'smr', i, r.on and 1 or 0, r.pact, r.target, r.cond, tostring(r.arg), r.when, r.protect and 1 or 0)
@@ -1762,7 +1763,7 @@ requests.sms = function(player, w)
     end
 
     local ok, why = Smn.setSettings(player, mate.id, { engage = w[5] ~= '0', rage = tonumber(w[6] or ''), ward = tonumber(w[7] or ''),
-        between = tonumber(w[8] or ''), idle = w[9] == '1', ruleSwitch = w[10] ~= '0' })
+        between = tonumber(w[8] or ''), idle = w[9] == '1', ruleSwitch = w[10] ~= '0', switchAll = w[10] == '2' })
     if not ok then
         G.reply(player, w[2], 'err', 'badreq', why)
         return
@@ -1865,6 +1866,7 @@ end
 -- refused part leaves the mate's settings and pact rules exactly as they were (no partial replacement).
 -- smb  <n> <slot>                                   -> begin (drops an older unfinished one): GSQ|n|smb|slot|begun, end|1
 -- smbs <n> <slot> <avatar> <engage> <rage> <ward> <between> <idle> <rswitch>  -> staged: GSQ|n|smb|slot|settings, end|1
+--      <rswitch> 0 off, 1 buffs only, (cap smn3) 2 all pacts
 --      (cap smn2) <avatar> "-" keeps the mate's saved avatar choice
 -- smbr <n> <slot> <i> <on> <PACT> <TARGET> <COND> <ARG> <WHEN> <protect>     -> staged: GSQ|n|smb|slot|rule|i, end|1
 -- smbc <n> <slot> <rules>                            -> commit (all checked, then written): the smg answer
@@ -1905,7 +1907,7 @@ requests.smbs = function(player, w)
     local keepChoice = w[4] == '-'
     local avatar = tonumber(w[4] or '')
     local s = { engage = w[5] ~= '0', rage = tonumber(w[6] or ''), ward = tonumber(w[7] or ''), between = tonumber(w[8] or ''),
-                idle = w[9] == '1', ruleSwitch = w[10] ~= '0' }
+                idle = w[9] == '1', ruleSwitch = w[10] ~= '0', switchAll = w[10] == '2' }
     local packed, why = Smn.packSettings(s)
     if not keepChoice and (avatar == nil or avatar < 0 or avatar > Smn.KEEP or avatar ~= math.floor(avatar)) then
         packed, why = nil, 'the avatar must be 0-9 or -'

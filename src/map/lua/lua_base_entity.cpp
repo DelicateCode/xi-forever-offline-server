@@ -19391,7 +19391,10 @@ void CLuaBaseEntity::setCrystalElement(ELEMENT crystalElement)
 
 auto CLuaBaseEntity::getBehavior() -> xi::Behavior
 {
-    if (m_PBaseEntity->objtype != TYPE_MOB)
+    // XI: Forever Offline (2026-11-28, Rysan: "Liro raise <a fallen squad mate>" was always refused) a trust is a mob too
+    // (CTrustEntity : CMobEntity); a fallen squad mate is flagged Raisable (trust_entity.cpp Die), which the Raise scripts read
+    // here. Before, every trust answered None, so no Raise could ever take on a squad mate.
+    if (m_PBaseEntity->objtype != TYPE_MOB && m_PBaseEntity->objtype != TYPE_TRUST)
     {
         ShowWarning("Attempting to get behavior for invalid entity type (%s).", m_PBaseEntity->getName());
         return xi::Behavior::None;
@@ -19409,7 +19412,7 @@ auto CLuaBaseEntity::getBehavior() -> xi::Behavior
 
 void CLuaBaseEntity::setBehavior(xi::Behavior behavior)
 {
-    if (m_PBaseEntity->objtype != TYPE_MOB)
+    if (m_PBaseEntity->objtype != TYPE_MOB && m_PBaseEntity->objtype != TYPE_TRUST) // (XI: Forever Offline: trusts too, see getBehavior)
     {
         ShowWarning("Attempting to set behavior for invalid entity type (%s).", m_PBaseEntity->getName());
         return;

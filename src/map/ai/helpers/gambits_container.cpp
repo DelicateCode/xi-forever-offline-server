@@ -201,6 +201,23 @@ auto TrustAoeRetail() -> bool
     return settings::get<std::string>("map.TRUST_AOE_RANGE") != "extended";
 }
 
+// XI: Forever Offline (2026-11-28, Discord: the Ranger at the back never heard the songs) a squad Bard's buff songs (the
+// Pianissimo kind) reach 20 yalms, not 10: scripts/combat/basic/magic_aoe.lua gives the song that radius, and the rules here
+// count members out to it. Any other spell, a player's or another trust's: its own radius.
+constexpr float kSquadSongReach = 20.0f;
+
+auto SquadSongRadius(const CBattleEntity* PCaster, const CSpell* PSpell) -> float
+{
+    const float radius = PSpell->getRadius();
+    if (PSpell->getSpellGroup() == SPELLGROUP_SONG && PSpell->getAOE() == SPELLAOE_PIANISSIMO && PCaster->objtype == TYPE_TRUST &&
+        PCaster->GetLocalVar("SQUAD_ID") != 0)
+    {
+        return std::max(radius, kSquadSongReach);
+    }
+
+    return radius;
+}
+
 // XI: Forever Offline (Squad healer range, see gambits_reach.h): the spell or ability a rule will use, when it is known
 // before a target is chosen (a specific spell, or the best of a family), as the reach it gives the rule. A rule made only of
 // spells, or only of job abilities, counts; a spell picked against the target, a ranged attack or a mix gives no reach (the
@@ -269,7 +286,8 @@ auto RuleSpellReach(CTrustEntity* POwner, const Gambit_t& gambit, const bool are
         return std::nullopt;
     }
 
-    return reach::FromSpellData(PSpell->getValidTarget(), PSpell->getRange(), PSpell->getRadius());
+    // (2026-11-28) a squad Bard's buff songs reach kSquadSongReach (magic_aoe.lua widens them the same way)
+    return reach::FromSpellData(PSpell->getValidTarget(), PSpell->getRange(), SquadSongRadius(POwner, PSpell));
 }
 
 static_assert(reach::TargetSelf == TARGET_SELF && reach::TargetPlayerParty == TARGET_PLAYER_PARTY && reach::TargetEnemy == TARGET_ENEMY &&
@@ -432,6 +450,15 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // TODO: Is this necessary?
     // Not already doing something
     if (busy)
+    {
+        co_return;
+    }
+
+    // XI: Forever Offline (2026-11-28, Discord: "a party-chat request waits while the rules keep acting first") a squad mate's
+    // request from the player found it busy: squad_requests.lua sets SQUAD_REQ_HOLD (os.time() epoch seconds) a few seconds
+    // ahead and renews it each second while the request waits, so the rules start nothing new and the request gets the next
+    // free moment. It runs out by itself; 0 (every other trust) changes nothing.
+    if (POwner->GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds() && POwner->GetLocalVar("SQUAD_ID") != 0)
     {
         co_return;
     }

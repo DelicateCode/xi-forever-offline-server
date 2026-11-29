@@ -44,11 +44,18 @@
 #include "mob_spell_container.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <cmath>
 
 namespace
 {
+
+// XI: Forever Offline (2026-11-28, Discord "Squad Puller Range": "the puller walks back and takes a beating") the puller's
+// run pace, in % of its speed (mob mod RunSpeedMult) while it pulls: about the pace of a monster chasing it (a base 40 monster
+// runs at 2.5x = 100; the mate's base 62 x 1.6 = 99), not the 2.5x every other mate run uses. A value of its own, so the
+// controller knows to take it off again (Tick).
+constexpr int16 CampPullRunSpeedMult = 161;
 
 enum TRUST_MOVEMENT_TYPE : int8
 {
@@ -371,7 +378,14 @@ auto CTrustController::Tick(timer::time_point tick) -> Task<void>
 
     position_t camp{};
     const bool inCamp = campOf(PTrust, camp);
-    if (inCamp && PTrust->GetLocalVar("SQUAD_PULL_PHASE") != 0 && !POwner->isDead())
+    const bool pulling = inCamp && PTrust->GetLocalVar("SQUAD_PULL_PHASE") != 0 && !POwner->isDead();
+    // (2026-11-28) the pull's own run pace (DoCampPullTick) ends with the pull, however it ended
+    if (!pulling && PTrust->getMobMod(xi::MobMod::RunSpeedMult) == CampPullRunSpeedMult)
+    {
+        PTrust->setMobMod(xi::MobMod::RunSpeedMult, 0);
+    }
+
+    if (pulling)
     {
         co_await DoCampPullTick(tick, camp);
     }
@@ -1164,7 +1178,9 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
             co_return;
         }
 
-        if (away <= CampPullShootRange && tick - m_CampPullTry > 4s)
+        // (2026-11-28, Discord "Squad Members pulling from below ground", Beadeaux) a shot or spell only with the monster in
+        // sight: before, one in the room under the floor was opened on through the floor. Not in sight: the puller walks on.
+        if (away <= CampPullShootRange && tick - m_CampPullTry > 4s && PTrust->CanSeeTarget(PMob))
         {
             if (const auto spell = campPullSpell(PTrust); spell && away <= CampPullCastRange)
             {
@@ -1208,14 +1224,16 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
             if (!PTrust->PAI->PathFind->IsFollowingPath() || tick - m_CampRepath > 1s)
             {
                 m_CampRepath = tick;
-                PTrust->PAI->PathFind->PathAround(PMob->loc.p, 2.0f, PATHFLAG_NONE); // (a player's pace: PATHFLAG_RUN is the mobs' x2.5 run)
+                // (2026-11-28) running at the pull's own pace (CampPullRunSpeedMult), not the walk of before
+                PTrust->setMobMod(xi::MobMod::RunSpeedMult, CampPullRunSpeedMult);
+                PTrust->PAI->PathFind->PathAround(PMob->loc.p, 2.0f, PATHFLAG_RUN);
             }
 
             PTrust->PAI->PathFind->FollowPath(tick);
         }
 
-        // casters open from range with their own rules (Dia, Stone, Provoke, Flash...)
-        if (away < CastingDistance && !PTrust->PAI->IsCurrentState<CMagicState>())
+        // casters open from range with their own rules (Dia, Stone, Provoke, Flash...); (2026-11-28) with it in sight only
+        if (away < CastingDistance && !PTrust->PAI->IsCurrentState<CMagicState>() && PTrust->CanSeeTarget(PMob))
         {
             co_await m_GambitsContainer->Tick(tick);
         }
@@ -1239,7 +1257,10 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
     if (!PTrust->PAI->PathFind->IsFollowingPath() || tick - m_CampRepath > 2s)
     {
         m_CampRepath = tick;
-        PTrust->PAI->PathFind->PathTo(camp, PATHFLAG_NONE); // (back at a player's pace, the monster on its heels)
+        // (2026-11-28) back at about the chasing monster's pace (CampPullRunSpeedMult): before, a walk at the mate's base speed
+        // that every monster outran, so the puller took a beating all the way home
+        PTrust->setMobMod(xi::MobMod::RunSpeedMult, CampPullRunSpeedMult);
+        PTrust->PAI->PathFind->PathTo(camp, PATHFLAG_RUN);
     }
 
     PTrust->PAI->PathFind->FollowPath(tick);
@@ -1337,6 +1358,50 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
     return true;
 }
 
+namespace
+{
+// XI: Forever Offline (2026-11-28, Discord: "mages keep moving while they have hate") is any monster the player can see
+// attacking this squad mate: its own target, an add or a link. Ordinary trusts: only their own target, as before.
+auto AttackedByAnyFoe(const CBattleEntity* POwner, const CBattleEntity* PTarget) -> bool
+{
+    if (PTarget != nullptr && PTarget->GetBattleTarget() == POwner)
+    {
+        return true;
+    }
+
+    const auto* PMaster = dynamic_cast<const CCharEntity*>(POwner->PMaster);
+    if (PMaster == nullptr || POwner->GetLocalVar("SQUAD_ID") == 0)
+    {
+        return false;
+    }
+
+    const auto onUs = [&](const CBaseEntity* PBase)
+    {
+        const auto* PMob = dynamic_cast<const CMobEntity*>(PBase);
+        return PMob != nullptr && !PMob->isDead() && PMob->allegiance == xi::Allegiance::Mob && PMob->GetBattleTarget() == POwner &&
+               distance(PMob->loc.p, POwner->loc.p) < 30.0f;
+    };
+
+    for (const auto& [id, PEntity] : PMaster->SpawnMOBList)
+    {
+        if (onUs(PEntity))
+        {
+            return true;
+        }
+    }
+
+    for (const auto& [id, PEntity] : PMaster->SpawnPETList)
+    {
+        if (onUs(PEntity))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+} // namespace
+
 void CTrustController::Declump(const CCharEntity* PMaster, const CBattleEntity* PTarget) const
 {
     TracyZoneScoped;
@@ -1348,6 +1413,12 @@ void CTrustController::Declump(const CCharEntity* PMaster, const CBattleEntity* 
     // mate called later steps aside, and each mate sidesteps at most once every 4 seconds.
     const auto nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
     if (const uint32 last = POwner->GetLocalVar("DECLUMP_AT"); last != 0 && nowSec - last < 4)
+    {
+        return;
+    }
+
+    // XI: Forever Offline (2026-11-28) a squad mate a monster is attacking stands still (PathOutToDistance): no sidestep either
+    if (POwner->GetLocalVar("SQUAD_ID") != 0 && AttackedByAnyFoe(POwner, PTarget))
     {
         return;
     }
@@ -1386,7 +1457,8 @@ void CTrustController::PathOutToDistance(const CBattleEntity* PTarget, const flo
 
     // XI: Forever Offline (2026-11-18, wildthing): a mage keeping its distance who has pulled hate kept running to a new
     // spot as the monster followed it, so the tank could never get it back. While the monster is on us: stand and cast.
-    if (PTarget->GetBattleTarget() == POwner)
+    // (2026-11-28) any monster on us, not only our own target: an add or a link chasing the mage stopped it no more.
+    if (AttackedByAnyFoe(POwner, PTarget))
     {
         if (POwner->PAI->PathFind->IsFollowingPath())
         {
@@ -1410,21 +1482,32 @@ void CTrustController::PathOutToDistance(const CBattleEntity* PTarget, const flo
     }
 
     // Invalidate position and pick new one (limit: every 3s)
-    if ((currentDistanceToTarget < amount - 2.5f || currentDistanceToTarget > amount + 2.5f || !POwner->PAI->PathFind->ValidPosition(POwner->loc.p)) &&
+    // XI: Forever Offline (2026-11-28, Discord: "mages constantly reposition") a squad mate keeps its side of the monster: the
+    // new spot is the one on its own line to the monster at the wanted distance, then a little to either side, not a random
+    // angle (which sent it round to the far side as the tank turned the monster). It also lets the distance drift 4 yalms
+    // instead of 2.5 before it moves. Ordinary trusts: unchanged.
+    const bool  squadMate = POwner->GetLocalVar("SQUAD_ID") != 0;
+    const float tolerance = squadMate ? 4.0f : 2.5f;
+    if ((currentDistanceToTarget < amount - tolerance || currentDistanceToTarget > amount + tolerance || !POwner->PAI->PathFind->ValidPosition(POwner->loc.p)) &&
         m_Tick - m_LastRepositionTime > 3s && !m_InTransit)
     {
+        // the angle (0-255, as rotationToRadian counts) of this mate seen from the monster, in the formula below
+        const float ownRadian = atan2f(POwner->loc.p.z - PTarget->loc.p.z, -(POwner->loc.p.x - PTarget->loc.p.x));
+        const int   ownAngle  = static_cast<int>(std::lround(ownRadian * 128.0f / 3.14159265f));
+        constexpr std::array<int, 5> kSideSteps = { 0, 12, -12, 24, -24 };
+
         std::vector<position_t> positions(5);
-        for (auto& position : positions)
+        for (std::size_t i = 0; i < positions.size(); ++i)
         {
-            const int        random_angle       = xirand::GetRandomNumber(256);
+            const int        angle              = squadMate ? (((ownAngle + kSideSteps[i]) % 256) + 256) % 256 : xirand::GetRandomNumber(256);
             const position_t potential_position = {
-                PTarget->loc.p.x - (cosf(rotationToRadian(random_angle)) * amount),
+                PTarget->loc.p.x - (cosf(rotationToRadian(static_cast<uint8>(angle))) * amount),
                 PTarget->loc.p.y,
-                PTarget->loc.p.z + (sinf(rotationToRadian(random_angle)) * amount),
+                PTarget->loc.p.z + (sinf(rotationToRadian(static_cast<uint8>(angle))) * amount),
                 0,
                 0,
             };
-            position = potential_position;
+            positions[i] = potential_position;
         }
 
         bool position_found = false;

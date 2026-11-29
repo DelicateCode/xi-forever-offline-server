@@ -2169,6 +2169,20 @@ class BotsModule : public CPPModule
                                return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::HomepointMenu, nullptr, 0);
                            });
 
+        // (2026-11-28, Discord "Telling a Squad member to raise is not working") dead with a Raise or Reraise offered: accept it,
+        // the answer a player gives the raise menu. Nothing answered it before, so a raised bot stayed down until it went home,
+        // and every later Raise on it was refused (raise.lua: a menu already open).
+        ::lua.set_function("BotAcceptRaise", [](uint32 charId) -> bool
+                           {
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (!PChar || !PChar->isDead() || PChar->m_hasRaise == 0)
+                               {
+                                   return false;
+                               }
+
+                               return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::RaiseMenu, nullptr, 0); // (StatusId 0 = Accept)
+                           });
+
         // a new linkshell (as using a Linkshell item does): its id, 0 when the name is taken
         ::lua.set_function("BotMakeLinkshell", [](const std::string& name, uint16 color) -> uint32
                            { return linkshell::RegisterNewLinkshell(name, color); });
