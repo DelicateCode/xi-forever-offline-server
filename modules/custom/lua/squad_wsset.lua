@@ -243,6 +243,17 @@ function W.choices(player, job, slot, level, limit)
     end)
 
     if type(rawget(_G, 'squadAllGear')) == 'function' and squadAllGear() and type(rawget(_G, 'GetSquadGearChoices')) == 'function' then
+        -- (2026-11-28, Dream) the pieces you own that fit come before the rest of the 40 (squad.lua squadOwnedFits)
+        if type(rawget(_G, 'squadOwnedFits')) == 'function' then
+            local okO, owned = pcall(squadOwnedFits, player, slot, job, level)
+            for _, c in ipairs(okO and owned or {}) do
+                if #found < limit and not listed[c.id] then
+                    listed[c.id] = true
+                    found[#found + 1] = c
+                end
+            end
+        end
+
         local okC, list = pcall(GetSquadGearChoices, slot, job, level, 80)
         for _, c in ipairs(okC and type(list) == 'table' and list or {}) do
             if #found >= limit then

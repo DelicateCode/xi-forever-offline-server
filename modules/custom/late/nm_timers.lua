@@ -29,6 +29,27 @@ local MIN_TIMER    = 300 -- an NM is followed once it has had a timer at least t
 local SOON         = 10  -- seconds: "due now" (or up when the server stopped) comes back this soon after the start
 local MAX_ZONE     = 300
 
+-- (2026-11-28, krazy, JustiaTIA: Argus and Leech King never came) NMs that take turns (Argus / Leech King) are switched
+-- with DisallowRespawn, which a script can't read back. The restore set the timers without it: the one the area had
+-- switched off got a running timer it could never use, and the one it had switched on was set to wait, so neither ever
+-- came. Every DisallowRespawn is followed here, so a save knows who is waiting and a restore switches them to match.
+local disallowed = {} -- [mob id] = true / false, as the last DisallowRespawn left it
+if type(DisallowRespawn) == 'function' and not rawget(_G, 'NMT_DISALLOW_WRAPPED') then
+    local original = DisallowRespawn
+    NMT_ORIGINAL_DISALLOW = original
+    DisallowRespawn = function(mobId, disallow)
+        disallowed[tonumber(mobId) or mobId] = disallow and true or false
+        return original(mobId, disallow)
+    end
+    NMT_DISALLOW_WRAPPED = true
+end
+
+local function setAllowed(id, allow)
+    local fn = rawget(_G, 'NMT_ORIGINAL_DISALLOW') or DisallowRespawn
+    disallowed[id] = not allow
+    pcall(fn, id, not allow)
+end
+
 local candidates = nil -- { [mob id] = true }: NMs that may be followed
 local written    = {}  -- [mob id] = the value last saved
 local followed   = {}  -- [mob id] = true: has a saved state (read once at the start, then kept here)
@@ -98,6 +119,7 @@ local function restore()
     local beat = GetServerVariable(BEAT)
     local offFor = (beat > 0 and now > beat) and (now - beat) or 0
     local back, up, waiting = 0, 0, 0
+    local switchedOn, zoneWaiting = {}, {} -- [zone] = true: an NM the area had switched off is back on; [zone] = { id }
     for id in pairs(candidates) do
         local value = saved(id)
         if value ~= 0 then
@@ -115,6 +137,11 @@ local function restore()
                 end
 
                 if not mob:isSpawned() then
+                    if disallowed[id] ~= false then -- (switched off, or not seen: allowing an allowed NM changes nothing)
+                        setAllowed(id, true)
+                        switchedOn[mob:getZoneID()] = true
+                    end
+
                     mob:setRespawnTime(math.max(left, SOON))
                     back = back + 1
                 end
@@ -123,6 +150,11 @@ local function restore()
                 written[id] = nil
             elseif value == -2 then
                 if not mob:isSpawned() then
+                    if disallowed[id] ~= false then -- (switched off, or not seen: allowing an allowed NM changes nothing)
+                        setAllowed(id, true)
+                        switchedOn[mob:getZoneID()] = true
+                    end
+
                     mob:setRespawnTime(SOON)
                     up = up + 1
                 end
@@ -130,8 +162,24 @@ local function restore()
                 written[id] = nil
             elseif value == -1 then
                 if not mob:isSpawned() then
-                    mob:setRespawnTime(0) -- (0 = no respawn until a script allows it again: its partner's turn)
+                    -- waiting for its partner: only held back when the partner is the one back on (below); otherwise
+                    -- the area's own choice at the start stands, so a pair can never end up with both waiting
+                    local z = mob:getZoneID()
+                    zoneWaiting[z] = zoneWaiting[z] or {}
+                    table.insert(zoneWaiting[z], id)
                     waiting = waiting + 1
+                end
+            end
+        end
+    end
+
+    for zoneId, ids in pairs(zoneWaiting) do
+        if switchedOn[zoneId] then
+            for _, id in ipairs(ids) do
+                local mob = GetMobByID(id)
+                if mob ~= nil and not mob:isSpawned() then
+                    setAllowed(id, false)
+                    mob:setRespawnTime(0)
                 end
             end
         end
@@ -150,6 +198,9 @@ local function save()
             local isFollowed = followed[id] == true
             if mob:isSpawned() then
                 value = isFollowed and -2 or nil
+            elseif disallowed[id] == true then
+                -- switched off by its area (its partner's turn): waiting, whatever its old timer says
+                value = (isFollowed or mob:getRespawnTime() >= MIN_TIMER) and -1 or nil
             else
                 local left = mob:getRespawnTime()
                 if left > 0 and (isFollowed or left >= MIN_TIMER) then

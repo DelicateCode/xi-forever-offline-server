@@ -2890,6 +2890,45 @@ function squadGearPool(job)
     return SQUAD_GEAR_POOL[job] or nil
 end
 
+-- (2026-11-28, Dream: Garrison Hose and Voyager's Sallet never showed with "Squad gets all gear" on) the gear lists show
+-- 40 pieces, highest level first, so low-level pieces never made it in: with all gear on, the pieces that fit and that
+-- you carry or keep (bags, Mog Safe, storage, wardrobes) come right after the given ones. (global: see squadGmSetLevel)
+function squadOwnedFits(player, eq, job, level)
+    local out, seen = {}, {}
+    SQUAD_ITEM_INFO = SQUAD_ITEM_INFO or {}
+    if type(GetSquadItemInfo) ~= 'function' then
+        return out
+    end
+
+    for container = 0, 16 do
+        pcall(function()
+            for _, item in ipairs(player:getItems(container) or {}) do
+                local id = item:getID()
+                if not seen[id] then
+                    seen[id] = true
+                    local info = SQUAD_ITEM_INFO[id]
+                    if info == nil then
+                        info = GetSquadItemInfo(id)
+                        SQUAD_ITEM_INFO[id] = info
+                    end
+
+                    if type(info) == 'table' and info.valid and bit.band(info.slot or 0, bit.lshift(1, eq)) ~= 0 and
+                        bit.band(info.jobs or 0, bit.lshift(1, job - 1)) ~= 0 and (info.level or 0) <= level
+                    then
+                        out[#out + 1] = { id = id, level = info.level or 0, name = info.name or tostring(id) }
+                    end
+                end
+            end
+        end)
+    end
+
+    table.sort(out, function(x, y)
+        return x.level > y.level or (x.level == y.level and x.name < y.name)
+    end)
+
+    return out
+end
+
 function squadAutoEquip(player, mate)
     local job, lvl = mate.mjob, levelsFor(mate)
     -- (2026-11-22, lilibun: a Warrior in a Silver Hairpin, the highest-level piece it could wear) every piece is rated
@@ -6225,6 +6264,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local listed = {}
             for _, f in ipairs(found) do
                 listed[f.id] = true
+            end
+
+            for _, c in ipairs(squadOwnedFits(player, eq, mate.mjob, mainLevel)) do
+                if #found < 40 and not listed[c.id] then
+                    listed[c.id] = true
+                    found[#found + 1] = c
+                end
             end
 
             local ok, choices = pcall(GetSquadGearChoices, eq, mate.mjob, mainLevel, 80)
