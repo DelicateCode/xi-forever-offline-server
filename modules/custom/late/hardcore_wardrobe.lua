@@ -61,13 +61,12 @@ end
 m:addOverride('xi.server.onServerStart', function()
     -- published before super(), as Phoenix's cosmetic wardrobe does: another module's error must not leave it unset
     xi.hardcore = xi.hardcore or {}
-    if classicBags() then
-        local allowed, count = buildList()
-        xi.hardcore.cosmeticWardrobe = allowed
-        print(string.format('hardcore_wardrobe: Mog Wardrobe 8 is the hardcore cosmetic wardrobe (%d items allowed)', count))
-    else
-        xi.hardcore.cosmeticWardrobe = nil
-    end
+    -- (2026-11-28, the user: Steel and Silver earn their bags) published whatever the bags setting: with full bags on,
+    -- a Steel or Silver character has classic bags too, and Wardrobe 8 must not become 80 free slots for it
+    local allowed, count = buildList()
+    xi.hardcore.cosmeticWardrobe = allowed
+    print(string.format('hardcore_wardrobe: Mog Wardrobe 8 is the hardcore cosmetic wardrobe (%d items allowed%s)', count,
+        classicBags() and '' or ', full bags on'))
 
     super()
 end)

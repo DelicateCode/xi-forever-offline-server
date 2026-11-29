@@ -31,9 +31,44 @@ local m = Module:new('crystalboy_quests')
 -- (one table, not more file-level locals: kept small on purpose)
 local bags =
 {
-    full = function()
+    -- (2026-11-28, the user: "silver and steel need to earn them") Steel and Silver characters never get full bags:
+    -- they have the classic bags whatever the world's setting (Iron and Randomized follow the setting)
+    earn = function(player)
+        local mode = player and player:getCharVar('[HC]Mode') or 0
+        return mode == 2 or mode == 3
+    end,
+
+    full = function(player)
         local ok, cfg = pcall(require, 'modules/custom/lua/storage_config')
+        if player and (player:getCharVar('[HC]Mode') == 2 or player:getCharVar('[HC]Mode') == 3) then
+            return false
+        end
+
         return not (ok and type(cfg) == 'table' and cfg.full_bags == false)
+    end,
+
+    -- a bag down to `target` slots, only when every item in it already sits within them (an item past the new size
+    -- would be out of reach). True when it shrank.
+    shrink = function(player, loc, target)
+        local size = loc and player:getContainerSize(loc) or 0
+        if size <= target then
+            return false
+        end
+
+        local fits = true
+        pcall(function()
+            for _, item in ipairs(player:getItems(loc) or {}) do
+                if item:getSlotID() > target then
+                    fits = false
+                end
+            end
+        end)
+        if not fits then
+            return false
+        end
+
+        player:changeContainerSize(loc, target - size)
+        return player:getContainerSize(loc) == target
     end,
 
     all = { 'INVENTORY', 'MOGSAFE', 'MOGSATCHEL', 'MOGSACK', 'MOGCASE', 'WARDROBE', 'WARDROBE2', 'WARDROBE3', 'WARDROBE4',
@@ -401,7 +436,7 @@ local function bluffnixPlan(player)
         end
     end
 
-    if not bags.full() then
+    if not bags.full(player) then
         for _, p in ipairs(parts) do
             if not p.reward then
                 local st = statusOf(player, p)
@@ -572,7 +607,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         return result
     end
 
-    if bags.full() then
+    if bags.full(player) then
         local opened = false
         for _, name in ipairs(bags.all) do
             local loc  = xi.inv[name]
@@ -595,6 +630,37 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         end
 
         local want = math.min(80, 30 + 5 * done)
+        -- (2026-11-28) a Steel or Silver character that had full bags (v0.3.14) goes back to what it has earned; a bag
+        -- with items in its last slots waits until they are moved up (nothing is ever lost)
+        if bags.earn(player) then
+            local shrunk, waiting = {}, false
+            for _, b in ipairs({ { 'INVENTORY', want, 'inventory' }, { 'MOGSATCHEL', want, 'Mog Satchel' },
+                                 { 'MOGSAFE', 50, 'Mog Safe' }, { 'MOGSACK', 0, 'Mog Sack' }, { 'MOGCASE', 0, 'Mog Case' },
+                                 { 'WARDROBE', 0, 'Mog Wardrobe' }, { 'WARDROBE2', 0, 'Mog Wardrobe 2' },
+                                 { 'WARDROBE3', 0, 'Mog Wardrobe 3' }, { 'WARDROBE4', 0, 'Mog Wardrobe 4' },
+                                 { 'WARDROBE5', 0, 'Mog Wardrobe 5' }, { 'WARDROBE6', 0, 'Mog Wardrobe 6' },
+                                 { 'WARDROBE7', 0, 'Mog Wardrobe 7' } }) do
+                local loc = xi.inv[b[1]]
+                if loc and player:getContainerSize(loc) > b[2] then
+                    if bags.shrink(player, loc, b[2]) then
+                        shrunk[#shrunk + 1] = b[3]
+                    else
+                        waiting = true
+                    end
+                end
+            end
+
+            if #shrunk > 0 then
+                player:printToPlayer('Steel and Silver earn their bags: ' .. table.concat(shrunk, ', ') ..
+                    ' back to what you have earned (the Gobbiebag quests grow them).', xi.msg.channel.SYSTEM_3)
+            end
+
+            if waiting then
+                player:printToPlayer('Steel and Silver earn their bags: some bags still hold items past their earned size. ' ..
+                    'Move or sort those items, and they shrink at your next log in. Nothing is lost.', xi.msg.channel.SYSTEM_3)
+            end
+        end
+
         local size = player:getContainerSize(xi.inv.INVENTORY)
         if size > 0 and size < want then
             player:changeContainerSize(xi.inv.INVENTORY, want - size)

@@ -122,6 +122,26 @@ local FANGED_PATH =
     { x = 667.100, y =  -9.474, z = -378.066, rotation = 086, wait = 100000 }, -- resting place
 }
 
+-- (2026-11-28, Dream) Puppetmaster attachments at Ghatsad (Upgrading Your Automaton): after the materials are traded
+-- the game waits one or more Vana'diel days per piece. With short waits the piece is ready the next time you talk to him.
+local function pupReadyNow(player)
+    if shortWaits() and player:getCharVar('PUP_AttachmentReady') > VanadielUniqueDay() then
+        player:setCharVar('PUP_AttachmentReady', VanadielUniqueDay())
+    end
+end
+
+m:addOverride('xi.zones.Aht_Urhgan_Whitegate.npcs.Ghatsad.onTrade', function(player, npc, trade)
+    local result = super(player, npc, trade)
+    pcall(pupReadyNow, player)
+    return result
+end)
+
+m:addOverride('xi.zones.Aht_Urhgan_Whitegate.npcs.Ghatsad.onEventFinish', function(player, csid, option, npc)
+    local result = super(player, csid, option, npc)
+    pcall(pupReadyNow, player)
+    return result
+end)
+
 m:addOverride('xi.zones.Sauromugue_Champaign.mobs.Old_Sabertooth.onMobSpawn', function(mob)
     super(mob)
 

@@ -2511,7 +2511,20 @@ local function chatRead(player)
         chatOutCount = 0
     end
 
-    for index = chatOutCount + 1, #lines do
+    -- (2026-11-28, Jaymz: a pile of lines on zone / spawn) lines that waited while no mate was out to read them are
+    -- not all said at once: only the newest few
+    local first, says = chatOutCount + 1, 0
+    for index = #lines, chatOutCount + 1, -1 do
+        if string.sub(lines[index], 1, 4) == 'SAY\t' then
+            says = says + 1
+            if says > 3 then
+                first = index + 1
+                break
+            end
+        end
+    end
+
+    for index = first, #lines do
         local kind, mate, text = string.match(lines[index], '^(%u+)\t([^\t]*)\t(.*)$')
         if text ~= nil then
             -- Windows text-mode writers can leave a carriage return at the end. The client treats control
