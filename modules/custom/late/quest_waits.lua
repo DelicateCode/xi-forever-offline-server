@@ -79,7 +79,34 @@ m:addOverride('xi.server.onServerStart', function()
         print('[quest_waits] Forge Your Destiny not changed: ' .. tostring(errF))
     end
 
-    print(string.format('[quest_waits] %s waits (Chocobo\'s Wounds, Forge Your Destiny)', short and 'short' or 'era'))
+    -- (2026-11-28, arioch) The Road to Aht Urhgan: after paying for or trading for the Boarding Permit the game waits
+    -- for the next Vana'diel day (up to about an hour) AND a zone. With short waits only the zone is left: the day set as
+    -- the Timer is brought back to today right after the game sets it.
+    local okR, errR = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/jeuno/The_Road_to_Aht_Urhgan', function(quest)
+        for _, section in ipairs(quest.sections) do
+            for _, zoneTable in pairs(section) do
+                if type(zoneTable) == 'table' and type(zoneTable.onEventFinish) == 'table' then
+                    for csid, original in pairs(zoneTable.onEventFinish) do
+                        if type(original) == 'function' then
+                            zoneTable.onEventFinish[csid] = function(player, ...)
+                                local result = original(player, ...)
+                                if short and quest:getVar(player, 'Timer') > VanadielUniqueDay() then
+                                    quest:setVar(player, 'Timer', VanadielUniqueDay())
+                                end
+
+                                return result
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    if not okR then
+        print('[quest_waits] The Road to Aht Urhgan not changed: ' .. tostring(errR))
+    end
+
+    print(string.format('[quest_waits] %s waits (Chocobo\'s Wounds, Forge Your Destiny, The Road to Aht Urhgan)', short and 'short' or 'era'))
 end)
 
 -- The Fanged One (2026-11-19, Yache: "it takes minutes, players may think the quest is stuck"): the old tiger walks the

@@ -499,12 +499,31 @@ local function homepointMenu(player, npc, index)
     })
 end
 
+-- (2026-11-28, Jaymz: "HP's in dungeons full heal the player, but not the squad") a Home Point's full heal also heals
+-- your squad mates (and other trusts) standing near you.
+local function healSquadAt(player)
+    local ok, members = pcall(function() return player:getPartyWithTrusts() end)
+    if not ok or type(members) ~= 'table' then
+        return
+    end
+
+    for _, trust in pairs(members) do
+        pcall(function()
+            if trust:isTrust() and trust:isAlive() and trust:getZoneID() == player:getZoneID() and player:checkDistance(trust) <= 30 then
+                trust:addHP(trust:getMaxHP())
+                trust:addMP(trust:getMaxMP())
+            end
+        end)
+    end
+end
+
 -- Off by default: the base handler sends event 8700, which is the retail menu.
 if USE_CUSTOM_HOMEPOINT_MENU then
     m:addOverride('xi.homepoint.onTrigger', function(player, csid, index)
         -- homepoint_heal is replaced by this override; keep its full heal.
         player:addHP(player:getMaxHP())
         player:addMP(player:getMaxMP())
+        healSquadAt(player)
 
         local npc = player:getCursorTarget()
         local hpBit, hpSet = index % 32, math.floor(index / 32)
@@ -536,6 +555,7 @@ if not USE_CUSTOM_HOMEPOINT_MENU then
     m:addOverride('xi.homepoint.onTrigger', function(player, csid, index)
         player:addHP(player:getMaxHP())
         player:addMP(player:getMaxMP())
+        healSquadAt(player)
         if TEXT_MENU_ZONES[player:getZoneID()] then
             local hpBit, hpSet = index % 32, math.floor(index / 32)
             if not player:hasTeleport(xi.teleport.type.HOMEPOINT, hpBit, hpSet) then

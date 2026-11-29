@@ -19,6 +19,7 @@ local EXTRA =
     23867, -- Forever Patch
     23868, -- Forever Jeans
     25725, -- Forever Beta Shirt
+    23869, -- Forever Gloves (2026-11-28, Saru: they would not go in on Steel)
 }
 
 local function classicBags()

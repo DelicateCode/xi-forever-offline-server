@@ -114,7 +114,7 @@ return {
         { id = "deaths_and_recovery_008_v1", t = { "e.wipe", "r.sympathy" }, c = {}, ca = "well at least we know where not to stand now", po = "At least we learned where not to stand." },
         { id = "deaths_and_recovery_009_v1", t = { "e.wipe" }, c = {}, ca = "nice recovery all, could've been way worse", po = "Good recovery, everyone. That could have been worse." },
         { id = "deaths_and_recovery_010_v1", t = { "e.death" }, c = {}, ca = "taking a sec to catch my breath", po = "I am taking a moment to catch my breath." },
-        { id = "social_and_humor_001_v1", t = { "ls" }, c = {}, ca = "inventory full AGAIN. some things never change", po = "My inventory is full again. Some things never change." },
+        { id = "social_and_humor_001_v1", t = { "ls" }, c = {}, ca = "bags stuffed AGAIN. some things never change", po = "My bags are stuffed again. Some things never change." },
         { id = "social_and_humor_002_v1", t = { "ls" }, c = {}, ca = "went out for one item, came back with a full bag somehow", po = "I went out for one item and somehow came back with a full pack." },
         { id = "social_and_humor_003_v1", t = { "ls" }, c = {}, ca = "vana'diel is great at turning a 5 min errand into an hour", po = "Vana'diel has a remarkable talent for making a short errand take an hour." },
         { id = "social_and_humor_004_v1", t = { "ls" }, c = { "night" }, ca = "was gonna log off 10 min ago. that was an hour ago", po = "I was going to log off ten minutes ago. That was quite some time ago." },
@@ -1167,7 +1167,7 @@ return {
         lines = {
             { id = "crowd_say_town_001", cat = "say_town", place = "any", lo = 1, hi = 75, jobs = {}, when = "", ca = "anyone know where the guild is? been walking in circles", po = "Does anyone know where the guild is? I have been walking in circles." },
             { id = "crowd_say_town_002", cat = "say_town", place = "any", lo = 1, hi = 75, jobs = {}, when = "", ca = "brb food, dont wait up", po = "I am going to eat. Please do not wait for me." },
-            { id = "crowd_say_town_003", cat = "say_town", place = "any", lo = 1, hi = 75, jobs = {}, when = "", ca = "inventory full again, where do i even put this", po = "My inventory is full again, and I have nowhere to put this." },
+            { id = "crowd_say_town_003", cat = "say_town", place = "any", lo = 1, hi = 75, jobs = {}, when = "", ca = "bags stuffed again, where do i even put this", po = "My bags are stuffed again, and I have nowhere to put this." },
             { id = "crowd_say_town_004", cat = "say_town", place = "any", lo = 1, hi = 75, jobs = {}, when = "", ca = "so laggy tonight, my chocobo is moonwalking", po = "The lag is awful tonight. My chocobo slides instead of walking." },
             { id = "crowd_say_town_005", cat = "say_town", place = "any", lo = 1, hi = 75, jobs = {}, when = "", ca = "waiting on a friend, he is always late", po = "I am waiting for a friend, who is always late." },
             { id = "crowd_say_town_006", cat = "say_town", place = "any", lo = 1, hi = 75, jobs = {}, when = "", ca = "cant decide what to level next", po = "I cannot decide which job to level next." },
