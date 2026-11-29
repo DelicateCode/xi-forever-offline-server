@@ -55,6 +55,13 @@ function npcUtil.popFromQM(player, qm, mobId, params)
         params.hide = xi.settings.main.FORCE_SPAWN_QM_RESET_TIME
     end
 
+    -- (XI: Forever Offline, 2026-11-28, as Phoenix) a ??? that pops a monster is back after at most QM_RESPAWN_CAP
+    -- seconds (5 minutes); a shorter wait stays as it is. 0 = no cap.
+    local qmCap = tonumber(xi.settings.main.QM_RESPAWN_CAP) or 0
+    if qmCap > 0 and params.hide > qmCap then
+        params.hide = qmCap
+    end
+
     -- get list of mobs to pop
     local mobIds = {}
     if type(mobId) == 'number' then
