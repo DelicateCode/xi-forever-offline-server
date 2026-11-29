@@ -199,6 +199,17 @@ do
     check(roster[1].name == 'Kept' and roster[1].slot == 3, 'the mate already there is kept in its slot')
     local lv1 = true; for id, v in pairs(levels) do if v[2] ~= 1 then lv1 = false end end
     check(lv1, 'the new mates start at level 1')
+    local fits = true
+    for _, r in ipairs(roster) do
+        if r.id ~= 801 then
+            local model = math.floor((fp.vars['[HC]RSLook' .. r.id] or 0) / 1000)
+            if model < 1 or model > 8 then fits = false end
+            if (model == 5 or model == 6) and not r.name:lower():match('^(%a%a?%a?)%1') then fits = false end
+            if model == 8 and r.name:match('^[A-Z][a-z]+$') == nil then fits = false end
+        end
+    end
+    check(fits, 'each new mate has its looks rolled and a name to fit its race')
+    local tr = H.mateNameFor(5); check(tr:lower():match('^(%a%a?%a?)%1') ~= nil, 'a Tarutaru name is made of a doubled sound (' .. tr .. ')')
     local before = #roster; H.randomSquadCommand(fp, 'off'); H.randomSquadCommand(fp, 'on')
     check(#roster == before, 'turning it on again with a full squad makes no more')
     SetSquadJob = nil

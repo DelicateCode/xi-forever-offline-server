@@ -1134,9 +1134,37 @@ end
 local MATE_SYL1 = { 'Al', 'Bra', 'Cel', 'Dar', 'El', 'Fa', 'Gi', 'Ha', 'Is', 'Jo', 'Ka', 'Le', 'Ma', 'Ne', 'Or', 'Pa', 'Ri', 'Sa', 'Te', 'Va', 'Yo', 'Zu' }
 local MATE_SYL2 = { 'ran', 'lia', 'dor', 'mir', 'ten', 'sha', 'rik', 'nel', 'vos', 'ria', 'ton', 'na', 'bel', 'kas', 'dri', 'mo' }
 
-local function newMateName(used)
-    for _ = 1, 200 do
-        local name = MATE_SYL1[math.random(#MATE_SYL1)] .. MATE_SYL2[math.random(#MATE_SYL2)]
+-- (2026-11-29, the user: "can you make their names random as well?") the race is rolled when the mate is made, and
+-- the name is rolled to fit it: Hume and Elvaan names by gender, Tarutaru made from doubled sounds, Mithra and Galka
+-- their own. The old two-sound names are the fallback when a list runs out.
+local MATE_NAMES =
+{
+    [1] = { 'Aldric', 'Bran', 'Corwin', 'Darren', 'Edric', 'Gareth', 'Halden', 'Joran', 'Kellan', 'Lucan', 'Marek', 'Rowan', 'Soren', 'Tobin', 'Varek', 'Wendel', 'Cedric', 'Hollis' },
+    [2] = { 'Adela', 'Brielle', 'Cara', 'Daria', 'Elsa', 'Fiona', 'Giselle', 'Helena', 'Ines', 'Juna', 'Liora', 'Mira', 'Nessa', 'Rhea', 'Selia', 'Tamsin', 'Wren', 'Odette' },
+    [3] = { 'Ardeval', 'Beauvais', 'Cerrand', 'Dorvaux', 'Eliard', 'Faurel', 'Guilmont', 'Haurain', 'Lanfort', 'Mervaud', 'Raimbaut', 'Severin', 'Thibaud', 'Valcourt', 'Aubert', 'Gaspard' },
+    [4] = { 'Ameline', 'Clotilde', 'Delphine', 'Elisende', 'Faustine', 'Heloise', 'Isaure', 'Liesse', 'Margaux', 'Noemie', 'Oriane', 'Romane', 'Solene', 'Viviane', 'Celestine', 'Maelis' },
+    [7] = { 'Ahsai', 'Biyaha', 'Chaeha', 'Dhima', 'Fhumi', 'Hahnla', 'Jhunta', 'Kahli', 'Lhenia', 'Mhina', 'Nhazi', 'Pyrhi', 'Rhyati', 'Shaira', 'Vhanti', 'Yhuna' },
+    [8] = { 'Brugh', 'Dovrak', 'Gorm', 'Hruk', 'Korrag', 'Murdo', 'Ozgun', 'Rokk', 'Thudd', 'Varg', 'Zorn', 'Brumm', 'Garrot', 'Kolgar', 'Taggar', 'Ulmok' },
+}
+local TARU_SOUND = { 'ka', 'ki', 'ku', 'pa', 'pi', 'po', 'ta', 'to', 'mo', 'mi', 'na', 'no', 'ri', 'ru', 'za', 'ji', 'bo', 'ya', 'chi', 'la', 'ko', 'pu' }
+local TARU_TAIL = { 'ko', 'ri', 'pi', 'to', 'n', 'ru', 'ppi', 'tta', 'ji', 'mo', 'ka', 'ta' }
+
+local function rollRaceName(model)
+    if model == 5 or model == 6 then
+        local sound = TARU_SOUND[math.random(#TARU_SOUND)]
+        local name = sound .. sound .. TARU_TAIL[math.random(#TARU_TAIL)]
+        return name:sub(1, 1):upper() .. name:sub(2)
+    end
+    local list = MATE_NAMES[model]
+    if list then
+        return list[math.random(#list)]
+    end
+    return MATE_SYL1[math.random(#MATE_SYL1)] .. MATE_SYL2[math.random(#MATE_SYL2)]
+end
+
+local function newMateName(used, model)
+    for try = 1, 200 do
+        local name = try <= 100 and rollRaceName(model) or (MATE_SYL1[math.random(#MATE_SYL1)] .. MATE_SYL2[math.random(#MATE_SYL2)])
         if not used[name:lower()] then
             used[name:lower()] = true
             return name
@@ -1144,6 +1172,8 @@ local function newMateName(used)
     end
     return nil
 end
+
+H.mateNameFor = rollRaceName -- (for the tests)
 
 H.fillRandomSquad = function(player)
     if type(GetSquad) ~= 'function' or type(SaveSquadMate) ~= 'function' or type(SetSquadJob) ~= 'function' then
@@ -1162,13 +1192,16 @@ H.fillRandomSquad = function(player)
     local made = 0
     for slot = 1, (xi.squad and xi.squad.MAX_SLOTS) or 9 do
         if not taken[slot] then
-            local name = newMateName(used)
+            local model = H.rollMateRace(player, { id = -1 })
+            local name = newMateName(used, model)
             if not name then
                 break
             end
             local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = 0, mjob = 1, sjob = 0, template = 0 })
             if id then
                 SetSquadJob(id, 1, 1, 0)
+                -- its looks are rolled now (the name fits them); the first call keeps them
+                player:setCharVar(rsVar('Look', id), model * 1000 + math.random(0, 15) * 10 + math.random(1, 3))
                 made = made + 1
             end
         end
