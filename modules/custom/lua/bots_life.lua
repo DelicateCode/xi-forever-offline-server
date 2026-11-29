@@ -42,6 +42,10 @@ local offSince = {}     -- [bot id] = os.time() it logged out
 local takenSpot = {}    -- ['zone:index'] = bot id
 local perZone = {}      -- [zone id] = online bots there (refreshed every second)
 local nextCreate, nextLogin, nextSay = 0, 0, 0
+-- (2026-11-28, Meli/krazy/Zerikferil: online peaked around 720 after half an hour, then fell to 100-200) each bot that
+-- logs out at the end of its session books its own replacement 20-90 s later. It used to push the next log in of
+-- everyone back instead, so once sessions began to end, log ins nearly stopped and the count drained away.
+local refills = {}      -- times a replacement is due
 local lastList = {}
 local created = 0
 
@@ -503,7 +507,9 @@ function L.tick()
         if sessions[id] and t >= sessions[id] then
             if canLeave(id) then
                 logOut(id)
-                nextLogin = math.max(nextLogin, t + rnd(REFILL_EVERY[1], REFILL_EVERY[2]))
+                if #refills < 3000 then
+                    refills[#refills + 1] = t + rnd(REFILL_EVERY[1], REFILL_EVERY[2])
+                end
                 return
             end
 
@@ -522,7 +528,22 @@ function L.tick()
     end
 
     -- 4. fewer on than wanted: the one offline longest logs in
-    if #online < target and #offline > 0 and t >= nextLogin then
+    local due = nil -- a replacement whose time has come
+    for i, when in ipairs(refills) do
+        if when <= t then
+            due = i
+            break
+        end
+    end
+
+    if #online >= target then
+        refills = {} -- (full again: nothing owed)
+    end
+
+    if #online < target and #offline > 0 and (t >= nextLogin or due) then
+        if due and t < nextLogin then
+            table.remove(refills, due)
+        end
         table.sort(offline, function(a, b)
             return (offSince[a] or 0) < (offSince[b] or 0)
         end)
