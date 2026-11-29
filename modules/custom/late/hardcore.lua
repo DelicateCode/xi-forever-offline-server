@@ -633,6 +633,17 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     end
 
     if mode == H.RANDOM then
+        -- (2026-11-29, the user: a new Randomized character with "random squad" chosen had no new mates; "when you load
+        -- in first to the game it will generate those") the first log in with the random squad on fills every free
+        -- slot with a new mate, once, each on a different job, and lists them
+        if not zoning and H.randomSquadOn(player) and player:getCharVar('[HC]RSFilled') == 0 then
+            player:timer(3000, function(entity)
+                if H.randomSquadSwitch then
+                    pcall(H.randomSquadSwitch, entity, true)
+                end
+            end)
+        end
+
         pcall(H.watchFate, player)              -- Fated monsters (round 4)
         player:timer(1500, function(entity)
             pcall(H.randomLogin, entity)
@@ -997,7 +1008,30 @@ end
 local function mateRolled(player, mate)
     local mask = player:getCharVar(rsVar('Jobs', mate.id))
     if mask == 0 then
-        local job = rollJob(0)
+        -- (2026-11-29, the user: "they all have to be a different job for their first spawn so I don't get like 8
+        -- mnks") the first job is one no other mate started with, while there are jobs left (18 jobs, 9 mates)
+        local taken = 0
+        local squad = type(GetSquad) == 'function' and GetSquad(player:getID()) or {}
+        for _, other in ipairs(squad) do
+            if other.id ~= mate.id then
+                local first = player:getCharVar(rsVar('First', other.id))
+                if first == 0 then
+                    local otherMask = player:getCharVar(rsVar('Jobs', other.id))
+                    for j = 1, ERA_JOBS do
+                        if hasBit(otherMask, j) then
+                            first = j
+                            break
+                        end
+                    end
+                end
+                if first > 0 then
+                    taken = bit.bor(taken, bit.lshift(1, first))
+                end
+            end
+        end
+
+        local job = rollJob(taken) or rollJob(0)
+        player:setCharVar(rsVar('First', mate.id), job)
         mask = bit.lshift(1, job)
         player:setCharVar(rsVar('Jobs', mate.id), mask)
     end
@@ -1202,11 +1236,14 @@ H.fillRandomSquad = function(player)
                 SetSquadJob(id, 1, 1, 0)
                 -- its looks are rolled now (the name fits them); the first call keeps them
                 player:setCharVar(rsVar('Look', id), model * 1000 + math.random(0, 15) * 10 + math.random(1, 3))
+                -- (2026-11-29) and its first job, one at a time, so each new mate starts on a job the others don't have
+                mateRolled(player, { id = id })
                 made = made + 1
             end
         end
     end
 
+    player:setCharVar('[HC]RSFilled', 1) -- (filled once: mates you let go later are not made again at log in)
     return made
 end
 
@@ -1254,6 +1291,8 @@ local function randomSquadSwitch(player, on)
         tell(player, 'Random squad off: your squad mates are themselves again. Call them again to see them. (Their rolls are kept for next time.)')
     end
 end
+
+H.randomSquadSwitch = randomSquadSwitch -- (the first log in fills the squad with it, below)
 
 -- !squad random [on | off]
 H.randomSquadCommand = function(player, arg)

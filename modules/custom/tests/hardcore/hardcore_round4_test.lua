@@ -212,6 +212,32 @@ do
     local tr = H.mateNameFor(5); check(tr:lower():match('^(%a%a?%a?)%1') ~= nil, 'a Tarutaru name is made of a doubled sound (' .. tr .. ')')
     local before = #roster; H.randomSquadCommand(fp, 'off'); H.randomSquadCommand(fp, 'on')
     check(#roster == before, 'turning it on again with a full squad makes no more')
+    -- (2026-11-29, the user: "they all have to be a different job for their first spawn") each mate's first job differs
+    local firsts = {}
+    local differ = true
+    for _, r in ipairs(roster) do
+        local f = fp.vars['[HC]RSFirst' .. r.id] or 0
+        if f == 0 then
+            local mask = fp.vars['[HC]RSJobs' .. r.id] or 0
+            for j = 1, 18 do if bit.band(mask, bit.lshift(1, j)) ~= 0 then f = j; break end end
+        end
+        if f == 0 or firsts[f] then differ = false end
+        firsts[f] = true
+    end
+    check(differ, 'every mate in the filled squad starts on a different job')
+    check((fp.vars['[HC]RSFilled'] or 0) == 1, 'the squad is marked filled (it is not made again at log in)')
+    -- a new Randomized character that chose the random squad, with no mates yet: its first log in fills the squad
+    roster = {}
+    GetSquad = function() return roster end
+    local lp = newPlayer(151, 'Freshling'); lp.vars['[HC]Mode'] = 4; lp.vars['[HC]RSquad'] = 1
+    xi.player.onGameIn(lp, true, false)
+    runTimers()
+    check(#roster == 9 and (lp.vars['[HC]RSFilled'] or 0) == 1, 'first log in with the random squad on: 9 new mates')
+    local again = #roster
+    roster = {}
+    xi.player.onGameIn(lp, false, false); runTimers()
+    check(#roster == 0, 'later log ins do not make mates again')
+    roster = {}
     SetSquadJob = nil
 end
 print('ROUND4 PASSED')
