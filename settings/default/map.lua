@@ -139,7 +139,7 @@ xi.settings.map =
     GARDEN_MH_AURA_MATTERS   = false,
 
     -- Use current retail skill up rates and margins (Retail = High Skill-Up rate; Skill-Up when at or under 10 levels above synth recipe level.)
-    CRAFT_MODERN_SYSTEM = true,
+    CRAFT_MODERN_SYSTEM = false, -- (XI: Forever Offline: the era value, skill-ups only below the recipe level; was true)
 
     -- Craft level limit from witch specialization points beginning to count. (Retail = 700; Level 75 era:600)
     CRAFT_COMMON_CAP = 700,
@@ -217,7 +217,7 @@ xi.settings.map =
     ABILITY_RECAST_MULTIPLIER = 1.0,
 
     -- Maximum spell recast reduction percentage. Current retail is 80. Older eras used 50.
-    SPELL_RECAST_REDUCTION_CAP = 80,
+    SPELL_RECAST_REDUCTION_CAP = 50, -- (XI: Forever Offline: the era value, older eras used 50; was 80)
 
     -- Enable/disable shared blood pact timer
     BLOOD_PACT_SHARED_TIMER = false,

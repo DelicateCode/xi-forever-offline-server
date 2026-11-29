@@ -159,16 +159,16 @@ xi.settings.main =
     ONE_HAND_OFF_HAND_DEX_ACCURACY_MULTIPLIER  = 0.5, -- 0.75: 1 DEX = 0.75 Accuracy. This has been 0.5 in previous eras. (XI: Forever Offline, as Phoenix: 0.5 for 1H and 2H; was 0.75)
 
     -- AGI:RACC ratio. Mobs are hardcoded to 0.5
-    RANGED_AGI_ACCURACY_MULTIPLIER = 0.75, -- 0.75: 1 AGI = 0.75 Ranged Accuracy. This has been 0.5 in previous eras.
+    RANGED_AGI_ACCURACY_MULTIPLIER = 0.5, -- 0.75: 1 AGI = 0.75 Ranged Accuracy. This has been 0.5 in previous eras. (XI: Forever Offline: the era value; was 0.75)
 
     -- VIT:DEF ratio. Applies to everything but mobs and charmed mobs. Those are hardcoded to 0.5.
-    PLAYER_ALLIES_VIT_DEF_MULTIPLIER = 1.5, -- 1.5: 1 VIT = 1.5 DEF. This has been 0.5 in previous eras.
+    PLAYER_ALLIES_VIT_DEF_MULTIPLIER = 0.5, -- 1.5: 1 VIT = 1.5 DEF. This has been 0.5 in previous eras. (XI: Forever Offline: the era value; was 1.5)
 
     -- Ranged Attack Free Phase Delay (in milliseconds) - The delay before a ranged attack can be executed after the player puts away their weapon. Default is 500 milliseconds. (Use 1200 for pre-2012 setting)
-    RANGED_ATTACK_FREE_PHASE_DELAY = 500,
+    RANGED_ATTACK_FREE_PHASE_DELAY = 1200, -- (XI: Forever Offline: the era value, pre-2012 ranged delay; was 500)
 
-    USE_ADOULIN_WEAPON_SKILL_CHANGES = true,  -- true/false. Change to toggle new Adoulin weapon skill damage calculations
-    ENABLE_IMMUNOBREAK               = true,  -- true/false. Allow/Disallow immunobreaks to happen.
+    USE_ADOULIN_WEAPON_SKILL_CHANGES = false,  -- true/false. Change to toggle new Adoulin weapon skill damage calculations (XI: Forever Offline: the era value, no 2013 weapon skill changes; was true)
+    ENABLE_IMMUNOBREAK               = false,  -- true/false. Allow/Disallow immunobreaks to happen. (XI: Forever Offline: the era value, immunobreaks came in 2016; was true)
     ENABLE_SMN_MAGIC_CAST_TIME_MERIT = true,  -- true/false. If false, the Summoning Magic Casting Time merit has no effect on cast time (pre-2012 behavior).
 
     -- TRUSTS
