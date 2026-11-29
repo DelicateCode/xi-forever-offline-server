@@ -106,7 +106,28 @@ m:addOverride('xi.server.onServerStart', function()
         print('[quest_waits] The Road to Aht Urhgan not changed: ' .. tostring(errR))
     end
 
-    print(string.format('[quest_waits] %s waits (Chocobo\'s Wounds, Forge Your Destiny, The Road to Aht Urhgan)', short and 'short' or 'era'))
+    -- (2026-11-29, Stalwart Shield) Navigating the Unfriendly Seas (COR AF2): the era module makes the Leypoint wait for
+    -- the next Japanese midnight after the hydrogauge is placed (retail has waited a minute since June 2016). With short
+    -- waits it is the minute again. Only touched with short waits: loading the quest again here replaces the era copy.
+    if short then
+        local okN, errN = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/ahtUrhgan/COR_AF2_Navigating_the_Unfriendly_Seas', function(quest)
+            local wajaom = quest.sections[2][xi.zone.WAJAOM_WOODLANDS]
+            local baseTrade = wajaom['Leypoint'].onTrade
+            wajaom['Leypoint'].onTrade = function(player, npc, trade)
+                local action = baseTrade(player, npc, trade)
+                if action then
+                    quest:setVar(player, 'Wait', GetSystemTime() + 60)
+                end
+
+                return action
+            end
+        end)
+        if not okN then
+            print('[quest_waits] Navigating the Unfriendly Seas not changed: ' .. tostring(errN))
+        end
+    end
+
+    print(string.format('[quest_waits] %s waits (Chocobo\'s Wounds, Forge Your Destiny, The Road to Aht Urhgan, Navigating the Unfriendly Seas)', short and 'short' or 'era'))
 end)
 
 -- The Fanged One (2026-11-19, Yache: "it takes minutes, players may think the quest is stuck"): the old tiger walks the
