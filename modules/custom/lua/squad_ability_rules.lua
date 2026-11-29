@@ -27,6 +27,15 @@ A.TABLE_VERSION     = 3    -- version 3 has the merit ids; older tables are refu
 A.FIRST_PET_ABILITY = 512  -- ABILITY_HEALING_RUBY (ability.h): from here on the abilities are the pets' own
 A.PET_COMMANDS      = 55   -- ABILITY_PET_COMMANDS: a menu entry, not an ability
 
+-- (2026-11-29, Art-Machine: "Frequent R0 suddenly") Job abilities a squad mate never uses, whatever its job: their
+-- scripts are written for a player's equipment. Call Beast and Bestial Loyalty look for a jug pet in the ammo slot
+-- (beastmaster.lua getValidJugPetID), which a squad mate does not have; on a server without the C++ fix in
+-- getWeaponSubSkillType that took the map server down. A squad Beastmaster gets its pet from Squads (petTick).
+A.NOT_FOR_MATES = {
+    [85]  = 'needs a jug pet in the ammo slot, which a squad mate does not have (Squads calls its Beastmaster\'s pet)', -- CALL_BEAST
+    [387] = 'needs a jug pet in the ammo slot, which a squad mate does not have (Squads calls its Beastmaster\'s pet)', -- BESTIAL_LOYALTY
+}
+
 local abilities = nil  -- the table once it was read correctly (kept for the server run)
 local lastProblem = nil
 local logged = {}      -- reasons already printed, so the same refusal is printed once per server run
@@ -141,6 +150,8 @@ function A.reason(m, id, name)
         return name .. ' is not in the job ability table'
     elseif info.pet then
         return name .. ' is a pet ability or the pet command menu'
+    elseif A.NOT_FOR_MATES[id] ~= nil then
+        return name .. ' ' .. A.NOT_FOR_MATES[id]
     end
 
     -- (job expansion) an ability of an expansion this server has switched off is not loaded at all (ability.cpp): e.g.

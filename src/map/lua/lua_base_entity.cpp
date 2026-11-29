@@ -16282,13 +16282,16 @@ auto CLuaBaseEntity::getWeaponSkillType(uint8 slotID) -> uint8
 
 auto CLuaBaseEntity::getWeaponSubSkillType(uint8 slotID) -> uint8
 {
-    auto* PChar = static_cast<CCharEntity*>(m_PBaseEntity);
-
-    if (!PChar)
+    // (XI: Forever Offline, 2026-11-29, Art-Machine: "Frequent R0 suddenly") Only a player has equipment slots. This
+    // was a static_cast without a type check: a squad mate (a trust) using Call Beast or Bestial Loyalty reaches it
+    // through beastmaster.lua getValidJugPetID, and getEquip then read past the end of the trust and the map server
+    // went down. Anything else has no sub type here, the same answer as an empty slot.
+    if (m_PBaseEntity == nullptr || m_PBaseEntity->objtype != TYPE_PC)
     {
-        ShowWarning("Invalid Entity (%s) calling function.", m_PBaseEntity->getName());
         return 0;
     }
+
+    auto* PChar = static_cast<CCharEntity*>(m_PBaseEntity);
 
     if (slotID <= 3)
     {
