@@ -37,7 +37,12 @@
 #include "latent_effect_container.h"
 #include "lua/luautils.h"
 #include "packets/c2s/validation.h"
+#include "common/database.h"
+#include "enums/chat_message_type.h"
+#include "items/item_usable.h"
+#include "packets/s2c/0x017_chat_std.h"
 #include "packets/s2c/0x01d_item_same.h"
+#include "packets/s2c/0x020_item_attr.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "packets/s2c/0x02f_dig.h"
 #include "packets/s2c/0x052_eventucoff.h"
@@ -621,6 +626,56 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                     return;
                 }
 
+                // (XI: Forever Offline mounts, 2026-11-29, the user: "you will need a chocobo whistle") every mount is
+                // called with the Chocobo Whistle from Chocobo Raising: it must be in the inventory or a wardrobe with
+                // a charge left, and each call uses one (recharged at the stables), so mounts never undercut the
+                // rental chocobos.
+                constexpr uint16 kChocoboWhistle = 15533;
+                CItemUsable*     PWhistle        = nullptr;
+                CONTAINER_ID     whistleLoc      = LOC_INVENTORY;
+                uint8            whistleSlot     = 0;
+                bool             anyWhistle      = false;
+                for (const CONTAINER_ID loc : { LOC_INVENTORY, LOC_WARDROBE, LOC_WARDROBE2, LOC_WARDROBE3, LOC_WARDROBE4,
+                                                LOC_WARDROBE5, LOC_WARDROBE6, LOC_WARDROBE7, LOC_WARDROBE8 })
+                {
+                    auto* PContainer = PChar->getStorage(loc);
+                    if (PContainer == nullptr)
+                    {
+                        continue;
+                    }
+
+                    for (const uint8 slot : PContainer->SearchItems(kChocoboWhistle))
+                    {
+                        auto* PItem = dynamic_cast<CItemUsable*>(PContainer->GetItem(slot));
+                        if (PItem == nullptr)
+                        {
+                            continue;
+                        }
+
+                        anyWhistle = true;
+                        if (PItem->getCurrentCharges() > 0)
+                        {
+                            PWhistle    = PItem;
+                            whistleLoc  = loc;
+                            whistleSlot = slot;
+                            break;
+                        }
+                    }
+
+                    if (PWhistle != nullptr)
+                    {
+                        break;
+                    }
+                }
+
+                if (PWhistle == nullptr)
+                {
+                    PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3,
+                                                                anyWhistle ? "Your Chocobo Whistle has no charges left. Recharge it at a chocobo stable to call your mount."
+                                                                           : "You need a Chocobo Whistle to call a mount. Raise and register a chocobo at a stable to get one.");
+                    return;
+                }
+
                 const auto duration = [&]() -> std::chrono::minutes
                 {
                     const auto chocobo = ChocoboCustomProperties{ .properties = PChar->m_chocoboUserData.fieldChocobo };
@@ -654,6 +709,12 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
 
                 PChar->PRecastContainer->Add(xi::RecastType::Ability, xi::Recast::Mount, 60s);
                 PChar->pushPacket<GP_SERV_COMMAND_ABIL_RECAST>(PChar);
+
+                // (XI: Forever Offline mounts) the call uses one whistle charge
+                PWhistle->setCurrentCharges(PWhistle->getCurrentCharges() - 1);
+                db::preparedStmt("UPDATE char_inventory SET extra = ? WHERE charid = ? AND location = ? AND slot = ? LIMIT 1",
+                                 PWhistle->m_extra, PChar->id, static_cast<uint8>(whistleLoc), whistleSlot);
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PWhistle, whistleLoc, whistleSlot);
 
                 luautils::OnPlayerMount(PChar);
             }

@@ -30,8 +30,16 @@
 -- Bots never get mounts. !mounts lists yours and how to get the rest.
 -----------------------------------
 require('modules/module_utils')
+pcall(require, 'scripts/globals/hobbies/chocobo_raising/whistle')
 
 local m = Module:new('xifo_mounts')
+
+-- (2026-11-29, the user) every mount is called with the Chocobo Whistle and uses a charge (C++: 0x01a_action.cpp), and
+-- a whistle charge costs 500 gil at the stables (Phoenix / retail: 400)
+local WHISTLE_PRICE = 500
+if xi.chocoboRaising and xi.chocoboRaising.whistle then
+    xi.chocoboRaising.whistle.pricePerCharge = WHISTLE_PRICE
+end
 
 xi.xifoMounts = xi.xifoMounts or {}
 local M = xi.xifoMounts
@@ -552,6 +560,9 @@ cmd.onTrigger = function(player)
     say(player, string.format('Mounts (%d): %s', #have, #have > 0 and table.concat(have, ', ') or 'none yet'))
     if not player:hasKeyItem(xi.keyItem.CHOCOBO_LICENSE) then
         say(player, 'You need a Chocobo License (and level 20) to ride any of them.')
+    end
+    if not player:hasItem(15533) then
+        say(player, 'Mounts are called with a Chocobo Whistle (one charge a ride): raise and register a chocobo at a stable to get one.')
     end
 
     if isRandomized(player) then
