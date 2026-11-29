@@ -22,17 +22,20 @@ function xi.jeuno.helpers.GobbiebagQuest:new(params)
 
     -- If quest is available or accepted, the correct dialogue ID is the expected pre quest inventory size offset by 1
     local getPendingDialogueId = function(player)
-        return (player:getContainerSize(xi.inv.INVENTORY) + 1)
+        return (params.startInventorySize + 1)          -- (XIFO 2026-11-29) the part's size, not the bag's (see getReqsMet)
     end
 
     -- If quest is completed, the correct dialogue ID is the expected post quest inventory size offset by 1
     local getCompleteDiaglogueId = function(player)
-        return (player:getContainerSize(xi.inv.INVENTORY) + bagIncrease + 1)
+        return (params.startInventorySize + bagIncrease + 1)
     end
 
+    -- (XIFO 2026-11-29, Trinity: "max fame, traded the correct items, he doesn't get them") a bag that is already at
+    -- least the part's size counts too: full bags (or the log in top-up) can leave a classic character above the exact
+    -- size, and then Bluffnix ignored the trade with no word at all. Finishing grows the bag only up to its proper size.
     local getReqsMet = function(player)
         return  player:getFameLevel(xi.fameArea.JEUNO) >= params.fame and
-                player:getContainerSize(xi.inv.INVENTORY) == params.startInventorySize and
+                player:getContainerSize(xi.inv.INVENTORY) >= params.startInventorySize and
                 (params.prerequisite == nil or player:hasCompletedQuest(xi.questLog.JEUNO, params.prerequisite))
     end
 
@@ -92,10 +95,15 @@ function xi.jeuno.helpers.GobbiebagQuest:new(params)
                 {
                     [73] = function(player, csid, option, npc)
                         if quest:complete(player) then
-                            player:changeContainerSize(xi.inv.INVENTORY, bagIncrease)
+                            local target = math.min(80, params.startInventorySize + bagIncrease)
+                            local size   = player:getContainerSize(xi.inv.INVENTORY)
+                            if size < target then
+                                player:changeContainerSize(xi.inv.INVENTORY, target - size)
+                            end
 
-                            if player:getContainerSize(xi.inv.MOGSATCHEL) > 0 then
-                                player:changeContainerSize(xi.inv.MOGSATCHEL, bagIncrease)
+                            local satchel = player:getContainerSize(xi.inv.MOGSATCHEL)
+                            if satchel > 0 and satchel < target then
+                                player:changeContainerSize(xi.inv.MOGSATCHEL, target - satchel)
                             end
 
                             player:messageSpecial(params.message)

@@ -442,7 +442,7 @@ local function bluffnixPlan(player)
                 local st = statusOf(player, p)
                 if st == xi.questStatus.QUEST_ACCEPTED or (st == xi.questStatus.QUEST_AVAILABLE and
                     player:hasCompletedQuest(xi.questLog.JEUNO, questId(p.prev)) and
-                    player:getContainerSize(xi.inv.INVENTORY) == p.size)
+                    player:getContainerSize(xi.inv.INVENTORY) >= p.size)   -- (2026-11-29) as helpers.lua: at least
                 then
                     return nil -- (the game's own part answers)
                 end
