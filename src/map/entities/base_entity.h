@@ -96,8 +96,10 @@ enum MOUNTTYPE : uint8
     MOUNT_IXION          = 35,
     MOUNT_PHUABO         = 36,
     MOUNT_CRACKLAW       = 37,
+    MOUNT_ALICORN        = 38, // (FFXI Offline mounts)
+    MOUNT_BUBBLE_CRAB    = 39, // (FFXI Offline mounts)
     //
-    MOUNT_MAX = 38,
+    MOUNT_MAX = 40,
 };
 
 enum UPDATETYPE : uint8

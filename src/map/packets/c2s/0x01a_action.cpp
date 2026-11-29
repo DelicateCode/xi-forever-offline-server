@@ -574,7 +574,8 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Mount:
         {
-            if (this->Mount.MountId > 3108 - static_cast<uint16_t>(xi::KeyItem::ChocoboCompanion))
+            // (FFXI Offline mounts) up to Bubble Crab (3110), was Craklaw (3108)
+            if (this->Mount.MountId > static_cast<uint16_t>(xi::KeyItem::BubbleCrabCompanion) - static_cast<uint16_t>(xi::KeyItem::ChocoboCompanion))
             {
                 return;
             }
@@ -597,6 +598,11 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             else if (PChar->GetMLevel() < 20)
             {
                 PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 20, 0, MsgBasic::MountRequiredLevel);
+            }
+            else if (!charutils::hasKeyItem(PChar, xi::KeyItem::ChocoboLicense))
+            {
+                // (FFXI Offline mounts) every mount follows the chocobo rules, so it needs the Chocobo License too
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CannotMount);
             }
             else if (charutils::hasKeyItem(PChar, mountKeyItem))
             {

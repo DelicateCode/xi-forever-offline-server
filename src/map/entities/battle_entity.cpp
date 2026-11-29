@@ -350,6 +350,12 @@ auto CBattleEntity::UpdateSpeed(bool run) -> uint8
 
         outputSpeed *= 1.0f + static_cast<float>(getMod(xi::Mod::MOUNT_MOVE)) / 100.0f;
     }
+    else if (objtype == TYPE_TRUST && baseSpeed > 0 && PMaster != nullptr && PMaster->objtype == TYPE_PC &&
+             static_cast<CBattleEntity*>(PMaster)->isMounted() && !PAI->IsEngaged())
+    {
+        // (FFXI Offline mounts) squad mates and trusts keep up while their master rides: they move at the master's mount speed
+        outputSpeed = PMaster->GetSpeed();
+    }
     else if (baseSpeed == 0 || getMod(xi::Mod::MOVE_SPEED_OVERRIDE) < 0)
     {
         outputSpeed = 0;

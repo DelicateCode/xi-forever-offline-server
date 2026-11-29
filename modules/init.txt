@@ -193,6 +193,8 @@ custom/lua/forever_beta_shirt.lua
 custom/lua/chocobo_egg_gift.lua
 # Chocobo Companion: your chocobo follows you, talk to it to ride (Dallan's idea, on Phoenix Chocobo Raising)
 custom/lua/chocobo_companion.lua
+# Mounts: retail /mount with every mount earned in classic content (drops, milestones, battlefields); !mounts
+custom/lua/mounts.lua
 custom/sql/forever_patch.sql
 custom/lua/forever_patch.lua
 custom/sql/forever_jeans.sql
