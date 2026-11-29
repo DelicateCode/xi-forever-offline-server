@@ -14,6 +14,8 @@
 --   * A gift whose item is not on this server (its SQL file not loaded) is skipped with a line.
 --   * Each gift's own "given once" marker is set too, so its log in gift does not send another one later.
 --
+--    (2026-11-29) The Forever weapons (Stringcutter 23030, Carbuncle's Crescent 23031) are squad-only: a free preview
+--    for every squad; the player finds their own on Ventures (dev/armory/ventures.py).
 -- 2. The squad has them from the start (the user: "by default can these be unlocked by all squad mates"). At every log
 --    in, and after !betagifts, any of the four the character's squad collection lacks is added to it, the same
 --    collection a trade to a mate fills (squad.lua xi.squad.onTrade: UnlockSquadItem). Every mate can then wear them;
@@ -32,8 +34,13 @@ local GIFTS =
     { id = 23868, name = 'Forever Track Pants', marker = '[FJeans]Given'  },
     { id = 23869, name = 'Forever Gloves',      marker = '[FGloves]Given' },
     { id = 23875, name = 'Forever Whistle',     marker = '[FWhistle]Given', noSquad = true }, -- (2026-11-29) mounts, not squad gear
+    -- (2026-11-29, the user: "a free preview: all beta players' squad mates will have these unlocked") the Forever
+    -- weapons: in the squad collection only; the player's own come from Ventures, so !betagifts never hands them out
+    { id = 23030, name = 'Stringcutter',         squadOnly = true },
+    { id = 23031, name = "Carbuncle's Crescent", squadOnly = true },
 }
 local TOLD = '[FGifts]SquadTold' -- the one-time line about the squad having them
+local TOLD_WEAPONS = '[FWeapons]SquadTold' -- the one-time line about the Forever weapons
 
 local function say(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
@@ -96,6 +103,11 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         say(player, 'Your squad can wear the Forever gifts too: every mate has them in the squad collection. (!betagifts gives you back any you are missing.)')
     end
 
+    if added and added > 0 and player:getCharVar(TOLD_WEAPONS) == 0 and exists(23030) then
+        player:setCharVar(TOLD_WEAPONS, 1)
+        say(player, "A preview for your squad: Stringcutter and Carbuncle's Crescent are in the squad collection. Your own may turn up on Ventures!")
+    end
+
     return result
 end)
 
@@ -108,7 +120,7 @@ command.onTrigger = function(player)
     local missing = {}
     local unknown = {}
     for _, gift in ipairs(GIFTS) do
-        if not player:hasItem(gift.id) then
+        if not gift.squadOnly and not player:hasItem(gift.id) then
             if exists(gift.id) then
                 table.insert(missing, gift)
             else
