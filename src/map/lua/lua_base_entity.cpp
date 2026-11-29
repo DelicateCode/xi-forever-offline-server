@@ -18690,13 +18690,25 @@ void CLuaBaseEntity::setRespawnTime(const uint32 seconds) const
         return;
     }
 
-    PMob->m_RespawnTime  = std::chrono::seconds(seconds);
+    // (XI: Forever Offline, 2026-11-29, Truth) Rules "Timed NM wait": a notorious monster's own respawn wait times
+    // main.NM_TIMED_RESPAWN (1 = retail, the default; 0.1 = a tenth), never under a minute. Normal monsters keep theirs.
+    uint32 wait = seconds;
+    if ((PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal)
+    {
+        const float rate = settings::get<float>("main.NM_TIMED_RESPAWN");
+        if (rate > 0.0f && rate != 1.0f)
+        {
+            wait = std::max<uint32>(60, static_cast<uint32>(static_cast<double>(seconds) * rate));
+        }
+    }
+
+    PMob->m_RespawnTime  = std::chrono::seconds(wait);
     PMob->m_AllowRespawn = true;
 
     // If mob is not currently spawned, update its pending respawn time in SpawnHandler
     if (!PMob->PAI->IsSpawned() && PMob->loc.zone != nullptr)
     {
-        PMob->loc.zone->spawnHandler().registerForRespawn(PMob, std::chrono::seconds(seconds));
+        PMob->loc.zone->spawnHandler().registerForRespawn(PMob, std::chrono::seconds(wait));
     }
 }
 

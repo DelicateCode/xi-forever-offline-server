@@ -142,7 +142,10 @@ local function restore()
                         switchedOn[mob:getZoneID()] = true
                     end
 
-                    mob:setRespawnTime(math.max(left, SOON))
+                    -- (2026-11-29) the server scales an NM's wait by Timed NM wait (main.NM_TIMED_RESPAWN); this time
+                    -- left was scaled already when it was set, so undo the scale here
+                    local rate = tonumber(xi.settings.main.NM_TIMED_RESPAWN) or 1
+                    mob:setRespawnTime(math.max(math.floor(left / ((rate > 0 and rate ~= 1) and rate or 1)), SOON))
                     back = back + 1
                 end
 

@@ -210,6 +210,7 @@ xi.settings.main =
     NM_LOTTERY_CHANCE = 1.0,
     -- Multiplier to NM lottery cooldown time (Default 1.0) eg. 2.0 = twice as long. 0 = no cooldowns.
     NM_LOTTERY_COOLDOWN = 1.0,
+    NM_TIMED_RESPAWN = 1.0, -- (XI: Forever Offline) a notorious monster's own respawn wait times this: 1 = retail (the era), 0.1 = a tenth (never under a minute). lua_base_entity.cpp setRespawnTime
 
     -- XI: Forever Offline, Tetra Master (modules/custom/lua/tetramaster.lua): multipliers on the chances and prices in
     -- modules/custom/lua/tetramaster_data.lua. 1.0 = as that file says, 0 = none. Set from the launcher (Rules > Tetra Master).
