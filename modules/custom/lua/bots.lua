@@ -116,7 +116,11 @@ xi.bots.thiefTurn = function(bot, target)
         local moved = not last or not last.x or (last.x - spot.x) ^ 2 + (last.z - spot.z) ^ 2 > 1
         if moved or not BotIsMoving(id) then
             thiefSpots[id] = { x = spot.x, z = spot.z, ja = last and last.ja }
-            BotMoveTo(id, spot.x, spot.y, spot.z)
+            if type(BotCombatMoveTo) == 'function' then
+                BotCombatMoveTo(id, spot.x, spot.y, spot.z)
+            else
+                BotMoveTo(id, spot.x, spot.y, spot.z)
+            end
         end
         return true
     end
@@ -129,6 +133,13 @@ end
 -- and back, like the squad mates do. Returns true while it is walking to (or holding) its place.
 local FLANK_ANGLES = { 110, -110, 150, -150, 180, 80, -80 } -- degrees from the monster's front, per party slot
 xi.bots.flankTurn = function(bot, target, stop)
+    if type(BotCombatFollow) == 'function' and target ~= nil and target:isAlive() then
+        if not xi.bots.isCasting(bot) then
+            BotCombatFollow(bot:getID(), target, stop or 1.5)
+        end
+        return true
+    end
+
     if type(BotMoveTo) ~= 'function' or target == nil or not target:isAlive() or xi.bots.isCasting(bot) then
         return false
     end
@@ -935,7 +946,11 @@ think = function(bot, token)
                 if camp then
                     local spot = campSpot(bot, st, camp) -- (at camp: casts from its spot, not next to you)
                     local bp = bot:getPos()
-                    if (bp.x - spot.x) ^ 2 + (bp.z - spot.z) ^ 2 > 2.5 * 2.5 and not BotIsMoving(id) then
+                    if type(BotCombatMoveTo) == 'function' then
+                        if not xi.bots.isCasting(bot) then
+                            BotCombatMoveTo(id, spot.x, spot.y, spot.z)
+                        end
+                    elseif (bp.x - spot.x) ^ 2 + (bp.z - spot.z) ^ 2 > 2.5 * 2.5 and not BotIsMoving(id) then
                         BotMoveTo(id, spot.x, spot.y, spot.z)
                     end
                 else
@@ -952,13 +967,15 @@ think = function(bot, token)
                             if len < 0.1 then
                                 dx, dz, len = 1, 0, 1
                             end
-                            BotMoveTo(id, tp.x + dx / len * keep, bp.y, tp.z + dz / len * keep)
+                            (BotCombatMoveTo or BotMoveTo)(id, tp.x + dx / len * keep, bp.y, tp.z + dz / len * keep)
                         end
                         if not BotIsMoving(id) then
                             pcall(function()
                                 bot:lookAt(target:getPos())
                             end)
                         end
+                    elseif type(BotCombatFollow) == 'function' then
+                        BotCombatFollow(id, target, 14)
                     else
                         BotFollow(id, leader, 6)
                     end

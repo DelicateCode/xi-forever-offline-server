@@ -29,6 +29,8 @@
 ===========================================================================
 */
 
+#include "bot_navigation.h"
+
 #include "common/database.h"
 #include "common/lua.h"
 #include "common/utils.h"
@@ -135,10 +137,25 @@ struct Bot
     uint16                      followTarg = 0;
     float                       followDist = 3.0f;
     timer::time_point           followRepath = {};
+    bool                        enhancedMovement = false;
+    bool                        followReserved = false;
+    int                         followSlot = -1;
+    bool                        followNarrow = false;
+    position_t                  followGoal{};
+    timer::time_point           followNarrowUntil{};
+    bool                        combatReserved = false;
+    position_t                  combatOffset{};
+    bool                        combatManual = false;
+    position_t                  combatGoal{};
+    timer::time_point           combatExpires{};
+    float                       combatDistance = 0.0f;
     // a party invite that arrived (answered on the next tick, never from inside the server's own handler)
     bool                        invitePending = false;
     std::string                 inviterName;
     timer::time_point           inviteAt = {};
+    timer::time_point           standRetryAt{};
+    timer::time_point           lastWalkSent{};
+    bool                        standWaitLogged = false;
     float                       moveCounter = 0.0f;
     timer::time_point           retryAt = {};
 };
@@ -281,6 +298,60 @@ auto rotationTowards(const position_t& from, const position_t& to) -> uint8
     return static_cast<uint8>(static_cast<int>(turn * 256.0f) & 0xFF);
 }
 
+// Use the ordinary rest-off handler first. A failed request must not be
+// followed by a movement packet; keep the route and retry at a bounded rate.
+bool endBotRest(Bot* b)
+{
+    CCharEntity* character = charOf(b);
+    if (!character || !b->online || character->isDead()) return false;
+    const bool effect = character->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Healing);
+    const bool pose = character->animation == xi::Animation::Healing;
+    if (!effect && !pose)
+    {
+        b->standRetryAt = {};
+        b->standWaitLogged = false;
+        return true;
+    }
+    const auto now = timer::now();
+    if (now < b->standRetryAt) return false;
+    b->standRetryAt = now + std::chrono::seconds(1);
+    if (effect)
+    {
+        if (pose)
+        {
+            GP_CLI_COMMAND_CAMP off{};
+            off.Mode = static_cast<uint32_t>(GP_CLI_COMMAND_CAMP_MODE::Off);
+            inject(b, off);
+        }
+        else
+        {
+            // A missing rest animation makes the packet validator reject /heal
+            // off. Remove only Healing through its normal effect-loss callback.
+            character->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Healing);
+        }
+    }
+    const bool stillHealing = character->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Healing);
+    if (!stillHealing && character->animation == xi::Animation::Healing)
+    {
+        // Repair only an orphaned healing pose, never a cast/death/event pose.
+        character->animation = character->PAI && character->PAI->IsEngaged() ? xi::Animation::Attack : xi::Animation::None;
+        character->updatemask |= UPDATE_HP;
+        ShowInfoFmt("[bots-rest] {} repaired an orphaned resting pose", character->getName());
+    }
+    if (stillHealing || character->animation == xi::Animation::Healing)
+    {
+        if (!b->standWaitLogged) ShowInfoFmt("[bots-rest] {} waiting for rest to end before moving", character->getName());
+        b->standWaitLogged = true;
+        return false;
+    }
+    character->updatemask |= UPDATE_HP;
+    if (character->loc.zone) character->loc.zone->UpdateEntityPacket(character, ENTITY_UPDATE, UPDATE_HP);
+    ShowInfoFmt("[bots-rest] {} stopped resting; standing state published", character->getName());
+    b->standRetryAt = {};
+    b->standWaitLogged = false;
+    return true;
+}
+
 void sendPosition(Bot* b, const position_t& p, uint8 rotation, bool moving, float dt)
 {
     GP_CLI_COMMAND_POS pkt{};
@@ -311,14 +382,58 @@ void sendPosition(Bot* b, const position_t& p, uint8 rotation, bool moving, floa
             // The normal PostTick broadcast is limited to the zone tick and a
             // 250 ms throttle. Publish each accepted bot step on its 100 ms timer.
             // Use the normal zone broadcaster to preserve visibility/spawn rules.
-            PChar->loc.zone->UpdateEntityPacket(PChar, ENTITY_UPDATE, UPDATE_POS);
-            // Only position was sent; leave HP, equipment and other updates pending.
+            uint8 mask = UPDATE_POS;
+            const auto now = timer::now();
+            // Animation lives in the general/HP section, not in UPDATE_POS.
+            // Include it on departure and whenever a state update is pending.
+            if ((PChar->updatemask & UPDATE_HP) || now - b->lastWalkSent > std::chrono::milliseconds(300)) mask |= UPDATE_HP;
+            PChar->loc.zone->UpdateEntityPacket(PChar, ENTITY_UPDATE, mask);
+            b->lastWalkSent = now;
+            // Keep HP pending for the normal owner/party status processing.
             PChar->updatemask &= ~UPDATE_POS;
         }
     }
 }
 
-auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<position_t>
+// Refresh once per second; every bot in the same zone/instance shares the
+// result. Town NPCs and bot sessions never enable the expensive behavior.
+struct ZoneObservers
+{
+    timer::time_point refreshAt{};
+    std::map<CZone*, std::map<CInstance*, bool>> observed;
+};
+auto& g_zoneObservers = *new ZoneObservers();
+
+bool enhancedMovementFor(CCharEntity* character)
+{
+    if (!character || !character->loc.zone)
+    {
+        return false;
+    }
+    const auto now = timer::now();
+    if (now >= g_zoneObservers.refreshAt)
+    {
+        g_zoneObservers.observed.clear();
+        g_zoneObservers.refreshAt = now + std::chrono::seconds(1);
+    }
+    auto& instances = g_zoneObservers.observed[character->loc.zone];
+    if (auto it = instances.find(character->PInstance); it != instances.end())
+    {
+        return it->second;
+    }
+    bool watched = false;
+    character->loc.zone->ForEachCharInstance(character, [&](CCharEntity* player)
+    {
+        if (!botOf(player->id) && player->PSession && !player->PSession->shuttingDown)
+        {
+            watched = true;
+        }
+    });
+    instances[character->PInstance] = watched;
+    return watched;
+}
+
+auto legacyPlanPath(CCharEntity* PChar, const position_t& goal) -> std::vector<position_t>
 {
     std::vector<position_t> out;
     CZone*                  PZone = PChar->loc.zone;
@@ -380,6 +495,334 @@ auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<positio
     return out;
 }
 
+auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<position_t>
+{
+    if (!enhancedMovementFor(PChar))
+    {
+        return legacyPlanPath(PChar, goal);
+    }
+    std::vector<position_t> out;
+    auto* nav = PChar->loc.zone ? PChar->loc.zone->navMesh() : nullptr;
+    if (!nav)
+    {
+        return out;
+    }
+
+    // Bounded ground projection only. Never snap a bot to a distant polygon
+    // and join it by an unchecked straight line through the intervening wall.
+    position_t start = PChar->loc.p;
+    position_t end = goal;
+    const auto groundStart = nav->findClosestValidPoint(start);
+    const auto groundEnd = nav->findClosestValidPoint(end);
+    if (!groundStart || !groundEnd ||
+        botnav::horizontalDistanceSquared(start, *groundStart) > 0.75f * 0.75f || std::abs(start.y - groundStart->y) > 1.5f ||
+        botnav::horizontalDistanceSquared(end, *groundEnd) > 0.75f * 0.75f || std::abs(end.y - groundEnd->y) > 2.0f)
+    {
+        return out;
+    }
+    start = *groundStart;
+    end = *groundEnd;
+    if (auto result = nav->findPath(start, end, 0.6f, AvoidLinks::Yes))
+    {
+        for (const auto& point : result->points)
+        {
+            if (out.empty() && distance(PChar->loc.p, point.position) < 0.05f)
+            {
+                continue;
+            }
+            out.push_back(point.position);
+        }
+    }
+    // No direct-line fallback: failed or missing navigation means wait.
+    return out;
+}
+
+auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
+{
+    std::vector<position_t> occupied;
+    // The zone/instance already owns this list. Do not scan the global bot
+    // population for every reservation in every fight.
+    PChar->loc.zone->ForEachCharInstance(PChar, [&](CCharEntity* other)
+    {
+        if (other == PChar || other->isDead())
+        {
+            return;
+        }
+        Bot* otherBot = botOf(other->id);
+        if (!otherBot || otherBot->path.empty())
+        {
+            occupied.push_back(other->loc.p);
+        }
+        if (otherBot && otherBot->online && !otherBot->zoning && otherBot->followReserved && otherBot->followId != 0)
+        {
+            occupied.push_back(otherBot->followGoal);
+        }
+        if (!otherBot || !otherBot->online || otherBot->zoning || !otherBot->combatReserved)
+        {
+            return;
+        }
+        if (otherBot->combatManual)
+        {
+            if (timer::now() < otherBot->combatExpires || !otherBot->path.empty())
+            {
+                occupied.push_back(otherBot->combatGoal);
+            }
+            return;
+        }
+        CBaseEntity* target = other->GetEntity(otherBot->followTarg);
+        if (!target || target->id != otherBot->followId || target->objtype != TYPE_MOB ||
+            static_cast<CBattleEntity*>(target)->isDead())
+        {
+            return;
+        }
+        position_t reserved = target->loc.p;
+        reserved.x += otherBot->combatOffset.x;
+        reserved.y += otherBot->combatOffset.y;
+        reserved.z += otherBot->combatOffset.z;
+        occupied.push_back(reserved);
+    });
+    return occupied;
+}
+
+// Explicit ability/camp destinations use the same claims as normal following.
+// A nearby alternative must still be walkable, reachable and unoccupied.
+bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& wanted)
+{
+    if (!enhancedMovementFor(PChar))
+    {
+        b->followId = 0;
+        b->followReserved = false;
+        b->followSlot = -1;
+        b->combatReserved = false;
+        b->combatManual = false;
+        b->path = legacyPlanPath(PChar, wanted);
+        b->pathIdx = 0;
+        return !b->path.empty();
+    }
+    // Camp/ability callers often repeat an unchanged destination every second.
+    // Keep the existing route/arrival if its claim is still free.
+    if (b->combatReserved && b->combatManual && distance(b->combatGoal, wanted) <= 0.15f &&
+        (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f) &&
+        botnav::separated(b->combatGoal, combatOccupants(PChar)))
+    {
+        b->combatExpires = timer::now() + std::chrono::seconds(5);
+        return true;
+    }
+    const auto occupied = combatOccupants(PChar);
+    auto* nav = PChar->loc.zone->navMesh();
+    const auto accept = [&](position_t& candidate)
+    {
+        auto ground = nav ? nav->findClosestValidPoint(candidate) : std::nullopt;
+        if (!ground || botnav::horizontalDistanceSquared(candidate, *ground) > 0.35f * 0.35f ||
+            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, occupied))
+        {
+            return false;
+        }
+        candidate = *ground;
+        if (distance(PChar->loc.p, candidate) <= 0.15f)
+        {
+            b->path.clear();
+            return true;
+        }
+        auto path = planPath(PChar, candidate);
+        if (path.empty() || distance(path.back(), candidate) > 0.1f)
+        {
+            return false;
+        }
+        b->path = std::move(path);
+        b->pathIdx = 0;
+        return true;
+    };
+    const float angle = std::atan2(PChar->loc.p.z - wanted.z, PChar->loc.p.x - wanted.x);
+    auto selected = botnav::chooseCombatPosition(wanted, 0.0f, angle, 0.8f, accept);
+    b->followId = 0;
+    b->followReserved = false;
+    b->followSlot = -1;
+    b->combatReserved = selected.has_value();
+    b->combatManual = true;
+    b->combatExpires = timer::now() + std::chrono::seconds(5);
+    if (selected)
+    {
+        b->combatGoal = *selected;
+    }
+    else
+    {
+        b->path.clear();
+    }
+    return selected.has_value();
+}
+
+void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
+{
+    if (!enhancedMovementFor(PChar))
+    {
+        b->combatReserved = false;
+        b->combatManual = false;
+        b->path = legacyPlanPath(PChar, target->loc.p);
+        b->pathIdx = 0;
+        return;
+    }
+    const auto occupied = combatOccupants(PChar);
+    position_t held = target->loc.p;
+    held.x += b->combatOffset.x;
+    held.y += b->combatOffset.y;
+    held.z += b->combatOffset.z;
+    if (b->combatReserved && !b->combatManual && std::abs(b->combatDistance - b->followDist) < 0.1f &&
+        distance(held, b->combatGoal) <= 0.15f && botnav::separated(b->combatGoal, occupied) &&
+        (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f))
+    {
+        return; // stationary target and a valid route/arrival: no navmesh search
+    }
+    b->combatManual = false;
+
+    auto* nav = PChar->loc.zone->navMesh();
+    const bool melee = b->followDist < 5.0f;
+    const float maxRadius = melee ? std::max(1.8f, PChar->GetMeleeRange(target) - 0.4f) : b->followDist + 0.8f;
+    const float radius = melee ? std::clamp(std::max(b->followDist, target->modelHitboxSize + 0.8f), 1.8f, maxRadius) : b->followDist;
+    const auto accept = [&](position_t& candidate)
+    {
+        if (!nav)
+        {
+            return false;
+        }
+        auto ground = nav->findClosestValidPoint(candidate);
+        if (!ground || botnav::horizontalDistanceSquared(candidate, *ground) > 0.35f * 0.35f ||
+            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, occupied) ||
+            (melee && distance(*ground, target->loc.p) > maxRadius))
+        {
+            return false;
+        }
+        candidate = *ground;
+        if (distance(PChar->loc.p, candidate) <= 0.15f)
+        {
+            b->path.clear();
+            return true;
+        }
+        auto path = planPath(PChar, candidate);
+        if (path.empty() || distance(path.back(), candidate) > 0.1f)
+        {
+            return false; // a partial path is not a reachable combat slot
+        }
+        b->path = std::move(path);
+        b->pathIdx = 0;
+        return true;
+    };
+
+    position_t candidate = target->loc.p;
+    candidate.x += b->combatOffset.x;
+    candidate.y += b->combatOffset.y;
+    candidate.z += b->combatOffset.z;
+    // Keep a valid reservation rather than choosing a fresh side every turn.
+    bool found = b->combatReserved && std::abs(b->combatDistance - b->followDist) < 0.1f && accept(candidate);
+    if (!found)
+    {
+        const float angle = std::atan2(PChar->loc.p.z - target->loc.p.z, PChar->loc.p.x - target->loc.p.x);
+        if (auto chosen = botnav::chooseCombatPosition(target->loc.p, radius, angle, maxRadius, accept))
+        {
+            candidate = *chosen;
+            found = true;
+        }
+    }
+    b->combatReserved = found;
+    b->combatDistance = b->followDist;
+    if (found)
+    {
+        b->combatGoal = candidate;
+        b->combatOffset.x = candidate.x - target->loc.p.x;
+        b->combatOffset.y = candidate.y - target->loc.p.y;
+        b->combatOffset.z = candidate.z - target->loc.p.z;
+    }
+    else
+    {
+        b->path.clear(); // crowded corridor: wait, never fall back to an occupied slot
+    }
+}
+
+struct LeaderFollowTrail
+{
+    CZone* zone = nullptr;
+    CInstance* instance = nullptr;
+    timer::time_point lastSeen{};
+    timer::time_point lastMovement{};
+    botnav::FollowTrail<position_t> trail;
+};
+auto& g_followTrails = *new std::map<uint32, LeaderFollowTrail>();
+
+void reserveFollowPosition(Bot* b, CCharEntity* character, CCharEntity* leader)
+{
+    auto& state = g_followTrails[leader->id];
+    const auto now = timer::now();
+    if (state.zone != leader->loc.zone || state.instance != leader->PInstance ||
+        now - state.lastSeen > std::chrono::seconds(10) ||
+        botnav::horizontalDistanceSquared(state.trail.newest(), leader->loc.p) > 20.0f * 20.0f)
+    {
+        state.trail.reset(leader->loc.p, -static_cast<float>(leader->loc.p.rotation) * 2.0f * 3.14159265f / 256.0f);
+        state.zone = leader->loc.zone;
+        state.instance = leader->PInstance;
+    }
+    const bool leaderMoved = botnav::horizontalDistanceSquared(state.trail.newest(), leader->loc.p) >= 0.6f * 0.6f;
+    if (leaderMoved) state.lastMovement = now;
+    state.trail.update(leader->loc.p);
+    state.lastSeen = now;
+    const auto occupied = combatOccupants(character);
+    std::vector<int> taken;
+    character->loc.zone->ForEachCharInstance(character, [&](CCharEntity* other)
+    {
+        Bot* follower = botOf(other->id);
+        if (follower && follower != b && follower->online && !follower->zoning && !other->isDead() &&
+            follower->followReserved && follower->followId == leader->id)
+        {
+            taken.push_back(follower->followSlot);
+        }
+    });
+    auto* nav = character->loc.zone->navMesh();
+    const auto trySlot = [&](int slot, bool narrow)
+    {
+        if (std::find(taken.begin(), taken.end(), slot) != taken.end()) return false;
+        position_t candidate = botnav::followPosition(state.trail, slot, narrow, b->followDist);
+        // Reuse an unchanged destination and route. Facing in place never moves the trail.
+        if (b->followReserved && slot == b->followSlot && narrow == b->followNarrow &&
+            distance(candidate, b->followGoal) <= 0.6f && botnav::separated(b->followGoal, occupied, 1.5f) &&
+            (!b->path.empty() || distance(character->loc.p, b->followGoal) <= 0.3f)) return true;
+        auto ground = nav ? nav->findClosestValidPoint(candidate) : std::nullopt;
+        if (!ground || botnav::horizontalDistanceSquared(candidate, *ground) > 0.35f * 0.35f ||
+            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, occupied, 1.5f)) return false;
+        if (distance(character->loc.p, *ground) <= 0.3f) b->path.clear();
+        else
+        {
+            auto path = planPath(character, *ground);
+            if (path.empty() || distance(path.back(), *ground) > 0.1f) return false;
+            b->path = std::move(path);
+            b->pathIdx = 0;
+        }
+        if (narrow && (!b->followReserved || !b->followNarrow)) b->followNarrowUntil = now + std::chrono::seconds(3);
+        b->followSlot = slot;
+        b->followNarrow = narrow;
+        b->followGoal = *ground;
+        b->followReserved = true;
+        return true;
+    };
+    const bool keepNarrow = b->followNarrow &&
+        (now - state.lastMovement > std::chrono::seconds(1) || now < b->followNarrowUntil);
+    if (b->followSlot >= 0)
+    {
+        if (keepNarrow && trySlot(b->followSlot, true)) return;
+        if (trySlot(b->followSlot, false)) return;
+        if (trySlot(b->followSlot, true))
+        {
+            b->followNarrowUntil = now + std::chrono::seconds(3);
+            return;
+        }
+    }
+    for (int slot = 0; slot < 12; ++slot)
+    {
+        if (slot == b->followSlot) continue;
+        if (trySlot(slot, false) || trySlot(slot, true)) return;
+    }
+    b->followReserved = false;
+    b->path.clear(); // no reachable free spot: wait, never collapse onto the leader
+}
+
 void stepMovement(Bot* b, float dt)
 {
     CCharEntity* PChar = charOf(b);
@@ -388,37 +831,73 @@ void stepMovement(Bot* b, float dt)
         return;
     }
 
+    const bool enhanced = enhancedMovementFor(PChar);
+    if (b->enhancedMovement != enhanced)
+    {
+        b->enhancedMovement = enhanced;
+        b->followReserved = false;
+        b->followSlot = -1;
+        b->combatReserved = false;
+        b->combatManual = false;
+        b->followRepath = {};
+        if (b->followId != 0)
+        {
+            b->path.clear(); // re-plan when a player enters or leaves this zone
+        }
+    }
+
     // moving cancels a spell: a bot that is casting (a cure on you, say) stands still until the spell is out
     if (PChar->PAI && PChar->PAI->IsCurrentState<CMagicState>())
     {
         return;
     }
 
-    // following: re-plan towards the entity every 1.5 s, stop when close enough
+    // Follow decisions are throttled independently of the smooth movement tick.
     if (b->followId != 0)
     {
-        CBaseEntity* PTarget = PChar->loc.zone->GetEntity(b->followTarg);
-        if (!PTarget || PTarget->id != b->followId || PTarget->getZone() != PChar->getZone())
+        CBaseEntity* PTarget = PChar->GetEntity(b->followTarg);
+        if (!PTarget || PTarget->id != b->followId || PTarget->loc.zone != PChar->loc.zone ||
+            (PTarget->objtype == TYPE_MOB && static_cast<CBattleEntity*>(PTarget)->isDead()))
         {
             b->followId = 0;
+            b->followReserved = false;
+            b->followSlot = -1;
+            b->combatReserved = false;
             b->path.clear();
+        }
+        else if (enhanced && PTarget->objtype == TYPE_MOB)
+        {
+            b->followReserved = false;
+            b->followSlot = -1;
+            if (timer::now() >= b->followRepath)
+            {
+                reserveCombatPosition(b, PChar, static_cast<CBattleEntity*>(PTarget));
+                b->followRepath = timer::now() + std::chrono::milliseconds(b->combatReserved ? 1000 : 3000);
+            }
+        }
+        else if (enhanced && PTarget->objtype == TYPE_PC && !botOf(PTarget->id))
+        {
+            b->combatReserved = false;
+            b->combatManual = false;
+            if (timer::now() >= b->followRepath)
+            {
+                reserveFollowPosition(b, PChar, static_cast<CCharEntity*>(PTarget));
+                b->followRepath = timer::now() + std::chrono::milliseconds(b->followReserved ? 500 : 2000);
+            }
         }
         else
         {
+            b->followReserved = false;
+            b->combatReserved = false;
             const float d = distance(PChar->loc.p, PTarget->loc.p);
             if (d <= b->followDist)
             {
                 b->path.clear();
             }
-            else if (b->path.empty() && d <= b->followDist + 0.8f)
+            else if (!(b->path.empty() && d <= b->followDist + 0.8f) && timer::now() >= b->followRepath)
             {
-                // standing, and the one it follows only shifted a little: it does not shuffle after every step
-            }
-            else if (timer::now() >= b->followRepath)
-            {
-                // (only on the timer: "or when it has no path" re-planned ten times a second for a bot with no route)
-                b->path         = planPath(PChar, PTarget->loc.p);
-                b->pathIdx      = 0;
+                b->path = planPath(PChar, PTarget->loc.p);
+                b->pathIdx = 0;
                 b->followRepath = timer::now() + std::chrono::milliseconds(1000);
             }
         }
@@ -430,7 +909,9 @@ void stepMovement(Bot* b, float dt)
         return;
     }
 
-    float      budget = g_runYalmsPerSec * (PChar->GetSpeed() / 50.0f) * dt;
+    if (!endBotRest(b)) return; // no walking until the server confirms rest has ended
+
+    float      budget = g_runYalmsPerSec * (PChar->GetSpeed() / 50.0f) * std::min(dt, 0.2f);
     position_t pos    = PChar->loc.p;
     uint8      rot    = pos.rotation;
     while (budget > 0 && b->pathIdx < b->path.size())
@@ -438,27 +919,36 @@ void stepMovement(Bot* b, float dt)
         const position_t& next = b->path[b->pathIdx];
         const float       d    = distance(pos, next);
         rot                    = rotationTowards(pos, next);
-        if (d <= budget)
+        position_t wanted = pos;
+        const float step = std::min(d, budget);
+        if (d > 0.001f)
         {
-            pos.x = next.x;
-            pos.y = next.y;
-            pos.z = next.z;
-            budget -= d;
-            b->pathIdx++;
+            const float f = step / d;
+            wanted.x += (next.x - pos.x) * f;
+            wanted.y += (next.y - pos.y) * f;
+            wanted.z += (next.z - pos.z) * f;
         }
-        else
+        position_t checked = pos;
+        auto* nav = PChar->loc.zone->navMesh();
+        checked = wanted;
+        if (enhanced && (!nav || !botnav::groundStep(pos, wanted, checked, [nav, PChar](const position_t& from, const position_t& to, position_t& result)
+            { return nav->moveAlongSurface(from, to, result); })))
         {
-            const float f = budget / d;
-            pos.x += (next.x - pos.x) * f;
-            pos.y += (next.y - pos.y) * f;
-            pos.z += (next.z - pos.z) * f;
-            budget = 0;
+            b->path.clear();
+            b->followRepath = timer::now() + std::chrono::milliseconds(1000);
+            break;
+        }
+        pos = checked;
+        budget -= step;
+        if (d <= step + 0.001f)
+        {
+            ++b->pathIdx;
         }
 
         // following: stop at the follow distance
-        if (b->followId != 0)
+        if (b->followId != 0 && !b->combatReserved && !b->followReserved)
         {
-            if (CBaseEntity* PTarget = PChar->loc.zone->GetEntity(b->followTarg))
+            if (CBaseEntity* PTarget = PChar->GetEntity(b->followTarg))
             {
                 if (distance(pos, PTarget->loc.p) <= b->followDist)
                 {
@@ -469,7 +959,10 @@ void stepMovement(Bot* b, float dt)
         }
     }
 
-    sendPosition(b, pos, rot, true, dt);
+    if (distance(PChar->loc.p, pos) > 0.001f)
+    {
+        sendPosition(b, pos, rot, true, std::min(dt, 0.2f));
+    }
     if (b->pathIdx >= b->path.size())
     {
         b->path.clear();
@@ -485,13 +978,15 @@ void stepWalkingBots()
     const float              dt   = std::min(0.5f, std::chrono::duration<float>(now - last).count());
     last                          = now;
 
+    {
     for (auto& [id, b] : g_bots)
     {
         if (b->online && !b->zoning && (!b->path.empty() || b->followId != 0))
         {
             stepMovement(b.get(), dt);
         }
-    }
+    }    }
+
 }
 
 void upsertSessionRow(Bot* b, CZone* PZone)
@@ -592,6 +1087,9 @@ void logout(Bot* b)
     b->zoning = false;
     b->path.clear();
     b->followId = 0;
+    b->followReserved = false;
+    b->followSlot = -1;
+    b->combatReserved = false;
 }
 
 void callLua(const char* fn, CCharEntity* PChar, const sol::object& arg)
@@ -1189,9 +1687,7 @@ auto action(uint32 charId, GP_CLI_COMMAND_ACTION_ACTIONID id, CBaseEntity* PTarg
     // ("Invalid state: Healing"), which left bots sitting next to a monster they believed they were fighting
     if (PChar->animation == xi::Animation::Healing && id != GP_CLI_COMMAND_ACTION_ACTIONID::HomepointMenu)
     {
-        GP_CLI_COMMAND_CAMP camp{};
-        camp.Mode = static_cast<uint32_t>(GP_CLI_COMMAND_CAMP_MODE::Off);
-        inject(b, camp);
+        if (!endBotRest(b)) return false;
     }
 
     GP_CLI_COMMAND_ACTION pkt{};
@@ -1471,10 +1967,13 @@ class BotsModule : public CPPModule
                            {
                                Bot*         b     = botOf(charId);
                                CCharEntity* PChar = charOf(b);
-                               if (!PChar || !b->online || PChar->isDead() || PChar->PAI->IsEngaged())
+                               if (!PChar || !b->online || PChar->isDead())
                                {
                                    return false;
                                }
+
+                               if (!on) return endBotRest(b);
+                               if (PChar->PAI && PChar->PAI->IsEngaged()) return false;
 
                                const bool healing = PChar->animation == xi::Animation::Healing;
                                if (healing == on)
@@ -1486,6 +1985,9 @@ class BotsModule : public CPPModule
                                {
                                    b->path.clear();
                                    b->followId = 0;
+                                   b->followReserved = false;
+                                   b->followSlot = -1;
+                                   b->combatReserved = false;
                                }
 
                                GP_CLI_COMMAND_CAMP pkt{};
@@ -1541,9 +2043,26 @@ class BotsModule : public CPPModule
                                }
 
                                b->followId = 0;
+
+                               b->followReserved = false;
+
+                               b->followSlot = -1;
+                               b->combatReserved = false;
                                b->path     = planPath(PChar, position_t(x, y, z, 0, 0));
                                b->pathIdx  = 0;
                                return !b->path.empty(); // (false: no way there, or it already stands there)
+                           });
+
+        ::lua.set_function("BotCombatMoveTo", [](uint32 charId, float x, float y, float z) -> bool
+                           {
+                               Bot* b = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || PChar->isDead() || !PChar->loc.zone ||
+                                   (PChar->PAI && PChar->PAI->IsCurrentState<CMagicState>()))
+                               {
+                                   return false;
+                               }
+                               return reserveCombatDestination(b, PChar, position_t(x, y, z, 0, 0));
                            });
 
         ::lua.set_function("BotFollow", [](uint32 charId, const sol::object& target, sol::optional<float> dist) -> bool
@@ -1561,33 +2080,33 @@ class BotsModule : public CPPModule
                                // running); the movement tick re-plans on its own timer.
                                if (b->followId == PTarget->id && b->followTarg == PTarget->targid && PTarget->loc.zone == PChar->loc.zone)
                                {
-                                   b->followDist = dist.value_or(3.0f);
+                                   b->followDist = std::clamp(dist.value_or(3.0f), 0.5f, 20.0f);
                                    return true;
                                }
 
+                               b->followReserved = false;
+                               b->followSlot = -1;
                                b->followId   = PTarget->id;
                                b->followTarg = PTarget->targid;
-                               b->followDist = dist.value_or(3.0f);
+                               b->followDist = std::clamp(dist.value_or(3.0f), 0.5f, 20.0f);
                                b->followRepath = {};
-                               // plan the first leg now: the movement tick only visits bots that have a path
-                               if (PTarget->loc.zone == PChar->loc.zone)
-                               {
-                                   b->path         = planPath(PChar, PTarget->loc.p);
-                                   b->pathIdx      = 0;
-                                   b->followRepath = timer::now() + std::chrono::milliseconds(1500);
-                               }
-                               else
-                               {
-                                   b->path.clear();
-                               }
+                               b->combatReserved = false;
+                               b->path.clear();
                                return true;
                            });
+
+        // Lua can detect the shared reservation system and bypass its old
+        // unreserved flank destinations. BotFollow itself handles mob targets.
+        ::lua["BotCombatFollow"] = ::lua["BotFollow"];
 
         ::lua.set_function("BotStop", [](uint32 charId)
                            {
                                if (Bot* b = botOf(charId))
                                {
                                    b->followId = 0;
+                                   b->followReserved = false;
+                                   b->followSlot = -1;
+                                   b->combatReserved = false;
                                    b->path.clear();
                                }
                            });
@@ -2844,6 +3363,9 @@ class BotsModule : public CPPModule
                 b->zoneSince = timer::now();
                 b->path.clear();
                 b->followId = 0;
+                b->followReserved = false;
+                b->followSlot = -1;
+                b->combatReserved = false;
                 break;
             case 0x0DC: // party invite
                 b->invitePending = true;
