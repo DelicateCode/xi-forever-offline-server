@@ -50,7 +50,8 @@ R.JOB_IDS =
 -- What squad.lua's ruleAction understands, and whether the action needs a name
 -- (F10, 2026-11-27) burstcap = { 'burstcap', n }: a magic burst of at most tier n (1-6); its own kind, so an older server
 -- refuses it instead of bursting with no cap
-local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier' }
+-- (2026-11-29) gaweak = { 'gaweak' }: the best -ga nuke of the element the enemy is weakest to (needs R.ecosystemReady's map server)
+local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false }
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -68,7 +69,8 @@ R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2 }
 R.SUBJECT_STEP = 0x1000
 -- conditions that do not read a subject (a subject on them would mean nothing)
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
-                  PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true }
+                  PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, ENEMY_ECOSYSTEM = true,
+                  OUT_OF_COMBAT = true }
 
 -- (F22 / F20 / F21 / F10 / F18) true when xi_map has the feedback batch's engine (squad.cpp registers SquadCondSubjectEngine)
 function R.subjectReady()
@@ -175,6 +177,12 @@ R.CONDITIONS =
     -- (F1, 2026-11-25) the enemy is of a monster family: { family = NAME } (xi.mobFamily: GOBLIN, ORC, QUADAV ...). The enemy is
     -- the rule's target when that is a monster, else the mate's own enemy, so SELF / PARTY rules can ask: "Goblin -> Barfira".
     ENEMY_FAMILY = 'family',
+    -- (2026-11-29) the enemy is of an ecosystem: { ecosystem = NAME } (xi.ecosystem: UNDEAD, AQUAN, ARCANA ...), the enemy as for
+    -- ENEMY_FAMILY ("Undead -> Holy Circle", "Aquan -> Barwatera"). Needs that map server (R.ecosystemReady).
+    ENEMY_ECOSYSTEM = 'ecosys',
+    -- (2026-11-29) the mate is not fighting: the rule also runs out of combat, when the squad gathers (Protectra / Shellra);
+    -- never in a fight. Needs that map server (R.ecosystemReady).
+    OUT_OF_COMBAT = 'none',
     -- (F2, 2026-11-25) counts, { cmp = AT_LEAST | EXACTLY | AT_MOST | MORE_THAN | FEWER_THAN, count = n, ... }:
     --   PARTY_COUNT { status = NAME or 'ASLEEP' (Sleep, Sleep II, Lullaby) or nil (everyone) }: living party members within
     --               20 yalms of the mate, the mate included, e.g. { status = 'ASLEEP', cmp = 'AT_LEAST', count = 2 } -> Curaga
@@ -189,6 +197,13 @@ R.COUNT_CMP = { AT_LEAST = 0, EXACTLY = 1, AT_MOST = 2, MORE_THAN = 3, FEWER_THA
 R.PARTY_COUNT_MAX = 18
 R.ENEMY_COUNT_MAX = 30
 R.ASLEEP_FILTER = 0xFFFE
+-- (2026-11-29, Discord: "Curaga when 3 members are below 40%") PARTY_COUNT { hp_below = 1-99 }: members below that HP %;
+-- the engine reads the filter range HP_BELOW_FILTER + hp (gambits_container.cpp). Needs that map server (R.partyHpReady).
+R.HP_BELOW_FILTER = 0xF000
+
+function R.partyHpReady()
+    return type(rawget(_G, 'SquadPartyCountHp')) == 'function'
+end
 
 local function isWholeNumber(value, low, high)
     return type(value) == 'number' and value == math.floor(value) and value >= low and value <= high
@@ -210,6 +225,21 @@ function R.familyArg(arg)
     return type(id) == 'number' and id or nil
 end
 
+-- (2026-11-29) { ecosystem = 'UNDEAD' } -> the ecosystem id, or nil; and whether xi_map has the condition (and the -ga weakness pick)
+function R.ecosystemArg(arg)
+    local ecos = type(xi) == 'table' and rawget(xi, 'ecosystem') or nil
+    if type(arg) ~= 'table' or type(ecos) ~= 'table' or type(arg.ecosystem) ~= 'string' then
+        return nil
+    end
+
+    local id = ecos[arg.ecosystem]
+    return type(id) == 'number' and id or nil
+end
+
+function R.ecosystemReady()
+    return type(rawget(_G, 'SquadEcosystemEngine')) == 'function'
+end
+
 -- (F2) { status = 'ASLEEP', cmp = 'AT_LEAST', count = 2 } -> filter | count << 16 | cmp << 24, or nil
 function R.partyCountArg(arg)
     if type(arg) ~= 'table' or R.COUNT_CMP[arg.cmp or 'AT_LEAST'] == nil or not isWholeNumber(arg.count, 0, R.PARTY_COUNT_MAX) then
@@ -217,12 +247,18 @@ function R.partyCountArg(arg)
     end
 
     local filter = 0
-    if arg.status == 'ASLEEP' then
+    if arg.hp_below ~= nil then
+        if arg.status ~= nil or not isWholeNumber(arg.hp_below, 1, 99) then
+            return nil
+        end
+
+        filter = R.HP_BELOW_FILTER + arg.hp_below
+    elseif arg.status == 'ASLEEP' then
         filter = R.ASLEEP_FILTER
     elseif arg.status ~= nil then
         local effects = type(xi) == 'table' and rawget(xi, 'effect') or nil
         filter = type(effects) == 'table' and effects[arg.status] or nil
-        if type(filter) ~= 'number' or filter <= 0 or filter >= R.ASLEEP_FILTER then
+        if type(filter) ~= 'number' or filter <= 0 or filter >= R.HP_BELOW_FILTER then
             return nil
         end
     end
@@ -381,6 +417,10 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, feedback batch)'
     end
 
+    if (name == 'ENEMY_ECOSYSTEM' or name == 'OUT_OF_COMBAT') and not R.ecosystemReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-11-29)'
+    end
+
     -- (F22) the subject: only the keys 1, 2 and of
     for k in pairs(cond) do
         if k ~= 1 and k ~= 2 and k ~= 'of' then
@@ -502,6 +542,14 @@ local function conditionProblem(cond)
         end
 
         return rangeProblem(name .. ' below', arg.below, range)
+    elseif spec == 'ecosys' then
+        if type(arg) ~= 'table' or not isName(arg.ecosystem) then
+            return name .. ' needs { ecosystem = NAME } like UNDEAD'
+        end
+
+        if known('ecosystem', arg.ecosystem) == false then
+            return 'unknown ecosystem ' .. arg.ecosystem
+        end
     elseif spec == 'family' then
         if type(arg) ~= 'table' or not isName(arg.family) then
             return name .. ' needs { family = NAME } like GOBLIN'
@@ -511,7 +559,7 @@ local function conditionProblem(cond)
             return 'unknown monster family ' .. arg.family
         end
     elseif spec == 'pcount' or spec == 'ecount' then
-        local fields = spec == 'pcount' and { status = true, cmp = true, count = true } or { hp_above = true, radius = true, cmp = true, count = true }
+        local fields = spec == 'pcount' and { status = true, hp_below = true, cmp = true, count = true } or { hp_above = true, radius = true, cmp = true, count = true }
         if type(arg) ~= 'table' then
             return name .. ' needs { cmp = AT_LEAST|EXACTLY|AT_MOST|MORE_THAN|FEWER_THAN, count = n, ... }'
         end
@@ -527,6 +575,21 @@ local function conditionProblem(cond)
         end
 
         if spec == 'pcount' then
+            if arg.hp_below ~= nil then
+                if arg.status ~= nil then
+                    return name .. ': hp_below and status cannot both be set'
+                end
+
+                if not R.partyHpReady() then
+                    return name .. ': hp_below needs the updated map server (xi_map)'
+                end
+
+                local problem = rangeProblem(name .. ' hp_below', arg.hp_below, { 1, 99 })
+                if problem then
+                    return problem
+                end
+            end
+
             if arg.status ~= nil and arg.status ~= 'ASLEEP' then
                 if not isName(arg.status) then
                     return name .. ': status must be a status effect name like PETRIFICATION, or ASLEEP'
@@ -761,7 +824,9 @@ function R.ruleProblems(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja, NAME }, { burstcap, tier } or { ranged|nuke|burst }'
+        out[#out + 1] = 'action must be { spell|family|ja, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak }'
+    elseif action[1] == 'gaweak' and not R.ecosystemReady() then
+        out[#out + 1] = 'the -ga nuke against the weakness needs the updated map server (xi_map, 2026-11-29)'
     elseif named == 'tier' then
         if not isWhole(action[2], 1, R.MAX_BURST_TIER) then
             out[#out + 1] = string.format('burstcap needs the highest tier, 1-%d', R.MAX_BURST_TIER)

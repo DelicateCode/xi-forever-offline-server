@@ -102,8 +102,9 @@ local DRAFT_SECS   = 120
 local REPLY_MAX    = 140   -- bytes of one reply line; the game cuts a chat message after 150
 local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this level or below
 -- (version 12, F10) c = burstcap: a magic burst of at most tier NAME (a number 1-6)
-local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap' }
-local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c' }
+-- (2026-11-29, cap gaweak) g = gaweak: the best -ga nuke against the enemy's weakness, without a NAME
+local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak' }
+local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g' }
 local NAMED        = { family = true, ja = true, spell = true, burstcap = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
@@ -183,10 +184,18 @@ function G.decodeCount(name, raw)
     raw = tostring(raw)
     if name == 'ENEMY_FAMILY' then
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { family = raw } or raw
+    elseif name == 'ENEMY_ECOSYSTEM' then -- (2026-11-29) "UNDEAD" <-> { ecosystem = 'UNDEAD' }
+        return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { ecosystem = raw } or raw
     elseif name == 'PARTY_COUNT' then
         local cmp, n, status = string.match(raw, '^([A-Z_]+)%.(%d+)%.?([A-Z0-9_]*)$')
         if cmp == nil then
             return raw
+        end
+
+        -- (2026-11-29, cap pchp) "AT_LEAST.3.HPLT40" = 3 or more members below 40% HP
+        local hpBelow = string.match(status, '^HPLT(%d+)$')
+        if hpBelow ~= nil then
+            return { cmp = cmp, count = tonumber(n), hp_below = tonumber(hpBelow) }
         end
 
         return { cmp = cmp, count = tonumber(n), status = status ~= '' and status or nil }
@@ -230,7 +239,17 @@ function G.encodeCount(v)
         return word(v.family) and v.family or nil
     end
 
-    local allowed = { cmp = true, count = true, status = true, hp_above = true, radius = true }
+    if v.ecosystem ~= nil then
+        for key in pairs(v) do
+            if key ~= 'ecosystem' then
+                return nil
+            end
+        end
+
+        return word(v.ecosystem) and v.ecosystem or nil
+    end
+
+    local allowed = { cmp = true, count = true, status = true, hp_above = true, radius = true, hp_below = true }
     for key in pairs(v) do
         if not allowed[key] then
             return nil
@@ -242,6 +261,14 @@ function G.encodeCount(v)
     end
 
     local head = string.format('%s.%d', v.cmp or 'AT_LEAST', v.count)
+    if v.hp_below ~= nil then
+        if not whole(v.hp_below) or v.status ~= nil or v.hp_above ~= nil or v.radius ~= nil then
+            return nil
+        end
+
+        return string.format('%s.HPLT%d', head, v.hp_below)
+    end
+
     if v.status ~= nil then
         if not word(v.status) or v.hp_above ~= nil or v.radius ~= nil then
             return nil
@@ -661,7 +688,7 @@ function G.encodeRule(rule, index)
             end
 
             return string.format('%s.%d', v.mod, v.below)
-        elseif type(v) == 'table' and (v.family ~= nil or v.cmp ~= nil or v.count ~= nil) then
+        elseif type(v) == 'table' and (v.family ~= nil or v.ecosystem ~= nil or v.cmp ~= nil or v.count ~= nil) then
             return G.encodeCount(v) -- (version 11) ENEMY_FAMILY / PARTY_COUNT / ENEMY_COUNT; nil = not carried
         elseif type(v) == 'table' and word(v.effect) and whole(v.tier) and v.tier >= 1 then
             -- (version 8) { effect = 'MARCH', tier = 2 } -> "MARCH.2" (STATUS / NOT_STATUS); any other key: not carried
@@ -1044,6 +1071,17 @@ function G.caps()
         words[#words + 1] = 'reapply1'
     end
 
+    -- (2026-11-29) pchp: "Party members ... below N% HP" (PARTY_COUNT "CMP.n.HPLTn"); ecosys: ENEMY_ECOSYSTEM; gaweak: the
+    -- -ga nuke against the enemy's weakness (action "gaweak"). Each needs this map server (squad.cpp registers the marker).
+    if R ~= nil and type(R.partyHpReady) == 'function' and R.partyHpReady() then
+        words[#words + 1] = 'pchp'
+    end
+
+    if type(rawget(_G, 'SquadEcosystemEngine')) == 'function' then
+        words[#words + 1] = 'ecosys'
+        words[#words + 1] = 'gaweak'
+    end
+
     -- (F13) smn: the Summoner section (smg, sms, smr, smd, smm, smp); (F12) wsset: the WS gear set (wxg, wxs, wxc, wxl)
     local okS, Smn = pcall(require, 'modules/custom/lua/squad_summoner')
     if okS and type(Smn) == 'table' and type(Smn.getRules) == 'function' then
@@ -1177,7 +1215,8 @@ end
 -- (version 11) withCount: the addon reads the enemy family (y) and count (p, q) arguments (catm "jmf")
 -- (version 12) withV12: the addon reads the long rule form (catm "jmfs"): ERASABLE and the target ENEMY_ADD are offered, with
 -- the feedback batch's map server (R.subjectReady)
-local function baseLists(R, withJa, withMod, withCount, withV12)
+-- (2026-11-29) withEco: the addon reads the ecosystem argument (o) of ENEMY_ECOSYSTEM (catm "jmfso")
+local function baseLists(R, withJa, withMod, withCount, withV12, withEco)
     local engineOk = R.engineReady == nil or R.engineReady()
     local engine2Ok = R.engine2Ready == nil or R.engine2Ready()
     local engine3Ok = R.engine3Ready == nil or R.engine3Ready()
@@ -1207,8 +1246,9 @@ local function baseLists(R, withJa, withMod, withCount, withV12)
     -- existing rules
     lists.c = {}
     for name, spec in pairs(R.CONDITIONS) do
-        if not offered(name) or (ai ~= nil and ai.c ~= nil and ai.c[name] == nil) then
-            -- (not on this server)
+        if not offered(name) or (ai ~= nil and ai.c ~= nil and ai.c[name] == nil)
+            or (name == 'OUT_OF_COMBAT' and not (withV12 and R.ecosystemReady ~= nil and R.ecosystemReady())) then
+            -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server)
         elseif spec == 'ja' then
             if withJa then
                 lists.c[#lists.c + 1] = name .. ':j'
@@ -1225,6 +1265,10 @@ local function baseLists(R, withJa, withMod, withCount, withV12)
             if withCount then
                 -- (version 11, F1/F2) y = a monster family name (xi.mobFamily), p = a party count, q = an enemy count
                 lists.c[#lists.c + 1] = name .. ':' .. ({ family = 'y', pcount = 'p', ecount = 'q' })[spec]
+            end
+        elseif spec == 'ecosys' then
+            if withEco and R.ecosystemReady ~= nil and R.ecosystemReady() then
+                lists.c[#lists.c + 1] = name .. ':o' -- o = an ecosystem name (xi.ecosystem)
             end
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
@@ -1485,9 +1529,11 @@ requests.catm = function(player, w)
     end
 
     -- "j" (version 5) / "jm" (version 6) / "jmf" (version 11) / "jmfs" (version 12): which argument kinds the addon reads
+    -- (2026-11-29) "jmfso": as jmfs, and the addon reads the ecosystem argument (o) of ENEMY_ECOSYSTEM
     local flags = w[4] or ''
-    local v11 = flags == 'jmf' or flags == 'jmfs'
-    local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, flags == 'jmfs')
+    local v12 = flags == 'jmfs' or flags == 'jmfso'
+    local v11 = flags == 'jmf' or v12
+    local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso')
     lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel)
     replyCatalog(player, w[2], lists, CATM_KINDS)

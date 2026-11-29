@@ -29,6 +29,7 @@ end
 local C = W.cfg
 local BRD = 10
 local MAGE_JOBS = { [3] = true, [4] = true, [5] = true, [15] = true, [20] = true, [21] = true } -- WHM BLM RDM SMN SCH GEO
+local RANGED_JOBS = { [11] = true, [17] = true } -- RNG COR
 
 local function flat(a, b)
     local dx, dz = a.x - b.x, a.z - b.z
@@ -141,6 +142,15 @@ function W.spot(bard, others, foe, group)
     end
 
     local pool = (group == 1 and #mages > 0) and mages or (#fighters > 0 and fighters or others)
+    -- (2026-11-29, Discord Norrec: Prelude never reached the Ranger) behind the casters she still keeps the ranged members
+    -- (Ranger, Corsair or party role Ranged) inside her songs' reach: her song rules for "Ranged" name them
+    if pool == mages then
+        pool = {}
+        for _, p in ipairs(mages) do pool[#pool + 1] = p end
+        for _, p in ipairs(fighters) do
+            if RANGED_JOBS[p:getMainJob()] or p:getLocalVar('SQUAD_ROLE') == 4 then pool[#pool + 1] = p end
+        end
+    end
     local sx, sz = 0, 0
     for _, p in ipairs(pool) do
         local q = p:getPos()

@@ -40,9 +40,10 @@ S.base = S.base or {
 -- A Corsair rolls 8 yalms around herself (standing 10 from the foe she reached nobody at the foe); a Geomancer's Indi / Geo aura is
 -- 6 yalms plus the hitbox around her (14 from the foe it covered no one in the fight). The Corsair's reach only matters when party
 -- effects obey their radius (map.TRUST_AOE_RANGE retail, the default), the aura always obeyed it. Off: SQUAD_SPACE.reach = false.
+-- (2026-11-29) the Corsair row is gone: a squad Corsair's rolls reach 20 yalms (scripts/combat/basic/ability_aoe.lua), so she
+-- stands at her usual range (S.base, 10) and the rolls still reach the fighters
 S.reach = S.reach ~= false
 S.reachBase = S.reachBase or {
-    [17] = { 6, 4, true },  -- COR
     [21] = { 5, 4, false }, -- GEO
 }
 

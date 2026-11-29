@@ -537,6 +537,55 @@ function J.roleKeptHint(mate, roleWord, oldJob, newJob, jobName)
         tostring(mate.name), tostring(jobName), roleWord:sub(1, 1):upper() .. roleWord:sub(2))
 end
 
+-- (2026-11-29, Discord Hasuko / Ruri: a NIN changed to WHM kept "tank, melee, TA partner") the settings a mate keeps per main
+-- job: the Role and mode (SQUAD_AI_), the party role (SQUAD_PROLE_), the fight range (SQUAD_RANGE_) and the position
+-- (SQUAD_POS_). Every reader keeps reading the per-mate var; !squad job swaps them: the old job's values are saved under
+-- <var><mate id>_J<job> (stored + 1, so 0 = never saved), and the new job's are loaded when it has any. A job without saved
+-- values keeps what the mate has (the per-mate value is the fallback). The action switches are not part of it.
+J.PER_JOB_VARS = { 'SQUAD_AI_', 'SQUAD_PROLE_', 'SQUAD_RANGE_', 'SQUAD_POS_' }
+
+function J.jobVarName(prefix, mateId, jobId)
+    return string.format('%s%d_J%d', prefix, mateId, jobId)
+end
+
+-- true when the new job had saved values (they are now the mate's); false when nothing was loaded
+function J.swapJobSettings(player, mateId, oldJob, newJob)
+    mateId, oldJob, newJob = tonumber(mateId), tonumber(oldJob), tonumber(newJob)
+    if player == nil or mateId == nil or oldJob == nil or newJob == nil or oldJob == newJob or oldJob <= 0 or newJob <= 0 then
+        return false
+    end
+
+    local loaded = false
+    for _, prefix in ipairs(J.PER_JOB_VARS) do
+        local current = tonumber(player:getCharVar(prefix .. mateId)) or 0
+        player:setCharVar(J.jobVarName(prefix, mateId, oldJob), current + 1)
+        local saved = tonumber(player:getCharVar(J.jobVarName(prefix, mateId, newJob))) or 0
+        if saved > 0 then
+            player:setCharVar(prefix .. mateId, saved - 1)
+            loaded = true
+        end
+    end
+
+    return loaded
+end
+
+-- the mate is deleted: its per-job values go too (only the vars that hold something are written)
+function J.clearJobSettings(player, mateId)
+    mateId = tonumber(mateId)
+    if player == nil or mateId == nil then
+        return
+    end
+
+    for _, prefix in ipairs(J.PER_JOB_VARS) do
+        player:setCharVar(prefix .. mateId, 0)
+        for jobId = 1, 22 do
+            if (tonumber(player:getCharVar(J.jobVarName(prefix, mateId, jobId))) or 0) ~= 0 then
+                player:setCharVar(J.jobVarName(prefix, mateId, jobId), 0)
+            end
+        end
+    end
+end
+
 -- ---------------------------------------------------------------- Sneak Attack / Trick Attack under the Rule Set
 -- squadThiefTick's branch for a thief whose Rule Set uses SA/TA. The engine asks (SQUAD_SATA_REQ = the ability) when a
 -- rule decides to use one; this moves the thief (SQUAD_FLANK, the trust controller), says when the position is right
