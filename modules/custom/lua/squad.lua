@@ -2712,6 +2712,74 @@ function squadCanDualWield(mjob, mlvl, sjob, slvl)
     return (mjob == 13 and (mlvl or 0) >= 10) or (sjob == 13 and (slvl or 0) >= 10)
 end
 
+-- (2026-11-28) A lockstyle look is kept per mate, not per job: a shield look locked while the mate was a Paladin was drawn
+-- over the dagger a Thief/Ninja holds in Sub, so a second weapon "reverted to a shield" at every call. The Sub look is
+-- used only when it is the same kind of thing as what is held there (shield, grip or weapon); else Sub shows what is held.
+-- Returns the looks (a copy when Sub is left out).
+function squadLookFitsSub(looks, worn)
+    if type(looks) ~= 'table' or looks[1] == nil or type(worn) ~= 'table' or worn[1] == nil or worn[1] == 0 then
+        return looks
+    end
+
+    local function kind(itemId)
+        local ok, info = pcall(GetSquadItemInfo, itemId)
+        if not ok or info == nil or not info.valid then
+            return nil
+        end
+
+        if (info.shield or 0) > 0 then return 'shield' end
+        return (info.skill or 0) == 0 and 'grip' or 'weapon'
+    end
+
+    local held, look = kind(worn[1]), kind(looks[1])
+    if held == nil or look == nil or held == look then
+        return looks
+    end
+
+    local copy = {}
+    for slot, item in pairs(looks) do
+        if slot ~= 1 then copy[slot] = item end
+    end
+
+    return copy
+end
+
+-- (2026-11-28) why a second weapon chosen for Sub (code 10 + skill) is not what auto-equip put on, or nil when it is.
+-- levels = { mjob, main level, sjob, sub level, names = jobNames }; worn = the mate's gear for its main job.
+-- Used by !squad weapon to say so (servermenu shows the line in the Gear view).
+function squadSubWhy(levels, worn, code, locks)
+    local skill = code - 10
+    local subInfo = worn[1] and GetSquadItemInfo(worn[1]) or nil
+    if subInfo and subInfo.valid and (subInfo.shield or 0) == 0 and (subInfo.skill or 0) == skill then
+        return nil
+    end
+
+    local names = levels.names or {}
+    if math.floor((locks or 0) / 2) % 2 == 1 then
+        return 'Sub is locked (its padlock): auto-equip leaves it as it is'
+    end
+
+    if not squadCanDualWield(levels[1], levels[2], levels[3], levels[4]) then
+        local subText = (levels[3] or 0) > 0 and string.format('%s %d', names[levels[3]] or '?', levels[4] or 0) or 'no support job'
+        return string.format('no Dual Wield: %s %d / %s. It needs a Ninja of level 10 or more as the main job, or NIN as the support '
+            .. 'job at level 10 or more (the support job is at most half the main level, and never above the mate\'s own NIN level)',
+            names[levels[1]] or '?', levels[2] or 0, subText)
+    end
+
+    local mainInfo = worn[0] and GetSquadItemInfo(worn[0]) or nil
+    local mainSkill = mainInfo and mainInfo.valid and (mainInfo.skill or 0) or 0
+    if mainSkill == 1 or SQUAD_TWO_HANDED[mainSkill] then
+        return string.format('Main holds %s (%s), which takes both hands', mainInfo.name or 'a weapon', SQUAD_WTYPE_NAME[mainSkill] or '?')
+    end
+
+    if mainInfo == nil or not mainInfo.valid then
+        return 'Main is empty: auto-equip found no weapon for Main'
+    end
+
+    return string.format('no %s that this job can wear (and that auto-equip rates as useful) has been given to the squad '
+        .. '(the one in Main counts too, unless it is Rare)', SQUAD_WTYPE_NAME[skill] or 'weapon')
+end
+
 -- what may go in Sub beside this Main: nil = fine, else the reason (main/sub item infos from GetSquadItemInfo).
 -- dual: false = this mate has no Dual Wield (a second weapon is refused); nil or true = not checked / it has.
 function squadSubConflict(mainInfo, subInfo, dual)
@@ -2904,10 +2972,21 @@ function squadAutoEquip(player, mate)
         return info and info.valid and info or nil
     end
 
+    -- (2026-11-28) a piece is kept out of a second slot only when it is Rare, as for gear chosen by hand
+    -- (squadGearConflict): two of the same dagger (Main and Sub), ring or earring are fine. Given gear is unlocked
+    -- for the whole squad, so there is no count of copies to run out of.
+    SQUAD_RARE = SQUAD_RARE or {}
+    local function rare(itemId)
+        if SQUAD_RARE[itemId] == nil then SQUAD_RARE[itemId] = squadGearIsRare(itemId) == true end
+        return SQUAD_RARE[itemId]
+    end
     local used, pick = {}, {}
+    local function use(itemId)
+        if itemId and itemId ~= 0 and rare(itemId) then used[itemId] = true end
+    end
     for slot = 0, 15 do
         if locked(slot) and mate.equip[job][slot] then
-            used[mate.equip[job][slot]] = true
+            use(mate.equip[job][slot])
         end
     end
 
@@ -2918,7 +2997,7 @@ function squadAutoEquip(player, mate)
             end
 
             if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info)) then
-                used[c.id] = true
+                use(c.id)
                 return c.id, c.info
             end
         end
@@ -2945,10 +3024,41 @@ function squadAutoEquip(player, mate)
             mainId = mate.equip[job][0]
             mainInfo = infoOf(mainId)
             mainId = mainInfo and mainId or nil
-            if mainId then used[mainId] = true end
+            if mainId then use(mainId) end
         end
     else
-        mainId, mainInfo = best(0, mainFits)
+        -- (2026-11-28) Main on Any, Sub chosen: Main is picked to go with that choice when a piece of it is there
+        -- (a shield or a second weapon: a one-handed Main; a grip: a two-handed Main). Before, Main took the best weapon
+        -- of any kind, often two-handed, and the shield chosen for Sub was then ignored. Nothing that fits: as before.
+        local subKind = nil
+        if not locked(1) and wantSub == 1 then
+            subKind = function(i) return (i.shield or 0) > 0 end
+        elseif not locked(1) and wantSub == 2 then
+            subKind = function(i) return (i.shield or 0) == 0 and (i.skill or 0) == 0 end
+        elseif not locked(1) and wantSub > 10 and squadCanDualWield(job, levelsFor(mate, nil, player)) then
+            subKind = function(i) return (i.shield or 0) == 0 and (i.skill or 0) == wantSub - 10 end
+        end
+
+        local subThere = false
+        for _, c in ipairs(cand) do
+            if subKind and not (scored and c.score < 0) and hasBit(c.info.slot, 1) and subKind(c.info) then
+                subThere = true
+                break
+            end
+        end
+
+        if subThere then
+            local twoHanded = wantSub == 2
+            mainId, mainInfo = best(0, function(i)
+                local sk = i.skill or 0
+                local fits = twoHanded and SQUAD_TWO_HANDED[sk] == true or (not twoHanded and sk ~= 1 and not SQUAD_TWO_HANDED[sk])
+                return fits and mainFits(i)
+            end)
+        end
+
+        if mainId == nil then
+            mainId, mainInfo = best(0, mainFits)
+        end
         pick[0] = mainId
     end
 
@@ -3136,14 +3246,15 @@ local function callMate(player, mate)
 
     ensureStarterGear(player, mate)
     if player:getCharVar('SQUAD_AUTOEQUIP') == 1 then
-        pcall(squadAutoEquip, player, mate)
+        local okA, errA = pcall(squadAutoEquip, player, mate)
+        if not okA then print('[squad] auto-equip failed for ' .. tostring(mate.name) .. ': ' .. tostring(errA)) end   -- (2026-11-28: was silent)
     end
 
     -- (2026-11-19, Meli, lilibun: synced mates came out naked and unarmed) under a Level Sync a piece above the synced
     -- level used to be left off entirely. Now: weapons and ammo (slots 0-3) stay on, so the mate can fight and use
     -- weapon skills; armour above the level gives no stats but still shows (as a look), unless a lockstyle is set there.
     local outfit, looks = require('modules/custom/lua/squad_equipment').projectSpawnGear(
-        mate.equip[mate.mjob], squadLockstyleGet(player, mate.id), main, synced,
+        mate.equip[mate.mjob], squadLookFitsSub(squadLockstyleGet(player, mate.id), mate.equip[mate.mjob]), main, synced,
         itemLevel, SQUAD_LS_SLOTS, STARTER_MARK)
 
     local okFix, _, fixed = pcall(function() return squadOutfitFix(outfit, squadCanDualWield(mate.mjob, main, sub, subLevel)) end)
@@ -6285,7 +6396,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         squadGearLockSet(player, mate.id, job, slotIndex, false)
         local what = which == 'main' and (code == 0 and 'any weapon' or ('the best ' .. SQUAD_WTYPE_NAME[code])) or (code == 0 and 'the usual choice' or squadSubTypeName(code))
         if player:getCharVar('SQUAD_AUTOEQUIP') == 1 then
-            pcall(squadAutoEquip, player, mate)
+            local okA, errA = pcall(squadAutoEquip, player, mate)
+            if not okA then say(player, '(Auto-equip failed: ' .. tostring(errA) .. ')') end   -- (2026-11-28: was silent)
             local worn = mate.equip[job] or {}
             local id = worn[slotIndex]
             local info = id and GetSquadItemInfo(id) or nil
@@ -6293,6 +6405,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 which == 'main' and 'Main' or 'Sub', what, (info and info.valid) and info.name or 'nothing'))
             if which == 'main' and code > 0 and (info == nil or not info.valid or (info.skill or 0) ~= code) then
                 say(player, string.format('(No %s that %s can wear has been given to the squad yet: Main stays as it is.)', SQUAD_WTYPE_NAME[code], mate.name))
+            end
+            -- (2026-11-28) a second weapon for Sub that was not put on: say why (it used to just fall back to a shield)
+            if which == 'sub' and code > 10 then
+                local m1, s1, sl1 = levelsFor(mate, nil, player)
+                local okW, why = pcall(squadSubWhy, { job, m1, s1, sl1, names = jobNames }, worn, code, squadGearLocks(player, mate.id, job))
+                if okW and why then
+                    say(player, string.format('(%s: Sub is not %s: %s.)', mate.name, squadSubTypeName(code), why))
+                elseif not okW then
+                    say(player, '(Sub check failed: ' .. tostring(why) .. ')')
+                end
             end
         else
             say(player, string.format('%s (%s) %s: %s. It is used when Auto-equip is on (or with !squad autoequip now %d).', mate.name,
