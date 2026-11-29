@@ -210,6 +210,8 @@ custom/lua/forever_whistle.lua
 custom/lua/forever_ring.lua
 # The tutorial (Alaune / Gulldago / Selele) our way: no Records of Eminence or Trust steps, the Forever Ring at the end
 custom/lua/tutorial_forever.lua
+# Stringcutter (23030) and Carbuncle's Crescent (23031): standalone weapons, the game files from the kit's weapons/ (launcher)
+custom/sql/hurami_standalone_weapons.sql
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua
