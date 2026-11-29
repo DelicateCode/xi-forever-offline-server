@@ -25,7 +25,7 @@ end
 
 -- (2026-11-26, the user) 7 mates to keep, was 6. Only how many you can own: the party still holds 6 (MAX_ACTIVE below).
 -- The launcher's New mate uses the same number (MAX_SLOTS in launcher_squad.py): change both together.
-local MAX_SLOTS = 7         -- squad mates you can keep
+local MAX_SLOTS = 9         -- squad mates you can keep (2026-11-29: 9, was 7; Dugahst)
 local MAX_ACTIVE = 5        -- a party holds 6 including you
 local MAX_LEVEL = 75        -- 75-era server
 local SUB_UNLOCK_LEVEL = 18 -- sub job unlocks at main level 18, like retail
@@ -211,6 +211,24 @@ local function voiceFor(name)
     return dialogue.voiceOrder[(sum % #dialogue.voiceOrder) + 1]
 end
 
+-- (2026-11-29, yuzz: co-op guests see the host talking to the squad but never the squad's answers) a squad line said
+-- in party chat goes to the other real players in your party too (co-op guests, the dualbox character); bots are left
+-- out. Global: squad.lua is at the 200-local limit.
+function squadPartyEcho(player, text, channel, name)
+    if channel ~= 4 then
+        return
+    end
+
+    pcall(function()
+        for _, member in pairs(player:getParty() or {}) do
+            if member:getObjType() == xi.objType.PC and member:getID() ~= player:getID() and
+                member:getCharVar('[Bot]Started') == 0 and not (BotIsBot ~= nil and BotIsBot(member:getID())) then
+                member:printToPlayer(text, channel, name)
+            end
+        end
+    end)
+end
+
 -- Makes a squad mate say a line for this event in your party chat. The mate's own lines (edited in the launcher's
 -- Squad tab) come first; otherwise the lines of their voice are used. vars fills in {item}, {level}, {zone}, {job}, ...
 local function speak(player, name, event, vars)
@@ -246,6 +264,7 @@ local function speak(player, name, event, vars)
     end)
 
     player:printToPlayer(text, 4, name) -- shows in party chat as if the mate said it
+    squadPartyEcho(player, text, 4, name)
 end
 
 -- Same, from the squad mate's own entity (looks the player up by the id saved at spawn when needed)
@@ -2536,6 +2555,7 @@ local function chatRead(player)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
             local channel = type(xi.squad.shell) == 'table' and xi.squad.shell.channelForReply(player, mate) or 4
             player:printToPlayer(text, channel, mate)
+            squadPartyEcho(player, text, channel, mate)
             print(string.format('[squad] chat %s: %s', mate, text))
         elseif kind == 'NOTE' and text ~= '' then
             player:printToPlayer('[Squad] ' .. text)

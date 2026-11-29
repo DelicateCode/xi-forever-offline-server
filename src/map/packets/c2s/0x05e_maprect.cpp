@@ -346,8 +346,18 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                 // A rental chocobo cannot be taken into a zone that does not permit riding.
                 if (isRidingRentalChocobo(PChar) && !zoneutils::CanZoneUseMisc(PZoneLine->destinationZoneId, xi::ZoneMisc::Mount))
                 {
-                    denyZone(PChar, MsgStd::CannotEnterAreaWhileMounted);
-                    return;
+                    // (XI: Forever Offline, 2026-11-29, Josh) main.ZONE_AUTO_DISMOUNT 1: get off and go through, like retail
+                    // today (the chocobo goes home); 0 = the era refusal
+                    if (settings::get<uint8>("main.ZONE_AUTO_DISMOUNT") > 0)
+                    {
+                        PChar->animation = xi::Animation::None;
+                        PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);
+                    }
+                    else
+                    {
+                        denyZone(PChar, MsgStd::CannotEnterAreaWhileMounted);
+                        return;
+                    }
                 }
 
                 if (isMogHouseEntrance)
