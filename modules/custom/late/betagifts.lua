@@ -120,6 +120,15 @@ command.onTrigger = function(player)
         say(player, string.format('%s is not on this server yet (it comes with an update).', name))
     end
 
+    -- (2026-11-29) the Forever crab mount (mounts.lua), a key item: given back if it's missing
+    local M = xi.xifoMounts
+    if M and type(M.giveForeverCrab) == 'function' then
+        local ok, given = pcall(M.giveForeverCrab, player, true)
+        if ok and given then
+            say(player, 'From the XI: Forever Offline team: the Forever Crab mount.')
+        end
+    end
+
     if #missing == 0 then
         say(player, 'You already have every Forever gift. (One waiting in your delivery box counts once you take it out.)')
         return

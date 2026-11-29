@@ -10,7 +10,7 @@
 -- Sources:
 --   drops (rolled for each of your characters that gets the kill credit, once per source):
 --     Beetle 8% all beetles, Coeurl 5% all coeurls, Goobbue 5% all goobbues, Red Raptor 1% all raptors,
---     Crab 3% and Bubble Crab 1% all crabs, Bomb 5% all bombs, Red Crab / Sheep / Morbol 15% from their families' NMs,
+--     Crab 3% all crabs, Bomb 5% all bombs, Red Crab / Sheep / Morbol 15% from their families' NMs,
 --     Crawler 10% from Awd Goggie, Adamantoise 50% from Adamantoise and Aspidochelone
 --   kill count: Golden Bomb after 200 bombs
 --   battlefields (15% per win): Buffalo (Holy Cow, Horns of War, Hostile Herbivores),
@@ -24,6 +24,9 @@
 --   Hardcore (Iron / Steel / Silver / Randomized): each 10-level milestone on a job also gives one random out-of-era
 --     mount you don't have (Tulfaire, War Machine, Xzomit, ...). Those are hardcore only.
 --   Randomized characters: every source above gives a random mount they don't have yet (any mount) instead.
+--   Forever crab (2026-11-29): the Bubble Crab mount repainted by the launcher (purple, a crystal on the claw, a design on
+--     the back): XI: Forever Offline's beta gift. Every character gets it once at log in (everyone is a beta tester),
+--     and !betagifts gives it again if it's missing. Not random for Randomized characters, not dropped by crabs.
 -- Bots never get mounts. !mounts lists yours and how to get the rest.
 -----------------------------------
 require('modules/module_utils')
@@ -44,7 +47,7 @@ M.NAMES =
     [20] = 'Omega', [21] = 'Coeurl', [22] = 'Goobbue', [23] = 'Raaz', [24] = 'Levitus', [25] = 'Adamantoise',
     [26] = 'Dhalmel', [27] = 'Doll', [28] = 'Golden Bomb', [29] = 'Buffalo', [30] = 'Wivre', [31] = 'Red Raptor',
     [32] = 'Iron Giant', [33] = 'Byakko', [34] = 'Noble Chocobo', [35] = 'Ixion', [36] = 'Phuabo', [37] = 'Craklaw',
-    [38] = 'Alicorn', [39] = 'Bubble Crab',
+    [38] = 'Alicorn', [39] = 'Forever Crab',
 }
 
 -- out of era: hardcore milestone rolls only
@@ -52,7 +55,7 @@ M.LATER = { 14, 15, 16, 17, 18, 19, 23, 24, 30, 32, 35, 37, 38 }
 
 -- every mount a Randomized character can roll
 M.ALL = {}
-for id = 2, 39 do
+for id = 2, 38 do -- (39, the Forever crab, is a gift, never rolled)
     M.ALL[#M.ALL + 1] = id
 end
 
@@ -84,7 +87,7 @@ M.HOW =
     [33] = 'finish the Zilart missions',
     [34] = 'reach rank 10 in your nation',
     [36] = 'clear all three Promyvions',
-    [39] = 'crabs (1%)',
+    [39] = 'the XI: Forever Offline beta gift (!betagifts)',
 }
 M.ORDER = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 18, 20, 21, 22, 25, 26, 27, 28, 29, 31, 33, 34, 36, 39 }
 
@@ -96,7 +99,7 @@ M.FAMILY_DROPS =
     [FAMILY.COEURL  or 43]  = { { 21, 5 } },
     [FAMILY.GOOBBUE or 144] = { { 22, 5 } },
     [FAMILY.RAPTOR  or 129] = { { 31, 1 } },
-    [FAMILY.CRAB    or 11]  = { { 4, 3 }, { 39, 1 } },
+    [FAMILY.CRAB    or 11]  = { { 4, 3 } },
     [FAMILY.BOMB    or 22]  = { { 6, 5 } },
 }
 local BOMB_FAMILY = FAMILY.BOMB or 22
@@ -326,8 +329,30 @@ M.checkMilestones = function(player)
     end
 end
 
+M.FOREVER_CRAB = 39
+local VAR_FCRAB = '[Mount]FCrab'
+
+-- the Forever crab: once per character (a character that lost it gets it back with !betagifts)
+M.giveForeverCrab = function(player, force)
+    if isBot(player) or not M.enabled() or M.has(player, M.FOREVER_CRAB) then
+        return false
+    end
+    if not force and player:getCharVar(VAR_FCRAB) ~= 0 then
+        return false
+    end
+
+    player:setCharVar(VAR_FCRAB, 1)
+    return M.give(player, M.FOREVER_CRAB, 'a gift for the XI: Forever Offline beta')
+end
+
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
+
+    if not zoning then
+        player:timer(6000, function(p)
+            pcall(M.giveForeverCrab, p)
+        end)
+    end
 
     player:timer(4000, function(p)
         local ok, err = pcall(M.checkMilestones, p)
