@@ -338,6 +338,7 @@ local function usage(player)
     say(player, '!squad blu <slot> [set | unset <spell>] | clear | auto | save | load <name> | builds   - a Blue Mage mate\'s set blue magic (automatic until you pick)')
     say(player, '!squad follow close | normal | far   - how closely your mates follow you')
     say(player, '!squad town on | off   - on (the default): mates wait outside towns and rejoin you when you leave, no call timer')
+    say(player, '!squad idle on | off   - on (the default): while you stand still out of a fight, mates do an emote now and then and may sit down')
     say(player, '!squad order <slots, e.g. 3,1,2,4,5>   - who "call all" brings out first (and party order)   |   !squad order reset')
     say(player, '!squad camp rest on | off   - mates sit and rest at camp while the pull is out')
     say(player, '!squad camp wait on | off   - on: the puller waits while you rest or are low on MP (off, the default: it keeps pulling)')
@@ -3496,6 +3497,12 @@ local function callMate(player, mate)
         if restTick ~= nil then
             restTick(mobArg)
         end
+        if SQUAD_IDLEFUN ~= nil then
+            pcall(SQUAD_IDLEFUN.tick, mobArg, owner) -- (2026-11-30) idle emotes and /sit while you stand still
+        end
+        if SQUAD_RESTPOSE ~= nil then
+            pcall(SQUAD_RESTPOSE.tick, mobArg, owner) -- (2026-11-30) tells servermenu when this mate sits down or gets up
+        end
         if owner ~= nil and xi.squad.summonerIdle ~= nil then
             xi.squad.summonerIdle(mobArg, owner) -- (F13: a Summoner between fights)
         end
@@ -4289,6 +4296,409 @@ function SQUAD_DELAY.secs(player, mateId, job)
     return SQUAD_DELAY.MAGE_JOBS[job or 0] and SQUAD_DELAY.MAGE_SECS or 0
 end
 
+-----------------------------------
+-- (2026-11-30, Discord: "there are no animations for /heal") The rest pose. A resting mate has the HEALING pose (with you,
+-- Rest in fights, idle rest), and the game client never shows a pose on a squad mate: it drops the pose from the
+-- update. Ashita can set it in the client, so the server tells the player's servermenu which mates sit:
+-- squadpanel:rest|<the mate's target index>|<1 sits, 0 stands>, once per change, only after the menu asked for it
+-- (!squad restpose on, offered as the cap word restpose). A player without the menu never sees these lines.
+-- Global table: this file is at Lua's limit for locals.
+-----------------------------------
+SQUAD_RESTPOSE = SQUAD_RESTPOSE or {}
+
+SQUAD_RESTPOSE.HEAL = 33 -- (the /heal pose: resting)
+SQUAD_RESTPOSE.SIT  = 47 -- (the /sit pose: idle, SQUAD_IDLEFUN below; only shown, the mate's real pose stays as it is)
+
+-- the pose the client should show for this mate: 0 standing
+function SQUAD_RESTPOSE.pose(mob)
+    if not mob:isAlive() then
+        return 0
+    end
+
+    if mob:getAnimation() == xi.animation.HEALING then
+        return SQUAD_RESTPOSE.HEAL
+    end
+
+    return mob:getLocalVar('SQUAD_IDLE_SIT') == 1 and SQUAD_RESTPOSE.SIT or 0
+end
+
+-- one mate's TICK: squadpanel:rest|<target index>|<pose> when it changes. SQUAD_REST_SHOWN: the pose said + 1 (0 = not
+-- said yet)
+function SQUAD_RESTPOSE.tick(mob, owner)
+    if owner == nil or owner:getObjType() ~= xi.objType.PC or owner:getLocalVar('SQUAD_RESTPOSE') == 0 then
+        return
+    end
+
+    local pose = SQUAD_RESTPOSE.pose(mob)
+    local shown = mob:getLocalVar('SQUAD_REST_SHOWN')
+    if shown == pose + 1 then
+        return
+    end
+
+    mob:setLocalVar('SQUAD_REST_SHOWN', pose + 1)
+    if shown == 0 and pose == 0 then
+        return -- (standing, as the client already shows it: nothing to say)
+    end
+
+    say(owner, string.format('squadpanel:rest|%d|%d', mob:getTargID(), pose))
+end
+
+-----------------------------------
+-- (2026-11-30) Idle: out of a fight, while you stand still, the squad looks alive. After IDLE_EMOTE_AFTER seconds a
+-- mate now and then does a calm emote (one mate every EMOTE_GAP seconds, for the whole squad; motion only, nothing in
+-- the chat log); after about SIT_AFTER seconds each mate may sit down (/sit, SIT_CHANCE of them, at their own moment).
+-- The /sit is only shown (SQUAD_RESTPOSE: servermenu sets it in the client); the mate's real pose is untouched, so
+-- nothing it does changes. A mate that needs HP or MP rests (/heal) as before, which takes over. Everything stops when
+-- you move, a fight starts or the mate has something to do. !squad idle on | off (char var SQUAD_IDLE_OFF), on by default.
+-- Global table: this file is at Lua's limit for locals.
+-----------------------------------
+SQUAD_IDLEFUN = SQUAD_IDLEFUN or {}
+SQUAD_IDLEFUN.EMOTE_AFTER = 20
+SQUAD_IDLEFUN.EMOTE_GAP   = { 30, 90 }
+SQUAD_IDLEFUN.SIT_AFTER   = { 45, 120 } -- (r17, the owner: "they all sit a little too soon")
+SQUAD_IDLEFUN.SIT_CHANCE  = 60
+SQUAD_IDLEFUN.MATE_MOVE   = 0.3
+-- xi.emote ids (data/enums/emote.yaml): BOW, WAVE, JOY, STAGGER, SIGH, THINK, HURRAY
+SQUAD_IDLEFUN.EMOTES = { 1, 8, 11, 18, 19, 32, 43 }
+-- seated (/sit): the ones a seated character does in the game (WAVE, YES, LAUGH, CLAP)
+SQUAD_IDLEFUN.SEATED_EMOTES = { 8, 7, 4, 13 }
+SQUAD_IDLEFUN.SEATED_FOR  = { 120, 240 } -- a seated mate gets up after this long, does an emote ...
+SQUAD_IDLEFUN.UP_FOR      = { 20, 60 }   -- ... and sits down again after this long
+SQUAD_IDLEFUN.UP_EMOTE    = 2            -- (seconds after it got up: the client shows it standing first)
+-- The ring (trust_controller.cpp RingHold, squad_ring.h): while you stand still (or rest with /heal) the mates stand
+-- around you, each RING_R yalms x 100 out, instead of in the follow line. Each mate joins at its own moment, RING_JOIN
+-- seconds after the ring began (the owner: "not all at once"); one that wants to rest goes at once. A mate's SQUAD_RING
+-- (read by the map server) lapses RING_SEC after the last tick that kept it; it sits or rests only RING_SETTLE seconds
+-- after it joined and once it stands still.
+SQUAD_IDLEFUN.RING_SEC    = 3
+SQUAD_IDLEFUN.RING_SETTLE = 2
+SQUAD_IDLEFUN.RING_R      = { 250, 400 }
+SQUAD_IDLEFUN.RING_JOIN   = { 0, 20 }
+-- (r18, the owner: the even ring "did not feel random or natural") a loose group instead: each mate its own random spot
+-- GROUP_R yalms from you, never within GROUP_AHEAD degrees of straight ahead, GROUP_GAP from you and the others; a mate
+-- already within STAY_WITHIN stays where it is. Facing: FACE_YOU % you, FACE_MATE % the nearest other mate, the rest
+-- anywhere. Now and then (WANDER) a standing mate takes a few steps to a new spot.
+SQUAD_IDLEFUN.GROUP_R     = { 2.0, 5.0 }
+SQUAD_IDLEFUN.GROUP_AHEAD = 50
+SQUAD_IDLEFUN.GROUP_GAP   = 1.5
+SQUAD_IDLEFUN.STAY_WITHIN = 4.5
+SQUAD_IDLEFUN.FACE_YOU    = 45
+SQUAD_IDLEFUN.FACE_MATE   = 30
+SQUAD_IDLEFUN.WANDER      = { 120, 300 }
+-- (r19, the owner: players may think a seated squad will not fight, and not everyone reads tooltips) a one-time hint
+-- per character the first time a mate sits (char var SQUAD_IDLE_HINT), and a short line in party chat now and then
+-- (UP_CHANCE %, at most one per UP_GAP seconds for the squad; not with !squad chat off) when a fight gets a seated mate up
+SQUAD_IDLEFUN.HINT = 'Your squad relaxes while you wait. They get up and fight the moment a fight starts. ' ..
+    '(Idle in the Squads menu, or !squad idle off, turns it off.)'
+SQUAD_IDLEFUN.UP_CHANCE = 35
+SQUAD_IDLEFUN.UP_GAP    = 60
+SQUAD_IDLEFUN.UP_LINES  = {
+    'Up we go!', 'Finally, some action.', 'Right, break\'s over.', 'On my feet!', 'I was just getting comfortable...',
+    'Here they come!', 'Coming!', 'Already? Fine, fine.',
+}
+
+-- a fight got this seated mate up: now and then it says so
+function SQUAD_IDLEFUN.upLine(mob, master)
+    local now = os.time()
+    if master:getCharVar('SQUAD_CHAT_OFF') == 1 or now < master:getLocalVar('SQUAD_IDLE_UPLINE_AT') or
+        math.random(1, 100) > SQUAD_IDLEFUN.UP_CHANCE
+    then
+        return
+    end
+
+    master:setLocalVar('SQUAD_IDLE_UPLINE_AT', now + SQUAD_IDLEFUN.UP_GAP)
+    local lines = SQUAD_IDLEFUN.UP_LINES
+    pcall(function() master:printToPlayer(lines[math.random(1, #lines)], 4, mob:getPacketName()) end)
+end
+
+function SQUAD_IDLEFUN.on(master)
+    return master:getCharVar('SQUAD_IDLE_OFF') ~= 1
+end
+
+-- true while this mate may sit or do an emote: out of every fight, with nothing to do
+function SQUAD_IDLEFUN.free(mob, master)
+    if not master:isAlive() or master:isEngaged() or mob:isEngaged() or SQUAD_F18.partyFighting(master) then
+        return false
+    end
+
+    if mob:getLocalVar('SQUAD_PULL_PHASE') ~= 0 or master:getLocalVar('SQUAD_ATTACK_TARGET') ~= 0 or
+        mob:getLocalVar('SQUAD_REST_FIGHT_ON') ~= 0 or mob:getAnimation() ~= xi.animation.NONE
+    then
+        return false
+    end
+
+    local enc, dec = SQUAD_IDLEREST.enc, SQUAD_IDLEREST.dec
+    local p = mob:getPos()
+    local still = math.sqrt((p.x - dec(mob:getLocalVar('SQUAD_IF_X'))) ^ 2 + (p.z - dec(mob:getLocalVar('SQUAD_IF_Z'))) ^ 2)
+        <= SQUAD_IDLEFUN.MATE_MOVE
+    mob:setLocalVar('SQUAD_IF_X', enc(p.x))
+    mob:setLocalVar('SQUAD_IF_Z', enc(p.z))
+    if not still then
+        return false
+    end
+
+    local okA, action = pcall(function() return mob:getCurrentAction() end)
+    return not okA or action == 16 or action == 0
+end
+
+-- true while the squad should stand in the ring around you: Idle on, out of every fight, no camp here, and you have stood
+-- still STILL_SEC seconds or rest (/heal)
+function SQUAD_IDLEFUN.ringWanted(master, stillFor)
+    if not SQUAD_IDLEFUN.on(master) or not master:isAlive() or master:isEngaged() or SQUAD_F18.partyFighting(master) or
+        master:getLocalVar('SQUAD_ATTACK_TARGET') ~= 0 or campHere(master)
+    then
+        return false
+    end
+
+    return stillFor >= SQUAD_IDLEREST.STILL_SEC or master:getAnimation() == xi.animation.HEALING
+end
+
+-- keeps the ring on (SQUAD_RING) and lays it out once per still spell: where you stand and face then (it stays put while
+-- you turn)
+function SQUAD_IDLEFUN.ringTick(master, now, stillAt, stillFor)
+    if not SQUAD_IDLEFUN.ringWanted(master, stillFor) then
+        return
+    end
+
+    if master:getLocalVar('SQUAD_RING_FOR') ~= stillAt then
+        local p = master:getPos()
+        master:setLocalVar('SQUAD_RING_FOR', stillAt)
+        master:setLocalVar('SQUAD_RING_SINCE', now)
+        master:setLocalVar('SQUAD_RING_X', SQUAD_IDLEREST.enc(p.x))
+        master:setLocalVar('SQUAD_RING_Z', SQUAD_IDLEREST.enc(p.z))
+        master:setLocalVar('SQUAD_RING_ROT', (p.rot or 0) + 1)
+    end
+
+    master:setLocalVar('SQUAD_RING', now + SQUAD_IDLEFUN.RING_SEC)
+end
+
+-- this mate's moment to join the ring of this still spell; pull: it wants to rest, so it goes now
+function SQUAD_IDLEFUN.joinAt(mob, now, stillAt, pull)
+    if pull then
+        if mob:getLocalVar('SQUAD_RING_JOIN_FOR') ~= stillAt or mob:getLocalVar('SQUAD_RING_JOIN') > now then
+            mob:setLocalVar('SQUAD_RING_JOIN_FOR', stillAt)
+            mob:setLocalVar('SQUAD_RING_JOIN', now)
+        end
+    elseif mob:getLocalVar('SQUAD_RING_JOIN_FOR') ~= stillAt then
+        mob:setLocalVar('SQUAD_RING_JOIN_FOR', stillAt)
+        mob:setLocalVar('SQUAD_RING_JOIN', now + math.random(SQUAD_IDLEFUN.RING_JOIN[1], SQUAD_IDLEFUN.RING_JOIN[2]))
+    end
+
+    return mob:getLocalVar('SQUAD_RING_JOIN')
+end
+
+-- true while this mate must not sit down yet: the ring is due or on and it is not on its spot yet (it would glide there
+-- seated). key: the caller's own local vars for "where it stood last time" (restTick and the idle tick both ask, in one
+-- AI tick). pull: it wants to rest: it joins the ring now instead of at its own moment.
+function SQUAD_IDLEFUN.holdSit(mob, master, key, pull)
+    local now = os.time()
+    local stillAt = master:getLocalVar('SQUAD_STILL_AT')
+    local stillFor = stillAt > 0 and now - stillAt or 0
+    if SQUAD_IDLEFUN.ringWanted(master, stillFor) and master:getLocalVar('SQUAD_RING_FOR') ~= stillAt then
+        if pull then
+            SQUAD_IDLEFUN.joinAt(mob, now, stillAt, true)
+        end
+
+        return true -- (due, not laid out yet: this tick's idle step does it)
+    end
+
+    if master:getLocalVar('SQUAD_RING') <= now then
+        return false
+    end
+
+    if mob:getLocalVar('SQUAD_RING') <= now then
+        SQUAD_IDLEFUN.joinAt(mob, now, stillAt, pull)
+        return true -- (not in the ring yet: its idle step brings it in)
+    end
+
+    local enc, dec = SQUAD_IDLEREST.enc, SQUAD_IDLEREST.dec
+    local p = mob:getPos()
+    local moved = math.sqrt((p.x - dec(mob:getLocalVar(key .. '_X'))) ^ 2 + (p.z - dec(mob:getLocalVar(key .. '_Z'))) ^ 2)
+        > SQUAD_IDLEFUN.MATE_MOVE
+    mob:setLocalVar(key .. '_X', enc(p.x))
+    mob:setLocalVar(key .. '_Z', enc(p.z))
+    return moved or now - mob:getLocalVar('SQUAD_RING_SINCE') < SQUAD_IDLEFUN.RING_SETTLE
+end
+
+-- the game's rotation (0-255) from a to b (utils.cpp worldAngle)
+function SQUAD_IDLEFUN.rotTo(ax, az, bx, bz)
+    local r = math.floor(-(math.atan2 or math.atan)(bz - az, bx - ax) * 128 / math.pi)
+    return (r % 256 + 256) % 256
+end
+
+-- this mate's spot and facing in the loose group (SQUAD_RING_SX/SZ/FACE, read by the map server). stay: a mate already
+-- close enough (and clear of the others) keeps where it stands.
+function SQUAD_IDLEFUN.pickSpot(mob, master, stay)
+    local F, enc, dec = SQUAD_IDLEFUN, SQUAD_IDLEREST.enc, SQUAD_IDLEREST.dec
+    local cx, cz = dec(master:getLocalVar('SQUAD_RING_X')), dec(master:getLocalVar('SQUAD_RING_Z'))
+    local now = os.time()
+    local others = {}
+    for _, other in ipairs(squadTrusts(master)) do
+        if other:getID() ~= mob:getID() then
+            local ox, oz = other:getLocalVar('SQUAD_RING_SX'), other:getLocalVar('SQUAD_RING_SZ')
+            if ox ~= 0 and oz ~= 0 and other:getLocalVar('SQUAD_RING') > now then
+                others[#others + 1] = { x = dec(ox), z = dec(oz) }
+            else
+                local op = other:getPos()
+                others[#others + 1] = { x = op.x, z = op.z }
+            end
+        end
+    end
+
+    local function clear(x, z)
+        if math.sqrt((x - cx) ^ 2 + (z - cz) ^ 2) < F.GROUP_GAP then
+            return false
+        end
+
+        for _, o in ipairs(others) do
+            if math.sqrt((x - o.x) ^ 2 + (z - o.z) ^ 2) < F.GROUP_GAP then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    local p = mob:getPos()
+    local sx, sz = p.x, p.z
+    if not (stay and math.sqrt((p.x - cx) ^ 2 + (p.z - cz) ^ 2) <= F.STAY_WITHIN and clear(p.x, p.z)) then
+        local forward = -(master:getLocalVar('SQUAD_RING_ROT') - 1) * math.pi / 128
+        for _ = 1, 10 do
+            local a = math.rad(math.random(F.GROUP_AHEAD, 360 - F.GROUP_AHEAD))
+            local r = F.GROUP_R[1] + math.random() * (F.GROUP_R[2] - F.GROUP_R[1])
+            sx, sz = cx + r * math.cos(forward + a), cz + r * math.sin(forward + a)
+            if clear(sx, sz) then
+                break
+            end
+        end
+    end
+
+    mob:setLocalVar('SQUAD_RING_SX', enc(sx))
+    mob:setLocalVar('SQUAD_RING_SZ', enc(sz))
+
+    local roll, face = math.random(1, 100), nil
+    if roll <= F.FACE_YOU then
+        face = F.rotTo(sx, sz, cx, cz)
+    elseif roll <= F.FACE_YOU + F.FACE_MATE and #others > 0 then
+        local best, bestD = nil, math.huge
+        for _, o in ipairs(others) do
+            local d = (o.x - sx) ^ 2 + (o.z - sz) ^ 2
+            if d < bestD then
+                best, bestD = o, d
+            end
+        end
+
+        face = F.rotTo(sx, sz, best.x, best.z)
+    else
+        face = math.random(0, 255)
+    end
+
+    mob:setLocalVar('SQUAD_RING_FACE', face + 1)
+end
+
+function SQUAD_IDLEFUN.emote(mob, list)
+    local mode = xi.emoteMode and xi.emoteMode.MOTION or 2
+    pcall(function() mob:sendEmote(nil, list[math.random(1, #list)], mode, false) end)
+end
+
+function SQUAD_IDLEFUN.tick(mob, master)
+    if master == nil or master:getObjType() ~= xi.objType.PC or not mob:isAlive() then
+        return
+    end
+
+    local now = os.time()
+    SQUAD_IDLEREST.playerStill(master, now) -- (keeps SQUAD_STILL_AT: when you last moved)
+    local stillAt = master:getLocalVar('SQUAD_STILL_AT')
+    local stillFor = stillAt > 0 and now - stillAt or 0
+    SQUAD_IDLEFUN.ringTick(master, now, stillAt, stillFor)
+
+    -- this mate in the ring: from its own moment on, while the ring is on (the map server reads the mate's SQUAD_RING)
+    if master:getLocalVar('SQUAD_RING') > now and now >= SQUAD_IDLEFUN.joinAt(mob, now, stillAt, false) then
+        if mob:getLocalVar('SQUAD_RING') <= now or mob:getLocalVar('SQUAD_RING_PICK_FOR') ~= stillAt then
+            mob:setLocalVar('SQUAD_RING_PICK_FOR', stillAt)
+            mob:setLocalVar('SQUAD_RING_SINCE', now)
+            mob:setLocalVar('SQUAD_RING_MOVE_AT', now + math.random(SQUAD_IDLEFUN.WANDER[1], SQUAD_IDLEFUN.WANDER[2]))
+            SQUAD_IDLEFUN.pickSpot(mob, master, true)
+        end
+
+        mob:setLocalVar('SQUAD_RING', now + SQUAD_IDLEFUN.RING_SEC)
+    end
+
+    -- a new still spell (you moved: SQUAD_STILL_AT changed): this mate's ring radius and when it first sits
+    if mob:getLocalVar('SQUAD_IDLE_FOR') ~= stillAt then
+        mob:setLocalVar('SQUAD_IDLE_FOR', stillAt)
+        mob:setLocalVar('SQUAD_RING_R', math.random(SQUAD_IDLEFUN.RING_R[1], SQUAD_IDLEFUN.RING_R[2]))
+        local sits = math.random(1, 100) <= SQUAD_IDLEFUN.SIT_CHANCE
+        mob:setLocalVar('SQUAD_IDLE_NEXT', sits and stillAt + math.random(SQUAD_IDLEFUN.SIT_AFTER[1], SQUAD_IDLEFUN.SIT_AFTER[2]) or 0)
+        mob:setLocalVar('SQUAD_IDLE_SIT', 0)
+        mob:setLocalVar('SQUAD_IDLE_UP_EMOTE', 0)
+    end
+
+    local free = SQUAD_IDLEFUN.on(master) and SQUAD_IDLEFUN.free(mob, master)
+    if not free or stillFor < SQUAD_IDLEREST.STILL_SEC or SQUAD_IDLEFUN.holdSit(mob, master, 'SQUAD_RI') then
+        if mob:getLocalVar('SQUAD_IDLE_SIT') == 1 then
+            if master:isEngaged() or mob:isEngaged() or SQUAD_F18.partyFighting(master) then
+                SQUAD_IDLEFUN.upLine(mob, master) -- (r19) a fight got it up
+            end
+
+            mob:setLocalVar('SQUAD_IDLE_SIT', 0)
+            mob:setLocalVar('SQUAD_IDLE_NEXT', now + math.random(5, 15)) -- (it sits again a little later)
+        end
+
+        return
+    end
+
+    -- seated for SEATED_FOR, up for UP_FOR (with an emote as it gets up), seated again ...
+    local seated = mob:getLocalVar('SQUAD_IDLE_SIT') == 1
+    local nextAt = mob:getLocalVar('SQUAD_IDLE_NEXT')
+    if nextAt > 0 and now >= nextAt then
+        if seated then
+            mob:setLocalVar('SQUAD_IDLE_SIT', 0)
+            mob:setLocalVar('SQUAD_IDLE_NEXT', now + math.random(SQUAD_IDLEFUN.UP_FOR[1], SQUAD_IDLEFUN.UP_FOR[2]))
+            mob:setLocalVar('SQUAD_IDLE_UP_EMOTE', now + SQUAD_IDLEFUN.UP_EMOTE)
+        else
+            mob:setLocalVar('SQUAD_IDLE_SIT', 1)
+            mob:setLocalVar('SQUAD_IDLE_NEXT', now + math.random(SQUAD_IDLEFUN.SEATED_FOR[1], SQUAD_IDLEFUN.SEATED_FOR[2]))
+            if master:getCharVar('SQUAD_IDLE_HINT') == 0 then
+                master:setCharVar('SQUAD_IDLE_HINT', 1) -- (r19) once per character
+                say(master, SQUAD_IDLEFUN.HINT)
+            end
+        end
+
+        return
+    end
+
+    local upEmote = mob:getLocalVar('SQUAD_IDLE_UP_EMOTE')
+    if upEmote > 0 and now >= upEmote and not seated then
+        mob:setLocalVar('SQUAD_IDLE_UP_EMOTE', 0)
+        SQUAD_IDLEFUN.emote(mob, SQUAD_IDLEFUN.EMOTES)
+        return
+    end
+
+    -- (r18) now and then a standing mate in the group takes a few steps to a new spot (and looks another way)
+    local moveAt = mob:getLocalVar('SQUAD_RING_MOVE_AT')
+    if not seated and moveAt > 0 and now >= moveAt and mob:getLocalVar('SQUAD_RING') > now then
+        mob:setLocalVar('SQUAD_RING_MOVE_AT', now + math.random(SQUAD_IDLEFUN.WANDER[1], SQUAD_IDLEFUN.WANDER[2]))
+        mob:setLocalVar('SQUAD_RING_SINCE', now)
+        SQUAD_IDLEFUN.pickSpot(mob, master, false)
+        return
+    end
+
+    -- an emote: one for the whole squad every EMOTE_GAP seconds (kept on you), by whichever free mate comes first; a
+    -- seated mate picks one a seated character can do
+    if master:getLocalVar('SQUAD_IDLE_EMOTE_FOR') ~= stillAt then
+        master:setLocalVar('SQUAD_IDLE_EMOTE_FOR', stillAt)
+        master:setLocalVar('SQUAD_IDLE_EMOTE_AT', stillAt + SQUAD_IDLEFUN.EMOTE_AFTER + math.random(0, 15))
+    end
+
+    if now < master:getLocalVar('SQUAD_IDLE_EMOTE_AT') or math.random(1, 2) == 1 then
+        return -- (half the time the next mate's tick gets it: not always the same mate)
+    end
+
+    master:setLocalVar('SQUAD_IDLE_EMOTE_AT', now + math.random(SQUAD_IDLEFUN.EMOTE_GAP[1], SQUAD_IDLEFUN.EMOTE_GAP[2]))
+    SQUAD_IDLEFUN.emote(mob, seated and SQUAD_IDLEFUN.SEATED_EMOTES or SQUAD_IDLEFUN.EMOTES)
+end
+
 SQUAD_IDLEREST = SQUAD_IDLEREST or {}
 SQUAD_IDLEREST.STILL_SEC = 5
 SQUAD_IDLEREST.MOVE      = 2
@@ -4390,6 +4800,10 @@ restTick = function(mob)
     end
 
     local now = os.time()
+    if not sitting and SQUAD_IDLEFUN ~= nil and SQUAD_IDLEFUN.holdSit(mob, master, 'SQUAD_RS', true) then
+        return -- (2026-11-30) the idle ring is forming: it sits down once it stands on its spot
+    end
+
     if not sitting then
         -- (F13) as a player must, a Summoner releases its avatar before it sits down (and calls none while it rests)
         if xi.squad.summoner and type(xi.squad.summoner.onRest) == 'function' and SquadHasPet(mob) then
@@ -5206,7 +5620,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local capRf = rawget(_G, 'SquadFoesOn') ~= nil and ',restfight' or ''
         -- (2026-11-27) gearlock = !squad gearlock and the squadsheet:lock line (servermenu 1.38: a lock on each gear slot);
         -- weapontype = !squad weapon and the squadsheet:wtype line (servermenu 1.39: the Gear view's Weapon type)
-        say(player, 'squadpanel:cap|' .. (SquadDismissMate ~= nil and 'reapply1,campmove' or 'campmove') .. capPos .. capRf .. ',camprange,gearlock,weapontype')
+        -- (2026-11-30) restpose = !squad restpose and the rest| lines (servermenu 1.43 sits a resting mate down in the client);
+        -- idlefun = !squad idle and the idle| line (idle emotes and /sit while you stand still)
+        say(player, 'squadpanel:cap|' .. (SquadDismissMate ~= nil and 'reapply1,campmove' or 'campmove') .. capPos .. capRf .. ',camprange,gearlock,weapontype,restpose,idlefun')
+        say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
 
         -- (servermenu 1.8) what the puller goes for, and the kinds of monster around the camp
         if c then
@@ -6248,6 +6665,56 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             trust:setAnimation(id)
         end
         say(player, 'Squad mates set to animation ' .. id .. ' (0 stands them up).')
+        return
+    end
+
+    if action == 'emote' and player:getGMLevel() > 0 then
+        -- (2026-11-30, GM test: does the game client show an emote on a squad mate? The animation field (pose) shows
+        -- nothing on them.) !squad emote <NAME | number>: every called mate does that emote (motion only, no text)
+        local word = string.upper(arg1 or '')
+        local id = xi.emote and (xi.emote[word] or tonumber(arg1 or ''))
+        if id == nil then
+            local names = {}
+            for name in pairs(xi.emote or {}) do names[#names + 1] = name end
+            table.sort(names)
+            say(player, '!squad emote <name>: ' .. table.concat(names, ' '))
+            return
+        end
+
+        local mode = xi.emoteMode and xi.emoteMode.MOTION or 2
+        local n = 0
+        for _, trust in ipairs(squadTrusts(player)) do
+            local ok = pcall(function() trust:sendEmote(nil, id, mode, false) end)
+            n = n + (ok and 1 or 0)
+        end
+        say(player, string.format('Emote %s (%d) sent for %d squad mate(s).', word ~= '' and word or tostring(id), id, n))
+        return
+    end
+
+    if action == 'restpose' then
+        -- (2026-11-30) servermenu asks for the rest lines (SQUAD_RESTPOSE below): on, or off. Its answer is a hidden
+        -- squadpanel: line; a mate sitting right now is said again.
+        local on = string.lower(arg1 or 'on') ~= 'off'
+        player:setLocalVar('SQUAD_RESTPOSE', on and 1 or 0)
+        for _, trust in ipairs(squadTrusts(player)) do
+            trust:setLocalVar('SQUAD_REST_SHOWN', 0)
+        end
+
+        say(player, 'squadpanel:restpose|' .. (on and 1 or 0))
+        return
+    end
+
+    if action == 'idle' then
+        -- (2026-11-30) idle emotes and /sit while you stand still (SQUAD_IDLEFUN): on (the default) or off
+        local word = string.lower(arg1 or '')
+        if word == 'on' or word == 'off' then
+            player:setCharVar('SQUAD_IDLE_OFF', word == 'off' and 1 or 0)
+        end
+
+        local on = player:getCharVar('SQUAD_IDLE_OFF') ~= 1
+        say(player, 'squadpanel:idle|' .. (on and 1 or 0))
+        say(player, on and 'Idle on: while you stand still out of a fight, your squad mates do a calm emote now and then and may sit down. !squad idle off stops it.'
+            or 'Idle off: your squad mates just stand while you wait. !squad idle on brings the emotes and sitting back.')
         return
     end
 
