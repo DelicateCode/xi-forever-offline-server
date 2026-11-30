@@ -218,6 +218,8 @@ custom/sql/foreverpole.sql
 custom/lua/foreverpole.lua
 # FOXI Polo (25723): the Worker Tunica's stats at level 1; a Ventures find and in every squad (game files: FFXISOLO\polo)
 custom/sql/foxi_polo.sql
+# Shelved gear comes off every squad (the FOXI Polo, 2026-11-29)
+custom/sql/shelved_gear.sql
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua

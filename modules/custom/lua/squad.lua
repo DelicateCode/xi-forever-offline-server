@@ -2964,6 +2964,10 @@ function squadOwnedFits(player, eq, job, level)
     return out
 end
 
+-- (2026-11-29 night, "Squad missing bodies": auto-equip put the FOXI Polo on mates, and its look is not in players' game
+-- files, so they showed no body) shelved gear auto-equip never picks; sql/shelved_gear.sql takes it off mates too.
+-- A global: squad.lua is at Lua's local limit.
+SQUAD_SHELVED_GEAR = { [25723] = true } -- FOXI Polo (shelved by the user, 2026-11-29)
 function squadAutoEquip(player, mate)
     local job, lvl = mate.mjob, levelsFor(mate)
     -- (2026-11-22, lilibun: a Warrior in a Silver Hairpin, the highest-level piece it could wear) every piece is rated
@@ -2975,8 +2979,8 @@ function squadAutoEquip(player, mate)
     local cand, scored = {}, rate ~= nil
     local given = GetSquadUnlocks(player:getID()) or {}
     for itemId in pairs(given) do
-        local info = SQUAD_ITEM_INFO[itemId]
-        if info == nil then
+        local info = not SQUAD_SHELVED_GEAR[itemId] and SQUAD_ITEM_INFO[itemId] or nil
+        if info == nil and not SQUAD_SHELVED_GEAR[itemId] then
             info = GetSquadItemInfo(itemId)
             SQUAD_ITEM_INFO[itemId] = info
         end
@@ -2998,7 +3002,7 @@ function squadAutoEquip(player, mate)
     if pool then
         local race = (mate.race or 0) > 0 and mate.race or 1 -- (a mate with no race chosen is a Hume male)
         for itemId, info in pairs(pool) do
-            if not given[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) then
+            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) then
                 local ok, value = pcall(rate, info, job, lvl)
                 if ok and type(value) == 'number' and value > (info.level or 0) * 0.005 + 0.0001 then
                     cand[#cand + 1] = { id = itemId, info = info, score = value }
