@@ -51,7 +51,9 @@ R.JOB_IDS =
 -- (F10, 2026-11-27) burstcap = { 'burstcap', n }: a magic burst of at most tier n (1-6); its own kind, so an older server
 -- refuses it instead of bursting with no cap
 -- (2026-11-29) gaweak = { 'gaweak' }: the best -ga nuke of the element the enemy is weakest to (needs R.ecosystemReady's map server)
-local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false }
+-- (2026-11-30) pact = a Blood Pact of a squad Summoner's avatar (squad_summoner.lua S.PACTS; engine G_REACTION::PACT)
+local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
+                       pact = true }
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -238,6 +240,37 @@ end
 
 function R.ecosystemReady()
     return type(rawget(_G, 'SquadEcosystemEngine')) == 'function'
+end
+
+-- (2026-11-30) true when xi_map runs Blood Pact rule actions (squad.cpp registers SquadPactEngine)
+function R.pactReady()
+    return type(rawget(_G, 'SquadPactEngine')) == 'function'
+end
+
+-- (2026-11-30) the pact table of squad_summoner.lua: { avatar, kind, level, aim }, or nil
+function R.pactInfo(name)
+    local ok, S = pcall(require, 'modules/custom/lua/squad_summoner')
+    local entry = ok and type(S) == 'table' and type(S.PACTS) == 'table' and S.PACTS[name] or nil
+    return entry, ok and type(S) == 'table' and S or nil
+end
+
+-- the targets that mean "the enemy" for a pact (a Rage, Slowga, Lunar Cry, Astral Flow)
+R.PACT_ENEMY_TARGETS = { TARGET = true, TRIGGER_SELF_ACTION_TARGET = true, ENEMY_ADD = true }
+
+-- why a pact rule cannot be saved, or nil
+function R.pactProblem(name, target)
+    local entry = R.pactInfo(name)
+    if entry == nil then
+        return 'unknown Blood Pact ' .. tostring(name)
+    elseif not R.pactReady() then
+        return 'Blood Pact rules need the updated map server (xi_map, 2026-11-30)'
+    elseif entry[4] == 'enemy' and not R.PACT_ENEMY_TARGETS[target] then
+        return name .. ' goes on the enemy: use the target Enemy, Self->Enemy or Add'
+    elseif entry[4] ~= 'enemy' and R.PACT_ENEMY_TARGETS[target] then
+        return name .. ' is for your party: it cannot target the enemy'
+    end
+
+    return nil
 end
 
 -- (F2) { status = 'ASLEEP', cmp = 'AT_LEAST', count = 2 } -> filter | count << 16 | cmp << 24, or nil
@@ -824,7 +857,7 @@ function R.ruleProblems(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak }'
     elseif action[1] == 'gaweak' and not R.ecosystemReady() then
         out[#out + 1] = 'the -ga nuke against the weakness needs the updated map server (xi_map, 2026-11-29)'
     elseif named == 'tier' then
@@ -837,6 +870,11 @@ function R.ruleProblems(rule)
         out[#out + 1] = 'action ' .. action[1] .. ' needs a NAME'
     elseif action[1] == 'ja' then
         problem = jaProblem(action[2])
+        if problem then
+            out[#out + 1] = problem
+        end
+    elseif action[1] == 'pact' then
+        problem = R.pactProblem(action[2], rule.target)
         if problem then
             out[#out + 1] = problem
         end
@@ -893,6 +931,11 @@ function R.setProblems(set)
         for i, rule in ipairs(set.rules) do
             for _, problem in ipairs(R.ruleProblems(rule)) do
                 out[#out + 1] = string.format('rule %d: %s', i, problem)
+            end
+
+            -- (2026-11-30) a Blood Pact belongs to a Summoner's set
+            if type(rule) == 'table' and type(rule.action) == 'table' and rule.action[1] == 'pact' and set.job ~= 'SMN' then
+                out[#out + 1] = string.format('rule %d: a Blood Pact rule needs a Summoner (SMN) set', i)
             end
 
             if type(rule) == 'table' then
@@ -1077,6 +1120,21 @@ function R.unusableReason(rule, m)
         end
 
         return rules.reason(m, id, name)
+    elseif kind == 'pact' then
+        -- (2026-11-30) the pact's level and its avatar's (squad_summoner.lua); a Summoner main job only
+        local entry, S = R.pactInfo(name)
+        if entry == nil then
+            return 'unknown Blood Pact ' .. tostring(name)
+        elseif m.job ~= 15 then
+            return 'a Blood Pact needs a Summoner main job'
+        elseif not R.pactReady() then
+            return 'Blood Pact rules need the updated map server (xi_map)'
+        end
+
+        local need = math.max(entry[3] or 1, (S and S.LEVEL and S.LEVEL[entry[1]]) or 1)
+        if m.level < need then
+            return string.format('%s needs level %d', name, need)
+        end
     end
 
     return nil

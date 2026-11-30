@@ -24,6 +24,7 @@
 #include "gambits_sata.h"
 #include "gambits_support.h"
 #include "squad_cond_subject.h"
+#include "squad_pact_rule.h"
 #include "squad_threat.h"
 
 #include "ability.h"
@@ -164,7 +165,8 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
     for (const auto& action : gambit.actions)
     {
         magic += action.reaction == G_REACTION::MA ? 1 : 0;
-        abilities += action.reaction == G_REACTION::JA ? 1 : 0;
+        // (2026-11-30) a Blood Pact counts as an ability: an "Out of combat" pact rule (a Ward between fights) runs there too
+        abilities += (action.reaction == G_REACTION::JA || action.reaction == G_REACTION::PACT) ? 1 : 0;
     }
 
     const auto target  = static_cast<uint16_t>(gambit.target_selector);
@@ -995,6 +997,17 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 }
                 // Other JA selects rely on TP checks; allow for now.
             }
+            else if (action.reaction == G_REACTION::PACT)
+            {
+                // (2026-11-30) a Blood Pact: only a squad Summoner asks for one, and out of combat never on a monster
+                // (squad_pact_rule.h)
+                namespace pr = squad::pactrule;
+                if (!pr::MayAsk(squadMate, static_cast<int>(POwner->GetMJob())) ||
+                    !pr::AllowedOutOfCombat(supportOnlyIn && !wakeOnly, target != nullptr && target->objtype == TYPE_MOB))
+                {
+                    canExecute[i] = false;
+                }
+            }
             else if (action.reaction == G_REACTION::MS)
             {
                 if (action.select == G_SELECT::SPECIFIC)
@@ -1022,6 +1035,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // XI: Forever Offline: an action counts as executed only when the controller started it (Cast/Ability/MobSkill
         // returned true; RangedAttack: its own delay passed). A refused action no longer starts the rule's retry timer.
         bool executedAnyAction = false;
+        // (2026-11-30) a rule of Blood Pacts only: the avatar acts, the mate's turn stays free (squad_pact_rule.h)
+        bool pactOnly = std::ranges::all_of(gambit.actions, [](const Action_t& a)
+                                            {
+                                                return a.reaction == G_REACTION::PACT;
+                                            });
         for (size_t i = 0; i < gambit.actions.size(); ++i)
         {
             if (!canExecute[i])
@@ -1485,6 +1503,20 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     executedAnyAction = controller->Ability(target->entityId(), ability) || executedAnyAction;
                 }
             }
+            else if (action.reaction == G_REACTION::PACT)
+            {
+                // (2026-11-30) ask the squad Summoner code (squad_summoner.lua S.requestFromEngine) to have the avatar use this
+                // pact on the rule's target; it answers in SQUAD_PACT_ACCEPTED at once (squad_pact_rule.h)
+                if (target != nullptr)
+                {
+                    const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
+                    POwner->SetLocalVar("SQUAD_PACT_ACCEPTED", 0);
+                    POwner->PAI->EventHandler.triggerListener("SQUAD_PACT_REQUEST", POwner, target, static_cast<uint32>(action.select_arg), ruleIndex);
+                    const auto outcome = squad::pactrule::AfterRequest(POwner->GetLocalVar("SQUAD_PACT_ACCEPTED") != 0);
+                    executedAnyAction  = outcome.executed || executedAnyAction;
+                    pactOnly           = pactOnly && !outcome.usesTurn;
+                }
+            }
             else if (action.reaction == G_REACTION::MS)
             {
                 if (action.select == G_SELECT::SPECIFIC)
@@ -1580,7 +1612,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         {
             gambit.last_used = tick;
         }
-        passActed = passActed || executedAnyAction;
+        // (2026-11-30) a rule of Blood Pacts only leaves the mate's turn free: its avatar acts (squad_pact_rule.h)
+        passActed = passActed || (executedAnyAction && !pactOnly);
     }
 }
 
