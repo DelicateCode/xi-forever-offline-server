@@ -428,6 +428,22 @@ local rollEnhanceMods =
 -- Local helper functions
 -----------------------------------
 
+-- XI: Forever Offline (2026-11-30, squad Corsair Gambits): a squad mate (a trust with SQUAD_ID) is a Corsair like a player:
+-- its merits are its owner's (as the squad's merit abilities are, squad_ja_jobs_data.lua), and its Quick Draw cards are free
+-- (a squad mate has no inventory; its ammo is never used up either).
+local function isSquadMate(entity)
+    return entity ~= nil and entity:getObjType() == xi.objType.TRUST and entity:getLocalVar('SQUAD_ID') ~= 0
+end
+
+local function meritOf(entity, merit)
+    if isSquadMate(entity) then
+        local master = entity:getMaster()
+        return master ~= nil and master:getObjType() == xi.objType.PC and master:getMerit(merit) or 0
+    end
+
+    return entity:getMerit(merit)
+end
+
 local function corsairSetup(caster, ability, action, effect, job)
     local roll = math.randomInt(1, 6)
 
@@ -447,7 +463,7 @@ local function corsairSetup(caster, ability, action, effect, job)
     caster:setLocalVar('corsairDuEffect', effect)
     action:info(caster:getID(), roll)
 
-    local recastReduction = utils.clamp(caster:getMerit(xi.merit.PHANTOM_ROLL_RECAST) + caster:getMod(xi.mod.PHANTOM_RECAST), 0, 45)
+    local recastReduction = utils.clamp(meritOf(caster, xi.merit.PHANTOM_ROLL_RECAST) + caster:getMod(xi.mod.PHANTOM_RECAST), 0, 45)
     local recastTime      = ability:getRecast()
 
     -- While an XI roll is active, Phantom Roll recast is halved.
@@ -501,7 +517,7 @@ local function applyCorsairEffect(caster, target, abilityId, power, subPower)
                 then
                     target:addStatusEffect(xi.effect.BUST, {
                         power           = power,
-                        duration        = 300 - caster:getMerit(xi.merit.BUST_DURATION),
+                        duration        = 300 - meritOf(caster, xi.merit.BUST_DURATION),
                         subType         = rollInfo.bustMod,
                         subPower        = subPower,
                         sourceType      = effect:getSourceType(),
@@ -541,7 +557,7 @@ local function applyCorsairEffect(caster, target, abilityId, power, subPower)
     end
 
     -- Determine slot and duration: upgrade in-place, claim a free slot, or evict the oldest roll.
-    local addDuration = 300 + caster:getMerit(xi.merit.WINNING_STREAK) + caster:getMod(xi.mod.PHANTOM_DURATION) + caster:getJobPointLevel(xi.jp.PHANTOM_ROLL_DURATION) * 2
+    local addDuration = 300 + meritOf(caster, xi.merit.WINNING_STREAK) + caster:getMod(xi.mod.PHANTOM_DURATION) + caster:getJobPointLevel(xi.jp.PHANTOM_ROLL_DURATION) * 2
     local addSlot     = nil
     local addSilent   = true
 
@@ -903,6 +919,7 @@ xi.job_utils.corsair.checkQuickDraw = function(player, ability)
     end
 
     if
+        not isSquadMate(player) and
         not player:hasItem(data.cardAmmo, xi.inv.INVENTORY) and
         not player:hasItem(xi.item.TRUMP_CARD, xi.inv.INVENTORY)
     then
@@ -1011,8 +1028,8 @@ xi.job_utils.corsair.useElementalShot = function(actor, target, ability, action)
         return
     end
 
-    -- Handle card consumption.
-    if not actor:delItem(data.cardAmmo, 1) then
+    -- Handle card consumption. (XI: Forever Offline: a squad Corsair's cards are free)
+    if not isSquadMate(actor) and not actor:delItem(data.cardAmmo, 1) then
         actor:delItem(xi.item.TRUMP_CARD, 1)
     end
 
@@ -1031,7 +1048,7 @@ xi.job_utils.corsair.useElementalShot = function(actor, target, ability, action)
         magicalElement = data.element,
         actorStat      = xi.mod.AGI,
         targetStat     = xi.mod.AGI,
-        bonusAcc       = 75 + actor:getMerit(xi.merit.QUICK_DRAW_ACCURACY) + actor:getMod(xi.mod.QUICK_DRAW_MACC),
+        bonusAcc       = 75 + meritOf(actor, xi.merit.QUICK_DRAW_ACCURACY) + actor:getMod(xi.mod.QUICK_DRAW_MACC),
     }
     local resist   = xi.combat.magicHitRate.calculateResistRate(actor, target, params)
 
@@ -1095,7 +1112,7 @@ xi.job_utils.corsair.useElementalShot = function(actor, target, ability, action)
 end
 
 xi.job_utils.corsair.useSnakeEye = function(player, action)
-    player:addStatusEffect(xi.effect.SNAKE_EYE, { power = player:getMerit(xi.merit.SNAKE_EYE) - 10, duration = 60, origin = player })
+    player:addStatusEffect(xi.effect.SNAKE_EYE, { power = meritOf(player, xi.merit.SNAKE_EYE) - 10, duration = 60, origin = player })
 
     return xi.effect.SNAKE_EYE
 end
@@ -1136,7 +1153,7 @@ xi.job_utils.corsair.useFold = function(player, action)
         player:delStatusEffectSilent(xi.effect.DOUBLE_UP_CHANCE)
 
         -- Each merit level adds +10% chance to reset Phantom Roll recast.
-        if math.randomInt(1, 100) <= player:getMerit(xi.merit.FOLD) then
+        if math.randomInt(1, 100) <= meritOf(player, xi.merit.FOLD) then
             player:resetRecast(xi.recast.ABILITY, xi.recastID.PHANTOM_ROLL)
         end
     end

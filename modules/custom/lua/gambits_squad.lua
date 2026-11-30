@@ -1093,6 +1093,11 @@ function G.caps()
         end
     end
 
+    -- (2026-11-30) cor1: the roll conditions (ROLL_BELOW, ROLL_BELOW_LUCKY, ROLL_UNLUCKY) and rolls for party roles
+    if R ~= nil and type(R.corReady) == 'function' and R.corReady() then
+        words[#words + 1] = 'cor1'
+    end
+
     -- (F13) smn: the Summoner section (smg, sms, smr, smd, smm, smp); (F12) wsset: the WS gear set (wxg, wxs, wxc, wxl)
     local okS, Smn = pcall(require, 'modules/custom/lua/squad_summoner')
     if okS and type(Smn) == 'table' and type(Smn.getRules) == 'function' then
@@ -1261,8 +1266,9 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco)
     lists.c = {}
     for name, spec in pairs(R.CONDITIONS) do
         if not offered(name) or (ai ~= nil and ai.c ~= nil and ai.c[name] == nil)
-            or (name == 'OUT_OF_COMBAT' and not (withV12 and R.ecosystemReady ~= nil and R.ecosystemReady())) then
-            -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server)
+            or (name == 'OUT_OF_COMBAT' and not (withV12 and R.ecosystemReady ~= nil and R.ecosystemReady()))
+            or (R.COR_NAMES ~= nil and R.COR_NAMES[name] and not (withV12 and R.corReady ~= nil and R.corReady())) then
+            -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server; 2026-11-30: the roll conditions too)
         elseif spec == 'ja' then
             if withJa then
                 lists.c[#lists.c + 1] = name .. ':j'

@@ -11,6 +11,8 @@
 --      SQUAD_SATA_WSHOLD   such a rule needs TP (TP_GTE): the weapon skill may wait a moment for it (HoldWeaponSkill)
 --      SQUAD_SONG_ROLES    the rules sing songs for party roles (TANK, MELEE, CASTER, RANGED targets): each song
 --                          reaches only those roles (xi.squad.songRecipient); songs for PARTY/SELF reach everyone
+--      SQUAD_ROLL_ROLES    (2026-11-30) the same for a Corsair's Phantom Rolls and their Double-Up (xi.squad.rollRecipient);
+--                          the Corsair always keeps its own roll
 --  - J.applyRoles(mob): the party roles set with !squad partyrole <slot|name|me>, on the mates and on you, for the engine's TANK,
 --    MELEE, CASTER and RANGED targets (local var SQUAD_ROLE; 0 = by main job, as before)
 --  - J.setRole(player, mate, role): the one setter of a party role (!squad partyrole and the Gambits editor's !gsq prs):
@@ -36,6 +38,7 @@ J.songs = {}                 -- [bard entity id] = { fam = { [song family id] = 
                              -- { [role] = true }, exc = { [role] = true } } (0.3.3: rules with include / exclude roles) } }
                              -- (spell: rules naming that one song)
 J.uses  = {}                 -- [mate entity id] = { [job ability name] = true } (the abilities its Rule Set uses)
+J.rolls = {}                 -- (2026-11-30) [Corsair entity id] = { [roll ability id] = entry } (entry as for the songs)
 
 function J.engine2()
     return type(rawget(_G, 'SquadJobExpansionEngine')) == 'function'
@@ -132,6 +135,8 @@ function J.analyse(mob, rules)
     mob:setLocalVar('SQUAD_SATA_MANAGED', 0)
     mob:setLocalVar('SQUAD_SATA_WSHOLD', 0)
     mob:setLocalVar('SQUAD_SONG_ROLES', 0)
+    mob:setLocalVar('SQUAD_ROLL_ROLES', 0)
+    J.rolls[id] = nil
     for _, k in ipairs({ 'SQUAD_SATA_REQ', 'SQUAD_SATA_REQ_AT', 'SQUAD_SATA_READY', 'SQUAD_SATA_TGT', 'SQUAD_SATA_BLOCK',
                          'SQUAD_WS_HOLD_UNTIL' }) do
         mob:setLocalVar(k, 0)
@@ -142,11 +147,22 @@ function J.analyse(mob, rules)
     end
 
     local uses, songs, songIds, limited = {}, { fam = {}, spell = {} }, familyIds(), false
+    local rolls, rollsLimited = {}, false
     local managed, hold = false, false
     for _, rule in ipairs(rules) do
         if type(rule) == 'table' and rule.on ~= false and type(rule.action) == 'table' then
             if rule.action[1] == 'ja' and type(rule.action[2]) == 'string' then
                 uses[rule.action[2]] = true
+                -- (2026-11-30, squad Corsair Gambits) as the songs below: a roll rule for party roles gives that roll only to
+                -- them (xi.squad.rollRecipient); a roll rule for Self / Party reaches everyone, as always
+                local rollId = J.rollId(rule.action[2])
+                if rollId then
+                    local entry = rolls[rollId] or { all = false, roles = {}, filters = {} }
+                    rolls[rollId] = entry
+                    if J.addRoles(entry, rule) then
+                        rollsLimited = true
+                    end
+                end
                 if rule.action[2] == 'SNEAK_ATTACK' or rule.action[2] == 'TRICK_ATTACK' then
                     managed = true
                     hold = hold or hasTpCondition(rule)
@@ -200,6 +216,85 @@ function J.analyse(mob, rules)
         J.songs[id] = songs
         mob:setLocalVar('SQUAD_SONG_ROLES', 1)
     end
+
+    if rollsLimited and J.corReady() then
+        J.rolls[id] = rolls
+        mob:setLocalVar('SQUAD_ROLL_ROLES', 1)
+    end
+end
+
+-- (2026-11-30, squad Corsair Gambits) true when xi_map filters a squad Corsair's rolls by party role (squad.cpp SquadCorEngine)
+function J.corReady()
+    return type(rawget(_G, 'SquadCorEngine')) == 'function'
+end
+
+-- the job ability id of a Phantom Roll name ('CHAOS_ROLL'), or nil (Phantom Roll itself and anything else)
+function J.rollId(name)
+    if type(name) ~= 'string' or name == 'PHANTOM_ROLL' or name:sub(-5) ~= '_ROLL' then
+        return nil
+    end
+
+    return xi and xi.ja and xi.ja[name] or nil
+end
+
+-- a rule's target as roles on an entry { all, roles, filters } (the songs' shape); true when the rule names roles
+function J.addRoles(entry, rule)
+    local role = J.TARGET_ROLE[rule.target or '']
+    if role and (rule.include ~= nil or rule.exclude ~= nil) then
+        local filter = { inc = { [role] = true }, exc = {} }
+        for _, name in ipairs(type(rule.include) == 'table' and rule.include or {}) do
+            if J.TARGET_ROLE[name] then filter.inc[J.TARGET_ROLE[name]] = true end
+        end
+
+        for _, name in ipairs(type(rule.exclude) == 'table' and rule.exclude or {}) do
+            if J.TARGET_ROLE[name] then filter.exc[J.TARGET_ROLE[name]] = true end
+        end
+
+        entry.filters[#entry.filters + 1] = filter
+        return true
+    elseif role then
+        entry.roles[role] = true
+        return true
+    end
+
+    entry.all = true
+    return false
+end
+
+J.DOUBLE_UP = 123 -- xi.ja.DOUBLE_UP (sql/abilities.sql 'double-up')
+
+-- battle_entity.cpp: does this party member get this roll (or this Double-Up) of a squad Corsair whose rules roll for party
+-- roles? Anything not set up that way: yes. The Corsair itself is never asked (it always keeps its roll).
+function J.rollRecipient(caster, target, abilityId)
+    local map = caster and J.rolls[caster:getID()]
+    if map == nil or target == nil then
+        return true
+    end
+
+    if abilityId == J.DOUBLE_UP then
+        -- the roll this Double-Up is for (corsair.lua corsairSetup: the chance's source type param)
+        local chance = caster:getStatusEffect(xi.effect.DOUBLE_UP_CHANCE)
+        abilityId = chance and chance:getSourceTypeParam() or 0
+    end
+
+    local entry = map[abilityId]
+    if entry == nil or entry.all then
+        return true
+    end
+
+    for role in pairs(entry.roles) do
+        if J.inRole(target, role) then
+            return true
+        end
+    end
+
+    for _, filter in ipairs(entry.filters) do
+        if J.filterMatches(target, filter) then
+            return true
+        end
+    end
+
+    return false
 end
 
 -- battle_entity.cpp: does this member of the party around a squad Bard get this song? (only asked for a Bard whose rules
@@ -271,6 +366,11 @@ xi.squad = xi.squad or {}
 xi.squad.songRecipient = function(caster, target, spellId)
     local ok, yes = pcall(J.songRecipient, caster, target, spellId)
     return not ok or yes == true -- (an error never takes a song away)
+end
+
+xi.squad.rollRecipient = function(caster, target, abilityId)
+    local ok, yes = pcall(J.rollRecipient, caster, target, abilityId)
+    return not ok or yes == true -- (an error never takes a roll away)
 end
 
 -- ---------------------------------------------------------------- party roles (!squad partyrole)

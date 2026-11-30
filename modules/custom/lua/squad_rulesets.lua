@@ -185,6 +185,10 @@ R.CONDITIONS =
     -- (2026-11-29) the mate is not fighting: the rule also runs out of combat, when the squad gathers (Protectra / Shellra);
     -- never in a fight. Needs that map server (R.ecosystemReady).
     OUT_OF_COMBAT = 'none',
+    -- (2026-11-30, squad Corsair Gambits) the roll the target's Double-Up chance is for (the Corsair itself: target Self): below a
+    -- number (2-11), below its lucky number, or on its unlucky number. "Self: Roll below 9 -> Double-Up" Double-Ups until 9
+    -- or more; false with no Double-Up chance. Needs that map server (R.corReady).
+    ROLL_BELOW = { 2, 11 }, ROLL_BELOW_LUCKY = 'none', ROLL_UNLUCKY = 'none',
     -- (F2, 2026-11-25) counts, { cmp = AT_LEAST | EXACTLY | AT_MOST | MORE_THAN | FEWER_THAN, count = n, ... }:
     --   PARTY_COUNT { status = NAME or 'ASLEEP' (Sleep, Sleep II, Lullaby) or nil (everyone) }: living party members within
     --               20 yalms of the mate, the mate included, e.g. { status = 'ASLEEP', cmp = 'AT_LEAST', count = 2 } -> Curaga
@@ -240,6 +244,12 @@ end
 
 function R.ecosystemReady()
     return type(rawget(_G, 'SquadEcosystemEngine')) == 'function'
+end
+
+-- (2026-11-30, squad Corsair Gambits) true when xi_map has the roll conditions (squad.cpp registers SquadCorEngine)
+R.COR_NAMES = { ROLL_BELOW = true, ROLL_BELOW_LUCKY = true, ROLL_UNLUCKY = true }
+function R.corReady()
+    return type(rawget(_G, 'SquadCorEngine')) == 'function'
 end
 
 -- (2026-11-30) true when xi_map runs Blood Pact rule actions (squad.cpp registers SquadPactEngine)
@@ -457,6 +467,10 @@ local function conditionProblem(cond)
 
     if (name == 'ENEMY_ECOSYSTEM' or name == 'OUT_OF_COMBAT') and not R.ecosystemReady() then
         return name .. ' needs the updated map server (xi_map, 2026-11-29)'
+    end
+
+    if R.COR_NAMES[name] and not R.corReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-11-30 Corsair)'
     end
 
     -- (F22) the subject: only the keys 1, 2 and of

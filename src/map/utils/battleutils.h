@@ -246,8 +246,9 @@ auto GetWeather(CBattleEntity* PEntity, bool ignoreScholar) -> xi::Weather;
 auto GetWeather(CBattleEntity* PEntity, bool ignoreScholar, xi::Weather zoneWeather) -> xi::Weather;
 auto WeatherMatchesElement(xi::Weather weather, uint8 element) -> bool;
 void DrawIn(CBattleEntity* PTarget, position_t pos, float offset, float degrees);
-void DoWildCardToEntity(CCharEntity* PCaster, CBattleEntity* PTarget, uint8 roll);
-auto DoRandomDealToEntity(CCharEntity* PChar, CBattleEntity* PTarget) -> bool;
+// (XI: Forever Offline, 2026-11-30) the caster may be a squad mate too (a squad Corsair); its merits are its owner's
+void DoWildCardToEntity(CBattleEntity* PCaster, CBattleEntity* PTarget, uint8 roll);
+auto DoRandomDealToEntity(CBattleEntity* PChar, CBattleEntity* PTarget) -> bool;
 
 void turnTowardsTarget(CBaseEntity* PEntity, CBaseEntity* PTarget, bool force = false);
 

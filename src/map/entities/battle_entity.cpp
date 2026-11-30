@@ -2850,6 +2850,18 @@ void CBattleEntity::OnAbility(CAbilityState& state, action_t& action)
             PAI->TargetFind->reset();
             PAI->TargetFind->findWithinArea(this, AOE_RADIUS::ATTACKER, PAbility->getRadius(), FINDFLAGS_NONE, PAbility->getValidTarget());
 
+            // XI: Forever Offline (2026-11-30, squad Corsair Gambits) as a squad Bard's songs (OnCastFinished): a Corsair whose Rule
+            // Set rolls for party roles (Tank, Melee, Mage, Ranged targets) gives that roll, and its Double-Up, only to those roles
+            // (squad_jobs.lua xi.squad.rollRecipient). The Corsair always keeps its own roll: Double-Up and a bust are about it.
+            if (squadMate && PAbility->getJob() == xi::Job::COR && GetLocalVar("SQUAD_ROLL_ROLES") != 0)
+            {
+                std::erase_if(PAI->TargetFind->m_targets, [&](CBattleEntity* PRollTarget)
+                              {
+                                  return PRollTarget != this &&
+                                         !luautils::callGlobal<bool>("xi.squad.rollRecipient", this, PRollTarget, static_cast<uint16>(PAbility->getID()));
+                              });
+            }
+
             auto prevMsg = xi::MsgBasic::None;
             for (auto&& PTargetFound : PAI->TargetFind->m_targets)
             {
