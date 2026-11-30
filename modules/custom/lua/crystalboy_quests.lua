@@ -634,12 +634,34 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         -- with items in its last slots waits until they are moved up (nothing is ever lost)
         if bags.earn(player) then
             local shrunk, waiting = {}, false
-            for _, b in ipairs({ { 'INVENTORY', want, 'inventory' }, { 'MOGSATCHEL', want, 'Mog Satchel' },
-                                 { 'MOGSAFE', 50, 'Mog Safe' }, { 'MOGSACK', 0, 'Mog Sack' }, { 'MOGCASE', 0, 'Mog Case' },
-                                 { 'WARDROBE', 0, 'Mog Wardrobe' }, { 'WARDROBE2', 0, 'Mog Wardrobe 2' },
-                                 { 'WARDROBE3', 0, 'Mog Wardrobe 3' }, { 'WARDROBE4', 0, 'Mog Wardrobe 4' },
-                                 { 'WARDROBE5', 0, 'Mog Wardrobe 5' }, { 'WARDROBE6', 0, 'Mog Wardrobe 6' },
-                                 { 'WARDROBE7', 0, 'Mog Wardrobe 7' } }) do
+            -- (2026-11-30, krazy and Gendou) what a character earned in other ways counts too, and space taken by the
+            -- first version of this (v0.4.0) grows back: the Mog Safe's +10 from each of the three moogle quests, the
+            -- Mog Wardrobe 3 slots from Ark Angels (mission_wardrobe_unlocks.lua) and a Mog Sack bought from the
+            -- Artisan Moogle (kept, at most the inventory's earned size, which is as far as he expands it).
+            local safe = 50
+            for _, q in ipairs({ 'GIVE_A_MOOGLE_A_BREAK', 'MOOGLES_IN_THE_WILD', 'THE_MOOGLE_PICNIC' }) do
+                local id = xi.quest.id.otherAreas and xi.quest.id.otherAreas[q]
+                if id and player:hasCompletedQuest(xi.questLog.OTHER_AREAS, id) then
+                    safe = safe + 10
+                end
+            end
+
+            local wardrobe3 = 0
+            pcall(function()
+                if player:hasCompletedMission(xi.mission.log_id.ZILART, xi.mission.id.zilart.ARK_ANGELS) then
+                    wardrobe3 = 5
+                end
+            end)
+
+            local sack = player:getContainerSize(xi.inv.MOGSACK) > 0 and want or 0
+            local earned = { { 'INVENTORY', want, 'inventory' }, { 'MOGSATCHEL', want, 'Mog Satchel' },
+                             { 'MOGSAFE', math.min(80, safe), 'Mog Safe' }, { 'MOGSACK', sack, 'Mog Sack' },
+                             { 'MOGCASE', 0, 'Mog Case' },
+                             { 'WARDROBE', 0, 'Mog Wardrobe' }, { 'WARDROBE2', 0, 'Mog Wardrobe 2' },
+                             { 'WARDROBE3', wardrobe3, 'Mog Wardrobe 3' }, { 'WARDROBE4', 0, 'Mog Wardrobe 4' },
+                             { 'WARDROBE5', 0, 'Mog Wardrobe 5' }, { 'WARDROBE6', 0, 'Mog Wardrobe 6' },
+                             { 'WARDROBE7', 0, 'Mog Wardrobe 7' } }
+            for _, b in ipairs(earned) do
                 local loc = xi.inv[b[1]]
                 if loc and player:getContainerSize(loc) > b[2] then
                     if bags.shrink(player, loc, b[2]) then
@@ -648,6 +670,20 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                         waiting = true
                     end
                 end
+            end
+
+            local regrown = {}
+            for _, b in ipairs(earned) do
+                local loc = xi.inv[b[1]]
+                if loc and b[1] ~= 'INVENTORY' and b[1] ~= 'MOGSATCHEL' and b[1] ~= 'MOGSACK'
+                    and player:getContainerSize(loc) < b[2] then
+                    player:changeContainerSize(loc, b[2] - player:getContainerSize(loc))
+                    regrown[#regrown + 1] = string.format('%s (%d)', b[3], player:getContainerSize(loc))
+                end
+            end
+
+            if #regrown > 0 then
+                player:printToPlayer('Your earned bag space is back: ' .. table.concat(regrown, ', ') .. '.', xi.msg.channel.SYSTEM_3)
             end
 
             if #shrunk > 0 then

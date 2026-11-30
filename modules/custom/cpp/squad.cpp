@@ -943,7 +943,9 @@ auto findSquadItem(std::string text) -> uint32
     return 0;
 }
 
-// (squad option "spells from scrolls") a spell scroll: { spell, name, level = the lowest level any job learns it } or nil.
+// (squad option "spells from scrolls") a spell scroll: { spell, name, level = the lowest level any job learns it,
+// highest = the highest } or nil. (2026-11-30, mark devlin) A mate learns per job: Fire comes by itself to a Black
+// Mage (13) but a Red Mage gets it at 19, so it needs the scroll; only a spell every job learns below 18 is automatic.
 // Scrolls are items 4609-5631, item id = 4608 + spell id.
 auto squadScrollSpell(const uint32 itemId) -> sol::object
 {
@@ -964,7 +966,8 @@ auto squadScrollSpell(const uint32 itemId) -> sol::object
         return sol::lua_nil;
     }
 
-    uint8 lowest = 255;
+    uint8 lowest  = 255;
+    uint8 highest = 0;
     for (uint8 job = 1; job < MAX_JOBTYPE; ++job)
     {
         const uint8 at = PSpell->getJob(static_cast<xi::Job>(job));
@@ -972,12 +975,18 @@ auto squadScrollSpell(const uint32 itemId) -> sol::object
         {
             lowest = at;
         }
+
+        if (at > 0 && at != 255 && at > highest)
+        {
+            highest = at;
+        }
     }
 
     auto t     = ::lua.create_table();
     t["spell"] = itemId - 4608;
     t["name"]  = PSpell->getName();
-    t["level"] = lowest;
+    t["level"]   = lowest;
+    t["highest"] = highest;
     return sol::make_object(::lua, t);
 }
 

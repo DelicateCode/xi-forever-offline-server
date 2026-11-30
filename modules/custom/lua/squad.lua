@@ -3917,7 +3917,9 @@ function squadLearnScroll(owner, tell, itemId, takeOne)
     if not squadScrollsOn(owner) then
         tell(string.format('Your squad learns %s by itself (spells come automatically on this world).', name))
         return true
-    elseif sc.level < 18 then
+    -- (2026-11-30, mark devlin) per job: refused only when every job learns it below 18 (Fire: BLM 13 but RDM 19).
+    -- sc.highest comes with the 2026-11-30 map server; an older one gives only the lowest level.
+    elseif (sc.highest or sc.level) < 18 then
         tell(string.format('%s comes by itself (spells below level 18 are automatic).', name))
         return true
     elseif GetSquadUnlocks(owner:getID())[SQUAD_SPELL_KEY + sc.spell] then
