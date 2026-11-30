@@ -24,6 +24,7 @@
 #include "gambits_sata.h"
 #include "gambits_support.h"
 #include "squad_cond_subject.h"
+#include "squad_reaction.h"
 #include "squad_threat.h"
 
 #include "ability.h"
@@ -402,6 +403,44 @@ void CGambitsContainer::RemoveAllGambits()
     m_sataUsedAbility = 0;
 }
 
+// XI: Forever Offline (2026-11-30, squad_reaction.h): true while the mate's own target is casting, readying a TP move or weapon
+// skill, or using an ability, the mate has a rule that reacts to that, and the mate has not acted since that enemy action began
+auto CGambitsContainer::ReactionPassDue(const bool busy) -> bool
+{
+    namespace rx = squad::reaction;
+    const bool squadMate = POwner->GetLocalVar("SQUAD_ID") != 0;
+    auto*      PTarget   = POwner->GetBattleTarget();
+    uintptr_t  actionKey = 0;
+    if (squadMate && PTarget != nullptr && PTarget->PAI != nullptr &&
+        (PTarget->PAI->IsCurrentState<CMagicState>() || PTarget->PAI->IsCurrentState<CMobSkillState>() ||
+         PTarget->PAI->IsCurrentState<CWeaponSkillState>() || PTarget->PAI->IsCurrentState<CAbilityState>()))
+    {
+        actionKey = reinterpret_cast<uintptr_t>(PTarget->PAI->GetCurrentState()); // (one state object per enemy action)
+    }
+
+    // (no enemy action now: forget the last one, so a new action whose state object reuses the old address still counts)
+    m_reactionKey = actionKey == 0 ? 0 : rx::DoneKeyAfter(busy, actionKey, m_reactionKey);
+    if (actionKey == 0 || busy)
+    {
+        return false;
+    }
+
+    bool hasReactionRule = false;
+    for (const auto& gambit : gambits)
+    {
+        for (const auto& group : gambit.predicate_groups)
+        {
+            for (const auto& predicate : group.predicates)
+            {
+                hasReactionRule = hasReactionRule ||
+                                  rx::IsReactionCondition(squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)));
+            }
+        }
+    }
+
+    return rx::EarlyPassDue(squadMate, hasReactionRule, actionKey, m_reactionKey);
+}
+
 auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, const bool wakeOnly) -> Task<void>
 {
     TracyZoneScoped;
@@ -468,7 +507,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         co_return;
     }
 
-    if ((tick + position_offset) < m_lastAction)
+    // XI: Forever Offline (2026-11-30, squad_reaction.h) while the mate's target casts / readies a move / uses an ability and a
+    // rule reacts to that, the rules run on every tick (until the mate acts), not only at the 2-3 s cadence
+    if ((tick + position_offset) < m_lastAction && (supportOnly || !ReactionPassDue(busy)))
     {
         co_return;
     }
