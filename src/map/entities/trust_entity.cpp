@@ -107,6 +107,15 @@ auto CTrustEntity::trustID() const -> uint32
 
 auto CTrustEntity::shieldSize() -> int8
 {
+    // XI: Forever Offline (2026-11-30, squad ability checks; owner: "PLD uses Shield Bash without a shield") a squad mate wears
+    // a real outfit: its shield is the one in its sub slot, or none (a retail trust keeps the template's shield size). Shield
+    // Bash's check and getShieldSize read this; shield blocking already reads the worn item (getEquippedItem).
+    if (isSquadMate())
+    {
+        const auto* PSub = squadEquip(SLOT_SUB) != 0 ? xi::items::lookup<CItemEquipment>(squadEquip(SLOT_SUB)) : nullptr;
+        return PSub != nullptr && PSub->IsShield() ? static_cast<int8>(PSub->getShieldSize()) : 0;
+    }
+
     const auto shieldSizeMod = static_cast<int8>(getMobMod(xi::MobMod::TrustShieldSize));
     return shieldSizeMod > 0 ? shieldSizeMod : kTrustDefaultShieldSize;
 }

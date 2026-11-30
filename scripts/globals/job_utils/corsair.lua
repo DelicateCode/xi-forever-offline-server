@@ -435,12 +435,8 @@ local function isSquadMate(entity)
     return entity ~= nil and entity:getObjType() == xi.objType.TRUST and entity:getLocalVar('SQUAD_ID') ~= 0
 end
 
+-- (squad ability checks) getMerit itself now answers for a squad mate: the owner's upgrades, for the mate's own job and level
 local function meritOf(entity, merit)
-    if isSquadMate(entity) then
-        local master = entity:getMaster()
-        return master ~= nil and master:getObjType() == xi.objType.PC and master:getMerit(merit) or 0
-    end
-
     return entity:getMerit(merit)
 end
 

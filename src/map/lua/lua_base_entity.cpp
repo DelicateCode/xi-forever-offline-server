@@ -4428,6 +4428,16 @@ auto CLuaBaseEntity::getEquipID(SLOTTYPE slot) -> uint16
         }
     }
 
+    // XI: Forever Offline (2026-11-30, squad ability checks) a squad mate's weapons and ammo (squad.cpp puts them in m_Weapons):
+    // Angon and Throwing Tomahawk check the ammo slot
+    if (IsSquadMate(m_PBaseEntity) && slot <= SLOT_AMMO)
+    {
+        if (const CItem* PItem = static_cast<CBattleEntity*>(m_PBaseEntity)->m_Weapons[slot]; PItem != nullptr)
+        {
+            return PItem->getID();
+        }
+    }
+
     return 0;
 }
 
@@ -9819,6 +9829,18 @@ auto CLuaBaseEntity::getMerit(uint16 merit) -> int32
         auto* PChar = static_cast<CCharEntity*>(m_PBaseEntity);
 
         return PChar->PMeritPoints->GetMeritValue(static_cast<xi::Merit>(merit), PChar);
+    }
+
+    // XI: Forever Offline (2026-11-30, squad ability checks and merits): a squad mate uses its owner's merits, for its own main job
+    // and level (a Warrior mate gets the owner's Warrior merits at 75, whatever job the owner is on)
+    if (IsSquadMate(m_PBaseEntity))
+    {
+        auto* PMate  = static_cast<CBattleEntity*>(m_PBaseEntity);
+        auto* POwner = dynamic_cast<CCharEntity*>(PMate->PMaster);
+        if (POwner != nullptr && POwner->PMeritPoints != nullptr)
+        {
+            return POwner->PMeritPoints->GetMeritValueFor(static_cast<xi::Merit>(merit), PMate);
+        }
     }
 
     return 0;
@@ -16928,7 +16950,8 @@ auto CLuaBaseEntity::hasPet() -> bool
 
 auto CLuaBaseEntity::hasJugPet() -> bool
 {
-    if (m_PBaseEntity->objtype != TYPE_PC)
+    // XI: Forever Offline (2026-11-30, squad ability checks) a squad Beastmaster's jug pet counts too (its pet commands' checks)
+    if (m_PBaseEntity->objtype != TYPE_PC && !IsSquadMate(m_PBaseEntity))
     {
         ShowWarning("Invalid Entity (%s) calling function.", m_PBaseEntity->getName());
         return false;

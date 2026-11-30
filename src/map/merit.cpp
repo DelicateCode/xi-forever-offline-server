@@ -385,10 +385,15 @@ void CMeritPoints::LowerMerit(const xi::Merit merit)
 
 auto CMeritPoints::GetMeritValue(const xi::Merit merit, const CCharEntity* PChar) -> int32
 {
+    return GetMeritValueFor(merit, PChar);
+}
+
+auto CMeritPoints::GetMeritValueFor(const xi::Merit merit, const CBattleEntity* PChar) -> int32
+{
     const Merit_t* PMerit     = GetMeritPointer(merit);
     uint16         meritValue = 0;
 
-    if (PMerit)
+    if (PMerit && PChar != nullptr)
     {
         // general categories apply to every job, the rest need the merit's job at 75+
         if (PMerit->category <= xi::MeritCategory::Others ||

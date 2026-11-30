@@ -2847,8 +2847,18 @@ void CBattleEntity::OnAbility(CAbilityState& state, action_t& action)
 
         if (PAbility->isAoE())
         {
+            // XI: Forever Offline (2026-11-30, owner: "on mid the roll did not reach") a squad mate's area as a player's: the radius from
+            // xi.combat.abilityAoE.calculateTypeAndRadius (CCharEntity::OnAbility asks it too), so a squad Corsair's rolls reach the
+            // 20 yalms ability_aoe.lua gives them (and the Gambits rules count on, kSquadSongReach); before this the ability's own 8
+            float radius = PAbility->getRadius();
+            if (squadMate)
+            {
+                const auto aoeResult = luautils::callGlobal<sol::table>("xi.combat.abilityAoE.calculateTypeAndRadius", this, PAbility);
+                radius               = std::max(radius, aoeResult.valid() ? aoeResult.get_or(2, 0.0f) : 0.0f);
+            }
+
             PAI->TargetFind->reset();
-            PAI->TargetFind->findWithinArea(this, AOE_RADIUS::ATTACKER, PAbility->getRadius(), FINDFLAGS_NONE, PAbility->getValidTarget());
+            PAI->TargetFind->findWithinArea(this, AOE_RADIUS::ATTACKER, radius, FINDFLAGS_NONE, PAbility->getValidTarget());
 
             // XI: Forever Offline (2026-11-30, squad Corsair Gambits) as a squad Bard's songs (OnCastFinished): a Corsair whose Rule
             // Set rolls for party roles (Tank, Melee, Mage, Ranged targets) gives that roll, and its Double-Up, only to those roles

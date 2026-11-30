@@ -54,6 +54,7 @@ struct Merit_t
 };
 
 class CCharEntity;
+class CBattleEntity;
 
 class CMeritPoints
 {
@@ -63,6 +64,9 @@ public:
     auto GetLimitPoints() const -> uint16;
     auto GetMeritPoints() const -> uint8;
     auto GetMeritValue(xi::Merit merit, const CCharEntity* PChar) -> int32;
+    // XI: Forever Offline (2026-11-30, squad ability checks and merits): these upgrades (the owner's) for another holder: the
+    // job and level rules read the holder's main job and level. A squad mate uses its owner's merits this way.
+    auto GetMeritValueFor(xi::Merit merit, const CBattleEntity* PHolder) -> int32;
     auto GetMeritCountInSameCategory(xi::Merit merit) const -> uint16;
 
     auto AddLimitPoints(uint16 points) -> bool;
