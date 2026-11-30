@@ -232,7 +232,24 @@ function P.setTemp(player, bot, num)
         return false, string.format('%s can use none of the rules of Rule Set %d at level %d.', bot:getName(), num, bot:getMainLvl())
     end
 
-    return true, string.format('%s uses Rule Set %d (%s) while it is in your party.', bot:getName(), num, tostring(set.name))
+    local text = string.format('%s uses Rule Set %d (%s) while it is in your party.', bot:getName(), num, tostring(set.name))
+    -- (2026-11-30, Discord SprinklesAK) say which rules a bot cannot use, instead of leaving them silently unused
+    local ok, missed = pcall(P.unjudged, set, R.condList)
+    if ok and #missed > 0 then
+        local parts = {}
+        for i, m in ipairs(missed) do
+            if i > 5 then
+                parts[#parts + 1] = '...'
+                break
+            end
+
+            parts[#parts + 1] = string.format('%d (%s)', m.rule, m.cond)
+        end
+
+        text = text .. ' Bots cannot judge some conditions, so these rules never fire: ' .. table.concat(parts, ', ') .. '.'
+    end
+
+    return true, text
 end
 
 -- the set chosen for bot now: number, name (or nil)
@@ -348,12 +365,39 @@ end
 
 local check -- forward
 
+-- (2026-11-30, Discord SprinklesAK "Self: MP >= 50%" on a bot never fired) a condition with its own subject comes as
+-- id + subject * ai.SUBJECT_STEP (squad.lua applyRules; 1 = the one acting, 2 = its enemy), as the squad engine reads it
+-- (squad_cond_subject.h). Returns the plain id and who it is about (nil: an enemy subject with no enemy).
+local function subjectOf(kind, who, ctx)
+    local step = ai.SUBJECT_STEP or 0x1000
+    if type(kind) ~= 'number' or kind < step then
+        return kind, who, false
+    end
+
+    local subject = math.floor(kind / step)
+    kind = kind % step
+    if subject == 1 then
+        return kind, ctx.self, true
+    elseif subject == 2 then
+        return kind, ctx.mob, true
+    end
+
+    return kind, who, true
+end
+
 local function one(c, who, ctx)
-    local kind, value = c[1], c[2] or 0
+    local value = c[2] or 0
     local C = ai.c
+    local kind, explicit
+    kind, who, explicit = subjectOf(c[1], who, ctx)
+    if who == nil then
+        return false -- (about the enemy, and there is none)
+    end
+
     -- MP checks on a line aimed at the monster ("nuke while I have MP") are about the caster, not the monster: a
-    -- black mage's "MP 0% or more" was asked of the monster (no MP at all), so it never cast (2026-11-17)
-    if (kind == C.MPP_LT or kind == C.MPP_GTE) and ctx.self and ctx.mob and who == ctx.mob then
+    -- black mage's "MP 0% or more" was asked of the monster (no MP at all), so it never cast (2026-11-17).
+    -- Not when the condition names its subject: "Self: MP" is the bot anyway, "Enemy: MP" means the monster.
+    if not explicit and (kind == C.MPP_LT or kind == C.MPP_GTE) and ctx.self and ctx.mob and who == ctx.mob then
         who = ctx.self
     end
     if kind == C.ALWAYS then
@@ -396,9 +440,52 @@ local function one(c, who, ctx)
         return who.getEcosystem ~= nil and who:getEcosystem() == value
     elseif C.NOT_SC_AVAILABLE ~= nil and kind == C.NOT_SC_AVAILABLE then
         return true  -- (a bot can't see an open skillchain: treated as none, so a BLM's "nuke when no skillchain" works)
+    -- (2026-11-30) conditions of the Gambits editor a bot can judge as the squad engine does (gambits_container.cpp CheckTrigger)
+    elseif C.HAS_MP ~= nil and kind == C.HAS_MP then
+        return who:getMaxMP() > 0
+    elseif C.HAS_MP_MPP_LT ~= nil and kind == C.HAS_MP_MPP_LT then
+        return who:getMaxMP() > 0 and who:getMPP() < value
+    elseif C.HAS_MP_MPP_GTE ~= nil and kind == C.HAS_MP_MPP_GTE then
+        return who:getMaxMP() > 0 and who:getMPP() >= value
+    elseif C.MOD_LT ~= nil and kind == C.MOD_LT then
+        return who:getMod(value % 65536) < math.floor(value / 65536) -- (mod id + number * 65536: Utsusemi shadows ...)
+    elseif C.ERASABLE ~= nil and kind == C.ERASABLE then
+        return xi.effectFlag ~= nil and xi.effectFlag.ERASABLE ~= nil and who:hasStatusEffectByFlag(xi.effectFlag.ERASABLE)
+    elseif C.ENEMY_ECOSYSTEM ~= nil and kind == C.ENEMY_ECOSYSTEM then
+        -- (as ENEMY_FAMILY in the engine: the rule's target when it is a monster, else the enemy the bot fights)
+        local foe = (xi.objType ~= nil and who:getObjType() == xi.objType.MOB) and who or ctx.mob
+        return foe ~= nil and foe.getEcosystem ~= nil and foe:getEcosystem() == value
+    elseif C.WAKE ~= nil and kind == C.WAKE then
+        return true -- (only a marker)
+    elseif C.OUT_OF_COMBAT ~= nil and kind == C.OUT_OF_COMBAT then
+        return not ctx.self:isEngaged() and (ctx.leader == nil or not ctx.leader:isEngaged())
     end
 
-    return false -- (conditions a bot cannot judge: skipped)
+    return false -- (conditions a bot cannot judge: skipped; P.unjudged names them when a Rule Set is chosen)
+end
+
+-- (2026-11-30) the Rule Set conditions one() above cannot judge: a rule with one never fires for a bot
+local JUDGED = { ALWAYS = true, HPP_LT = true, HPP_GTE = true, MPP_LT = true, MPP_GTE = true, TP_LT = true, TP_GTE = true,
+                 LVL_LT = true, LVL_GTE = true, STATUS = true, NOT_STATUS = true, HAS_TOP_ENMITY = true, NOT_HAS_TOP_ENMITY = true,
+                 RANDOM = true, PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, HP_MISSING = true, STATUS_FLAG = true,
+                 IS_ECOSYSTEM = true, NOT_SC_AVAILABLE = true, HAS_MP = true, HAS_MP_MPP_LT = true, HAS_MP_MPP_GTE = true,
+                 MOD_LT = true, ERASABLE = true, ENEMY_ECOSYSTEM = true, WAKE = true, OUT_OF_COMBAT = true }
+
+-- set: a Rule Set (squad_rulesets.lua). Returns { { rule = n, cond = 'TIMER' }, ... } in rule order (empty: all judged)
+function P.unjudged(set, condList)
+    local out = {}
+    for i, rule in ipairs(type(set) == 'table' and type(set.rules) == 'table' and set.rules or {}) do
+        local conds = condList and condList(rule) or {}
+        for _, cnd in ipairs(conds) do
+            local name = type(cnd) == 'table' and cnd[1] or nil
+            if type(name) == 'string' and not JUDGED[name] then
+                out[#out + 1] = { rule = i, cond = name }
+                break
+            end
+        end
+    end
+
+    return out
 end
 
 check = function(c, who, ctx)
