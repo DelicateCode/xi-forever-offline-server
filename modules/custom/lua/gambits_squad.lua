@@ -1086,6 +1086,11 @@ function G.caps()
     -- (2026-11-30) pact1: a Summoner's Rule Set rules may use Blood Pacts (action kind p, NAME = the pact)
     if R ~= nil and type(R.pactReady) == 'function' and R.pactReady() then
         words[#words + 1] = 'pact1'
+        -- (2026-11-30) pact2: the pact name BURST ("Burst pact": the magic pact of the open window's element)
+        local okB, SmnB = pcall(require, 'modules/custom/lua/squad_summoner')
+        if okB and type(SmnB) == 'table' and SmnB.BURST ~= nil then
+            words[#words + 1] = 'pact2'
+        end
     end
 
     -- (F13) smn: the Summoner section (smg, sms, smr, smd, smm, smp); (F12) wsset: the WS gear set (wxg, wxs, wxc, wxl)

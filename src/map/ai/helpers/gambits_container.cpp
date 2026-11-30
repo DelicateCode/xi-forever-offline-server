@@ -23,6 +23,7 @@
 #include "gambits_reach.h"
 #include "gambits_sata.h"
 #include "gambits_support.h"
+#include "squad_burst_pick.h"
 #include "squad_cond_subject.h"
 #include "squad_pact_rule.h"
 #include "squad_threat.h"
@@ -3116,13 +3117,16 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
     const auto remaining = end - now;
 
     // clang-format off
+    // (2026-11-30, the owner: magic bursts for more jobs) the elemental Ninjutsu of each element too (Katon ... Suiton: Ichi /
+    // Ni / San): the server's damage_spell.lua lets them burst like elemental magic. A mate that knows both (RDM/NIN) still
+    // prefers its elemental magic (see `kind` below).
     static const std::array<std::pair<ELEMENT, std::array<SPELLFAMILY, 2>>, 8> families = { {
-        { ELEMENT_FIRE,    { SPELLFAMILY_FIRE,     SPELLFAMILY_NONE } },
-        { ELEMENT_ICE,     { SPELLFAMILY_BLIZZARD, SPELLFAMILY_NONE } },
-        { ELEMENT_WIND,    { SPELLFAMILY_AERO,     SPELLFAMILY_NONE } },
-        { ELEMENT_EARTH,   { SPELLFAMILY_STONE,    SPELLFAMILY_NONE } },
-        { ELEMENT_THUNDER, { SPELLFAMILY_THUNDER,  SPELLFAMILY_NONE } },
-        { ELEMENT_WATER,   { SPELLFAMILY_WATER,    SPELLFAMILY_NONE } },
+        { ELEMENT_FIRE,    { SPELLFAMILY_FIRE,     SPELLFAMILY_KATON } },
+        { ELEMENT_ICE,     { SPELLFAMILY_BLIZZARD, SPELLFAMILY_HYOTON } },
+        { ELEMENT_WIND,    { SPELLFAMILY_AERO,     SPELLFAMILY_HUTON } },
+        { ELEMENT_EARTH,   { SPELLFAMILY_STONE,    SPELLFAMILY_DOTON } },
+        { ELEMENT_THUNDER, { SPELLFAMILY_THUNDER,  SPELLFAMILY_RAITON } },
+        { ELEMENT_WATER,   { SPELLFAMILY_WATER,    SPELLFAMILY_SUITON } },
         { ELEMENT_LIGHT,   { SPELLFAMILY_BANISH,   SPELLFAMILY_HOLY } },
         { ELEMENT_DARK,    { SPELLFAMILY_DRAIN,    SPELLFAMILY_NONE } },
     } };
@@ -3151,6 +3155,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
 
     Maybe<SpellID>  best;
     int32           bestResist = 0;
+    int32           bestKind   = 0; // (1 = elemental magic, 0 = Ninjutsu: the magic comes first at the same resistance)
     uint16          bestId     = 0;
     timer::duration bestCast   = 0s;
     for (const auto element : elements)
@@ -3188,13 +3193,17 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
                     continue; // would land after the window
                 }
 
-                const auto spellId = static_cast<uint16>(id);
-                const bool better  = !best.has_value() || resist < bestResist ||
-                                    (resist == bestResist && (spellId > bestId || (spellId == bestId && cast < bestCast)));
+                const auto  spellId = static_cast<uint16>(id);
+                const int32 kind    = PSpell->getSkillType() == xi::SkillType::Ninjutsu ? 0 : 1;
+                const auto  castMs  = std::chrono::duration_cast<std::chrono::milliseconds>(cast).count();
+                const auto  bestMs  = std::chrono::duration_cast<std::chrono::milliseconds>(bestCast).count();
+                const bool  better  = !best.has_value() ||
+                                     squad::burst::Better({ resist, kind, spellId, castMs }, { bestResist, bestKind, bestId, bestMs });
                 if (better)
                 {
                     best       = id;
                     bestResist = resist;
+                    bestKind   = kind;
                     bestId     = spellId;
                     bestCast   = cast;
                 }

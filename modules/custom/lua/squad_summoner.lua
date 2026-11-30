@@ -77,6 +77,9 @@ S.PACT_LIST =
     'AXE_KICK', 'DOUBLE_SLAP', 'RUSH', 'FROST_ARMOR', 'DIAMOND_DUST',
     'SHOCK_STRIKE', 'THUNDERSPARK', 'CHAOTIC_STRIKE', 'ROLLING_THUNDER', 'LIGHTNING_ARMOR', 'JUDGMENT_BOLT',
     'MOONLIT_CHARGE', 'CRESCENT_FANG', 'ECLIPSE_BITE', 'LUNAR_CRY', 'ECLIPTIC_HOWL', 'ECLIPTIC_GROWL', 'HOWLING_MOON',
+    -- (2026-11-30, magic bursts) the avatars' elemental magic pacts (appended: never reorder)
+    'FIRE_II', 'FIRE_IV', 'STONE_II', 'STONE_IV', 'WATER_II', 'WATER_IV', 'AERO_II', 'AERO_IV', 'BLIZZARD_II', 'BLIZZARD_IV',
+    'THUNDER_II', 'THUNDER_IV',
 }
 
 S.PACTS =
@@ -130,13 +133,37 @@ S.PACTS =
     ECLIPTIC_HOWL   = { 'FENRIR', 'ward', 54, 'party', effect = 'ACCURACY_BOOST' },
     ECLIPTIC_GROWL  = { 'FENRIR', 'ward', 43, 'party' },
     HOWLING_MOON    = { 'FENRIR', 'astral', 1, 'enemy' },
+    -- (2026-11-30, magic bursts) elemental magic pacts (abilities.sql levels; they can magic burst: canMagicBurst in their
+    -- pet scripts)
+    FIRE_II         = { 'IFRIT', 'rage', 10, 'enemy', element = 'FIRE' },
+    FIRE_IV         = { 'IFRIT', 'rage', 60, 'enemy', element = 'FIRE' },
+    STONE_II        = { 'TITAN', 'rage', 10, 'enemy', element = 'EARTH' },
+    STONE_IV        = { 'TITAN', 'rage', 60, 'enemy', element = 'EARTH' },
+    WATER_II        = { 'LEVIATHAN', 'rage', 10, 'enemy', element = 'WATER' },
+    WATER_IV        = { 'LEVIATHAN', 'rage', 60, 'enemy', element = 'WATER' },
+    AERO_II         = { 'GARUDA', 'rage', 10, 'enemy', element = 'WIND' },
+    AERO_IV         = { 'GARUDA', 'rage', 60, 'enemy', element = 'WIND' },
+    BLIZZARD_II     = { 'SHIVA', 'rage', 10, 'enemy', element = 'ICE' },
+    BLIZZARD_IV     = { 'SHIVA', 'rage', 60, 'enemy', element = 'ICE' },
+    THUNDER_II      = { 'RAMUH', 'rage', 10, 'enemy', element = 'THUNDER' },
+    THUNDER_IV      = { 'RAMUH', 'rage', 60, 'enemy', element = 'THUNDER' },
 }
+
+-- (2026-11-30) "Burst pact": a Rule Set pact rule named BURST (the engine sends ability 0). The magic pact for an element the
+-- open skillchain window takes (xi.combat.magicBurst.getMagicBurstTier), II below level 60, IV from it; the avatar that is
+-- out first, so no switch is paid when it fits
+S.BURST = 'BURST'
+S.BURST_ORDER = { 'FIRE', 'ICE', 'WIND', 'EARTH', 'THUNDER', 'WATER' }
+S.BURST_PACTS = { FIRE = { 'FIRE_II', 'FIRE_IV' }, EARTH = { 'STONE_II', 'STONE_IV' }, WATER = { 'WATER_II', 'WATER_IV' },
+                  WIND = { 'AERO_II', 'AERO_IV' }, ICE = { 'BLIZZARD_II', 'BLIZZARD_IV' }, THUNDER = { 'THUNDER_II', 'THUNDER_IV' } }
 
 -- (r4) how far from its target the avatar may be when a pact goes off: pet_skills.sql pet_skill_distance (the server
 -- adds both hitboxes). Not listed: 3 for a pact on the enemy, 20 for a ward on the party.
 S.REACH =
 {
     METEORITE = 5, ROCK_THROW = 12, MEGALITH_THROW = 12, SLOWGA = 5, THUNDERSPARK = 5, LUNAR_CRY = 12,
+    FIRE_II = 10, FIRE_IV = 10, STONE_II = 10, STONE_IV = 10, WATER_II = 10, WATER_IV = 10, AERO_II = 10, AERO_IV = 10,
+    BLIZZARD_II = 10, BLIZZARD_IV = 10, THUNDER_II = 10, THUNDER_IV = 10,
     SEARING_LIGHT = 5, INFERNO = 5, EARTHEN_FURY = 5, TIDAL_WAVE = 5, AERIAL_BLAST = 5, DIAMOND_DUST = 5,
     JUDGMENT_BOLT = 5, HOWLING_MOON = 5,
 }
@@ -1136,6 +1163,38 @@ end
 S.ENGINE_TIMER_SLACK = 2 -- seconds: a pact whose timer is ready this soon is taken on (the avatar may need a switch first)
 S.RETURN_GRACE       = 3 -- seconds after a borrowed avatar's pact before it goes home (the set's next rule may want it)
 
+-- (2026-11-30) the magic pact for the skillchain window open on aim now, or nil (no window, or no element of it the mate can
+-- use: level, avatar level, a pact with that avatar). The avatar that is out comes first; then the highest burst tier.
+function S.burstPact(mob, master, aim)
+    local burst = xi.combat and xi.combat.magicBurst and xi.combat.magicBurst.getMagicBurstTier
+    if type(burst) ~= 'function' or xi.element == nil or aim == nil then
+        return nil
+    end
+
+    local level = mob:getMainLvl()
+    local okH, has = pcall(function() return xi.squad.avatarHas(master) end)
+    has = okH and has or nil
+    local current = currentAvatar(mob)
+    local best, bestScore = nil, -1
+    for i, element in ipairs(S.BURST_ORDER) do
+        local okT, tier = pcall(burst, aim, xi.element[element])
+        if okT and type(tier) == 'number' and tier > 0 then
+            local pair = S.BURST_PACTS[element]
+            local name = level >= S.PACTS[pair[2]][3] and pair[2] or pair[1]
+            local entry = S.PACTS[name]
+            if level >= entry[3] and S.allowed(entry[1], level, has) and abilityId(name) then
+                -- (the avatar that is out first, then the higher tier, then the order above)
+                local score = (entry[1] == current and 1000 or 0) + tier * 10 + (#S.BURST_ORDER - i)
+                if score > bestScore then
+                    best, bestScore = name, score
+                end
+            end
+        end
+    end
+
+    return best
+end
+
 function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
     local master = mob:getMaster()
     if master == nil or aim == nil or not aim:isAlive() or resting(mob) then
@@ -1143,9 +1202,13 @@ function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
     end
 
     local name = nil
-    for n in pairs(S.PACTS) do
-        if abilityId(n) == abilityIdIn then
-            name = n
+    if abilityIdIn == 0 then
+        name = S.burstPact(mob, master, aim) -- (2026-11-30) "Burst pact": the window's element decides
+    else
+        for n in pairs(S.PACTS) do
+            if abilityId(n) == abilityIdIn then
+                name = n
+            end
         end
     end
 

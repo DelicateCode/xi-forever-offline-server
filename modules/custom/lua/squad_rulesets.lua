@@ -251,6 +251,11 @@ end
 function R.pactInfo(name)
     local ok, S = pcall(require, 'modules/custom/lua/squad_summoner')
     local entry = ok and type(S) == 'table' and type(S.PACTS) == 'table' and S.PACTS[name] or nil
+    -- (2026-11-30) "Burst pact" (BURST): the magic pact of the window's element, on the enemy; from level 10 (the II pacts)
+    if entry == nil and ok and type(S) == 'table' and S.BURST ~= nil and name == S.BURST then
+        entry = { 'ANY', 'rage', 10, 'enemy' }
+    end
+
     return entry, ok and type(S) == 'table' and S or nil
 end
 
