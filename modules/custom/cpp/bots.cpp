@@ -40,6 +40,7 @@
 #include "map/autotranslate.h"
 #include "map/ai/states/magic_state.h"
 #include "map/entities/char_entity.h"
+#include "map/entities/mob_entity.h"
 #include "map/lua/lua_base_entity.h"
 #include "map/map_session.h"
 #include "map/map_constants.h"
@@ -2115,6 +2116,30 @@ class BotsModule : public CPPModule
                            {
                                Bot* b = botOf(charId);
                                return b && !b->path.empty();
+                           });
+
+        // XI: Forever Offline (2026-11-30, Discord SprinklesAK "Caster bots stand too far away"): how many living monsters within
+        // 30 yalms are attacking this bot (their battle target is the bot). The squad mates' rule "a mate a monster is attacking
+        // stands still and casts" (CTrustController AttackedByAnyFoe) for bots: bots.lua stops a caster's walking while this is
+        // above 0, so it no longer runs off with the monster after it (pulling more on the way). 0 for an unknown or offline bot.
+        ::lua.set_function("BotFoesOn", [](uint32 charId) -> int32
+                           {
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (PChar == nullptr || PChar->loc.zone == nullptr)
+                               {
+                                   return 0;
+                               }
+
+                               int32 count = 0;
+                               PChar->loc.zone->ForEachMob([&](CMobEntity* PMob)
+                                                           {
+                                                               if (PMob != nullptr && !PMob->isDead() && PMob->allegiance == xi::Allegiance::Mob &&
+                                                                   PMob->GetBattleTarget() == PChar && distance(PMob->loc.p, PChar->loc.p) < 30.0f)
+                                                               {
+                                                                   ++count;
+                                                               }
+                                                           });
+                               return count;
                            });
 
         ::lua.set_function("BotAttack", [](uint32 charId, const sol::object& target) -> bool

@@ -188,6 +188,130 @@ xi.bots.flankTurn = function(bot, target, stop)
     return true
 end
 
+-- (2026-11-30, Discord SprinklesAK "Caster bots stand too far away"; the owner: "the same rules for bots as for the squad")
+-- A bot that stays back (a caster, or set to mid / far range) places itself the way a squad mate does
+-- (trust_controller.cpp PathOutToDistance + squad_space.lua). Since v0.4.0 it followed a reserved spot 14 yalms from the
+-- monster that moved with the monster: when the monster came for it, it ran again, further, into more monsters.
+--  * a monster attacking it (BotFoesOn, bots.cpp): it stands still, faces the monster and casts;
+--  * its distance from the monster: its job's squad range (SQUAD_SPACE: WHM / BLM 15, RDM 9, SCH / GEO 14 ...), or the
+--    mid / far distance set in the Bots tab (`keep`); it moves only when that drifts more than 4 yalms, at most every 3 s,
+--    to the spot on its own line to the monster (it keeps its side, never a random angle);
+--  * a White Mage stays within cure reach (17 yalms) of whoever the monster is attacking (the range comes in 2 at a time);
+--  * cramped: walking in and getting nowhere for 4 s steps the range down 3 yalms (to the job's lowest); the full range is
+--    tried again 3 yalms at a time after 40 s.
+-- st.space holds its range for this monster.
+xi.bots.CASTER = { tolerance = 4, every = 3, cure = 17, stuck = 4, step = 3, retry = 40,
+                   rows = { [3] = { 15, 8 }, [4] = { 15, 8 }, [5] = { 9, 6 }, [11] = { 12, 7 }, [15] = { 15, 9 }, [17] = { 10, 6 },
+                            [20] = { 14, 8 }, [21] = { 14, 8 } }, default = { 14, 8 } }
+xi.bots.casterTurn = function(bot, st, target, keep)
+    local C, id = xi.bots.CASTER, bot:getID()
+    if target == nil or not target:isAlive() then
+        return
+    end
+
+    local now = os.time()
+    local fp = target:getPos()
+    local function face()
+        pcall(function()
+            bot:lookAt(fp)
+        end)
+    end
+
+    -- a monster on it: stand and cast (the squad mates' rule since 2026-11-18 / 2026-11-28)
+    if type(BotFoesOn) == 'function' and BotFoesOn(id) > 0 then
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        face()
+        return
+    end
+
+    local job = bot:getMainJob()
+    local space = rawget(_G, 'SQUAD_SPACE')
+    local row = (space and space.rowFor and space.rowFor(job)) or C.rows[job] or C.default
+    if keep then
+        row = { keep, math.max(6, keep - 6) }
+    end
+
+    local sp = st.space
+    if not sp or sp.foe ~= target:getID() or sp.top ~= row[1] then
+        sp = { foe = target:getID(), top = row[1], low = row[2], want = row[1], at = now, stuck = 0 }
+        st.space = sp
+    end
+
+    local me = bot:getPos()
+    local dist = math.sqrt((me.x - fp.x) ^ 2 + (me.z - fp.z) ^ 2)
+
+    -- a White Mage in cure reach of the one the monster is on
+    if job == 3 then
+        local tgt = target:getTarget()
+        if tgt ~= nil and tgt:isAlive() and tgt:getID() ~= id and sp.want > sp.low then
+            local tp = tgt:getPos()
+            if math.sqrt((me.x - tp.x) ^ 2 + (me.z - tp.z) ^ 2) > C.cure then
+                sp.want, sp.at = math.max(sp.low, sp.want - 2), now
+            end
+        end
+    end
+
+    -- cramped: it was walking in and got nowhere
+    local moved = sp.last and math.sqrt((me.x - sp.last.x) ^ 2 + (me.z - sp.last.z) ^ 2) or 1
+    sp.last = { x = me.x, z = me.z }
+    if dist < sp.want - C.tolerance and sp.walking and moved < 0.5 then
+        sp.stuck = sp.stuck + 1
+    else
+        sp.stuck = 0
+    end
+
+    if sp.stuck >= C.stuck and sp.want > sp.low then
+        sp.want, sp.at, sp.stuck = math.max(sp.low, sp.want - C.step), now, 0
+    elseif sp.want < sp.top and now - sp.at >= C.retry then
+        sp.want, sp.at = math.min(sp.top, sp.want + C.step), now
+    end
+
+    sp.walking = false
+    if (dist < sp.want - C.tolerance or dist > sp.want + C.tolerance) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
+        st.casterMoveAt = now + C.every
+        local dx, dz = me.x - fp.x, me.z - fp.z
+        local len = math.sqrt(dx * dx + dz * dz)
+        if len < 0.1 then
+            dx, dz, len = 1, 0, 1
+        end
+
+        sp.walking = true
+        local x, z = fp.x + dx / len * sp.want, fp.z + dz / len * sp.want;
+        (BotCombatMoveTo or BotMoveTo)(id, x, me.y, z)
+    elseif not BotIsMoving(id) then
+        face()
+    end
+end
+
+-- (2026-11-30, Discord SprinklesAK) a bot that died with you and went to its Home Point waits there for the squad call
+-- timer (the launcher's "Squad call timer", squad_config.lua call_cooldown_min, 0-30 minutes, default 5) before it
+-- follows you again, as a dead squad mate cannot be called again at once. 0 minutes: it comes back as before.
+xi.bots.backWaitSec = function()
+    local ok, c = pcall(function()
+        package.loaded['modules/custom/lua/squad_config'] = nil
+        return require('modules/custom/lua/squad_config')
+    end)
+    local minutes = ok and type(c) == 'table' and tonumber(c.call_cooldown_min) or 5
+    return math.max(0, math.min(30, minutes)) * 60
+end
+
+xi.bots.backReady = function(bot)
+    local ok, at = pcall(function() return bot:getCharVar('[Bot]BackAt') end)
+    if not ok or type(at) ~= 'number' or at <= 0 then
+        return true
+    end
+
+    if os.time() >= at or at - os.time() > 1800 then -- (done, or a clock that went back: never stuck)
+        pcall(function() bot:setCharVar('[Bot]BackAt', 0) end)
+        return true
+    end
+
+    return false
+end
+
 -- (bots.cpp registers BotList & co. AFTER the Lua modules load, so this is checked when a command is used)
 local function moduleBuilt()
     return type(BotList) == 'function'
@@ -511,6 +635,19 @@ local function campTarget(leader, c, st)
             end
         else
             st.pullMob = nil
+        end
+    end
+
+    -- (2026-11-30, Discord SprinklesAK "camp ignores monsters attacking the party") a monster on someone in the party
+    -- near camp counts too, also before anyone has engaged it (the squad camp's rule: SquadPartyFoes, squad_threat.h)
+    local f = rawget(_G, 'SquadPartyFoes')
+    if type(f) == 'function' then
+        local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, CAMP_FIGHT)
+        if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
+            local t = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ)
+            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and nearCamp(c, t, CAMP_FIGHT) then
+                return t
+            end
         end
     end
 
@@ -842,7 +979,10 @@ think = function(bot, token)
 
     -- walls: inside one, behind one from its leader, or cut off from a leader it follows: walked back (then put back)
     if xi.navguard and not bot:isDead() then
-        xi.navguard.watch(bot, { kind = 'bot', owner = leader, follow = leader ~= nil and st.mode == 'follow' and not st.hunt and not bot:isEngaged() })
+        -- (2026-11-30, Discord SprinklesAK) at camp it holds the camp spot, not the leader: being far from a leader who
+        -- walked off is not "cut off" (it was put back next to the leader, away from camp)
+        local atCamp = leader ~= nil and campOf(leader) ~= nil
+        xi.navguard.watch(bot, { kind = 'bot', owner = leader, follow = leader ~= nil and not atCamp and st.mode == 'follow' and not st.hunt and not bot:isEngaged() })
     end
 
     -- when it was last seen playing (bots_growth.lua: what it does while you are away is counted from here).
@@ -885,6 +1025,11 @@ think = function(bot, token)
         st.deadWait = wait
         if os.time() - st.deadAt >= wait and BotHomepoint then
             st.deadAt, st.deadWait = nil, nil
+            -- (2026-11-30, Discord SprinklesAK "dead bots come back at full HP after 30 s") with a leader it waits at its Home
+            -- Point for the squad call timer (as a squad mate does) before it comes back to you
+            if leader then
+                pcall(function() bot:setCharVar('[Bot]BackAt', os.time() + xi.bots.backWaitSec()) end)
+            end
             BotHomepoint(id)
             return -- it zones to its Home Point: a new brain starts there
         end
@@ -956,7 +1101,12 @@ think = function(bot, token)
                 if camp then
                     local spot = campSpot(bot, st, camp) -- (at camp: casts from its spot, not next to you)
                     local bp = bot:getPos()
-                    if type(BotCombatMoveTo) == 'function' then
+                    if type(BotFoesOn) == 'function' and BotFoesOn(id) > 0 then
+                        -- (2026-11-30) a monster on it: it stands and casts, as a squad mate does
+                        if BotIsMoving(id) then
+                            BotStop(id)
+                        end
+                    elseif type(BotCombatMoveTo) == 'function' then
                         if not xi.bots.isCasting(bot) then
                             BotCombatMoveTo(id, spot.x, spot.y, spot.z)
                         end
@@ -964,31 +1114,9 @@ think = function(bot, token)
                         BotMoveTo(id, spot.x, spot.y, spot.z)
                     end
                 else
-                    -- (2026-11-27) set to mid or far range (the Bots tab): it keeps that far from the monster
-                    local keep = partyPlay.standOff and partyPlay.standOff(bot)
-                    if keep then
-                        local dist = bot:checkDistance(target)
-                        if dist > keep + 2 then
-                            BotFollow(id, target, keep)
-                        elseif dist < keep - 4 then
-                            local tp, bp = target:getPos(), bot:getPos()
-                            local dx, dz = bp.x - tp.x, bp.z - tp.z
-                            local len = math.sqrt(dx * dx + dz * dz)
-                            if len < 0.1 then
-                                dx, dz, len = 1, 0, 1
-                            end
-                            (BotCombatMoveTo or BotMoveTo)(id, tp.x + dx / len * keep, bp.y, tp.z + dz / len * keep)
-                        end
-                        if not BotIsMoving(id) then
-                            pcall(function()
-                                bot:lookAt(target:getPos())
-                            end)
-                        end
-                    elseif type(BotCombatFollow) == 'function' then
-                        BotCombatFollow(id, target, 14)
-                    else
-                        BotFollow(id, leader, 6)
-                    end
+                    -- (2026-11-30) the squad mates' rules (xi.bots.casterTurn above): its job's squad range, or the mid / far
+                    -- distance set in the Bots tab (2026-11-27); it stands still while a monster is on it
+                    xi.bots.casterTurn(bot, st, target, partyPlay.standOff and partyPlay.standOff(bot))
                 end
             else
                 -- (the attack is sent again until the server really has it engaged: a refused packet used to
@@ -1086,6 +1214,20 @@ think = function(bot, token)
                 end
             elseif st.resting then
                 -- (sitting: it stays put)
+            elseif st.mode == 'follow' and leaderRests and bot:checkDistance(leader) >= 10 then
+                -- (2026-11-30, Discord SprinklesAK) you /heal and it is too far to sit with you (it only sits within 10 yalms;
+                -- the follow formation can hold it further back): it walks up to 3 yalms from you, then sits above
+                if not BotIsMoving(id) or os.time() >= (st.restWalkAt or 0) then
+                    st.restWalkAt = os.time() + 3
+                    local bp = bot:getPos()
+                    local dx, dz = bp.x - lp.x, bp.z - lp.z
+                    local len = math.sqrt(dx * dx + dz * dz)
+                    if len < 0.1 then
+                        dx, dz, len = 1, 0, 1
+                    end
+
+                    BotMoveTo(id, lp.x + dx / len * 3, lp.y, lp.z + dz / len * 3)
+                end
             elseif st.mode == 'follow' then
                 BotFollow(id, leader, 3)
             else
@@ -1126,9 +1268,10 @@ think = function(bot, token)
     end
 
     -- the leader went to another area: follow a few seconds later (as if it ran after you)
+    -- (after a Home Point it first waits out [Bot]BackAt: the squad call timer)
     if leader and leader:getZoneID() ~= bot:getZoneID() and st.mode == 'follow' then
         st.awaySince = st.awaySince or os.time()
-        if os.time() - st.awaySince >= ZONE_FOLLOW_S then
+        if os.time() - st.awaySince >= ZONE_FOLLOW_S and xi.bots.backReady(bot) then
             st.awaySince = nil
             local pos = leader:getPos()
             if xi.navguard then xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, leader:getZoneID(), pos) else bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot, leader:getZoneID()) end
