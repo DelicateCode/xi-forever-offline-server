@@ -39,9 +39,18 @@ local GIFTS =
     { id = 23030, name = 'Stringcutter',         squadOnly = true },
     { id = 23031, name = "Carbuncle's Crescent", squadOnly = true },
     { id = 23032, name = 'Ferrywake',            squadOnly = true }, -- (2026-11-29 evening) the fishing polearm
+    -- (2026-11-30, the user) the FOXI Polo: every squad has it; the player gets one once if the character existed when it
+    -- came out (below), and more on Ventures. !betagifts does not hand it out.
+    { id = 25723, name = 'FOXI Polo',            squadOnly = true },
 }
 local TOLD = '[FGifts]SquadTold' -- the one-time line about the squad having them
 local TOLD_WEAPONS = '[FWeapons2]SquadTold' -- the one-time line about the Forever weapons (2: with Ferrywake)
+
+-- (2026-11-30, the user: "make sure everyone gets it today; future people will just have to earn it in the Ventures tab")
+-- modules/custom/sql/foxi_polo.sql marks every character a world has when the update arrives ([FPolo]Eligible), once
+-- per world (server_variables [FPolo]Marked), so a character made later is never marked. A marked character gets one
+-- FOXI Polo in the delivery box at its next log in; marker [FPolo]Given. Bot players never.
+local POLO, POLO_OK, POLO_GIVEN = 25723, '[FPolo]Eligible', '[FPolo]Given'
 
 local function say(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
@@ -57,6 +66,26 @@ local function isBot(player)
     end
 
     return BotIsBot ~= nil and BotIsBot(player:getID()) and true or false
+end
+
+local function givePolo(player)
+    if player:getCharVar(POLO_OK) ~= 1 or player:getCharVar(POLO_GIVEN) ~= 0 or isBot(player) or not exists(POLO)
+        or SendItemToDeliveryBox == nil then
+        return
+    end
+
+    player:setCharVar(POLO_GIVEN, 1)        -- marked first, so a send never repeats
+    if player:hasItem(POLO) then
+        return
+    end
+
+    local code = tonumber(SendItemToDeliveryBox(player:getName(), POLO, 1, 'Forever Offline'))
+    if code ~= nil and code >= 2 then       -- a clear failure: tried again at the next log in
+        player:setCharVar(POLO_GIVEN, 0)
+        print(string.format('[betagifts] FOXI Polo delivery for %s failed (code %d)', player:getName(), code))
+    else
+        say(player, 'A gift from the XI: Forever Offline team is in your delivery box: the FOXI Polo! Your squad has it too, and more can turn up on Ventures.')
+    end
 end
 
 local function tradedGearOnly(player)
@@ -97,6 +126,8 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     if zoning then
         return result
     end
+
+    pcall(givePolo, player)
 
     local added = unlockForSquad(player)
     if added and added > 0 and player:getCharVar(TOLD) == 0 then

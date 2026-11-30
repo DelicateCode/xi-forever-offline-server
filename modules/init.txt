@@ -216,6 +216,8 @@ custom/sql/hurami_standalone_weapons.sql
 custom/sql/hurami_ferrywake.sql
 custom/sql/foreverpole.sql
 custom/lua/foreverpole.lua
+# FOXI Polo (25723): the Worker Tunica's stats at level 1; a Ventures find and in every squad (game files: FFXISOLO\polo)
+custom/sql/foxi_polo.sql
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua
