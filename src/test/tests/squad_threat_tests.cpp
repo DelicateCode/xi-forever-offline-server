@@ -96,6 +96,19 @@ TEST_CASE("count: below, equal to and above the threshold, every comparison", "[
     CHECK(CountMatches(5, 7, 2)); // (an unknown comparison is "at least")
 }
 
+TEST_CASE("fight on: the mate keeps its monster while it is still the party's fight, else the nearest", "[squad][fighton]")
+{
+    using squad::threat::FightOnPick;
+    constexpr uint32_t foes[] = { 30, 20, 10 }; // nearest first
+
+    CHECK(FightOnPick(20, foes, 3) == 20); // still fighting the party: keep it (no switching to a nearer one)
+    CHECK(FightOnPick(99, foes, 3) == 30); // its monster is no longer part of it: the nearest
+    CHECK(FightOnPick(0, foes, 3) == 30);  // not fighting yet: the nearest
+    CHECK(FightOnPick(20, foes, 0) == 0);  // no fight left: let go
+    CHECK(FightOnPick(0, nullptr, 0) == 0);
+    static_assert(squad::threat::FightOnRadius == 25.0f);
+}
+
 TEST_CASE("support rules: status-triggered spells on party members only", "[gambits][support]")
 {
     using namespace gambits::support;

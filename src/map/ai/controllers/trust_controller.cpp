@@ -434,6 +434,11 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
         POrdered = OrderedTarget();
         if (POrdered == nullptr)
         {
+            POrdered = FightOnTarget(); // (2026-11-30, !squad fighton) the party's fight goes on without the player's weapon
+        }
+
+        if (POrdered == nullptr)
+        {
             PTrust->PAI->Internal_Disengage();
             m_CombatEndTime = m_Tick;
         }
@@ -851,7 +856,9 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
             POwner->PAI->Internal_Engage(PMaster->battleTarget());
         }
     }
-    else if (auto* POrdered = PMaster->PAI->IsEngaged() ? nullptr : OrderedTarget(); POrdered != nullptr && POwner->GetModelId() != modelID_Cornelia)
+    // (2026-11-30, !squad fighton) no order: the party's fight, when the player turned that on
+    else if (auto* POrdered = PMaster->PAI->IsEngaged() ? nullptr : (OrderedTarget() != nullptr ? OrderedTarget() : FightOnTarget());
+             POrdered != nullptr && POwner->GetModelId() != modelID_Cornelia)
     {
         // (!squad attack, 2026-11-22, Hasuko: "I'm a WHM. I shouldn't have to pull my weapon") the player pointed at a
         // monster and stays out of the fight: go in without him. A mate's engage delay (!squad delay) counts from the order.
@@ -997,6 +1004,48 @@ auto CTrustController::OrderedTarget() -> CBattleEntity*
 
     PMaster->SetLocalVar("SQUAD_ATTACK_SEEN", now);
     return PMob;
+}
+
+// XI: Forever Offline (2026-11-30, the owner): "fight on without me". With the player's char var SQUAD_FIGHT_ON set (!squad fighton
+// on, off by default), a squad mate outside a camp does not drop the fight when the player sheathes, and joins one the player did
+// not start with his weapon: a monster fighting the party (it targets the player or a member, or has enmity on one, PartyFoes)
+// within squad::threat::FightOnRadius of the player. It never picks a monster nobody has touched. Walking more than that away from
+// the fight lets it go; so does turning the setting off. The player engaged, a camp, or !squad attack: unchanged (they come first).
+auto CTrustController::FightOnTarget() -> CBattleEntity*
+{
+    auto* PMaster = dynamic_cast<CCharEntity*>(POwner->PMaster);
+    if (PMaster == nullptr || POwner->GetLocalVar("SQUAD_ID") == 0 || PMaster->isDead() || PMaster->PAI->IsEngaged() ||
+        charutils::GetCharVar(PMaster, "SQUAD_FIGHT_ON") == 0 ||
+        PMaster->GetLocalVar("SQUAD_FIGHT_ON_HOLD") > earth_time::timestamp()) // (!squad stop: called off for 30 s)
+    {
+        return nullptr;
+    }
+
+    position_t camp{};
+    if (campOf(static_cast<CTrustEntity*>(POwner), camp))
+    {
+        return nullptr; // (a camp has its own fight rules)
+    }
+
+    const auto foes = PartyFoes(PMaster, PMaster->loc.p, squad::threat::FightOnRadius);
+    std::vector<uint32_t> ids;
+    ids.reserve(foes.size());
+    for (const auto* PFoe : foes)
+    {
+        ids.push_back(PFoe->id);
+    }
+
+    const auto* PNow = POwner->GetBattleTarget();
+    const auto  pick = squad::threat::FightOnPick(PNow != nullptr ? PNow->id : 0, ids.data(), static_cast<int>(ids.size()));
+    for (auto* PFoe : foes)
+    {
+        if (PFoe->id == pick)
+        {
+            return PFoe;
+        }
+    }
+
+    return nullptr;
 }
 
 // camp: stand on its own spot around the camp (one per party slot)
