@@ -600,7 +600,15 @@ H.wearTitle = function(player, mode)
 end
 
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
-    local result = super(player, firstLogin, zoning)
+    -- (2026-11-30, Billy: new Randomized characters stayed WAR1 "Waiting for first login") a log-in step of another module
+    -- that fails would stop this one too, and the character would never become hardcore or Randomized. Theirs is logged;
+    -- the mode is still taken on.
+    local ok, result = pcall(super, player, firstLogin, zoning)
+    if not ok then
+        print(string.format('[hardcore] a log-in step before the hardcore one failed for %s: %s', tostring(player:getName()), tostring(result)))
+        result = nil
+    end
+
     if isBot(player) then
         return result
     end
@@ -614,6 +622,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                 becomeHardcore(player, wanted, entry)
                 mode = wanted
             else
+                print(string.format('[hardcore] %s is on the pending list but has a job above level 1: not made %s', player:getName(), tostring(wanted)))
                 tell(player, 'This character has already gained a level, so it cannot become hardcore. Start a new character from the HARDCORE menu.')
             end
         end

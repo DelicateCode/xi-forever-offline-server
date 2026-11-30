@@ -27,10 +27,41 @@ local function toNextVanaDay()
     return math.max(60, math.floor((24 - VanadielHour()) * 144 - VanadielMinute() * 2.4))
 end
 
+-- every handler of another copy of the same quest (same id), so only `keep` answers; returns how many were taken out
+local function dropOtherCopies(keep)
+    local lookup = InteractionGlobal and InteractionGlobal.lookup
+    if not (lookup and type(lookup.data) == 'table' and keep and keep.id) then
+        return 0
+    end
+
+    local dropped = 0
+    for _, zoneData in pairs(lookup.data) do
+        for _, byName in pairs(zoneData) do
+            if type(byName) == 'table' then
+                for _, entries in pairs(byName) do
+                    if type(entries) == 'table' then
+                        for i = #entries, 1, -1 do
+                            local entry = entries[i]
+                            if type(entry) == 'table' and type(entry.container) == 'table' and entry.container ~= keep and
+                                entry.container.id == keep.id then
+                                table.remove(entries, i)
+                                dropped = dropped + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return dropped
+end
+
 m:addOverride('xi.server.onServerStart', function()
     super()
 
     local short = shortWaits()
+    local ourChocobosWounds = nil
 
     -- Chocobo's Wounds: take the retail quest (real-time Timer) and set the wait after each feeding ourselves. The era
     -- module had replaced it with a Vana'diel day check; this keeps that wait in era mode, measured in real seconds.
@@ -43,6 +74,7 @@ m:addOverride('xi.server.onServerStart', function()
     -- Your Destiny kept its long wait too. Fixed in modules/module_utils.lua (applyOverride); the copy of the feeding
     -- added here on 2026-11-26 never ran and was not needed, so it is gone again.
     local okC, errC = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/jeuno/Chocobos_Wounds', function(quest)
+        ourChocobosWounds = quest
         local finish = quest.sections[2][xi.zone.UPPER_JEUNO].onEventFinish
         for _, csid in ipairs({ 57, 58, 59, 60, 99 }) do
             local original = finish[csid]
@@ -56,6 +88,13 @@ m:addOverride('xi.server.onServerStart', function()
     end)
     if not okC then
         print('[quest_waits] Chocobo\'s Wounds not changed: ' .. tostring(errC))
+    elseif ourChocobosWounds then
+        -- (2026-11-30, Gael, Red: still "not hungry" with short waits) modifyInteractionEntry adds its copy of a quest but
+        -- never takes out the copy loaded before it (it looks for the new table, not the old one), so the game's own
+        -- quest and the era module's copy kept answering too, and every copy's handlers run. The era copy compares
+        -- this real-time Timer with a Vana'diel day number, so it always said "not hungry". Ours does both waits.
+        local dropped = dropOtherCopies(ourChocobosWounds)
+        print(string.format('[quest_waits] Chocobo\'s Wounds: %d handlers of older copies taken out', dropped))
     end
 
     -- Forge Your Destiny: the forging wait after trading the Bomb Steel and Sacred Branch

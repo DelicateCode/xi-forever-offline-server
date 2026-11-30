@@ -299,7 +299,10 @@ void CalculateStats(CCharEntity* PChar)
     };
 
     const float baseHP = static_cast<float>(grade::GetBaseHP(race, grade::GetJobGrade(mjob, 0), mlvl, grade::GetJobGrade(sjob, 0), slvl) + hpMerits);
-    const float baseMP = static_cast<float>(grade::GetBaseMP(race, grade::GetJobGrade(mjob, 1), mlvl, grade::GetJobGrade(sjob, 1), slvl) + mpMerits);
+    // (XI: Forever Offline, 2026-11-30, Tetsu: a level 30 Warrior with no support job had 30 MP) Max MP merits only add
+    // to MP the jobs have: with neither job using MP there is none to raise.
+    const uint16 jobMP  = grade::GetBaseMP(race, grade::GetJobGrade(mjob, 1), mlvl, grade::GetJobGrade(sjob, 1), slvl);
+    const float  baseMP = static_cast<float>(jobMP > 0 ? jobMP + mpMerits : 0);
 
     PChar->health.maxhp = static_cast<int16>(std::min(30000.0f, baseHP * vitalRate("map.PLAYER_HP_MULTIPLIER")));
     PChar->health.maxmp = static_cast<int16>(std::min(30000.0f, baseMP * vitalRate("map.PLAYER_MP_MULTIPLIER")));

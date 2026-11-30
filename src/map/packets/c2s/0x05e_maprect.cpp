@@ -360,6 +360,17 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                     }
                 }
 
+                // (XI: Forever Offline, 2026-11-30, Hasuko, Ruri) a mount other than the chocobo is taken off on arrival
+                // (zone.cpp CharZoneIn: the era game can't show it after zoning), and that silent dismount during the zone
+                // change left riders invisible until a cutscene or another zone. Such a mount stops at every zone line
+                // instead, the way a rented chocobo stops at a town: get off (a normal dismount) and walk on through.
+                if (const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
+                    PMounted != nullptr && PMounted->GetPower() != static_cast<uint16>(xi::Mount::Chocobo))
+                {
+                    denyZone(PChar, MsgStd::CannotEnterAreaWhileMounted);
+                    return;
+                }
+
                 if (isMogHouseEntrance)
                 {
                     // TODO: for entering another persons mog house, it must be set here
