@@ -3931,6 +3931,10 @@ function squadLearnScroll(owner, tell, itemId, takeOne)
     end
 
     UnlockSquadItem(owner:getID(), SQUAD_SPELL_KEY + sc.spell)
+    if sc.level < 18 then -- (2026-11-29, UnNamedKiller) some jobs had it already
+        tell(string.format('Your squad learns %s. Jobs that get it below level 18 already had it; the rest can cast it from their next call once their level fits.', name))
+        return true
+    end
     tell(string.format('Your squad learns %s. Every mate whose job and level fit can cast it from their next call.', name))
     return true
 end
@@ -6057,6 +6061,18 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         table.sort(names)
+        -- (2026-11-29, UnNamedKiller, squadtrade 1.3.3+) the same list as spell ids, for a window to read exactly (names can
+        -- differ from the game's own spell names). servermenu hides a squadpanel: line it does not know.
+        -- (byId is done with: reused for the ids, so this adds no local; squad.lua is near Lua's limits)
+        byId = {}
+        for key in pairs(GetSquadUnlocks(charId) or {}) do
+            if key >= SQUAD_SPELL_KEY then
+                byId[#byId + 1] = key - SQUAD_SPELL_KEY
+            end
+        end
+
+        table.sort(byId)
+        say(player, 'squadpanel:spl|' .. table.concat(byId, ','))
         say(player, string.format('Your squad has learned %d spell(s) of level 18 or above%s', #names, #names > 0 and ':' or '. Give them scrolls (trade to a mate or !squad give scroll_of_<spell>).'))
         for i = 1, #names, 12 do
             say(player, table.concat(names, ', ', i, math.min(i + 11, #names)))
