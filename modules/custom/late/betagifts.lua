@@ -39,9 +39,8 @@ local GIFTS =
     { id = 23030, name = 'Stringcutter',         squadOnly = true },
     { id = 23031, name = "Carbuncle's Crescent", squadOnly = true },
     { id = 23032, name = 'Ferrywake',            squadOnly = true }, -- (2026-11-29 evening) the fishing polearm
-    -- (2026-11-30, the user) the FOXI Polo: every squad has it; the player gets one once if the character existed when it
-    -- came out (2026-11-30 only), and more on Ventures.
-    { id = 25723, name = 'FOXI Polo',            squadOnly = true },
+    -- (2026-11-29 night, the user: "let's shelve the FOXI Polo shirt for now, I just tried it on and don't like it")
+    -- the FOXI Polo (25723) is no longer added to squad collections; squads and players that have it keep it
 }
 local TOLD = '[FGifts]SquadTold' -- the one-time line about the squad having them
 local TOLD_WEAPONS = '[FWeapons2]SquadTold' -- the one-time line about the Forever weapons (2: with Ferrywake)
@@ -53,7 +52,7 @@ local TOLD_WEAPONS = '[FWeapons2]SquadTold' -- the one-time line about the Forev
 -- (2026-11-29 night, the user: "FOXI Polo, Stringcutter, Carbuncle's Crescent and Ferrywake should still be Ventures
 -- only awards but I want the ForeverPole to be sent to all the players' boxes") Every character gets one ForeverPole
 -- (23033) in the delivery box at its next log in (marker [FPole]Given), new ones too; !betagifts gives it back if it is
--- missing. The FOXI Polo log in gift is off: it is a Ventures find only ([FPolo]Eligible is no longer read).
+-- missing. The FOXI Polo log in gift is off ([FPolo]Eligible is no longer read); the polo is shelved (2026-11-29 night).
 -- ok = a char var the character must have at 1 (nil: every character).
 local ONCE =
 {
