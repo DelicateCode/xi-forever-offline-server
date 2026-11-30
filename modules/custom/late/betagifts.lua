@@ -40,7 +40,7 @@ local GIFTS =
     { id = 23031, name = "Carbuncle's Crescent", squadOnly = true },
     { id = 23032, name = 'Ferrywake',            squadOnly = true }, -- (2026-11-29 evening) the fishing polearm
     -- (2026-11-30, the user) the FOXI Polo: every squad has it; the player gets one once if the character existed when it
-    -- came out (ONCE, below), and more on Ventures. These four are handed out through ONCE, not this list.
+    -- came out (2026-11-30 only), and more on Ventures.
     { id = 25723, name = 'FOXI Polo',            squadOnly = true },
 }
 local TOLD = '[FGifts]SquadTold' -- the one-time line about the squad having them
@@ -50,15 +50,14 @@ local TOLD_WEAPONS = '[FWeapons2]SquadTold' -- the one-time line about the Forev
 -- modules/custom/sql/foxi_polo.sql marks every character a world has when the update arrives ([FPolo]Eligible), once
 -- per world (server_variables [FPolo]Marked), so a character made later is never marked. A marked character gets one
 -- FOXI Polo in the delivery box at its next log in; marker [FPolo]Given. Bot players never.
--- (2026-11-29, the user: "update the !betagifts to include the new items") the Forever weapons the same way:
--- modules/custom/sql/forever_weapons_gift.sql marks [FWeapGift]Eligible once per world. Each item has its own "given"
--- marker. !betagifts gives back any of these an eligible character is missing.
+-- (2026-11-29 night, the user: "FOXI Polo, Stringcutter, Carbuncle's Crescent and Ferrywake should still be Ventures
+-- only awards but I want the ForeverPole to be sent to all the players' boxes") Every character gets one ForeverPole
+-- (23033) in the delivery box at its next log in (marker [FPole]Given), new ones too; !betagifts gives it back if it is
+-- missing. The FOXI Polo log in gift is off: it is a Ventures find only ([FPolo]Eligible is no longer read).
+-- ok = a char var the character must have at 1 (nil: every character).
 local ONCE =
 {
-    { id = 25723, name = 'FOXI Polo',            ok = '[FPolo]Eligible',     given = '[FPolo]Given'     },
-    { id = 23030, name = 'Stringcutter',         ok = '[FWeapGift]Eligible', given = '[FStringc]Given'  },
-    { id = 23031, name = "Carbuncle's Crescent", ok = '[FWeapGift]Eligible', given = '[FCrescent]Given' },
-    { id = 23032, name = 'Ferrywake',            ok = '[FWeapGift]Eligible', given = '[FFerry]Given'    },
+    { id = 23033, name = 'ForeverPole', given = '[FPole]Given' },
 }
 
 local function say(player, text)
@@ -85,7 +84,7 @@ local function giveOnce(player)
     end
 
     for _, gift in ipairs(ONCE) do
-        if player:getCharVar(gift.ok) == 1 and player:getCharVar(gift.given) == 0 and exists(gift.id) then
+        if (gift.ok == nil or player:getCharVar(gift.ok) == 1) and player:getCharVar(gift.given) == 0 and exists(gift.id) then
             player:setCharVar(gift.given, 1)        -- marked first, so a send never repeats
             if not player:hasItem(gift.id) then
                 local code = tonumber(SendItemToDeliveryBox(player:getName(), gift.id, 1, 'Forever Offline'))
@@ -105,7 +104,7 @@ end
 local function tellSent(player, sent)
     if #sent > 0 then
         say(player, 'A gift from the XI: Forever Offline team is in your delivery box: ' .. table.concat(sent, ', ') ..
-            '! Your squad has them too, and more can turn up on Ventures.')
+            '! (Use it for free fishing image support.)')
     end
 end
 
@@ -201,7 +200,7 @@ command.onTrigger = function(player)
 
     if not isBot(player) then
         for _, gift in ipairs(ONCE) do
-            if player:getCharVar(gift.ok) == 1 and player:getCharVar(gift.given) == 1 and not justSent[gift.name]
+            if (gift.ok == nil or player:getCharVar(gift.ok) == 1) and player:getCharVar(gift.given) == 1 and not justSent[gift.name]
                 and exists(gift.id) and not player:hasItem(gift.id) then
                 table.insert(missing, { id = gift.id, name = gift.name, marker = gift.given })
             end
