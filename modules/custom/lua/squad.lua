@@ -7540,8 +7540,8 @@ local function switchForAction(action)
     local reaction = action[1]
     if reaction == ai.r.MA then
         return 'magic'
-    elseif reaction == ai.r.JA then
-        return 'ja'
+    elseif reaction == ai.r.JA or (ai.r.PACT ~= nil and reaction == ai.r.PACT) then
+        return 'ja' -- (a Blood Pact counts as an ability)
     elseif reaction == ai.r.RATTACK then
         return 'ranged'
     end
@@ -8216,6 +8216,15 @@ local function ruleAction(spec)
         end
 
         return { ai.r.MA, ai.s.BEST_AOE_WEAKNESS, 0 }
+    elseif kind == 'pact' then
+        -- (2026-11-30) a Blood Pact: the engine asks squad_summoner.lua (S.requestFromEngine) to have the avatar use it
+        local id = xi.jobAbility and xi.jobAbility[spec[2]]
+        if id == nil or ai.r.PACT == nil or type(rawget(_G, 'SquadPactEngine')) ~= 'function' then
+            print(string.format('[squad] Blood Pact %s needs a known pact and the updated map server - rule skipped', tostring(spec[2])))
+            return nil
+        end
+
+        return { ai.r.PACT, ai.s.SPECIFIC, id }
     end
 
     print(string.format('[squad] unknown action %s - rule skipped', tostring(kind)))
@@ -8291,6 +8300,12 @@ local function applyRules(mob, rules, isSub)
 
                 if target ~= nil then
                     addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
+                    -- (2026-11-30) the set has Blood Pact rules: they replace the Summoner section's fight rules and the
+                    -- built-in Rage / Ward choice of this mate (squad_summoner.lua plan)
+                    if condition ~= nil and type(rule.action) == 'table' and rule.action[1] == 'pact' and ai.r.PACT ~= nil
+                        and type(rawget(_G, 'SquadPactEngine')) == 'function' then
+                        mob:setLocalVar('SQUAD_PACT_RULES', mob:getLocalVar('SQUAD_PACT_RULES') + 1)
+                    end
                 end
             end
         end
@@ -8382,6 +8397,19 @@ local function squadSpawn(mob)
     switches = SQUAD_SWITCHES.effective(switches, customSet ~= nil)
     activeSwitches = switches
     mob:setLocalVar('SQUAD_WAKE_RULES', 0) -- (F18) counted again by applyRules; the default job rules have none
+    mob:setLocalVar('SQUAD_PACT_RULES', 0) -- (2026-11-30) Blood Pact rules of the set, counted by applyRules
+    -- (2026-11-30) a squad Summoner answers the engine's Blood Pact rules (squad_summoner.lua S.requestFromEngine)
+    if mob:getMainJob() == xi.job.SMN then
+        mob:addListener('SQUAD_PACT_REQUEST', 'SQUAD_PACT_REQUEST', function(m, aim, abilityId, ruleIndex)
+            local okS, smn = pcall(require, 'modules/custom/lua/squad_summoner')
+            local okR, took = false, false
+            if okS and type(smn) == 'table' and type(smn.requestFromEngine) == 'function' then
+                okR, took = pcall(smn.requestFromEngine, m, aim, abilityId, ruleIndex)
+            end
+
+            m:setLocalVar('SQUAD_PACT_ACCEPTED', (okR and took) and 1 or 0)
+        end)
+    end
     if customSet ~= nil then
         activeBehavior = nil
         profileLevel = mob:getMainLvl()

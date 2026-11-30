@@ -103,9 +103,10 @@ local REPLY_MAX    = 140   -- bytes of one reply line; the game cuts a chat mess
 local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this level or below
 -- (version 12, F10) c = burstcap: a magic burst of at most tier NAME (a number 1-6)
 -- (2026-11-29, cap gaweak) g = gaweak: the best -ga nuke against the enemy's weakness, without a NAME
-local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak' }
-local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+-- (2026-11-30, cap pact1) p = pact: a Blood Pact of a squad Summoner's avatar, NAME = the pact (squad_summoner.lua S.PACTS)
+local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact' }
+local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -501,7 +502,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b or c'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g or p'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -1082,6 +1083,11 @@ function G.caps()
         words[#words + 1] = 'gaweak'
     end
 
+    -- (2026-11-30) pact1: a Summoner's Rule Set rules may use Blood Pacts (action kind p, NAME = the pact)
+    if R ~= nil and type(R.pactReady) == 'function' and R.pactReady() then
+        words[#words + 1] = 'pact1'
+    end
+
     -- (F13) smn: the Summoner section (smg, sms, smr, smd, smm, smp); (F12) wsset: the WS gear set (wxg, wxs, wxc, wxl)
     local okS, Smn = pcall(require, 'modules/custom/lua/squad_summoner')
     if okS and type(Smn) == 'table' and type(Smn.getRules) == 'function' then
@@ -1090,6 +1096,9 @@ function G.caps()
             words[#words + 1] = 'smn1' -- (a starter saved as one change: smb / smbs / smbr / smbc / smba)
             words[#words + 1] = 'smn2' -- (B8: smbs avatar "-" keeps the mate's avatar choice)
             words[#words + 1] = 'smn3' -- (2026-11-28: rswitch 2 = all pacts; the smn line ends with switchAll 0/1)
+            if Smn.NONE ~= nil then
+                words[#words + 1] = 'smn4' -- (2026-11-30: avatar 10 = None, an avatar only for a pact)
+            end
         end
     end
 
@@ -1773,6 +1782,25 @@ local function smnMate(player, w)
     return nil, nil
 end
 
+-- (2026-11-30, cap pact1) how many Blood Pact rules the mate's chosen Rule Set has for its main job (0 = none, or no set):
+-- with any, the pacts come from the Rule Set and the Summoner section keeps only its avatar settings
+local function setPactRules(player, mate)
+    local R = rulesets()
+    if R == nil or type(R.resolve) ~= 'function' or type(R.pactReady) ~= 'function' or not R.pactReady() then
+        return 0
+    end
+
+    local ok, set = pcall(R.resolve, player, mate.id, mate.mjob, nil, true)
+    local n = 0
+    for _, rule in ipairs(ok and type(set) == 'table' and type(set.rules) == 'table' and set.rules or {}) do
+        if rule.on ~= false and type(rule.action) == 'table' and rule.action[1] == 'pact' then
+            n = n + 1
+        end
+    end
+
+    return n
+end
+
 local function replySmn(player, id, Smn, mate)
     local s = Smn.getSettings(player, mate.id)
     local trust = mateOut(player, mate.id)
@@ -1780,7 +1808,8 @@ local function replySmn(player, id, Smn, mate)
     G.reply(player, id, 'smn', mate.slot, jobName(mate.mjob), player:getCharVar(Smn.choiceVar(mate.id)), s.engage and 1 or 0,
         s.rage, s.ward, s.between, s.idle and 1 or 0, s.ruleSwitch and 1 or 0, trust and 1 or 0,
         live and live.avatar or '-', live and (live.intent or live.sent) or '-', live and live.mp or '-', live and live.maxmp or '-',
-        Smn.engineReady() and 1 or 0, s.switchAll and 1 or 0) -- (cap smn3: the last field, an older editor ignores it)
+        Smn.engineReady() and 1 or 0, s.switchAll and 1 or 0, -- (cap smn3: an older editor ignores the fields it does not know)
+        setPactRules(player, mate)) -- (cap pact1: the chosen Rule Set's Blood Pact rules)
     local rules = Smn.getRules(player, mate.id)
     for i, r in ipairs(rules) do
         G.reply(player, id, 'smr', i, r.on and 1 or 0, r.pact, r.target, r.cond, tostring(r.arg), r.when, r.protect and 1 or 0)
@@ -1803,8 +1832,9 @@ requests.sms = function(player, w)
     end
 
     local avatar = tonumber(w[4] or '')
-    if avatar == nil or avatar < 0 or avatar > Smn.KEEP or avatar ~= math.floor(avatar) then
-        G.reply(player, w[2], 'err', 'badreq', 'the avatar must be 0-9')
+    -- (2026-11-30, cap smn4) 10 = None: an avatar only for a pact
+    if avatar == nil or avatar < 0 or avatar > (Smn.NONE or Smn.KEEP) or avatar ~= math.floor(avatar) then
+        G.reply(player, w[2], 'err', 'badreq', 'the avatar must be 0-10')
         return
     end
 
@@ -1955,8 +1985,8 @@ requests.smbs = function(player, w)
     local s = { engage = w[5] ~= '0', rage = tonumber(w[6] or ''), ward = tonumber(w[7] or ''), between = tonumber(w[8] or ''),
                 idle = w[9] == '1', ruleSwitch = w[10] ~= '0', switchAll = w[10] == '2' }
     local packed, why = Smn.packSettings(s)
-    if not keepChoice and (avatar == nil or avatar < 0 or avatar > Smn.KEEP or avatar ~= math.floor(avatar)) then
-        packed, why = nil, 'the avatar must be 0-9 or -'
+    if not keepChoice and (avatar == nil or avatar < 0 or avatar > (Smn.NONE or Smn.KEEP) or avatar ~= math.floor(avatar)) then
+        packed, why = nil, 'the avatar must be 0-10 or -'
     end
 
     if packed == nil then

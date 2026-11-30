@@ -160,6 +160,9 @@ enum class G_REACTION : uint16
     WS          = 4,
     MS          = 5,
     ANIM_STRING = 6,
+    // XI: Forever Offline (2026-11-30, Rule Set pact rules): a Blood Pact. The squad Summoner's avatar uses it, not the mate: the
+    // engine asks squad_summoner.lua (listener SQUAD_PACT_REQUEST), which summons / switches / waits as needed (squad_pact_rule.h)
+    PACT = 7,
 };
 
 enum class G_SELECT : uint16

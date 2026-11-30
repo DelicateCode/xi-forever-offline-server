@@ -127,6 +127,7 @@ ai.reaction =
     WS          = 4,
     MS          = 5,
     ANIM_STRING = 6,
+    PACT        = 7, -- (XI: Forever Offline, 2026-11-30) a Blood Pact of a squad Summoner's avatar (squad_pact_rule.h)
 }
 ai.r = ai.reaction
 

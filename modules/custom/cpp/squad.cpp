@@ -2395,6 +2395,9 @@ class SquadModule : public CPPModule
         // nuke against the enemy's weakness (G_SELECT::BEST_AOE_WEAKNESS)
         ::lua.set_function("SquadPartyCountHp", []() -> int32 { return 1; });
         ::lua.set_function("SquadEcosystemEngine", []() -> int32 { return 1; });
+        // (2026-11-30) marker: this xi_map runs Blood Pact rule actions (G_REACTION::PACT, squad_pact_rule.h); squad_rulesets.lua
+        // refuses pact rules on an older one
+        ::lua.set_function("SquadPactEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadTryAbilityRaw", squadTryAbility);
         ::lua.set_function("GetSquad", getSquad);
         ::lua.set_function("SaveSquadMate", saveSquadMate);

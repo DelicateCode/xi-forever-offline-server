@@ -40,6 +40,9 @@ local S = {}
 
 S.AVATARS = { 'CARBUNCLE', 'IFRIT', 'TITAN', 'LEVIATHAN', 'GARUDA', 'SHIVA', 'RAMUH', 'FENRIR' }
 S.KEEP    = 9 -- SQUAD_AVATAR value: keep the current avatar
+-- (2026-11-30, the owner: "an avatar always out feels like a waste of MP") SQUAD_AVATAR value: no avatar of its own; one is
+-- called only for a pact (a rule's) and released when that pact is done (summon, pact, release)
+S.NONE    = 10
 S.LEVEL   = { CARBUNCLE = 1, IFRIT = 10, TITAN = 10, LEVIATHAN = 10, GARUDA = 10, SHIVA = 10, RAMUH = 10, FENRIR = 60 }
 S.ELEMENT = { CARBUNCLE = 'LIGHT', IFRIT = 'FIRE', TITAN = 'EARTH', LEVIATHAN = 'WATER', GARUDA = 'WIND', SHIVA = 'ICE',
               RAMUH = 'THUNDER', FENRIR = 'DARK' }
@@ -158,7 +161,12 @@ function S.avatarReady(pet, name, aim)
 
     if aim ~= nil and aim:getID() ~= pet:getID() then
         local okD, dist = pcall(function() return pet:checkDistance(aim) end)
-        if okD and dist ~= nil and dist > S.pactReach(name) + S.REACH_MARGIN then
+        -- (2026-11-30, DEV log: "Claw waits: the avatar is too far (4.9 yalms)" for 30 s while Garuda stood in melee range of
+        -- a Goblin) checkDistance is centre to centre, the server's range counts both hitboxes on top of the pact's
+        -- distance: so does this check (the old flat margin of 1 when a size cannot be read)
+        local okS, sizes = pcall(function() return (pet:getModelSize() or 0) + (aim:getModelSize() or 0) end)
+        local slack = (okS and type(sizes) == 'number' and sizes > 0) and sizes or S.REACH_MARGIN
+        if okD and dist ~= nil and dist > S.pactReach(name) + slack then
             return false, string.format('too far (%.1f yalms)', dist)
         end
     end
@@ -868,6 +876,7 @@ function S.onPactDone(summoner, petskillId, now)
     end
 
     summoner:setLocalVar('SMN_PACTS', summoner:getLocalVar('SMN_PACTS') + 1)
+    summoner:setLocalVar('SMN_RETURN_GRACE', now + S.RETURN_GRACE) -- (Rule Set pacts: restoreChoice waits this moment)
     log(summoner, pretty(name) .. ' went off')
 end
 
@@ -1118,6 +1127,95 @@ local function chooseRule(mob, master, target, rules, settings, level, has, now,
     return nil
 end
 
+-- (2026-11-30, the owner: Blood Pacts as ordinary Rule Set rules) the engine asks for a pact of a Rule Set rule
+-- (G_REACTION::PACT, squad_pact_rule.h): the avatar is to use pact abilityId on aim. Taken on as this mate's intent (the
+-- same path as a Summoner-section rule: switch, MP, timer, retries). true = taken on (or already on its way); false =
+-- not now (another pact on its way, the pact not usable now, its timer far off, the avatar cannot be had), so the
+-- engine tries the rule's next action / the next rule. A rule earlier in the set replaces an intent of a later one that
+-- has not been sent yet.
+S.ENGINE_TIMER_SLACK = 2 -- seconds: a pact whose timer is ready this soon is taken on (the avatar may need a switch first)
+S.RETURN_GRACE       = 3 -- seconds after a borrowed avatar's pact before it goes home (the set's next rule may want it)
+
+function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
+    local master = mob:getMaster()
+    if master == nil or aim == nil or not aim:isAlive() or resting(mob) then
+        return false
+    end
+
+    local name = nil
+    for n in pairs(S.PACTS) do
+        if abilityId(n) == abilityIdIn then
+            name = n
+        end
+    end
+
+    local entry = name and S.PACTS[name]
+    if entry == nil then
+        return false
+    end
+
+    local now = nowSecs()
+    local st = stateOf(mob)
+    local current = st.intent
+    if current ~= nil and current.engine and current.name == name and current.aimId == aim:getID() then
+        -- (the same request again: still wanted. Its 30 s are NOT renewed: a pact that cannot go off in that time is
+        -- dropped, so a borrowed avatar does not stay out for a whole fight - DEV test 2026-11-30)
+        return true
+    end
+
+    if st.gaveUp ~= nil and st.gaveUp.name == name and now < st.gaveUp.untilAt then
+        return false -- (dropped a moment ago after 30 s: not asked for again at once, so the avatar can go home)
+    end
+
+    if st.sent ~= nil then
+        return false -- (a pact on its way: one at a time)
+    end
+
+    if current ~= nil and not (current.engine and (current.ruleIndex or 0) > ruleIndex) then
+        return false -- (busy with an earlier rule's pact, or a Summoner-section rule / order)
+    end
+
+    local level = mob:getMainLvl()
+    local fighting = mob:isEngaged() or master:isEngaged()
+    local okH, has = pcall(function() return xi.squad.avatarHas(master) end) -- (the avatars you have a pact with, as petTick)
+    has = okH and has or nil
+    if level < entry[3] or not S.allowed(entry[1], level, has) or mob:getLocalVar('SMN_RELEASED_UNTIL') > now
+        or (entry[2] == 'rage' and not fighting)
+        or (entry[2] == 'astral' and not (xi.effect and mob:hasStatusEffect(xi.effect.ASTRAL_FLOW))) then
+        return false
+    end
+
+    if entry[2] ~= 'astral' and mob:getLocalVar(timerVar(entry[2])) > now + S.ENGINE_TIMER_SLACK then
+        return false -- (its Blood Pact timer is not ready: the rule tries again later)
+    end
+
+    -- (2026-11-30, the owner: "a default avatar is reasonable, the rest should be controlled by Gambits") the pact rule is the
+    -- permission: it may borrow the avatar it needs, Rage too; the Summoner section's Rage / Ward mode and "Rules may switch"
+    -- are for its own rules only. The chosen avatar is the default: the mate goes back to it after a borrowed pact
+    -- (restoreChoice). The brakes stay: no switch within the switch hold (after an earlier switch), none while your own order
+    -- ("Lina Garuda", "release") holds, none where pets are not allowed.
+    local mateId = mob:getLocalVar('SQUAD_ID')
+    local currentPet = currentAvatar(mob)
+    if currentPet ~= entry[1] and (manualHold(mob, now) or now < mob:getLocalVar('SMN_SWAP_NEXT') or not petsAllowed(mob)) then
+        return false
+    end
+
+    -- a party buff is reserved on you while one Summoner is on its way to it (several SMN mates)
+    local key = entry[4] ~= 'enemy' and reserveKey(entry, abilityId(name)) or nil
+    if key ~= nil and not S.reserve(master, key, mateId, now, S.INTENT_SECONDS) then
+        return false
+    end
+
+    if current ~= nil then
+        cancelIntent(mob, master, 'an earlier rule comes first')
+    end
+
+    st.intent = { engine = true, ruleIndex = ruleIndex, aimId = aim:getID(), aim = aim, name = name, avatar = entry[1],
+                  kind = entry[2], key = key, expires = now + S.INTENT_SECONDS }
+    log(mob, string.format('Rule Set rule %d: %s', ruleIndex, pretty(name)))
+    return true
+end
+
 -- move the intent on: switch if needed (only when it can pay summon + pact + the upkeep while it waits), then the pact
 local function progressIntent(mob, master, target, rules, has, now)
     local st = stateOf(mob)
@@ -1127,12 +1225,22 @@ local function progressIntent(mob, master, target, rules, has, now)
     end
 
     if now > intent.expires then
+        if intent.engine then
+            st.gaveUp = { name = intent.name, untilAt = now + S.INTENT_SECONDS } -- (not asked for again at once)
+        end
         cancelIntent(mob, master, 'took too long')
         return false
     end
 
-    local r = rules[intent.rule]
-    local aim = (r and r.pact == intent.name) and S.ruleAim(r, mob, master, target) or nil
+    local aim = nil
+    if intent.engine then
+        -- (2026-11-30) a Rule Set rule's pact: its aim, as long as it is still there (the engine checked the conditions)
+        local okA, alive = pcall(function() return intent.aim ~= nil and intent.aim:isAlive() end)
+        aim = (okA and alive) and intent.aim or nil
+    else
+        local r = rules[intent.rule]
+        aim = (r and r.pact == intent.name) and S.ruleAim(r, mob, master, target) or nil
+    end
     if aim == nil then
         cancelIntent(mob, master, 'no longer needed')
         return false
@@ -1184,6 +1292,12 @@ function S.restoreChoice(mob, master, rules, settings, level, has, now, fighting
         return false -- (wantedAvatar says why once)
     end
 
+    -- (2026-11-30) Rule Set pacts: a moment after a borrowed avatar's pact went off, the set's next rule may still want that
+    -- avatar (Hastega, then Claw while Garuda is out); it goes home only when no rule asked for it in that moment
+    if borrowed and mob:getLocalVar('SQUAD_PACT_RULES') > 0 and now < mob:getLocalVar('SMN_RETURN_GRACE') then
+        return false
+    end
+
     for _, r in ipairs(rules) do
         local e = S.PACTS[r.pact]
         local whenOk = (fighting and (r.when == 'COMBAT' or r.when == 'ANY'))
@@ -1212,6 +1326,13 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     local mateId = mob:getLocalVar('SQUAD_ID')
     local settings = S.getSettings(master, mateId)
     local rules = S.getRules(master, mateId)
+    -- (2026-11-30, the owner) the mate's live Rule Set has Blood Pact rules (squad.lua counts them in SQUAD_PACT_RULES): they
+    -- decide the pacts (S.requestFromEngine). The Summoner section's pact rules and the built-in Rage / Ward choice are not
+    -- used; its settings (avatar, normal attacks, between pulls, Astral Flow on a notorious monster) still are.
+    local fromSet = mob:getLocalVar('SQUAD_PACT_RULES') > 0
+    if fromSet then
+        rules = {}
+    end
 
     if resting(mob) then
         S.onRest(mob)
@@ -1235,7 +1356,9 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     local current, pet = currentAvatar(mob)
 
     -- an avatar for the fight when it has none: a paid summon that keeps 2 ticks of upkeep in hand
-    if fighting and pet == nil and st.intent == nil and now >= mob:getLocalVar('SQUAD_PET_NEXT') then
+    -- (2026-11-30) not with the default avatar None: an avatar comes only for a pact
+    local noneChoice = master:getCharVar(S.choiceVar(mateId)) == S.NONE
+    if fighting and pet == nil and st.intent == nil and not noneChoice and now >= mob:getLocalVar('SQUAD_PET_NEXT') then
         local name = wantedAvatar(mob, master, level, has, defaultPick)
         -- (B8) Auto: the first summon of a fight is already the avatar the enemy is weakest to (before, the random
         -- default pick came first and the weakness switch paid a second summon a moment later)
@@ -1267,6 +1390,13 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     end
 
     if busy or st.intent ~= nil or st.sent ~= nil then
+        return
+    end
+
+    -- (2026-11-30) default avatar None: the pact is done (and the moment for the next rule's pact of this avatar is over):
+    -- released, so no upkeep is paid between pacts. An order of yours ("Lina Garuda") keeps it while it holds.
+    if noneChoice and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
+        S.release(mob, 'pact done')
         return
     end
 
@@ -1319,7 +1449,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     end
 
     -- built-in wards (Ward mode Auto and no Ward rules)
-    if settings.ward == 0 and not hasWardRules and now >= mob:getLocalVar('SQUAD_WARD_NEXT') and (fighting or settings.idle) then
+    if settings.ward == 0 and not hasWardRules and not fromSet and now >= mob:getLocalVar('SQUAD_WARD_NEXT') and (fighting or settings.idle) then
         local name, aim, entry = S.chooseWard(mob, pet, master, fighting and target or nil, level, current, now, not fighting)
         if name then
             local key = entry[4] ~= 'enemy' and reserveKey(entry, abilityId(name)) or nil
@@ -1334,7 +1464,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     end
 
     -- built-in Rage (Rage mode Auto and no Rage rules): only with the MP left over after the protected rules
-    if fighting and settings.rage == 0 and not hasRageRules and now >= mob:getLocalVar('SQUAD_BP_NEXT') then
+    if fighting and settings.rage == 0 and not hasRageRules and not fromSet and now >= mob:getLocalVar('SQUAD_BP_NEXT') then
         local rage = current and S.bestRage(current, level)
         if rage then
             if mob:getMP() - S.pactCost(mob, rage) < S.protectedReserve(mob, rules) then
@@ -1387,11 +1517,24 @@ function S.idleTick(mob, master, now, has, defaultPick)
     -- that is still pending, and an intent for a fight-only rule, end here (they were kept alive only by combat ticks),
     -- so the release between pulls is not blocked by them
     checkSent(mob, now, master)
-    if st.intent then
+    if st.intent and st.intent.engine then
+        -- (2026-11-30) a Rule Set rule's pact: an "Out of combat" rule's buff goes on; a pact on a monster ends with the fight
+        local okM, onMonster = pcall(function() return st.intent.aim ~= nil and st.intent.aim:isMob() end)
+        if st.intent.kind ~= 'ward' or not okM or onMonster then
+            cancelIntent(mob, master, 'the fight is over')
+        end
+    elseif st.intent then
         local r = S.getRules(master, mob:getLocalVar('SQUAD_ID'))[st.intent.rule]
         if r == nil or r.when == 'COMBAT' or st.intent.kind == 'rage' or not settings.idle then
             cancelIntent(mob, master, 'the fight is over')
         end
+    end
+
+    -- (2026-11-30) default avatar None: an avatar called for a pact between fights leaves when the pact is done
+    if currentAvatar(mob) and st.intent == nil and st.sent == nil and master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID'))) == S.NONE
+        and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
+        S.release(mob, 'pact done')
+        return
     end
 
     if currentAvatar(mob) and st.intent == nil and st.sent == nil and now - mob:getLocalVar('SMN_FIGHT_AT') >= S.IDLE_RELEASE then
@@ -1409,7 +1552,8 @@ function S.idleTick(mob, master, now, has, defaultPick)
     end
 
     -- support out of combat only where the avatar's upkeep is charged (an older xi_map would make it a free buff bot)
-    if settings.idle and S.engineReady() then
+    -- (2026-11-30) and for a Rule Set's "Out of combat" pact rule on its way (the rule itself asked for it)
+    if (settings.idle or (st.intent ~= nil and st.intent.engine)) and S.engineReady() then
         plan(mob, master, nil, now, has, defaultPick, false)
     end
 end
@@ -1437,6 +1581,8 @@ function S.setChoice(player, mateId, mateName, idx, outMate, has, manual)
         return string.format('%s picks the avatar by itself (Auto).', mateName)
     elseif idx == S.KEEP then
         return string.format('%s keeps the avatar it has.', mateName)
+    elseif idx == S.NONE then
+        return string.format('%s calls an avatar only for a Blood Pact and releases it afterwards.', mateName)
     end
 
     local name = S.AVATARS[idx]
