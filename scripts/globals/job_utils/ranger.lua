@@ -35,6 +35,22 @@ end
 -----------------------------------
 
 xi.job_utils.ranger.checkEagleEyeShot = function(player, target, ability)
+    -- XI: Forever Offline (2026-11-30, squad ability checks): a squad mate has no inventory to look in, only the weapons it wears:
+    -- the same test on those (a bow, gun or throwing weapon, and ammo for it)
+    if player:getObjType() == xi.objType.TRUST then
+        local skill = player:getWeaponSkillType(xi.slot.RANGED)
+        local ammo  = player:getWeaponSkillType(xi.slot.AMMO)
+        if
+            (skill == xi.skill.ARCHERY or skill == xi.skill.MARKSMANSHIP or skill == xi.skill.THROWING) and
+            (ammo ~= 0 or skill == xi.skill.THROWING)
+        then
+            ability:setRecast(math.max(0, ability:getRecast() - player:getMod(xi.mod.ONE_HOUR_RECAST) * 60))
+            return 0, 0
+        end
+
+        return xi.msg.basic.NO_RANGED_WEAPON, 0
+    end
+
     local ranged = player:getStorageItem(0, 0, xi.slot.RANGED)
     local ammo   = player:getStorageItem(0, 0, xi.slot.AMMO)
 

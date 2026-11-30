@@ -1688,11 +1688,13 @@ auto CTrustController::Ability(const EntityId target, uint16 abilityid) -> bool
         return false;
     }
 
-    // XI: Forever Offline (2026-11-30, squad Corsair Gambits) a squad Corsair's abilities get a player's checks (CAbilityState runs
-    // the ability's onAbilityCheck for players only): no roll that is already on, none past the bust limit, no Double-Up without a
-    // Double-Up chance (useDoubleUp would read a missing effect), no Fold with nothing to fold, no Quick Draw without a gun
-    // (corsair.lua, its squad branch: the cards are free). Only Corsair abilities: other jobs' checks call player-only functions.
-    if (PAbility != nullptr && PAbility->getJob() == xi::Job::COR && POwner->GetLocalVar("SQUAD_ID") != 0)
+    // XI: Forever Offline (2026-11-30, squad Corsair Gambits; then every job: squad ability checks) a squad mate's abilities get
+    // a player's checks (CAbilityState runs the ability's onAbilityCheck for players only): no roll that is already on, no
+    // Double-Up without a chance (useDoubleUp would read a missing effect), no Hasso without a two-handed weapon, no Shield Bash
+    // without a shield, no pet command without a pet ... The checks that ask for what a squad mate does not have (an inventory,
+    // stored items) have a squad branch in their job_utils (Steal: the owner's inventory; Eagle Eye Shot: the worn weapons; Quick
+    // Draw: free cards); hasJugPet and getEquipID answer for squad mates too.
+    if (PAbility != nullptr && POwner->GetLocalVar("SQUAD_ID") != 0)
     {
         CBaseEntity* PTarget = target.resolve<CBaseEntity>();
         if (PTarget == nullptr)

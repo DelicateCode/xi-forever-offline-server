@@ -267,6 +267,12 @@ xi.job_utils.beastmaster.checkTame = function(player, target, ability)
         return xi.msg.basic.ALREADY_HAS_A_PET, 0
     end
 
+    -- XI: Forever Offline (2026-11-30, squad ability checks): a trust is in a party with trusts by itself (and getPartyWithTrusts
+    -- answers only for players)
+    if player:getObjType() == xi.objType.TRUST then
+        return xi.msg.basic.UNABLE_TO_USE_JA, 0
+    end
+
     for _, member in pairs(player:getPartyWithTrusts()) do
         if member:isTrust() then
             return xi.msg.basic.UNABLE_TO_USE_JA, 0

@@ -119,7 +119,14 @@ xi.job_utils.thief.checkPerfectDodge = function(player, target, ability)
 end
 
 xi.job_utils.thief.checkSteal = function(player, target, ability)
-    if player:getFreeSlotsCount() == 0 then
+    -- XI: Forever Offline (2026-11-30, squad ability checks): a squad mate's Steal goes to its master (useSteal), so the master's
+    -- inventory must have room (a mate has none of its own)
+    local holder = player
+    if player:getObjType() == xi.objType.TRUST and player:getMaster() then
+        holder = player:getMaster()
+    end
+
+    if holder:getFreeSlotsCount() == 0 then
         return xi.msg.basic.FULL_INVENTORY, 0
     else
         -- JP Recast Reduction

@@ -5231,7 +5231,7 @@ auto DoRandomDealToEntity(CBattleEntity* PChar, CBattleEntity* PTarget) -> bool
         PMeritOwner = dynamic_cast<CCharEntity*>(PChar->PMaster);
     }
 
-    uint8 loadedDeck       = PMeritOwner != nullptr ? PMeritOwner->PMeritPoints->GetMeritValue(xi::Merit::LoadedDeck, PMeritOwner) : 0;
+    uint8 loadedDeck       = PMeritOwner != nullptr ? PMeritOwner->PMeritPoints->GetMeritValueFor(xi::Merit::LoadedDeck, PChar) : 0;
     uint8 loadedDeckChance = 50 + loadedDeck;
     uint8 resetTwoChance   = std::min<int8>(PChar->getMod(xi::Mod::RANDOM_DEAL_BONUS), 50);
 
