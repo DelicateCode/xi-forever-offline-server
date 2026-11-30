@@ -59,10 +59,54 @@
 #include "packets/s2c/0x0ac_command_data.h"
 #include "zone.h"
 
+#include <array>
+
 namespace
 {
 
 std::vector<Pet_t*> g_PPetList;
+
+// (XI: Forever Offline, 2026-11-30, the user; Harley) wyvern names and colours, chosen at Fouvia in Norg
+// (modules/custom/lua/wyvern_looks.lua). Kept in the owner's char vars: [Wyv]C<n> = colour (1 fire, 2 ice, 3 wind,
+// 4 earth, 5 thunder, 6 light, 7 dark; 0 = the game's own blue, water) and, for a squad mate, [Wyv]N<n> = a pet_name
+// id (your own wyvern's name stays the game's char_pet.wyvernid). n = 0 for your own wyvern, else the squad mate's id.
+// The colours are copies of the wyvern (model 24) in model slots the era game never shows: the kit's wyvern_colours.py
+// puts them in the game at PLAY, and its SLOTS must match this list.
+constexpr std::array<uint16, 8> WyvernColourModels = { 0, 2516, 2517, 2521, 2526, 2546, 2547, 2556 };
+
+void applyWyvernLook(CBattleEntity* PMaster, CPetEntity* PPet)
+{
+    auto*  POwner = dynamic_cast<CCharEntity*>(PMaster);
+    uint32 mate   = 0;
+    if (POwner == nullptr && IsSquadMate(PMaster))
+    {
+        mate   = static_cast<const CTrustEntity*>(PMaster)->squadId();
+        POwner = dynamic_cast<CCharEntity*>(PMaster->PMaster);
+    }
+
+    if (POwner == nullptr)
+    {
+        return;
+    }
+
+    const int32 colour = charutils::GetCharVar(POwner, fmt::format("[Wyv]C{}", mate));
+    if (colour >= 1 && colour < static_cast<int32>(WyvernColourModels.size()))
+    {
+        PPet->SetModelId(WyvernColourModels[colour]);
+    }
+
+    if (mate != 0)
+    {
+        if (const int32 nameId = charutils::GetCharVar(POwner, fmt::format("[Wyv]N{}", mate)); nameId > 0)
+        {
+            const auto rset = db::preparedStmt("SELECT name FROM pet_name WHERE id = ? LIMIT 1", nameId);
+            if (rset && rset->next())
+            {
+                PPet->name = rset->get<std::string>("name");
+            }
+        }
+    }
+}
 
 } // namespace
 
@@ -2012,6 +2056,11 @@ void LoadPet(CBattleEntity* PMaster, uint32 PetID, bool spawningFromZone)
     {
         PPet->look = PPetData->look;
         PPet->name = PPetData->name;
+    }
+
+    if (petType == PET_TYPE::WYVERN)
+    {
+        applyWyvernLook(PMaster, PPet);
     }
 
     PPet->m_name_prefix  = PPetData->name_prefix;

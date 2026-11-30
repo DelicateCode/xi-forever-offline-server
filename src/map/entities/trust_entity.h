@@ -81,6 +81,12 @@ public:
         return squadId_ != 0;
     }
 
+    // (XI: Forever Offline, 2026-11-30) the squad record's id, 0 for a normal trust (wyvern looks, petutils.cpp)
+    auto squadId() const -> uint32
+    {
+        return squadId_;
+    }
+
     // Squad mates: the item id worn in each equipment slot (0 = nothing), set from the squad outfit when the mate is
     // called. Squad mates hold no inventory, so player combat code that reads the equipped item uses these.
     void setSquadEquip(uint8 slot, uint16 itemId)
