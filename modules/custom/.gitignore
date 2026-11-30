@@ -22,6 +22,8 @@ lua/squad_config.lua
 lua/storage_config.lua
 lua/quest_waits_config.lua
 lua/era_exp_config.lua
+# FFXIPort travel prices a server owner sets (fpxport.lua reads it; never shipped)
+lua/fpxport_config.lua
 lua/crowds_chat_ai.lua
 # co-op: written by the launcher (this world's name; lines for the players in the game)
 lua/coop_config.lua
