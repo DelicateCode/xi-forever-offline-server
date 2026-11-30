@@ -109,7 +109,9 @@ local function loadConfig()
     cfg.emoteText      = c.emote_text == true            -- emotes also print a line in chat ("X waves.")
     cfg.turnover       = tonumber(c.turnover) or 0.012   -- chance per decision that a bot leaves and someone new arrives
     cfg.entityFlags    = tonumber(c.entity_flags) or 27  -- same flags as the player-looking NPCs in npcs.yaml
-    cfg.chat           = c.chat ~= false                 -- shouts and say chatter (phase 2)
+    -- (2026-11-30, Quaiton: "I disabled town crowds and assumed crowd chat would also not function") Crowd chat sits in
+    -- the Town crowds box: with the crowds off, the town chatter is off too (the bot players speak it as well)
+    cfg.chat           = c.chat ~= false and cfg.enabled  -- shouts and say chatter (phase 2)
     cfg.crowdShouts    = c.crowdShouts == true           -- shouts from crowd NPCs (fake names /sea never finds): off; the bot players shout
     cfg.chatAmount     = (c.chat_amount == 'quiet' or c.chat_amount == 'busy') and c.chat_amount or 'normal'
     cfg.chatAi         = c.chat_ai ~= false              -- mix in AI-written small talk (crowds_chat_ai.lua) when there is some
