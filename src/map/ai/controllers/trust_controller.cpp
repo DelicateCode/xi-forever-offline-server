@@ -38,6 +38,7 @@
 #include "entities/char_entity.h"
 #include "entities/trust_entity.h"
 #include "items/item_weapon.h"
+#include "lua/luautils.h"
 #include "player_controller.h"
 #include "recast_container.h"
 #include "utils/charutils.h"
@@ -1685,6 +1686,25 @@ auto CTrustController::Ability(const EntityId target, uint16 abilityid) -> bool
     if (PAbility != nullptr ? POwner->IsAbilityOnRecast(PAbility) : POwner->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(abilityid), 0s))
     {
         return false;
+    }
+
+    // XI: Forever Offline (2026-11-30, squad Corsair Gambits) a squad Corsair's abilities get a player's checks (CAbilityState runs
+    // the ability's onAbilityCheck for players only): no roll that is already on, none past the bust limit, no Double-Up without a
+    // Double-Up chance (useDoubleUp would read a missing effect), no Fold with nothing to fold, no Quick Draw without a gun
+    // (corsair.lua, its squad branch: the cards are free). Only Corsair abilities: other jobs' checks call player-only functions.
+    if (PAbility != nullptr && PAbility->getJob() == xi::Job::COR && POwner->GetLocalVar("SQUAD_ID") != 0)
+    {
+        CBaseEntity* PTarget = target.resolve<CBaseEntity>();
+        if (PTarget == nullptr)
+        {
+            PTarget = POwner;
+        }
+
+        CBaseEntity* PMsgTarget = POwner;
+        if (luautils::OnAbilityCheck(POwner, PTarget, PAbility, &PMsgTarget) != 0)
+        {
+            return false;
+        }
     }
 
     if (POwner->PAI->CanChangeState())

@@ -2398,6 +2398,10 @@ class SquadModule : public CPPModule
         // (2026-11-30) marker: this xi_map runs Blood Pact rule actions (G_REACTION::PACT, squad_pact_rule.h); squad_rulesets.lua
         // refuses pact rules on an older one
         ::lua.set_function("SquadPactEngine", []() -> int32 { return 1; });
+        // (2026-11-30, squad Corsair Gambits) marker: this xi_map has the roll conditions (ROLL_BELOW, ROLL_BELOW_LUCKY,
+        // ROLL_UNLUCKY: squad_roll_pick.h), a player's checks for a squad Corsair's abilities, rolls for party roles
+        // (SQUAD_ROLL_ROLES, xi.squad.rollRecipient) and Wild Card / Random Deal for squad mates
+        ::lua.set_function("SquadCorEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadTryAbilityRaw", squadTryAbility);
         ::lua.set_function("GetSquad", getSquad);
         ::lua.set_function("SaveSquadMate", saveSquadMate);

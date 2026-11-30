@@ -15390,7 +15390,9 @@ auto CLuaBaseEntity::getGearModFromSlot(uint8 slot, xi::Mod modId) -> int16
 
 void CLuaBaseEntity::doWildCard(CLuaBaseEntity* PEntity, uint8 total)
 {
-    if (m_PBaseEntity->objtype != TYPE_PC)
+    // XI: Forever Offline (2026-11-30, squad Corsair Gambits) a squad Corsair's Wild Card works as a player's
+    auto* PCaster = dynamic_cast<CBattleEntity*>(m_PBaseEntity);
+    if (m_PBaseEntity->objtype != TYPE_PC && (PCaster == nullptr || !PCaster->isSquadMate()))
     {
         ShowWarning("Invalid entity type calling function (%s).", m_PBaseEntity->getName());
         return;
@@ -15402,7 +15404,7 @@ void CLuaBaseEntity::doWildCard(CLuaBaseEntity* PEntity, uint8 total)
         return;
     }
 
-    battleutils::DoWildCardToEntity(static_cast<CCharEntity*>(m_PBaseEntity), PTarget, total);
+    battleutils::DoWildCardToEntity(PCaster, PTarget, total);
 }
 
 /************************************************************************
@@ -15413,7 +15415,9 @@ void CLuaBaseEntity::doWildCard(CLuaBaseEntity* PEntity, uint8 total)
  ************************************************************************/
 auto CLuaBaseEntity::doRandomDeal(CLuaBaseEntity* PTarget) -> bool
 {
-    if (m_PBaseEntity->objtype != TYPE_PC)
+    // XI: Forever Offline (2026-11-30, squad Corsair Gambits) a squad Corsair's Random Deal works as a player's
+    auto* PCaster = dynamic_cast<CBattleEntity*>(m_PBaseEntity);
+    if (m_PBaseEntity->objtype != TYPE_PC && (PCaster == nullptr || !PCaster->isSquadMate()))
     {
         ShowWarning("Invalid entity type calling function (%s).", m_PBaseEntity->getName());
         return false;
@@ -15427,7 +15431,7 @@ auto CLuaBaseEntity::doRandomDeal(CLuaBaseEntity* PTarget) -> bool
 
     if (auto PBattleTarget = dynamic_cast<CBattleEntity*>(PTarget->m_PBaseEntity))
     {
-        return battleutils::DoRandomDealToEntity(static_cast<CCharEntity*>(m_PBaseEntity), PBattleTarget);
+        return battleutils::DoRandomDealToEntity(PCaster, PBattleTarget);
     }
 
     return false;

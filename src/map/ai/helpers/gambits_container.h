@@ -149,6 +149,12 @@ enum class G_CONDITION : uint16
     // is a monster, else the mate's battle target ("Undead -> Holy Circle", "Aquan -> Barwatera"). False with no enemy.
     ENEMY_ECOSYSTEM    = 49,
     OUT_OF_COMBAT      = 50, // XI: Forever Offline (2026-11-29): the mate is not engaged; such a rule also runs in the out-of-combat pass
+    // XI: Forever Offline (2026-11-30, squad Corsair Gambits): the target (the Corsair itself: Self) has a Double-Up chance and the
+    // roll it is for (squad_roll_pick.h) is below a number (condition_arg 2-11), below its lucky number, or on its unlucky number.
+    // "Self: Roll below 9 -> Double-Up" Double-Ups until 9 or more. False with no Double-Up chance.
+    ROLL_BELOW         = 51,
+    ROLL_BELOW_LUCKY   = 52,
+    ROLL_UNLUCKY       = 53,
 };
 
 enum class G_REACTION : uint16

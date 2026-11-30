@@ -27,6 +27,7 @@
 #include "squad_cond_subject.h"
 #include "squad_pact_rule.h"
 #include "squad_reaction.h"
+#include "squad_roll_pick.h"
 #include "squad_threat.h"
 #include "trust_enmity_target.h"
 
@@ -1914,6 +1915,30 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::ERASABLE:
             {
                 predicateResults.push_back(triggerTarget->StatusEffectContainer->HasErasableEffect());
+                continue;
+            }
+            case G_CONDITION::ROLL_BELOW:
+            case G_CONDITION::ROLL_BELOW_LUCKY:
+            case G_CONDITION::ROLL_UNLUCKY:
+            {
+                // (2026-11-30, squad Corsair Gambits) the roll the target's Double-Up chance is for: corsair.lua corsairSetup puts
+                // the roll's ability id in the chance's source type param and the roll's effect in its sub power; that roll
+                // effect's sub power is the total (applyCorsairEffect)
+                uint16 abilityId = 0;
+                uint8  total     = 0;
+                if (auto* PChance = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::DoubleUpChance); PChance != nullptr)
+                {
+                    if (auto* PRoll = triggerTarget->StatusEffectContainer->GetStatusEffect(static_cast<xi::StatusEffect>(PChance->GetSubPower())); PRoll != nullptr)
+                    {
+                        abilityId = static_cast<uint16>(PChance->GetSourceTypeParam());
+                        total     = static_cast<uint8>(std::min<uint16>(PRoll->GetSubPower(), 255));
+                    }
+                }
+
+                const auto check = predicate.condition == G_CONDITION::ROLL_BELOW         ? squad::roll::Check::Below
+                                   : predicate.condition == G_CONDITION::ROLL_BELOW_LUCKY ? squad::roll::Check::BelowLucky
+                                                                                          : squad::roll::Check::Unlucky;
+                predicateResults.push_back(squad::roll::Matches(check, abilityId, total, predicate.condition_arg & 0xFF));
                 continue;
             }
             case G_CONDITION::STATUS_FLAG:

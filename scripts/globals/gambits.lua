@@ -110,6 +110,9 @@ ai.condition =
     WAKE               = 48, -- (XI: Forever Offline, F18) always true: marks a "Wake to act" rule (a mate resting in a fight runs only these)
     ENEMY_ECOSYSTEM    = 49, -- (XI: Forever Offline, 2026-11-29) the enemy is of this ecosystem (xi.ecosystem, e.g. UNDEAD, AQUAN)
     OUT_OF_COMBAT      = 50, -- (XI: Forever Offline, 2026-11-29) the mate is not fighting; the rule then also runs out of combat
+    ROLL_BELOW         = 51, -- (XI: Forever Offline, 2026-11-30) the roll the target's Double-Up chance is for is below a number (2-11)
+    ROLL_BELOW_LUCKY   = 52, -- (XI: Forever Offline, 2026-11-30) ... below its lucky number
+    ROLL_UNLUCKY       = 53, -- (XI: Forever Offline, 2026-11-30) ... on its unlucky number
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target; squad_cond_subject.h)

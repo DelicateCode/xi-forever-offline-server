@@ -5122,7 +5122,7 @@ void DrawIn(CBattleEntity* PTarget, const position_t pos, const float offset, co
  *                                                                       *
  ************************************************************************/
 
-void DoWildCardToEntity(CCharEntity* PCaster, CBattleEntity* PTarget, const uint8 roll)
+void DoWildCardToEntity(CBattleEntity* PCaster, CBattleEntity* PTarget, const uint8 roll)
 {
     // (XI: Forever Offline, 2026-11-29) squad mates (trusts) are in the party too: the target is any battle entity, and
     // only a player gets the recast packet. It was cast to a player before, so Wild Card with a squad crashed the server.
@@ -5189,7 +5189,7 @@ void DoWildCardToEntity(CCharEntity* PCaster, CBattleEntity* PTarget, const uint
  *   Does the random deal effect to a specific character (reset ability) *
  *                                                                       *
  ************************************************************************/
-auto DoRandomDealToEntity(CCharEntity* PChar, CBattleEntity* PTarget) -> bool
+auto DoRandomDealToEntity(CBattleEntity* PChar, CBattleEntity* PTarget) -> bool
 {
     std::vector<uint16> resetCandidateList;
     std::vector<uint16> activeCooldownList;
@@ -5224,7 +5224,14 @@ auto DoRandomDealToEntity(CCharEntity* PChar, CBattleEntity* PTarget) -> bool
         return false;
     }
 
-    uint8 loadedDeck       = PChar->PMeritPoints->GetMeritValue(xi::Merit::LoadedDeck, PChar);
+    // (XI: Forever Offline, 2026-11-30) a squad Corsair uses its owner's merits (squad_ja_jobs_data.lua: merit abilities are the owner's)
+    auto* PMeritOwner = dynamic_cast<CCharEntity*>(PChar);
+    if (PMeritOwner == nullptr && PChar->isSquadMate())
+    {
+        PMeritOwner = dynamic_cast<CCharEntity*>(PChar->PMaster);
+    }
+
+    uint8 loadedDeck       = PMeritOwner != nullptr ? PMeritOwner->PMeritPoints->GetMeritValue(xi::Merit::LoadedDeck, PMeritOwner) : 0;
     uint8 loadedDeckChance = 50 + loadedDeck;
     uint8 resetTwoChance   = std::min<int8>(PChar->getMod(xi::Mod::RANDOM_DEAL_BONUS), 50);
 
