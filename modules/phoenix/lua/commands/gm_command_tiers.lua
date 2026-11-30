@@ -250,7 +250,11 @@ m:addOverride('xi.server.onServerStart', function()
 
     for tier, commands in pairs(commandTiers) do
         for _, name in ipairs(commands) do
-            xi.commands[name].cmdprops.permission = tier
+            -- (XI: Forever Offline, 2026-11-30, Billy, Kroked) a command that did not load (an install with old files) is
+            -- skipped instead of stopping every server-start step after this one
+            if xi.commands[name] and xi.commands[name].cmdprops then
+                xi.commands[name].cmdprops.permission = tier
+            end
         end
     end
 

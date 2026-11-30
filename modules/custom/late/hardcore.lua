@@ -2025,7 +2025,13 @@ local function hardcoreOnline()
 end
 
 m:addOverride('xi.server.onServerStart', function(...)
-    local result = super(...)
+    -- (2026-11-30, Kroked: gm_command_tiers.lua:253 failed on an install with old files) a failing start step of another
+    -- module no longer skips this one; theirs is logged
+    local ok, result = pcall(super, ...)
+    if not ok then
+        print('[hardcore] a server-start step before the hardcore one failed: ' .. tostring(result))
+        result = nil
+    end
     -- (assigned through _G: inside an override, a plain global assignment lands in the override's own environment)
     if type(_G.squadAllGear) == 'function' then
         local allGear = _G.squadAllGear
