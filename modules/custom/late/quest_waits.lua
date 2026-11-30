@@ -58,7 +58,12 @@ local function dropOtherCopies(keep)
 end
 
 m:addOverride('xi.server.onServerStart', function()
-    super()
+    -- (2026-11-30, Kroked's log) an earlier module's failing start step no longer skips this one; it is logged
+    local okStart, result = pcall(super)
+    if not okStart then
+        print('[quest_waits] an earlier server-start step failed: ' .. tostring(result))
+        result = nil
+    end
 
     local short = shortWaits()
     local ourChocobosWounds = nil
