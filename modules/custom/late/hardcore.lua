@@ -1024,8 +1024,52 @@ H.rollMateRace = function(player, mate)
     return from and from[math.random(#from)] or math.random(1, 8)
 end
 
+-- (2026-11-29 evening, the user: "squaddies can get PUP but squads are not ready for PUP yet") jobs a Randomized squad
+-- mate never rolls (the player's own rolls are not changed)
+local MATE_NO_JOB = { [xi.job.PUP] = true }
+
+local function rollMateJob(mask)
+    local choices = {}
+    for job = 1, ERA_JOBS do
+        if not hasBit(mask, job) and not MATE_NO_JOB[job] then
+            choices[#choices + 1] = job
+        end
+    end
+
+    return #choices > 0 and choices[math.random(#choices)] or nil
+end
+
+-- a mate that already rolled one of those jobs gets another roll in its place (once; the player is told)
+local function mateReroll(player, mate, mask)
+    for job in pairs(MATE_NO_JOB) do
+        if hasBit(mask, job) then
+            mask = bit.band(mask, bit.bnot(bit.lshift(1, job)))
+            local new = rollMateJob(mask)
+            if new then
+                mask = bit.bor(mask, bit.lshift(1, new))
+            end
+
+            player:setCharVar(rsVar('Jobs', mate.id), mask)
+            if player:getCharVar(rsVar('First', mate.id)) == job then
+                player:setCharVar(rsVar('First', mate.id), new or 0)
+            end
+
+            if new then
+                tell(player, string.format('Fate changed its mind for %s: %s instead of %s (squad mates cannot be %s yet).',
+                    mate.name or 'your squad mate', jobName(new), jobName(job), jobName(job)))
+            end
+        end
+    end
+
+    return mask
+end
+
 local function mateRolled(player, mate)
     local mask = player:getCharVar(rsVar('Jobs', mate.id))
+    if mask ~= 0 then
+        mask = mateReroll(player, mate, mask)
+    end
+
     if mask == 0 then
         -- (2026-11-29, the user: "they all have to be a different job for their first spawn so I don't get like 8
         -- mnks") the first job is one no other mate started with, while there are jobs left (18 jobs, 9 mates)
@@ -1049,7 +1093,7 @@ local function mateRolled(player, mate)
             end
         end
 
-        local job = rollJob(taken) or rollJob(0)
+        local job = rollMateJob(taken) or rollMateJob(0)
         player:setCharVar(rsVar('First', mate.id), job)
         mask = bit.lshift(1, job)
         player:setCharVar(rsVar('Jobs', mate.id), mask)
@@ -1113,7 +1157,7 @@ H.randomSquadLevel = function(player, mateId, level, name)
     while grants < #GRANT_AT and (level or 0) >= GRANT_AT[grants + 1] do
         grants = grants + 1
         player:setCharVar(rsVar('Grants', mateId), grants)
-        local job = rollJob(mask)
+        local job = rollMateJob(mask)
         if job == nil then
             break
         end

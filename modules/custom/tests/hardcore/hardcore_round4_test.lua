@@ -150,6 +150,24 @@ end
 check(inOrder and allRolled, 'randomSquadJobs: the four rolled jobs, in job order')
 check(H.randomSquadJobs(p, nil) == nil, 'randomSquadJobs: no mate, nothing')
 check(p:getCharVar('[HC]RSJobs502') ~= 0 and p:getCharVar('[HC]RSJobs502') ~= nil, 'every mate rolls for itself')
+-- (2026-11-29 evening) squad mates never roll PUP; a mate that already has it rolls again
+local PUPBIT = bit.lshift(1, 18)
+local anyPup = false
+for id = 601, 700 do
+    p:setCharVar('[HC]RSJobs' .. id, 0)
+    local m = { id = id, slot = 1, name = 'T' .. id, mjob = 1, sjob = 0, jobs = {} }
+    H.randomSquadJobs(p, m)
+    H.randomSquadLevel(p, id, 75, 'T')
+    if bit.band(p:getCharVar('[HC]RSJobs' .. id), PUPBIT) ~= 0 then anyPup = true end
+end
+check(not anyPup, 'squad mates never roll PUP (first job or later grants, 100 mates)')
+local pupMask = bit.bor(PUPBIT, bit.lshift(1, 1))
+p:setCharVar('[HC]RSJobs502', pupMask); p:setCharVar('[HC]RSFirst502', 18)
+H.randomSquadJobs(p, mates[2])
+local fixed = p:getCharVar('[HC]RSJobs502')
+local count = 0; for j = 1, 18 do if bit.band(fixed, bit.lshift(1, j)) ~= 0 then count = count + 1 end end
+check(bit.band(fixed, PUPBIT) == 0 and count == 2 and bit.band(fixed, 2) ~= 0, 'a mate that rolled PUP gets another job in its place, the rest kept')
+check(p:getCharVar('[HC]RSFirst502') ~= 18 and p:getCharVar('[HC]RSFirst502') ~= 0, 'and its first job is no longer PUP')
 H.randomSquadCommand(p, 'off')
 check(p:getCharVar('[HC]RSquad') == 0 and mates[1].mjob == 1 and mates[1].sjob == 2, 'off: the mate is itself again (WAR / MNK)')
 check(H.randomSquadPrepare(p, mates[1]) == nil, 'off: its own looks')
