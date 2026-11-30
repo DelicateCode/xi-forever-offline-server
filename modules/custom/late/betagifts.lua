@@ -38,9 +38,10 @@ local GIFTS =
     -- weapons: in the squad collection only; the player's own come from Ventures, so !betagifts never hands them out
     { id = 23030, name = 'Stringcutter',         squadOnly = true },
     { id = 23031, name = "Carbuncle's Crescent", squadOnly = true },
+    { id = 23032, name = 'Ferrywake',            squadOnly = true }, -- (2026-11-29 evening) the fishing polearm
 }
 local TOLD = '[FGifts]SquadTold' -- the one-time line about the squad having them
-local TOLD_WEAPONS = '[FWeapons]SquadTold' -- the one-time line about the Forever weapons
+local TOLD_WEAPONS = '[FWeapons2]SquadTold' -- the one-time line about the Forever weapons (2: with Ferrywake)
 
 local function say(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
@@ -105,7 +106,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
 
     if added and added > 0 and player:getCharVar(TOLD_WEAPONS) == 0 and exists(23030) then
         player:setCharVar(TOLD_WEAPONS, 1)
-        say(player, "A preview for your squad: Stringcutter and Carbuncle's Crescent are in the squad collection. Your own may turn up on Ventures!")
+        say(player, "A preview for your squad: Stringcutter, Carbuncle's Crescent and Ferrywake are in the squad collection. Your own may turn up on Ventures!")
     end
 
     return result

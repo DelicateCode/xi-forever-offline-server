@@ -212,6 +212,10 @@ custom/lua/forever_ring.lua
 custom/lua/tutorial_forever.lua
 # Stringcutter (23030) and Carbuncle's Crescent (23031): standalone weapons, the game files from the kit's weapons/ (launcher)
 custom/sql/hurami_standalone_weapons.sql
+# Ferrywake (23032): bamboo fishing polearm, a Ventures find; ForeverPole (23033): purple fishing polearm, Fishing +1, free fishing image support
+custom/sql/hurami_ferrywake.sql
+custom/sql/foreverpole.sql
+custom/lua/foreverpole.lua
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua
