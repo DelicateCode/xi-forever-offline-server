@@ -304,6 +304,7 @@ local function usage(player)
     say(player, '!squad food <slot>   - choose what that mate eats (a food is unlocked once, for its auction house price)   |   !squad food <slot> auto')
     say(player, '!squad ai   |   !squad role <slot> <auto|tank|damage|healer|support>   |   !squad mode <slot> <balanced|aggressive|conserve>')
     say(player, '!squad engage first | normal   - mates join as soon as you engage (the default), or after your first swing (retail)')
+    say(player, '!squad fighton on | off   - mates keep fighting monsters on your party without your weapon drawn (off by default)')
     say(player, '!squad attack   - your squad attacks the monster you have targeted, without you drawing your weapon (also while you rest)   |   !squad stop')
     say(player, '!squad sync <name> | off   - Level Sync to a player, bot or squad mate in your party (party menu works too)')
     say(player, '!squad autoequip on | off   - mates wear the best gear you gave the squad (picked again at each call); with "Squad gets all gear" on, the best their jobs can wear')
@@ -6175,6 +6176,27 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
+    if action == 'fighton' then
+        -- (2026-11-30, the owner) opt-in: with your weapon sheathed (outside a camp) the squad keeps fighting the party's fight
+        -- (a monster on you or a mate, or with enmity on one) within 25 yalms of you, and joins one that hits you or that you
+        -- started with a spell or a shot. Never a monster nobody has touched. Walk away, !squad stop (30 s) or turn it off to
+        -- call them off. The char var SQUAD_FIGHT_ON is read by trust_controller.cpp (FightOnTarget).
+        local wanted = string.lower(arg1 or '')
+        if wanted == 'on' or wanted == '1' then
+            player:setCharVar('SQUAD_FIGHT_ON', 1)
+            say(player, 'Your squad now keeps fighting without your weapon drawn: monsters on you or your party within 25 yalms of you. ' ..
+                'Walk away, !squad stop or !squad fighton off to call them off.')
+        elseif wanted == 'off' or wanted == '0' then
+            player:setCharVar('SQUAD_FIGHT_ON', 0)
+            say(player, 'Your squad fights again only while your weapon is drawn (outside a camp).')
+        else
+            local now = player:getCharVar('SQUAD_FIGHT_ON') ~= 0 and 'on' or 'off'
+            say(player, '!squad fighton on | off   - the squad keeps fighting without your weapon drawn. Now: ' .. now)
+        end
+
+        return
+    end
+
     if action == 'attack' or action == 'stop' then
         -- (2026-11-22, Hasuko: "I'm a WHM. I shouldn't have to pull my weapon. I should be as far back as possible
         -- and/or resting during pulls". Yenkei: "I was hoping to get a squad attack button too") !squad attack sends the
@@ -6183,6 +6205,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- is dead or gone. Bot players in your party get the same order through their own party orders.
         local wanted = string.lower(arg1 or '')
         local stop = action == 'stop' or wanted == 'off' or wanted == 'stop'
+        if stop then
+            -- (2026-11-30, !squad fighton) stop also calls off the party's fight for 30 s (trust_controller.cpp FightOnTarget)
+            player:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30)
+        end
         local result = xi.squad.attackOrder(player, stop)
         if xi.bots and type(xi.bots.partyOrder) == 'function' then
             if stop or result == true then

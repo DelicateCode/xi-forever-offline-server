@@ -62,6 +62,27 @@ constexpr auto IsPartyFoe(const Foe& foe, const float radius) -> bool
     return foe.targetsParty || foe.partyEnmity;
 }
 
+// (2026-11-30, the owner: "fight on without me", opt-in !squad fighton) with the player's weapon sheathed, outside a camp, a squad
+// mate fights the party's fight (IsPartyFoe, around the player): it keeps the monster it already fights while that one is still
+// part of it, else it takes the nearest. FightOnRadius: how far from the player such a fight may be; farther, the squad lets it go
+// (the player walking away calls them off).
+constexpr float FightOnRadius = 25.0f;
+
+// current: id of the monster the mate fights now (0 = none); foes: ids of the party's fight, nearest first; count: how many.
+// Returns the id to fight (0 = none: the mate lets go).
+constexpr auto FightOnPick(const uint32_t current, const uint32_t* foes, const int count) -> uint32_t
+{
+    for (int i = 0; i < count; ++i)
+    {
+        if (current != 0 && foes[i] == current)
+        {
+            return current;
+        }
+    }
+
+    return count > 0 ? foes[0] : 0;
+}
+
 // F2 "count" conditions: `count` compared with `threshold` by `op` (0: at least, 1: exactly, 2: at most, 3: more than, 4: fewer than)
 constexpr auto CountMatches(const int count, const int op, const int threshold) -> bool
 {

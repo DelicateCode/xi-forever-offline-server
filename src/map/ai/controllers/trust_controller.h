@@ -97,6 +97,7 @@ private:
     void CampHold(const position_t& camp);
     auto EngageDelayPassed(const CBattleEntity* PTarget) -> bool; // FFXI Offline squad: per-mate engage delay
     auto OrderedTarget() -> CBattleEntity*;                       // FFXI Offline squad: !squad attack (the player's SQUAD_ATTACK_* local vars)
+    auto FightOnTarget() -> CBattleEntity*;                       // (2026-11-30) !squad fighton: the party's fight while the player is sheathed
     void Declump(const CCharEntity* PMaster, const CBattleEntity* PTarget) const;
     void PathOutToDistance(const CBattleEntity* PTarget, float amount);
     // FFXI Offline squad: the position the player chose for this mate (local var SQUAD_POSITION, squad_position.h).
