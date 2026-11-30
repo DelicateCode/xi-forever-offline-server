@@ -40,7 +40,7 @@ local GIFTS =
     { id = 23031, name = "Carbuncle's Crescent", squadOnly = true },
     { id = 23032, name = 'Ferrywake',            squadOnly = true }, -- (2026-11-29 evening) the fishing polearm
     -- (2026-11-30, the user) the FOXI Polo: every squad has it; the player gets one once if the character existed when it
-    -- came out (below), and more on Ventures. !betagifts does not hand it out.
+    -- came out (ONCE, below), and more on Ventures. These four are handed out through ONCE, not this list.
     { id = 25723, name = 'FOXI Polo',            squadOnly = true },
 }
 local TOLD = '[FGifts]SquadTold' -- the one-time line about the squad having them
@@ -50,7 +50,16 @@ local TOLD_WEAPONS = '[FWeapons2]SquadTold' -- the one-time line about the Forev
 -- modules/custom/sql/foxi_polo.sql marks every character a world has when the update arrives ([FPolo]Eligible), once
 -- per world (server_variables [FPolo]Marked), so a character made later is never marked. A marked character gets one
 -- FOXI Polo in the delivery box at its next log in; marker [FPolo]Given. Bot players never.
-local POLO, POLO_OK, POLO_GIVEN = 25723, '[FPolo]Eligible', '[FPolo]Given'
+-- (2026-11-29, the user: "update the !betagifts to include the new items") the Forever weapons the same way:
+-- modules/custom/sql/forever_weapons_gift.sql marks [FWeapGift]Eligible once per world. Each item has its own "given"
+-- marker. !betagifts gives back any of these an eligible character is missing.
+local ONCE =
+{
+    { id = 25723, name = 'FOXI Polo',            ok = '[FPolo]Eligible',     given = '[FPolo]Given'     },
+    { id = 23030, name = 'Stringcutter',         ok = '[FWeapGift]Eligible', given = '[FStringc]Given'  },
+    { id = 23031, name = "Carbuncle's Crescent", ok = '[FWeapGift]Eligible', given = '[FCrescent]Given' },
+    { id = 23032, name = 'Ferrywake',            ok = '[FWeapGift]Eligible', given = '[FFerry]Given'    },
+}
 
 local function say(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
@@ -68,23 +77,35 @@ local function isBot(player)
     return BotIsBot ~= nil and BotIsBot(player:getID()) and true or false
 end
 
-local function givePolo(player)
-    if player:getCharVar(POLO_OK) ~= 1 or player:getCharVar(POLO_GIVEN) ~= 0 or isBot(player) or not exists(POLO)
-        or SendItemToDeliveryBox == nil then
-        return
+-- sends each ONCE item this character is owed to the delivery box; returns the names sent
+local function giveOnce(player)
+    local sent = {}
+    if isBot(player) or SendItemToDeliveryBox == nil then
+        return sent
     end
 
-    player:setCharVar(POLO_GIVEN, 1)        -- marked first, so a send never repeats
-    if player:hasItem(POLO) then
-        return
+    for _, gift in ipairs(ONCE) do
+        if player:getCharVar(gift.ok) == 1 and player:getCharVar(gift.given) == 0 and exists(gift.id) then
+            player:setCharVar(gift.given, 1)        -- marked first, so a send never repeats
+            if not player:hasItem(gift.id) then
+                local code = tonumber(SendItemToDeliveryBox(player:getName(), gift.id, 1, 'Forever Offline'))
+                if code ~= nil and code >= 2 then   -- a clear failure: tried again at the next log in
+                    player:setCharVar(gift.given, 0)
+                    print(string.format('[betagifts] %s delivery for %s failed (code %d)', gift.name, player:getName(), code))
+                else
+                    table.insert(sent, gift.name)
+                end
+            end
+        end
     end
 
-    local code = tonumber(SendItemToDeliveryBox(player:getName(), POLO, 1, 'Forever Offline'))
-    if code ~= nil and code >= 2 then       -- a clear failure: tried again at the next log in
-        player:setCharVar(POLO_GIVEN, 0)
-        print(string.format('[betagifts] FOXI Polo delivery for %s failed (code %d)', player:getName(), code))
-    else
-        say(player, 'A gift from the XI: Forever Offline team is in your delivery box: the FOXI Polo! Your squad has it too, and more can turn up on Ventures.')
+    return sent
+end
+
+local function tellSent(player, sent)
+    if #sent > 0 then
+        say(player, 'A gift from the XI: Forever Offline team is in your delivery box: ' .. table.concat(sent, ', ') ..
+            '! Your squad has them too, and more can turn up on Ventures.')
     end
 end
 
@@ -127,7 +148,10 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         return result
     end
 
-    pcall(givePolo, player)
+    local ok, sent = pcall(giveOnce, player)
+    if ok and type(sent) == 'table' then
+        tellSent(player, sent)
+    end
 
     local added = unlockForSquad(player)
     if added and added > 0 and player:getCharVar(TOLD) == 0 then
@@ -149,6 +173,20 @@ command.cmdprops = { permission = 0, parameters = '' } -- every player, on their
 command.onTrigger = function(player)
     unlockForSquad(player)
 
+    -- the once-only items: anything still owed goes to the delivery box now; one already sent but no longer anywhere
+    -- the game can see (bags, Mog Safe, wardrobes, worn) is given again below, into the inventory
+    local okSent, sent = pcall(giveOnce, player)
+    if okSent and type(sent) == 'table' then
+        tellSent(player, sent)
+    else
+        sent = {}
+    end
+
+    local justSent = {}
+    for _, name in ipairs(sent) do
+        justSent[name] = true
+    end
+
     local missing = {}
     local unknown = {}
     for _, gift in ipairs(GIFTS) do
@@ -157,6 +195,15 @@ command.onTrigger = function(player)
                 table.insert(missing, gift)
             else
                 table.insert(unknown, gift.name)
+            end
+        end
+    end
+
+    if not isBot(player) then
+        for _, gift in ipairs(ONCE) do
+            if player:getCharVar(gift.ok) == 1 and player:getCharVar(gift.given) == 1 and not justSent[gift.name]
+                and exists(gift.id) and not player:hasItem(gift.id) then
+                table.insert(missing, { id = gift.id, name = gift.name, marker = gift.given })
             end
         end
     end
@@ -175,7 +222,9 @@ command.onTrigger = function(player)
     end
 
     if #missing == 0 then
-        say(player, 'You already have every Forever gift. (One waiting in your delivery box counts once you take it out.)')
+        if #sent == 0 then
+            say(player, 'You already have every Forever gift. (One waiting in your delivery box counts once you take it out.)')
+        end
         return
     end
 
