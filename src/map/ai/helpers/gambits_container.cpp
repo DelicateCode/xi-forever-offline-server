@@ -25,6 +25,7 @@
 #include "gambits_support.h"
 #include "squad_cond_subject.h"
 #include "squad_threat.h"
+#include "trust_enmity_target.h"
 
 #include "ability.h"
 #include "common/settings.h"
@@ -1833,9 +1834,12 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // XI: Forever Offline (2026-11-29): when the condition is read on a monster other than the mate's main target (an
                 // "Add" rule: "Add: Not top enmity -> Provoke"), that monster's own enmity list decides. Before, it always read the
                 // main target's, so an add rule tested the wrong monster. On anything else: the main target's, as before.
+                // (2026-11-30, Discord Ruri) only a real monster: a trust is a CMobEntity too, so a Self / Self->Enemy rule read the
+                // mate's own, empty list and both conditions were always false (trust_enmity_target.h ReadsFoeOwnList)
                 const CBattleEntity* PTop = controller->GetTopEnmity();
-                if (const auto* PFoe = dynamic_cast<const CMobEntity*>(triggerTarget); PFoe != nullptr && PFoe != POwner->GetBattleTarget() &&
-                                                                         PFoe->PEnmityContainer != nullptr)
+                if (const auto* PFoe = dynamic_cast<const CMobEntity*>(triggerTarget);
+                    PFoe != nullptr &&
+                    trustenmity::ReadsFoeOwnList(PFoe->objtype == TYPE_MOB, PFoe == POwner->GetBattleTarget(), PFoe->PEnmityContainer != nullptr))
                 {
                     PTop = PFoe->PEnmityContainer->GetHighestEnmity();
                 }

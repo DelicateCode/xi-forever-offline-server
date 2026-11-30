@@ -233,6 +233,42 @@ TEST_CASE("trust enmity target: squad mate without a valid target", "[trust][enm
     }
 }
 
+TEST_CASE("trust enmity target: whose list a rule condition reads", "[trust][enmity]")
+{
+    using trustenmity::ReadsFoeOwnList;
+
+    SECTION("an Add rule: the add's own list")
+    {
+        CHECK(ReadsFoeOwnList(true, false, true));
+    }
+
+    SECTION("the monster the mate fights: GetTopEnmity (it reads that monster already)")
+    {
+        CHECK_FALSE(ReadsFoeOwnList(true, true, true));
+    }
+
+    SECTION("a Self or Self->Enemy rule: the subject is the mate (a trust, a CMobEntity in the engine), never its own list")
+    {
+        // (2026-11-30, Discord Ruri) this read the mate's empty list: "Not top enmity" and "Top enmity" were always false
+        CHECK_FALSE(ReadsFoeOwnList(false, false, true));
+        CHECK_FALSE(ReadsFoeOwnList(false, true, true));
+    }
+
+    SECTION("no enmity list: GetTopEnmity")
+    {
+        CHECK_FALSE(ReadsFoeOwnList(true, false, false));
+    }
+
+    SECTION("the BLM starter nuke (Self->Enemy: Not top enmity) with the tank holding the monster: it nukes")
+    {
+        Mob mob{ Tank };
+        const int top = ReadsFoeOwnList(false, false, true) ? 0 /* the mate's own empty list */ : topEnmity(true, &mob, &mob);
+        CHECK(notHasTopEnmity(top, Mage));
+    }
+
+    static_assert(ReadsFoeOwnList(true, false, true) && !ReadsFoeOwnList(false, false, true));
+}
+
 TEST_CASE("trust enmity target: ordinary trusts are unchanged", "[trust][enmity]")
 {
     // every combination: a trust that is not a squad mate gets exactly the master's monster

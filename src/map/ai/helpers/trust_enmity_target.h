@@ -47,4 +47,17 @@ constexpr auto TopEnmityTarget(const bool squadMate, T* POwnTarget, T* PMasterTa
     return PMasterTarget;
 }
 
+// (2026-11-30, Discord Ruri "Self->Enemy isn't working") whose enmity list a HAS_TOP_ENMITY / NOT_HAS_TOP_ENMITY rule
+// condition reads. An "Add" rule asks about the add itself, so that monster's own list decides; every other condition
+// reads GetTopEnmity (the mate's fight). The add's own list is read only for a real monster: a trust is a CMobEntity in
+// the engine too, so a Self or Self->Enemy rule (the subject is the mate) read the mate's own, always empty list and
+// both conditions were always false (the BLM starter nuke, the default WAR Provoke).
+//   triggerIsMonster: the condition's subject is a monster (objtype TYPE_MOB), not a trust, pet or player
+//   isMainTarget:     it is the monster the mate fights (GetTopEnmity reads that one already)
+//   hasList:          it has an enmity list
+constexpr auto ReadsFoeOwnList(const bool triggerIsMonster, const bool isMainTarget, const bool hasList) noexcept -> bool
+{
+    return triggerIsMonster && !isMainTarget && hasList;
+}
+
 } // namespace trustenmity
