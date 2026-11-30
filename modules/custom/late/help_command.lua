@@ -16,7 +16,7 @@ local m = Module:new('xifo_help')
 local CH = xi.msg.channel.SYSTEM_3
 local HINT_OFF = '[Help]HintOff'
 local GUIDE = 'xiforever.com/guides/commands.html'
-local NEW_IN = 'v0.3.15'
+local NEW_IN = 'v0.4.0'
 
 local TOPICS =
 {
@@ -70,7 +70,8 @@ local TOPICS =
     } },
     { 'me', 'your character', {
         '!hardcore  your run: mode, rates and milestones  |  /hcicons  the mode shields beside names',
-        '!mounts  the mounts you have and how to earn the rest',
+        '!mounts  the mounts you have and how to earn the rest  |  /mount  ride one',
+        '!choco  call your raised chocobo or send it home  |  !choco ride | stable | home',
         '!dropsub  Randomized only: take your support job off (Mog House or a Nomad Moogle)',
         '!deliverybox  everything waiting in your delivery box at once',
         '!betagifts  any Forever gift you are missing (shirt, patch, track pants, gloves)',
@@ -82,15 +83,18 @@ local TOPICS =
         '/venture  the Ventures window  |  /venture size 1.5-4  |  /venture sound | music | volume 0-100',
         '/tm  Tetra Master  |  /tm play easy | normal | hard  |  /tm scale 1-4',
         '/cb  Crystal Boy  |  /vanasync open  |  /port  the FFXIPort window (if installed)',
+        '/weather (or /wx)  Biscuit\'s weather window  |  /sqtrade  give gear and scrolls to your squad  |  /sqexp  squad exp bars',
     } },
     { 'new', 'new in ' .. NEW_IN, {
         '!help  this list  |  !help hint off  stops the reminder at log in',
         '!mounts  your mounts: earned from drops, NMs, battlefields and milestones, ridden with /mount',
-        '!squad random  Randomized characters: lists each mate\'s rolled jobs',
+        '!squad random on  Randomized: fills every free squad slot with a new mate, each on its own job',
+        '!choco  your raised chocobo follows you  |  /weather  live weather and forecasts (add-on, off by default)',
         '!mobinfo  for add-ons: monster levels and checks',
     } },
     { 'gm', 'GM commands (GM characters only)', {
         'GM commands start with ! too, e.g. !pos, !zone, !additem, !addkeyitem, !setplayerlevel, !exec.',
+        '!homepoints [name] [all]  unlock every Home Point crystal for a character (all: also expansions switched off)',
         'The full list with examples is in the Discord\'s #gm-commands channel.',
         'A Limit Break done by command: !exec player:setLevelCap(55)  (60, 65, 70, 75 for the later ones)',
     }, gmOnly = true },

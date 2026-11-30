@@ -182,6 +182,17 @@ local function goToHP(player, choice, index)
     end
 end
 
+-- (XI: Forever Offline, 2026-11-30) every Home Point crystal: { [index] = zone id }, for the GM command !homepoints
+-- (modules/custom/late/gm_homepoints.lua). homepointData stays local to this file.
+xi.homepoint.allIndices = function()
+    local out = {}
+    for index, data in pairs(homepointData) do
+        out[index] = data.dest[5]
+    end
+
+    return out
+end
+
 -- Functions called by homepoint scripts.
 xi.homepoint.onTrigger = function(player, csid, index)
     -- Examine a Home Point (M)
