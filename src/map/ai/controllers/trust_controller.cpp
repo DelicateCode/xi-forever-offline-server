@@ -27,6 +27,7 @@
 #include "ai/helpers/squad_cast_approach.h"
 #include "ai/helpers/squad_follow.h"
 #include "ai/helpers/squad_position.h"
+#include "ai/helpers/squad_ring.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/helpers/trust_cast_gate.h"
 #include "ai/helpers/trust_enmity_target.h"
@@ -865,6 +866,24 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
         m_EngageWaitTarget = 0;
     }
 
+    // XI: Forever Offline (2026-11-30): the idle ring. The player stands still out of a fight with Idle on: squad.lua keeps
+    // this mate's SQUAD_RING in the future once its own moment to join has come (not all at once), and it stands on its
+    // spot around the player instead of in the follow line. Not while the squad closes up for an area spell
+    // (SQUAD_GATHER). Walking away lets SQUAD_RING lapse within 3 s.
+    if (POwner->GetLocalVar("SQUAD_ID") != 0 && !PMaster->PAI->IsEngaged() && POwner->GetLocalVar("SQUAD_RING") > earth_time::timestamp() &&
+        PMaster->GetLocalVar("SQUAD_GATHER") <= earth_time::timestamp())
+    {
+        RingHold(PMaster);
+
+        // standing on its spot: the support rules, as when it follows you (B3b)
+        if (!POwner->PAI->PathFind->IsFollowingPath())
+        {
+            co_await m_GambitsContainer->Tick(tick, true);
+        }
+
+        co_return;
+    }
+
     const uint8          currentPartyPos = GetPartyPosition();
     // FFXI Offline squad (2026-11-22): a mate about to cast an area spell asked the squad to close up (the player's local
     // var SQUAD_GATHER holds the time until which). Everyone then comes to the player himself, not to the mate in front,
@@ -1045,6 +1064,75 @@ auto CTrustController::EngageDelayPassed(const CBattleEntity* PTarget) -> bool
     }
 
     return m_Tick - m_EngageWaitSince >= std::chrono::milliseconds(delayMs);
+}
+
+void CTrustController::RingHold(CCharEntity* PMaster)
+{
+    // the ring's centre and facing: where the player stood and faced when the still spell began (squad.lua), else now
+    position_t   centre = PMaster->loc.p;
+    const uint32 rx     = PMaster->GetLocalVar("SQUAD_RING_X");
+    const uint32 rz     = PMaster->GetLocalVar("SQUAD_RING_Z");
+    const uint32 rrot   = PMaster->GetLocalVar("SQUAD_RING_ROT");
+    if (rx != 0 && rz != 0)
+    {
+        centre.x = squad::ring::Decode(rx);
+        centre.z = squad::ring::Decode(rz);
+    }
+
+    if (rrot != 0)
+    {
+        centre.rotation = static_cast<uint8>(rrot - 1);
+    }
+
+    // (r18, the owner: the even ring "did not feel random or natural") squad.lua picks each mate's own spot in a loose
+    // group (SQUAD_RING_SX/SZ, coordinates as Decode reads them); without one, the even ring as before
+    position_t   spot;
+    const uint32 sx = POwner->GetLocalVar("SQUAD_RING_SX");
+    const uint32 sz = POwner->GetLocalVar("SQUAD_RING_SZ");
+    if (sx != 0 && sz != 0)
+    {
+        spot   = centre;
+        spot.x = squad::ring::Decode(sx);
+        spot.z = squad::ring::Decode(sz);
+    }
+    else
+    {
+        const auto  count  = static_cast<uint8>(std::min<std::size_t>(PMaster->PTrusts.size(), 255));
+        const float radius = squad::ring::Radius(POwner->GetLocalVar("SQUAD_RING_R"));
+        spot               = nearPosition(centre, radius, squad::ring::Offset(GetPartyPosition(), count));
+    }
+
+    if (!POwner->PAI->PathFind->ValidPosition(spot))
+    {
+        spot = POwner->loc.p; // (a wall or off the mesh: it stays where it is)
+    }
+
+    if (distance(POwner->loc.p, spot) > squad::ring::Arrive)
+    {
+        if (!POwner->PAI->PathFind->IsFollowingPath() || m_Tick - m_CampRepath > 2s)
+        {
+            m_CampRepath = m_Tick;
+            POwner->PAI->PathFind->PathTo(spot, PATHFLAG_RUN);
+        }
+
+        POwner->PAI->PathFind->FollowPath(m_Tick);
+        return;
+    }
+
+    if (POwner->PAI->PathFind->IsFollowingPath())
+    {
+        POwner->PAI->PathFind->Clear();
+    }
+
+    // on its spot: it faces the way squad.lua chose (SQUAD_RING_FACE = rotation + 1: you, another mate, or anywhere),
+    // else the player
+    const uint32 face   = POwner->GetLocalVar("SQUAD_RING_FACE");
+    const uint8  facing = face != 0 ? static_cast<uint8>(face - 1) : worldAngle(POwner->loc.p, PMaster->loc.p);
+    if (POwner->loc.p.rotation != facing)
+    {
+        POwner->loc.p.rotation = facing;
+        POwner->updatemask |= UPDATE_POS;
+    }
 }
 
 void CTrustController::CampHold(const position_t& camp)

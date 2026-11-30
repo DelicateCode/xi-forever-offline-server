@@ -2959,6 +2959,18 @@ void CLuaBaseEntity::sendEmote(const CLuaBaseEntity* target, const xi::Emote emo
         return;
     }
 
+    // XI: Forever Offline (2026-11-30): a trust (a squad mate) shows an emote too: idle emotes, a resting look
+    if (auto* PTrust = dynamic_cast<CTrustEntity*>(m_PBaseEntity); PTrust && PTrust->loc.zone)
+    {
+        auto targetId     = PTarget ? PTarget->id : PTrust->id;
+        auto targetTargId = PTarget ? PTarget->targid : PTrust->targid;
+        PTrust->loc.zone->PushPacket(PTrust,
+                                     CHAR_INRANGE,
+                                     std::make_unique<GP_SERV_COMMAND_MOTIONMES>(static_cast<const CBattleEntity*>(PTrust), targetId, targetTargId, emote, emoteMode));
+
+        return;
+    }
+
     ShowWarning("Invalid entity type calling function (%s).", m_PBaseEntity->getName());
 }
 

@@ -95,6 +95,7 @@ private:
     auto DoNonCombatTick(timer::time_point tick) -> Task<void>;
     auto DoCampPullTick(timer::time_point tick, const position_t& camp) -> Task<void>; // FFXI Offline squad camp
     void CampHold(const position_t& camp);
+    void RingHold(CCharEntity* PMaster); // XI: Forever Offline (2026-11-30): the idle ring (squad_ring.h)
     auto EngageDelayPassed(const CBattleEntity* PTarget) -> bool; // FFXI Offline squad: per-mate engage delay
     auto OrderedTarget() -> CBattleEntity*;                       // FFXI Offline squad: !squad attack (the player's SQUAD_ATTACK_* local vars)
     void Declump(const CCharEntity* PMaster, const CBattleEntity* PTarget) const;

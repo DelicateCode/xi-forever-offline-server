@@ -21,6 +21,7 @@
 
 #include "0x05a_motionmes.h"
 
+#include "entities/battle_entity.h"
 #include "entities/char_entity.h"
 #include "entities/npc_entity.h"
 #include "items/item_weapon.h"
@@ -83,6 +84,19 @@ GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CCharEntity* PChar, c
 }
 
 GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CNpcEntity* PEntity, const uint32 targetId, const uint16 targetIndex, const xi::Emote emoteId, const xi::EmoteMode emoteMode)
+{
+    auto& packet = this->data();
+
+    packet.CasUniqueNo = PEntity->id;
+    packet.TarUniqueNo = targetId;
+    packet.CasActIndex = PEntity->targid;
+    packet.TarActIndex = targetIndex;
+    packet.MesNum      = static_cast<uint8>(emoteId);
+    packet.Mode        = emoteMode;
+}
+
+// XI: Forever Offline (2026-11-30): the same for a squad mate (a trust), so it can show an emote (idle, resting)
+GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CBattleEntity* PEntity, const uint32 targetId, const uint16 targetIndex, const xi::Emote emoteId, const xi::EmoteMode emoteMode)
 {
     auto& packet = this->data();
 

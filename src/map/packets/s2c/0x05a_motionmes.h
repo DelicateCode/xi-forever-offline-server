@@ -27,6 +27,7 @@
 #include "data/enums/emote.h"
 #include "data/enums/emote_mode.h"
 
+class CBattleEntity;
 class CCharEntity;
 class CNpcEntity;
 
@@ -53,4 +54,6 @@ public:
 
     GP_SERV_COMMAND_MOTIONMES(const CCharEntity* PChar, uint32 targetId, uint16 targetIndex, xi::Emote emoteId, xi::EmoteMode emoteMode, uint16 extra);
     GP_SERV_COMMAND_MOTIONMES(const CNpcEntity* PEntity, uint32 targetId, uint16 targetIndex, xi::Emote emoteId, xi::EmoteMode emoteMode);
+    // XI: Forever Offline (2026-11-30): a squad mate (a trust) does an emote, as an NPC does
+    GP_SERV_COMMAND_MOTIONMES(const CBattleEntity* PEntity, uint32 targetId, uint16 targetIndex, xi::Emote emoteId, xi::EmoteMode emoteMode);
 };
