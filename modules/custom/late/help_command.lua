@@ -43,7 +43,7 @@ local TOPICS =
         '!squad ai  every mate\'s role, mode and switches',
         '!squad role <slot> auto | tank | damage | healer | support  |  !squad mode <slot> balanced | aggressive | conserve',
         '!squad sw <slot> melee | ranged | ja | magic | all on | off  |  !squad engage first | normal',
-        '!squad range <slot> melee | mid | far | auto  |  !squad follow close | normal | far',
+        '!squad range <slot> melee | close | near | mid | long | far | auto  |  !squad follow close | normal | far',
         '!squad ws <slot> chain | <TP 1000-3000> [weapon skill | best]  |  !squad restfight <slot> off | 10-90',
         '!squad ruleset [slot] [number | off]  which Gambits Rule Set a mate follows  |  !squad reapply',
     } },

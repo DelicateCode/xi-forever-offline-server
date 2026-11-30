@@ -311,7 +311,7 @@ local function usage(player)
     say(player, '!squad size <slot> small | medium | large   (once: the size is for good)')
     say(player, '!squad random on | off   - Randomized characters: your mates roll their own looks and jobs (off by default); !squad random alone lists each mate\'s jobs')
     say(player, '!squad ws <slot> chain | <TP 1000-3000> [weapon_skill | best]   - when and which weapon skill a mate uses')
-    say(player, '!squad range <slot> melee | mid | far | auto   - how far a mate stands from the monster')
+    say(player, '!squad range <slot> melee | close | near | mid | long | far | auto   - how far a mate stands from the monster (6 / 10 / 15 / 18 / 20 yalms)')
     say(player, '!squad give <item name or id>   - give an item to your squad once; every mate can then wear it')
     say(player, '   item names as the game shows them, any capitals, spaces or underscores: Light Crossbow +1, light_crossbow_+1, or the id 17228')
     say(player, '!squad unlocked   - show what your squad has been given')
@@ -5724,7 +5724,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- weapontype = !squad weapon and the squadsheet:wtype line (servermenu 1.39: the Gear view's Weapon type)
         -- (2026-11-30) restpose = !squad restpose and the rest| lines (servermenu 1.43 sits a resting mate down in the client);
         -- idlefun = !squad idle and the idle| line (idle emotes and /sit while you stand still)
-        say(player, 'squadpanel:cap|' .. (SquadDismissMate ~= nil and 'reapply1,campmove' or 'campmove') .. capPos .. capRf .. ',camprange,gearlock,weapontype,restpose,idlefun')
+        say(player, 'squadpanel:cap|' .. (SquadDismissMate ~= nil and 'reapply1,campmove' or 'campmove') .. capPos .. capRf .. ',camprange,gearlock,weapontype,restpose,idlefun,range7')
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
 
         -- (servermenu 1.8) what the puller goes for, and the kinds of monster around the camp
@@ -7574,17 +7574,17 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             secs == 0 and 'joins fights right away' or ('waits ' .. secs .. (secs == 1 and ' second' or ' seconds') .. ' before joining a fight')))
         return
     elseif action == 'range' then
-        -- How far this mate stands from the monster: !squad range <slot> melee | mid | far | auto (auto = its job's own)
-        local choices = { auto = 0, melee = 1, mid = 2, far = 3 }
-        local choice = choices[string.lower(arg2 or '')]
+        -- How far this mate stands from the monster: !squad range <slot> melee | close | near | mid | long | far | auto (auto = its
+        -- job's own). (2026-11-30, owner: more steps) the stored numbers keep their meaning (1 melee, 2 mid, 3 far); close 4,
+        -- near 5 and long 6 are new (SQUAD_RANGE_SPEC, cap range7)
+        local choice = SQUAD_RANGE_SPEC.byName[string.lower(arg2 or '')]
         if choice == nil then
-            say(player, '!squad range <slot> melee | mid | far | auto   - how far this mate stands from the monster')
+            say(player, '!squad range <slot> melee | close | near | mid | long | far | auto   - how far this mate stands from the monster (6 / 10 / 15 / 18 / 20 yalms)')
             return
         end
 
         player:setCharVar('SQUAD_RANGE_' .. mate.id, choice)
-        say(player, string.format('%s now fights %s. Dismiss and call them again to apply it.', mate.name,
-            ({ [0] = 'at its job\'s usual distance', 'up close', 'from mid range (15 yalms)', 'from long range (20 yalms)' })[choice]))
+        say(player, string.format('%s now fights %s. Dismiss and call them again to apply it.', mate.name, SQUAD_RANGE_SPEC.text[choice]))
         return
     elseif action == 'restfight' or action == 'rf' then
         -- (F18, 2026-11-27) Rest in fights: !squad restfight <slot> off | <10-90>. Below that MP % the mate may stay out of a
@@ -8815,6 +8815,17 @@ local function ruleAction(spec)
     return nil
 end
 
+-- (2026-11-30, owner: more range steps) !squad range: the stored number (SQUAD_RANGE_<id>), its name and its distance from
+-- the monster in yalms (0 = melee). 1-3 keep their old meaning so saved settings stay; 4-6 are new (cap range7). Global:
+-- squad.lua is at the local limit.
+SQUAD_RANGE_SPEC = {
+    byName = { auto = 0, melee = 1, mid = 2, far = 3, close = 4, near = 5, long = 6 },
+    name   = { [0] = 'auto', 'melee', 'mid', 'far', 'close', 'near', 'long' },
+    yalms  = { 0, 15, 20, 6, 10, 18 },
+    text   = { [0] = 'at its job\'s usual distance', 'up close', 'from mid range (15 yalms)', 'from far range (20 yalms)',
+               'close behind (6 yalms)', 'from near range (10 yalms)', 'from long range (18 yalms)' },
+}
+
 -- the 2-hour abilities: main job only, so a support job's rules never use them (sparkiie, 2026-11-17). Global:
 -- squad.lua is at the local limit.
 SQUAD_TWO_HOURS = { MIGHTY_STRIKES = true, HUNDRED_FISTS = true, BENEDICTION = true, MANAFONT = true, CHAINSPELL = true,
@@ -9045,13 +9056,16 @@ local function squadSpawn(mob)
     -- reaches 25: squad mates get the same.
     mob:setMobMod(xi.mobMod.RANGED_ATTACK_RANGE, 25)
 
-    -- Combat distance the player chose for this mate (!squad range): 1 melee, 2 mid range, 3 long range; 0 = its job's own
+    -- Combat distance the player chose for this mate (!squad range): 1 melee, 2 mid, 3 far, 4 close, 5 near, 6 long; 0 = its
+    -- job's own (SQUAD_RANGE_SPEC)
     local rangeMaster = mob:getMaster()
     local rangeChoice = rangeMaster and rangeMaster:getCharVar('SQUAD_RANGE_' .. mob:getLocalVar('SQUAD_ID')) or 0
-    if rangeChoice >= 1 and rangeChoice <= 3 then
+    local rangeYalms = SQUAD_RANGE_SPEC.yalms[rangeChoice]
+    if rangeYalms ~= nil then
         -- (2026-11-23, Jaymz: 6 and 12 yalms still ate every AoE) mid 15 and far 20 yalms: out of most area attacks,
-        -- and still inside spell and ranged attack reach (about 20 yalms) of the monster
-        mob:setMobMod(xi.mobMod.TRUST_DISTANCE, ({ xi.trust.movementType.MELEE, 15, 20 })[rangeChoice])
+        -- and still inside spell and ranged attack reach (about 20 yalms) of the monster; (2026-11-30) close 6, near 10,
+        -- long 18 in between
+        mob:setMobMod(xi.mobMod.TRUST_DISTANCE, rangeYalms == 0 and xi.trust.movementType.MELEE or rangeYalms)
     end
 
     -- (2026-11-20, Badtouch) a mate you set to mid or long range with a bow, gun or throwing weapon shoots with it.
@@ -9059,7 +9073,7 @@ local function squadSpawn(mob)
     -- is put on after this runs (squad.cpp applyEquipment), so this looks a moment later. Not for a chosen Rule Set
     -- (it has its own rules) or with the Ranged switch off; instruments never count.
     local ownJob = mob:getMainJob()
-    if (rangeChoice == 2 or rangeChoice == 3) and customSet == nil and ownJob ~= xi.job.RNG and ownJob ~= xi.job.COR
+    if rangeYalms ~= nil and rangeYalms > 0 and customSet == nil and ownJob ~= xi.job.RNG and ownJob ~= xi.job.COR
         and hasBit(switches, SW_BIT.ranged)
         and (role == 'auto' or ROLE_KEEPS.ranged[role] ~= false) then
         local shootCond = cond(ai.c.ALWAYS, 0)
