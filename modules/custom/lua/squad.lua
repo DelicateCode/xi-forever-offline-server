@@ -2859,9 +2859,61 @@ function squadSubConflict(mainInfo, subInfo, dual)
     return nil
 end
 
+-- (2026-11-30, Jaymz: a Tarutaru squad mate wearing the Mithran RSE set) gear made for some races only fits those: the
+-- EQUIPMENT_ONLY_RACE mod, one bit per race and sex (1 Hume male ... 8 Galka), the game's own rule
+-- (CItemEquipment::isEquippableByRace). The same bits make the male-only and female-only pieces (TheGreatCacnea).
+-- race = the mate's race (0 = none chosen = a Hume male). Checked by !squad equip, !squad lockstyle, auto-equip, the
+-- launcher's gear picker, WS sets, and at each call (gear saved before this check is taken off then).
+SQUAD_RACE_NAMES = { 'Hume males', 'Hume females', 'Elvaan males', 'Elvaan females', 'Tarutaru males', 'Tarutaru females', 'Mithra', 'Galka' }
+
+function squadRaceOnly(info)
+    local mods = type(info) == 'table' and info.mods or nil
+    if type(mods) ~= 'table' then
+        return 0
+    end
+
+    return tonumber(mods[(xi.mod and xi.mod.EQUIPMENT_ONLY_RACE) or 276]) or 0
+end
+
+function squadRaceFits(info, race)
+    race = (race or 0) > 0 and race or 1
+    local only = squadRaceOnly(info)
+    return not (only > 0 and math.floor(only / 2 ^ (race - 1)) % 2 == 0)
+end
+
+-- by item id, with the item's details kept for the rest of the run (SQUAD_ITEM_INFO, as auto-equip keeps them)
+function squadRaceFitsId(itemId, race)
+    SQUAD_ITEM_INFO = SQUAD_ITEM_INFO or {}
+    local info = SQUAD_ITEM_INFO[itemId]
+    if info == nil then
+        local ok, got = pcall(GetSquadItemInfo, itemId)
+        info = ok and type(got) == 'table' and got or nil
+        SQUAD_ITEM_INFO[itemId] = info
+    end
+
+    return info == nil or squadRaceFits(info, race)
+end
+
+-- "mithran_separates is made for Mithra only", "... is made for Hume males, Elvaan males, Tarutaru males and Galka only"
+function squadRaceWhy(info)
+    local only, who = squadRaceOnly(info), {}
+    for i = 1, 8 do
+        if math.floor(only / 2 ^ (i - 1)) % 2 == 1 then
+            who[#who + 1] = SQUAD_RACE_NAMES[i]
+        end
+    end
+
+    local list = #who > 1 and (table.concat(who, ', ', 1, #who - 1) .. ' and ' .. who[#who]) or (who[1] or 'another race')
+    return string.format('%s is made for %s only', type(info) == 'table' and info.name or 'that item', list)
+end
+
 -- !squad equip check: worn = the mate's gear for the job {slot = itemId}. Returns nil (fine), or the reason it is refused
-function squadGearConflict(worn, slot, itemId, info, dual)
+function squadGearConflict(worn, slot, itemId, info, dual, race)
     worn = worn or {}
+    if race ~= nil and not squadRaceFits(info, race) then
+        return squadRaceWhy(info)
+    end
+
     if squadGearIsRare(itemId) then
         for s = 0, 15 do
             if s ~= slot and worn[s] == itemId then
@@ -2879,8 +2931,42 @@ function squadGearConflict(worn, slot, itemId, info, dual)
 end
 
 -- callMate: leaves out pieces that cannot go together (saved before the check existed). Returns the outfit and a note.
-function squadOutfitFix(outfit, dual)
+-- With race: also pieces (and looks: a lockstyle, or armour shown above a Level Sync) made for another race; those come
+-- back as a third value { { slot, id, name, why, look } ... } so the call can take them off for good.
+function squadOutfitFix(outfit, dual, race, looks)
     local dropped = {}
+    local raceGone = {}
+    if race ~= nil then
+        local function misfit(id)
+            if type(id) ~= 'number' or id == 0 then
+                return nil
+            end
+
+            local okI, info = pcall(GetSquadItemInfo, id)
+            if okI and type(info) == 'table' and info.valid and not squadRaceFits(info, race) then
+                return info
+            end
+
+            return nil
+        end
+
+        for s = 0, 15 do
+            local info = misfit(outfit[s])
+            if info then
+                raceGone[#raceGone + 1] = { slot = s, id = outfit[s], why = squadRaceWhy(info) }
+                outfit[s] = nil
+            end
+        end
+
+        for s, id in pairs(looks or {}) do
+            local info = misfit(id)
+            if info then
+                raceGone[#raceGone + 1] = { slot = s, id = id, why = squadRaceWhy(info), look = true }
+                looks[s] = nil
+            end
+        end
+    end
+
     local seen = {}
     for s = 0, 15 do
         local id = outfit[s]
@@ -2904,7 +2990,7 @@ function squadOutfitFix(outfit, dual)
         end
     end
 
-    return outfit, #dropped > 0
+    return outfit, #dropped > 0, raceGone
 end
 
 -- (2026-11-22, the user: with the launcher's "Squad gets all gear" on, auto-equip did nothing, because it only looked
@@ -3007,7 +3093,7 @@ function squadAutoEquip(player, mate)
             SQUAD_ITEM_INFO[itemId] = info
         end
 
-        if info and info.valid and info.level <= lvl and hasBit(info.jobs, job - 1) then
+        if info and info.valid and info.level <= lvl and hasBit(info.jobs, job - 1) and squadRaceFits(info, mate.race) then
             local score = nil
             if scored then
                 local ok, value = pcall(rate, info, job, lvl)
@@ -3357,9 +3443,25 @@ local function callMate(player, mate)
         mate.equip[mate.mjob], squadLookFitsSub(squadLockstyleGet(player, mate.id), mate.equip[mate.mjob]), main, synced,
         itemLevel, SQUAD_LS_SLOTS, STARTER_MARK)
 
-    local okFix, _, fixed = pcall(function() return squadOutfitFix(outfit, squadCanDualWield(mate.mjob, main, sub, subLevel)) end)
+    local okFix, _, fixed, raceGone = pcall(function() return squadOutfitFix(outfit, squadCanDualWield(mate.mjob, main, sub, subLevel), mate.race, looks) end)
     if okFix and fixed then
         say(player, string.format('%s: some saved gear cannot be worn together (a Rare item twice, Sub not fitting Main, or a second weapon without Dual Wield) and was left off. Check !squad gear.', mate.name))
+    end
+
+    -- (2026-11-30, Jaymz) gear made for another race, saved before the check: taken off for good (race is chosen once)
+    if okFix and type(raceGone) == 'table' then
+        for _, gone in ipairs(raceGone) do
+            if gone.look then
+                pcall(squadLockstyleSet, player, mate.id, gone.slot, 0)
+            else
+                pcall(SetSquadEquip, mate.id, mate.mjob, gone.slot, 0)
+                if type(mate.equip[mate.mjob]) == 'table' then
+                    mate.equip[mate.mjob][gone.slot] = nil
+                end
+            end
+
+            say(player, string.format('%s took off %s: %s.', mate.name, equipSlotNames[gone.slot] or 'a piece', gone.why))
+        end
     end
 
     -- (Gambits weapon skill settings) per mate and main job; without a Gambits setting the !squad ws vars, as before
@@ -6879,6 +6981,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
 
+        -- (2026-11-30, Jaymz) only what this mate's race can wear
+        local fits = {}
+        for _, f in ipairs(found) do
+            if squadRaceFitsId(f.id, mate.race) then
+                fits[#fits + 1] = f
+            end
+        end
+        found = fits
+
         for k = 1, math.min(#found, 40) do
             say(player, string.format('squadpanel:gl|%d|%d|%d|%d|%s', mate.slot, eq, found[k].id, found[k].level, found[k].name))
         end
@@ -6944,7 +7055,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-11-22) checked against the rest of the outfit: a Rare item once, Sub that fits Main
         local wornNow = mate.equip[mate.mjob] or {}
         local canDual = squadCanDualWield(mate.mjob, levelsFor(mate, nil, player)) -- (main level, support job, its level)
-        local okC, clash = pcall(squadGearConflict, wornNow, slotIndex, itemId, info, canDual)
+        local okC, clash = pcall(squadGearConflict, wornNow, slotIndex, itemId, info, canDual, mate.race)
         if okC and clash then
             say(player, string.format('%s cannot wear that: %s.', mate.name, clash))
             return
@@ -7104,6 +7215,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         if REQUIRE_UNLOCK and not squadAllGear() and not GetSquadUnlocks(charId)[itemId] then
             say(player, string.format('%s has not been given to your squad yet. Use !squad give %s first.', info.name, itemText))
+            return
+        end
+
+        if not squadRaceFits(info, mate.race) then -- (2026-11-30) as in the game: no lockstyle with another race's gear
+            say(player, string.format('%s cannot show that: %s.', mate.name, squadRaceWhy(info)))
             return
         end
 

@@ -84,7 +84,7 @@ end
 
 -- why this piece cannot go in the set (nil = fine). outfit = the effective outfit {slot = itemId} it goes with
 -- (the ordinary outfit with the set's other pieces on); level = the mate's main level to check against.
-function W.pieceProblem(player, job, slot, itemId, outfit, level)
+function W.pieceProblem(player, job, slot, itemId, outfit, level, race)
     if not W.isSetSlot(slot) then
         return 'only armor and accessories (head to back) go in a WS set'
     end
@@ -103,7 +103,7 @@ function W.pieceProblem(player, job, slot, itemId, outfit, level)
     end
 
     if type(rawget(_G, 'squadGearConflict')) == 'function' then
-        local okC, clash = pcall(squadGearConflict, outfit or {}, slot, itemId, info)
+        local okC, clash = pcall(squadGearConflict, outfit or {}, slot, itemId, info, nil, race) -- (race: 2026-11-30)
         if okC and clash then
             return clash
         end
@@ -127,14 +127,14 @@ local function withSet(outfit, set)
 end
 
 -- the pieces of `set` that pass for this outfit and level, and the problems { slot = why }
-function W.check(player, job, set, outfit, level)
+function W.check(player, job, set, outfit, level, race)
     local keep, problems = {}, {}
     for slot = W.FIRST_SLOT, W.LAST_SLOT do
         local id = set[slot]
         if id then
             local others = withSet(outfit, keep)
             others[slot] = nil -- (the set piece replaces this slot's outfit piece)
-            local why = W.pieceProblem(player, job, slot, id, others, level)
+            local why = W.pieceProblem(player, job, slot, id, others, level, race)
             if why then
                 problems[slot] = why
             else
@@ -147,12 +147,12 @@ function W.check(player, job, set, outfit, level)
 end
 
 -- hand the checked set to the map server for this called mate
-local function push(player, trust, mateId, job, outfit, level, quiet)
+local function push(player, trust, mateId, job, outfit, level, quiet, race)
     if not W.engineReady() then
         return nil, {}
     end
 
-    local keep, problems = W.check(player, job, W.get(player, mateId, job), outfit, level)
+    local keep, problems = W.check(player, job, W.get(player, mateId, job), outfit, level, race)
     SquadSetWsSet(trust, keep)
     if not quiet and next(problems) ~= nil then
         local parts = {}
@@ -178,7 +178,7 @@ function W.onSpawn(player, trust, mate, outfit, main)
     end
 
     W.outfits[trust:getID()] = { outfit = copy, level = main, mateId = mate.id, job = mate.mjob }
-    push(player, trust, mate.id, mate.mjob, copy, main, false)
+    push(player, trust, mate.id, mate.mjob, copy, main, false, mate.race)
 end
 
 -- the set again on a called mate (after a save): its last call's outfit, its level now
@@ -191,7 +191,7 @@ function W.liveApply(player, mate, trust)
         end
     end
 
-    return push(player, trust, mate.id, trust:getMainJob(), outfit, trust:getMainLvl(), true)
+    return push(player, trust, mate.id, trust:getMainJob(), outfit, trust:getMainLvl(), true, mate.race)
 end
 
 -- store one piece (itemId 0 = none). Checked against the mate's normal outfit and its own level (no Level Sync: that
@@ -209,7 +209,7 @@ function W.setPiece(player, mate, job, slot, itemId, level)
     local set = W.get(player, mate.id, job)
     set[slot] = nil
     local outfit = withSet(mate.equip and mate.equip[job] or {}, set)
-    local why = W.pieceProblem(player, job, slot, itemId, outfit, level)
+    local why = W.pieceProblem(player, job, slot, itemId, outfit, level, mate.race)
     if why then
         return false, why
     end

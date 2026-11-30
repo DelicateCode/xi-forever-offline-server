@@ -19,7 +19,10 @@ function squadGearLocks() return LOCKS end
 function squadWeaponType() return 0, 0 end
 function squadSubConflict() return nil end
 function squadCanDualWield() return false end
+function squadRaceFits() return true end -- (2026-11-30: the race check, tested in test_squad_race_gear.lua)
 SQUAD_TWO_HANDED = {}
+SQUAD_SHELVED_GEAR = {} -- (gear taken out of the game; none here)
+function squadGearIsRare() return false end
 function SetSquadEquip(id, job, slot, item) SET[slot] = item end
 assert(loadstring(source:sub(a, b - 1), 'squadAutoEquip'))()
 local function item(level, slot, rslot) return { valid = true, level = level, jobs = 0xFFFFFF, slot = slot, rslot = rslot } end
