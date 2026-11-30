@@ -894,6 +894,16 @@ think = function(bot, token)
     end
 
     st.deadAt, st.deadWait = nil, nil
+    if xi.bots.caskets then
+        local okCasket, busy = pcall(xi.bots.caskets.tick, bot, state)
+        if okCasket and busy then
+            schedule(bot, token)
+            return
+        elseif not okCasket and os.time() >= (st.casketErrorAt or 0) then
+            st.casketErrorAt = os.time() + 30
+            print('[bots-caskets] ' .. bot:getName() .. ': ' .. tostring(busy))
+        end
+    end
     -- the bot invited you, so it leads: hand the leader role to you (tried at most every 10 s)
     if leader and bot:getPartyLeader() and bot:getPartyLeader():getID() == id and (st.leadAt or 0) <= os.time() then
         st.leadAt = os.time() + 10
