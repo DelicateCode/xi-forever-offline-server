@@ -4,8 +4,9 @@
 -- Every player character gets one Chocobo Egg (faintly warm, item 2312: the one Dabih Jajalioh in Ru'Lude Gardens sells,
 -- ready for chocobo raising) in their delivery box at their next login, once. Hardcore and Randomized characters too
 -- (items the server sends reach them; only player-to-player sending is closed to them).
--- Not given: to bot players, and in an open world such as The Hub (a visitor's character carries its marker from home,
--- and a gift there would leave with the visitor).
+-- Not given: to bot players.
+-- (2026-11-30, Ricc: Iron characters got none) It used to skip open worlds such as The Hub, where hardcore characters
+-- live; the other Forever gifts never did. A visitor's character carries its marker from home, so it still gets one egg.
 -- Marker: char var [Gift]Egg0312 (1 = sent). A clear failure (2 = no such player, 3 = no such item, 4 = database
 -- error) is tried again at the next login.
 -----------------------------------
@@ -24,13 +25,9 @@ local function isBot(player)
     return BotIsBot ~= nil and BotIsBot(player:getID()) and true or false
 end
 
-local function openWorld()
-    return xi.hardcore ~= nil and xi.hardcore.isHub == true
-end
-
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
-    if zoning or player:getCharVar(GIVEN) ~= 0 or isBot(player) or openWorld() then
+    if zoning or player:getCharVar(GIVEN) ~= 0 or isBot(player) then
         return result
     end
 

@@ -102,6 +102,15 @@ local GIVERS =
     [ZONE.WINDURST_WATERS]    = 'Atagei-Portagei',
 }
 
+-- (2026-11-30, peachy_lili) The three givers are event NPCs: the zone data spawns them hidden (no status = disappear),
+-- so they are shown with the rest of the festival NPCs (ids from data/zones/<zone>/npcs.yaml).
+local GIVER_IDS =
+{
+    [ZONE.NORTHERN_SAN_DORIA] = 17723784, -- Charmealaut
+    [ZONE.BASTOK_MINES]       = 17735995, -- Christina
+    [ZONE.WINDURST_WATERS]    = 17752514, -- Atagei-Portagei
+}
+
 -- Children who take presents and fireworks
 local CHILDREN =
 {
@@ -1314,6 +1323,7 @@ local function zoneNpcIds(zoneId)
         addId(MERRY[zoneId].moogle)
     end
 
+    addId(GIVER_IDS[zoneId])
     addId(TOKEN_MOOGLES[zoneId])
     for id in pairs(VENDORS[zoneId] or {}) do
         addId(id)

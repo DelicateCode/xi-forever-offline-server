@@ -145,11 +145,28 @@ local FANGED_PATH =
 
 -- (2026-11-28, Dream) Puppetmaster attachments at Ghatsad (Upgrading Your Automaton): after the materials are traded
 -- the game waits one or more Vana'diel days per piece. With short waits the piece is ready the next time you talk to him.
+-- (2026-11-30, Quaiton) The era module (modules/era/lua/zones/aht_urhgan_whitegate/npcs/ghatsad.lua) adds its own
+-- waits on top: a frame is done only after the next Japanese midnight, a head needs a coffee and a midnight per day.
+-- With short waits those go too, so the second frame is not held until 7 AM Pacific. Off = the era waits again.
 local function pupReadyNow(player)
-    if shortWaits() and player:getCharVar('PUP_AttachmentReady') > VanadielUniqueDay() then
+    if not shortWaits() then
+        return
+    end
+
+    if player:getCharVar('PUP_AttachmentReady') > VanadielUniqueDay() then
         player:setCharVar('PUP_AttachmentReady', VanadielUniqueDay())
     end
+
+    player:setCharVar('[PUP]FrameCompletion', 0)
+    player:setCharVar('[PUP]HeadDaysRemaining', 0)
+    player:setCharVar('[PUP]HeadFueled', 0)
 end
+
+-- custom/late loads after era/lua, so this runs before the era module's own check
+m:addOverride('xi.zones.Aht_Urhgan_Whitegate.npcs.Ghatsad.onTrigger', function(player, npc)
+    pcall(pupReadyNow, player)
+    return super(player, npc)
+end)
 
 m:addOverride('xi.zones.Aht_Urhgan_Whitegate.npcs.Ghatsad.onTrade', function(player, npc, trade)
     local result = super(player, npc, trade)
