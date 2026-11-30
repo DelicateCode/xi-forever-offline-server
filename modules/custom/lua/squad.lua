@@ -121,6 +121,26 @@ local function switchSummary(mask)
     return table.concat(parts, ', ')
 end
 
+-- (2026-11-30, the owner) the switches that count for a mate: under a Rule Set only "all off" (the pause) counts; the single
+-- switches are ignored there (the set decides). Global: squad.lua is at Lua's limit of local upvalues in places.
+SQUAD_SWITCHES = SQUAD_SWITCHES or {}
+function SQUAD_SWITCHES.effective(mask, underRuleSet)
+    if underRuleSet and mask ~= 0 then
+        return SW_ALL
+    end
+
+    return mask
+end
+
+-- the note for the switch commands when a set is live: nil when nothing is ignored
+function SQUAD_SWITCHES.note(mask, underRuleSet)
+    if underRuleSet and mask ~= 0 and mask ~= SW_ALL then
+        return 'Its Rule Set decides what it does: the single switches are ignored while the set is used (all off still pauses it).'
+    end
+
+    return nil
+end
+
 local commandObj = {}
 
 commandObj.cmdprops =
@@ -6294,7 +6314,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- Melee off takes effect right away on a mate who is already out; everything else is built when they are called.
         local live = summonedMate(player, mate.id)
-        if live ~= nil and not hasBit(mask, SW_BIT.melee) then
+        local liveMask = SQUAD_SWITCHES.effective(mask, live ~= nil and live:getLocalVar('SQUAD_RS_LIVE') ~= 0)
+        if live ~= nil and not hasBit(liveMask, SW_BIT.melee) then
             live:setAutoAttackEnabled(false)
             if live:getMobMod(xi.mobMod.TRUST_DISTANCE) == 0 then
                 live:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.MID_RANGE)
@@ -6302,6 +6323,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         say(player, string.format('%s: %s', mate.name, switchSummary(mask)))
+        -- (2026-11-30) under a live Rule Set only "all off" counts (SQUAD_SWITCHES.effective)
+        local swNote = SQUAD_SWITCHES.note(mask, live ~= nil and live:getLocalVar('SQUAD_RS_LIVE') ~= 0)
+        if swNote then
+            say(player, swNote)
+        end
         say(player, 'Dismiss and call them again to apply everything else.')
         return
     end
@@ -8316,13 +8342,17 @@ local function squadSpawn(mob)
     -- SQUAD_SEAM v2 end sr_spawn
     local switches = switchesForMob(mob)
     activeBehavior = { role = role, mode = mode }
-    activeSwitches = switches
 
     -- (Gambits v2, milestone 1) a Rule Set chosen for this mate and main job (squad_rulesets.lua) replaces the job
-    -- rules of the main AND the sub job, in its own order, untouched by role/mode (the on/off switches still apply).
+    -- rules of the main AND the sub job, in its own order, untouched by role/mode.
     -- No set chosen, or the module missing: everything below runs exactly as before.
     local okRs, rulesets = pcall(require, 'modules/custom/lua/squad_rulesets')
     local customSet = okRs and type(rulesets) == 'table' and rulesets.forMob(mob) or nil
+    -- (2026-11-30, the owner; Discord: a PLD with a Rule Set never healed: its magic switch was off while the card said
+    -- "Actions ON") the Rule Set decides what the mate does: the single switches (melee, ranged, ja, magic) are ignored
+    -- under it. All switches off ("Actions OFF") still stops everything, as a pause.
+    switches = SQUAD_SWITCHES.effective(switches, customSet ~= nil)
+    activeSwitches = switches
     mob:setLocalVar('SQUAD_WAKE_RULES', 0) -- (F18) counted again by applyRules; the default job rules have none
     if customSet ~= nil then
         activeBehavior = nil
