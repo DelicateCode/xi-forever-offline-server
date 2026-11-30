@@ -118,3 +118,22 @@ TEST_CASE("support rules: status-triggered spells on party members only", "[gamb
     CHECK(IsStatusCondition(ConditionStatusFlag));
     CHECK_FALSE(IsStatusCondition(10)); // NOT_STATUS ("missing Protect"): a buff timer, not part of this
 }
+
+TEST_CASE("support rules: an \"Out of combat\" rule may use job abilities too", "[gambits][support]")
+{
+    using namespace gambits::support;
+    // (2026-11-30, Discord Cove) "Self: Out of combat -> Chaos Roll", "Party: Out of combat -> Hunter's Roll"
+    CHECK(IsOutOfCombatRule(TargetSelf, true, 1, 0, 1));
+    CHECK(IsOutOfCombatRule(TargetParty, true, 1, 0, 1));
+    CHECK(IsOutOfCombatRule(TargetParty, true, 1, 1, 0)); // a spell (Protectra), as before
+    CHECK(IsOutOfCombatRule(TargetSelf, true, 2, 1, 1));  // a spell and an ability
+
+    CHECK_FALSE(IsOutOfCombatRule(TargetSelf, false, 1, 0, 1)); // without "Out of combat": abilities stay in fights
+    CHECK_FALSE(IsOutOfCombatRule(2, true, 1, 0, 1));           // the enemy (TARGET)
+    CHECK_FALSE(IsOutOfCombatRule(12, true, 1, 0, 1));          // TRIGGER_SELF_ACTION_TARGET acts on the enemy
+    CHECK_FALSE(IsOutOfCombatRule(TargetSelf, true, 1, 0, 0));  // a weapon skill / ranged attack
+    CHECK_FALSE(IsOutOfCombatRule(TargetSelf, true, 0, 0, 0));  // nothing to do
+
+    // a status rule with a job ability is still in fights only (unchanged)
+    CHECK_FALSE(IsSupportRule(TargetParty, true, 1, 0));
+}
