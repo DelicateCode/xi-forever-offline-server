@@ -101,9 +101,9 @@ function xi.jeuno.helpers.GobbiebagQuest:new(params)
                                 player:changeContainerSize(xi.inv.INVENTORY, target - size)
                             end
 
-                            local satchel = player:getContainerSize(xi.inv.MOGSATCHEL)
+                            local satchel = player:getContainerSize(xi.inv.MOG_SATCHEL)
                             if satchel > 0 and satchel < target then
-                                player:changeContainerSize(xi.inv.MOGSATCHEL, target - satchel)
+                                player:changeContainerSize(xi.inv.MOG_SATCHEL, target - satchel)
                             end
 
                             player:messageSpecial(params.message)

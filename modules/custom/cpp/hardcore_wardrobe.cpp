@@ -41,7 +41,7 @@ class HardcoreWardrobe : public CPPModule
         }
 
         const auto* packet = data.as<GP_CLI_COMMAND_ITEM_MOVE>();
-        if (static_cast<CONTAINER_ID>(packet->Category2) != LOC_WARDROBE8 || packet->Category1 == packet->Category2 ||
+        if (static_cast<xi::Container>(packet->Category2) != xi::Container::Wardrobe8 || packet->Category1 == packet->Category2 ||
             packet->Category1 >= MAX_CONTAINER_ID)
         {
             return false;
@@ -58,13 +58,13 @@ class HardcoreWardrobe : public CPPModule
             return false; // full bags: Wardrobe 8 is an ordinary wardrobe
         }
 
-        CItem* PItem = PChar->getStorage(packet->Category1)->GetItem(packet->ItemIndex1);
+        CItem* PItem = PChar->getStorage(static_cast<xi::Container>(packet->Category1))->GetItem(packet->ItemIndex1);
         if (!PItem || maybeList->get_or(PItem->getID(), false))
         {
             return false;
         }
 
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, static_cast<CONTAINER_ID>(packet->Category1), packet->ItemIndex1);
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, static_cast<xi::Container>(packet->Category1), packet->ItemIndex1);
         PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
         PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3,
                                                     "Mog Wardrobe 8 is your cosmetic wardrobe: only costumes and event gear can be stored in it.");

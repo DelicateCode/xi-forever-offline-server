@@ -26,11 +26,11 @@
 #include "ability.h"
 #include "ai/ai_container.h"
 #include "data/enums/key_item.h"
+#include "data/enums/msg_basic.h"
 #include "enmity_container.h"
 #include "entities/char_entity.h"
 #include "entities/npc_entity.h"
 #include "entities/trust_entity.h"
-#include "enums/msg_basic.h"
 #include "enums/msg_std.h"
 #include "items.h"
 #include "items/transactions/item_claim.h"
@@ -353,19 +353,19 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                 if (!PMob->GetCallForHelpFlag() && PMob->PEnmityContainer->HasID(PChar->id) && !PMob->m_CallForHelpBlocked)
                 {
                     PMob->SetCallForHelpFlag(true);
-                    PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CallForHelp));
+                    PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CallForHelp));
                     return;
                 }
             }
 
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CannotCallForHelp);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotCallForHelp);
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill:
         {
             if (!PChar->PAI->IsEngaged() && settings::get<bool>("map.PREVENT_UNENGAGED_WS")) // Prevent Weaponskill usage if player isn't engaged.
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UnableToUseWeaponskill);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseWeaponskill);
                 return;
             }
 
@@ -379,7 +379,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             {
                 if (this->JobAbility.SkillId >= ABILITY_FOOT_KICK && this->JobAbility.SkillId <= ABILITY_PENTAPECK) // Is this a BST ability?
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UnableToUseJobAbility2);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseJa2);
                     return;
                 }
             }
@@ -446,19 +446,19 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         case GP_CLI_COMMAND_ACTION_ACTIONID::ChocoboDig:
         {
             // Only rented and personal chocobos can dig.
-            if (PChar->m_mountId != MOUNT_CHOCOBO)
+            if (PChar->m_mountId != xi::Mount::Chocobo)
             {
                 return;
             }
 
-            const uint8 slotID = PChar->getStorage(LOC_INVENTORY)->SearchItem(GYSAHL_GREENS);
+            const uint8 slotID = PChar->getStorage(xi::Container::Inventory)->SearchItem(GYSAHL_GREENS);
             if (slotID == ERROR_SLOTID)
             {
                 PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(GYSAHL_GREENS, 0, MsgStd::YouDontHaveAny);
                 return;
             }
 
-            const auto* PGysahl = PChar->getStorage(LOC_INVENTORY)->GetItem(slotID);
+            const auto* PGysahl = PChar->getStorage(xi::Container::Inventory)->GetItem(slotID);
             if (!PGysahl)
             {
                 PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(GYSAHL_GREENS, 0, MsgStd::YouDontHaveAny);
@@ -476,7 +476,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             const auto greensStayInSlot = PGysahl->getQuantity() > 1;
 
             auto transaction = ItemClaimTransaction::start(PChar);
-            if (!transaction || !transaction->take(LOC_INVENTORY, slotID, 1))
+            if (!transaction || !transaction->take(xi::Container::Inventory, slotID, 1))
             {
                 ShowWarningFmt("GP_CLI_COMMAND_ACTION: {} could not spend gysahl greens in slot {}", PChar->getName(), slotID);
                 PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(GYSAHL_GREENS, 0, MsgStd::YouDontHaveAny);
@@ -490,7 +490,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                 return;
             }
 
-            const auto returnsGreens = dig.keepGreens && (greensStayInSlot || PChar->getStorage(LOC_INVENTORY)->GetFreeSlotsCount() > 0);
+            const auto returnsGreens = dig.keepGreens && (greensStayInSlot || PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() > 0);
             if (returnsGreens)
             {
                 transaction->rollback();
@@ -579,7 +579,6 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Mount:
         {
-            // (FFXI Offline mounts) up to Bubble Crab (3110), was Craklaw (3108)
             if (this->Mount.MountId > static_cast<uint16_t>(xi::KeyItem::BubbleCrabCompanion) - static_cast<uint16_t>(xi::KeyItem::ChocoboCompanion))
             {
                 return;
@@ -589,20 +588,20 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
 
             if (PChar->animation != xi::Animation::None || PChar->StatusEffectContainer->HasPreventActionEffect())
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CannotPerformAction);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotPerform);
             }
             else if (charutils::hasKeyItem(PChar, xi::KeyItem::GladiatorialWritOfSummons))
             {
                 // JP wiki: a gladiator holding the writ cannot ride.
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CannotMount);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotMount);
             }
             else if (!PChar->loc.zone->CanUseMisc(xi::ZoneMisc::Mount))
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CannotUseInArea);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
             }
             else if (PChar->GetMLevel() < 20)
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 20, 0, MsgBasic::MountRequiredLevel);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 20, 0, xi::MsgBasic::MountRequiredLevel);
             }
             else if (!charutils::hasKeyItem(PChar, xi::KeyItem::ChocoboLicense))
             {
@@ -613,7 +612,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             {
                 if (PChar->PRecastContainer->HasRecast(xi::RecastType::Ability, xi::Recast::Mount, 60s))
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::WaitLonger);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::WaitLonger);
 
                     // add recast timer
                     // PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, 202);
@@ -622,7 +621,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
 
                 if (PChar->hasEnmityEXPENSIVE())
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::YourMountRefuses);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::YourMountRefuses);
                     return;
                 }
 
@@ -633,7 +632,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                 // The Forever Whistle (23875, the beta gift; modules/custom/lua/forever_whistle.lua) counts too and is
                 // used first, so the Chocobo Whistle keeps its charges for the raised chocobo.
                 CItemUsable* PWhistle    = nullptr;
-                CONTAINER_ID whistleLoc  = LOC_INVENTORY;
+                xi::Container whistleLoc = xi::Container::Inventory;
                 uint8        whistleSlot = 0;
                 bool         anyWhistle  = false;
                 for (const uint16 kWhistle : { static_cast<uint16>(23875), static_cast<uint16>(15533) })
@@ -643,8 +642,9 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                         break;
                     }
 
-                    for (const CONTAINER_ID loc : { LOC_INVENTORY, LOC_WARDROBE, LOC_WARDROBE2, LOC_WARDROBE3, LOC_WARDROBE4,
-                                                    LOC_WARDROBE5, LOC_WARDROBE6, LOC_WARDROBE7, LOC_WARDROBE8 })
+                    for (const xi::Container loc : { xi::Container::Inventory, xi::Container::Wardrobe, xi::Container::Wardrobe2,
+                                                     xi::Container::Wardrobe3, xi::Container::Wardrobe4, xi::Container::Wardrobe5,
+                                                     xi::Container::Wardrobe6, xi::Container::Wardrobe7, xi::Container::Wardrobe8 })
                     {
                         auto* PContainer = PChar->getStorage(loc);
                         if (PContainer == nullptr)
@@ -706,7 +706,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                     return 0;
                 }();
 
-                PChar->m_mountId = static_cast<uint8>(mountId);
+                PChar->m_mountId = static_cast<xi::Mount>(mountId);
                 PChar->StatusEffectContainer->AddStatusEffectSilent(
                     xi::StatusEffect::Mounted,
                     static_cast<uint16>(xi::StatusEffect::Mounted),

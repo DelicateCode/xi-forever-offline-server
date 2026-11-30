@@ -588,8 +588,8 @@ bags.grow = function(player)
     end
 
     player:changeContainerSize(xi.inv.INVENTORY, 5)
-    if player:getContainerSize(xi.inv.MOGSATCHEL) > 0 then
-        player:changeContainerSize(xi.inv.MOGSATCHEL, 5)
+    if player:getContainerSize(xi.inv.MOG_SATCHEL) > 0 then
+        player:changeContainerSize(xi.inv.MOG_SATCHEL, 5)
     end
 
     player:printToPlayer(string.format('Your inventory now holds %d items.', player:getContainerSize(xi.inv.INVENTORY)), xi.msg.channel.SYSTEM_3)
@@ -653,7 +653,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                 end
             end)
 
-            local sack = player:getContainerSize(xi.inv.MOGSACK) > 0 and want or 0
+            local sack = player:getContainerSize(xi.inv.MOG_SACK) > 0 and want or 0
             local earned = { { 'INVENTORY', want, 'inventory' }, { 'MOGSATCHEL', want, 'Mog Satchel' },
                              { 'MOGSAFE', math.min(80, safe), 'Mog Safe' }, { 'MOGSACK', sack, 'Mog Sack' },
                              { 'MOGCASE', 0, 'Mog Case' },
@@ -700,9 +700,9 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         local size = player:getContainerSize(xi.inv.INVENTORY)
         if size > 0 and size < want then
             player:changeContainerSize(xi.inv.INVENTORY, want - size)
-            local satchel = player:getContainerSize(xi.inv.MOGSATCHEL)
+            local satchel = player:getContainerSize(xi.inv.MOG_SATCHEL)
             if satchel > 0 and satchel < want then
-                player:changeContainerSize(xi.inv.MOGSATCHEL, want - satchel)
+                player:changeContainerSize(xi.inv.MOG_SATCHEL, want - satchel)
             end
 
             player:printToPlayer(string.format('Your inventory now holds %d items (your Gobbiebag quests).', want), xi.msg.channel.SYSTEM_3)
@@ -713,9 +713,9 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         -- token; nobody has one here, so it stayed closed). The Gobbiebag quests grow an open Satchel with the inventory.
         do
             local inventory = player:getContainerSize(xi.inv.INVENTORY)
-            local satchel   = player:getContainerSize(xi.inv.MOGSATCHEL)
+            local satchel   = player:getContainerSize(xi.inv.MOG_SATCHEL)
             if inventory > 0 and satchel < inventory then
-                player:changeContainerSize(xi.inv.MOGSATCHEL, inventory - satchel)
+                player:changeContainerSize(xi.inv.MOG_SATCHEL, inventory - satchel)
                 if satchel == 0 then
                     player:printToPlayer(string.format('Your Mog Satchel is open: %d slots.', inventory), xi.msg.channel.SYSTEM_3)
                 end

@@ -129,7 +129,7 @@ local function rewards(worker, list, job)
                 for _, recipient in ipairs(list) do
                     if activeBot(recipient) and not recipient:isDead() and recipient:getZoneID() == job.zone then
                         if temporary then
-                            if not recipient:hasItem(item, xi.inventoryLocation.TEMPITEMS) and recipient:addTempItem(item) then taken = true end
+                            if not recipient:hasItem(item, xi.inv.TEMP_ITEMS) and recipient:addTempItem(item) then taken = true end
                         elseif recipient:getFreeSlotsCount() > 0 and not (rare and recipient:hasItem(item))
                             and not unusableEquipment(recipient, item) then
                             if recipient:addItem(item, not job.extra and bulk[item] and 33 or 1) then taken = true end

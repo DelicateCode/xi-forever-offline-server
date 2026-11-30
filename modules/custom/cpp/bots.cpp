@@ -199,7 +199,7 @@ auto& g_gifts = *new std::vector<GiftTrade>();
 auto inventoryCounts(CCharEntity* PChar) -> std::map<uint16, uint32>
 {
     std::map<uint16, uint32> counts;
-    CItemContainer*          inv = PChar->getStorage(LOC_INVENTORY);
+    CItemContainer*          inv = PChar->getStorage(xi::Container::Inventory);
     for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
     {
         CItem* PItem = inv->GetItem(slot);
@@ -2152,8 +2152,8 @@ class BotsModule : public CPPModule
                                CBaseEntity* PTarget = targetOf(target);
                                if (CAbility* PAbility = ability::GetAbility(static_cast<uint16>(abilityId)))
                                {
-                                   const uint16 valid = PAbility->getValidTarget();
-                                   if ((valid & TARGET_ENEMY) && !(valid & TARGET_SELF) && (!PTarget || PTarget->objtype != TYPE_MOB))
+                                   const uint16 valid = static_cast<uint16>(PAbility->getValidTarget());
+                                   if ((valid & static_cast<uint16>(xi::TargetType::Enemy)) && !(valid & static_cast<uint16>(xi::TargetType::Self)) && (!PTarget || PTarget->objtype != TYPE_MOB))
                                    {
                                        CCharEntity* PChar = charOf(botOf(charId));
                                        PTarget = PChar ? PChar->GetBattleTarget() : nullptr;
@@ -2300,7 +2300,7 @@ class BotsModule : public CPPModule
                                    return t;
                                }
 
-                               CItemContainer* inv = PChar->getStorage(LOC_INVENTORY);
+                               CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
                                for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
                                {
                                    CItem* PItem = inv->GetItem(slot);
@@ -2331,7 +2331,7 @@ class BotsModule : public CPPModule
                                    return false;
                                }
 
-                               CItemContainer* inv = PChar->getStorage(LOC_INVENTORY);
+                               CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
                                std::map<uint8, uint32> used;
                                auto findSlot = [&](uint16 itemId) -> int
                                {
@@ -2398,7 +2398,7 @@ class BotsModule : public CPPModule
                                    return false;
                                }
 
-                               CItemContainer* inv = PChar->getStorage(LOC_INVENTORY);
+                               CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
                                for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
                                {
                                    CItem* PItem = inv->GetItem(slot);
@@ -2433,7 +2433,7 @@ class BotsModule : public CPPModule
                                    listed = rset->get<uint32>("n");
                                }
 
-                               CItemContainer* inv = PChar->getStorage(LOC_INVENTORY);
+                               CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
                                for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
                                {
                                    CItem* PItem = inv->GetItem(slot);
@@ -2540,7 +2540,7 @@ class BotsModule : public CPPModule
                                    return false;
                                }
 
-                               CItemContainer* inv = PChar->getStorage(LOC_INVENTORY);
+                               CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
                                int             found = -1;
                                for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
                                {
@@ -2594,7 +2594,7 @@ class BotsModule : public CPPModule
                                    return t;
                                }
 
-                               CItemContainer* inv = PChar->getStorage(LOC_INVENTORY);
+                               CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
                                for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
                                {
                                    CItem* PItem = inv->GetItem(slot);
@@ -2629,7 +2629,7 @@ class BotsModule : public CPPModule
                                    return 0;
                                }
 
-                               CItemContainer* sInv = PSeller->getStorage(LOC_INVENTORY);
+                               CItemContainer* sInv = PSeller->getStorage(xi::Container::Inventory);
                                int             best = -1;
                                uint32          bestPrice = 0;
                                for (uint8 slot = 1; slot <= sInv->GetSize(); ++slot)
@@ -2649,7 +2649,7 @@ class BotsModule : public CPPModule
                                }
 
                                const uint32 num = std::max<uint32>(1, std::min<uint32>(qty, sInv->GetItem(best)->getQuantity()));
-                               const uint32 gilBefore = PChar->getStorage(LOC_INVENTORY)->GetItem(0) ? PChar->getStorage(LOC_INVENTORY)->GetItem(0)->getQuantity() : 0;
+                               const uint32 gilBefore = PChar->getStorage(xi::Container::Inventory)->GetItem(0) ? PChar->getStorage(xi::Container::Inventory)->GetItem(0)->getQuantity() : 0;
 
                                PChar->BazaarID.clean();
                                GP_CLI_COMMAND_BAZAAR_LIST list{};
@@ -2669,7 +2669,7 @@ class BotsModule : public CPPModule
                                std::ignore = inject(b, leave);
                                PChar->BazaarID.clean();
 
-                               const uint32 gilAfter = PChar->getStorage(LOC_INVENTORY)->GetItem(0) ? PChar->getStorage(LOC_INVENTORY)->GetItem(0)->getQuantity() : 0;
+                               const uint32 gilAfter = PChar->getStorage(xi::Container::Inventory)->GetItem(0) ? PChar->getStorage(xi::Container::Inventory)->GetItem(0)->getQuantity() : 0;
                                return gilBefore > gilAfter ? gilBefore - gilAfter : 0;
                            });
 
@@ -2709,7 +2709,7 @@ class BotsModule : public CPPModule
         // its linkpearl of this linkshell, in its bag: the slot, or -1
         auto pearlSlot = [](CCharEntity* PChar, uint32 lsId) -> int
         {
-            CItemContainer* inv = PChar->getStorage(LOC_INVENTORY);
+            CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
             for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
             {
                 auto* PItem = dynamic_cast<CItemLinkshell*>(inv->GetItem(slot));
@@ -2757,7 +2757,7 @@ class BotsModule : public CPPModule
                                GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE pkt{};
                                pkt.a           = 15;
                                pkt.ItemIndex   = static_cast<uint8_t>(slot);
-                               pkt.Category    = LOC_INVENTORY;
+                               pkt.Category    = static_cast<uint8_t>(xi::Container::Inventory);
                                pkt.ActiveFlg   = static_cast<uint8_t>(GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_ACTIVEFLG::EquipOrCreate);
                                pkt.LinkshellId = static_cast<uint8_t>(GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell2);
                                if (!inject(b, pkt))
@@ -2783,7 +2783,7 @@ class BotsModule : public CPPModule
                                for (const auto slot : { SLOT_LINK1, SLOT_LINK2 })
                                {
                                    auto* worn = PChar->getLinkshell(slot);
-                                   if (!worn || worn->getLocationID() != LOC_INVENTORY)
+                                   if (!worn || worn->getLocationID() != static_cast<uint8>(xi::Container::Inventory))
                                    {
                                        continue;
                                    }
@@ -2791,7 +2791,7 @@ class BotsModule : public CPPModule
                                    GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE pkt{};
                                    pkt.a           = 15;
                                    pkt.ItemIndex   = worn->getSlotID();
-                                   pkt.Category    = LOC_INVENTORY;
+                                   pkt.Category    = static_cast<uint8_t>(xi::Container::Inventory);
                                    pkt.ActiveFlg   = static_cast<uint8_t>(GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_ACTIVEFLG::Unequip);
                                    pkt.LinkshellId = static_cast<uint8_t>(slot == SLOT_LINK1 ? GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell1
                                                                                              : GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell2);
@@ -2799,7 +2799,7 @@ class BotsModule : public CPPModule
                                }
 
                                uint32          dropped = 0;
-                               CItemContainer* inv     = PChar->getStorage(LOC_INVENTORY);
+                               CItemContainer* inv     = PChar->getStorage(xi::Container::Inventory);
                                for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
                                {
                                    auto* PItem = dynamic_cast<CItemLinkshell*>(inv->GetItem(slot));
@@ -2809,7 +2809,7 @@ class BotsModule : public CPPModule
                                    }
 
                                    auto transaction = ItemClaimTransaction::start(PChar);
-                                   if (transaction && transaction->take(LOC_INVENTORY, slot, 1) && transaction->commit())
+                                   if (transaction && transaction->take(xi::Container::Inventory, slot, 1) && transaction->commit())
                                    {
                                        dropped++;
                                    }

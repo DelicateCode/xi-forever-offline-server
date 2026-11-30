@@ -112,7 +112,7 @@ class DeliveryTakeModule : public CPPModule
                                    PItem->setQuantity(w.quantity);
                                    std::copy_n(w.extra.begin(), std::min<size_t>(w.extra.size(), sizeof(PItem->m_extra)), PItem->m_extra);
 
-                                   if (!PItem->isType(ITEM_CURRENCY) && PChar->getStorage(LOC_INVENTORY)->GetFreeSlotsCount() == 0)
+                                   if (!PItem->isType(ITEM_CURRENCY) && PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
                                    {
                                        why = "full";
                                        break;
@@ -134,7 +134,7 @@ class DeliveryTakeModule : public CPPModule
                                    {
                                        const auto rset = db::preparedStmt("DELETE FROM delivery_box WHERE charid = ? AND box = 1 AND slot = ? AND itemid = ? LIMIT 1",
                                                                           PChar->id, w.slot, w.itemId);
-                                       if (rset && rset->rowsAffected() && transaction->give(LOC_INVENTORY, std::move(PItem), Silence::Yes))
+                                       if (rset && rset->rowsAffected() && transaction->give(xi::Container::Inventory, std::move(PItem), Silence::Yes))
                                        {
                                            given = true;
                                            return;

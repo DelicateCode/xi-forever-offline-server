@@ -34,7 +34,7 @@ do
 end
 
 local function wardrobesFull(player)
-    for _, bag in ipairs({ xi.inv.WARDROBE, xi.inv.WARDROBE2, xi.inv.WARDROBE3, xi.inv.WARDROBE4 }) do
+    for _, bag in ipairs({ xi.inv.WARDROBE, xi.inv.WARDROBE_2, xi.inv.WARDROBE_3, xi.inv.WARDROBE_4 }) do
         if player:getContainerSize(bag) < 80 then
             return false
         end

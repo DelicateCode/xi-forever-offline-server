@@ -281,7 +281,7 @@ auto RuleSpellReach(CTrustEntity* POwner, const Gambit_t& gambit, const bool are
         }
 
         const auto* PAbility = ability::GetAbility(first->select_arg);
-        return PAbility != nullptr ? reach::FromAbilityData(PAbility->getValidTarget(), SquadRollRadius(POwner, PAbility)) : std::nullopt;
+        return PAbility != nullptr ? reach::FromAbilityData(static_cast<uint16_t>(PAbility->getValidTarget()), SquadRollRadius(POwner, PAbility)) : std::nullopt;
     }
 
     if (POwner->SpellContainer == nullptr)
@@ -312,11 +312,12 @@ auto RuleSpellReach(CTrustEntity* POwner, const Gambit_t& gambit, const bool are
     }
 
     // (2026-11-28) a squad Bard's buff songs reach kSquadSongReach (magic_aoe.lua widens them the same way)
-    return reach::FromSpellData(PSpell->getValidTarget(), PSpell->getRange(), SquadSongRadius(POwner, PSpell));
+    return reach::FromSpellData(static_cast<uint16_t>(PSpell->getValidTarget()), PSpell->getRange(), SquadSongRadius(POwner, PSpell));
 }
 
-static_assert(reach::TargetSelf == TARGET_SELF && reach::TargetPlayerParty == TARGET_PLAYER_PARTY && reach::TargetEnemy == TARGET_ENEMY &&
-              reach::TargetPlayerPartyPianissimo == TARGET_PLAYER_PARTY_PIANISSIMO);
+static_assert(reach::TargetSelf == static_cast<uint16_t>(xi::TargetType::Self) && reach::TargetPlayerParty == static_cast<uint16_t>(xi::TargetType::PlayerParty) &&
+              reach::TargetEnemy == static_cast<uint16_t>(xi::TargetType::Enemy) &&
+              reach::TargetPlayerPartyPianissimo == static_cast<uint16_t>(xi::TargetType::PlayerPartyPianissimo));
 
 } // namespace
 
@@ -1246,12 +1247,12 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 // rule's own target (MASTER, PARTY, TANK ...); before, every non-self ability went to the enemy and such a rule
                 // could never work. Self-only abilities go to the mate, enemy abilities (Provoke, Shield Bash) to the enemy, as before.
                 const auto validTargets = PAbility->getValidTarget();
-                if (validTargets == TARGET_SELF)
+                if (validTargets == xi::TargetType::Self)
                 {
                     target = POwner;
                 }
-                else if ((validTargets & TARGET_ENEMY) == 0 &&
-                         (validTargets & (TARGET_PLAYER_PARTY | TARGET_PLAYER_ALLIANCE | TARGET_PLAYER | TARGET_NPC)) != 0 && target != nullptr &&
+                else if ((validTargets & xi::TargetType::Enemy) == xi::TargetType::None &&
+                         (validTargets & (xi::TargetType::PlayerParty | xi::TargetType::PlayerAlliance | xi::TargetType::Player | xi::TargetType::Npc)) != xi::TargetType::None && target != nullptr &&
                          target->objtype != TYPE_MOB)
                 {
                     // keep the rule's resolved target (the ability's own target check refuses a wrong one)
@@ -2542,7 +2543,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
                 return false;
             }
 
-            if (chosen_skill->valid_targets & TARGET_SELF)
+            if ((chosen_skill->valid_targets & xi::TargetType::Self) != xi::TargetType::None)
             {
                 target = POwner;
             }
@@ -2571,7 +2572,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
                 return true;
             }
 
-            if (chosen_skill->valid_targets & TARGET_SELF || chosen_skill->valid_targets & TARGET_PLAYER_PARTY)
+            if ((chosen_skill->valid_targets & xi::TargetType::Self) != xi::TargetType::None || (chosen_skill->valid_targets & xi::TargetType::PlayerParty) != xi::TargetType::None)
             {
                 target = POwner;
             }
@@ -2744,7 +2745,7 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
         return false;
     }
 
-    auto* wsTarget = (chosen_skill->valid_targets & TARGET_SELF) ? static_cast<CBattleEntity*>(POwner) : target;
+    auto* wsTarget = (chosen_skill->valid_targets & xi::TargetType::Self) != xi::TargetType::None ? static_cast<CBattleEntity*>(POwner) : target;
     if (wsTarget != POwner && !InWeaponSkillRange(PWeaponSkill, wsTarget))
     {
         return false; // too far: keep the TP and try again next tick (also at 3000 TP)
@@ -3279,7 +3280,7 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
     }
 
     // the ability's own target, as the rule path picks it (Sneak/Trick Attack: the mate itself)
-    CBattleEntity* abilityTarget = PAbility->getValidTarget() == TARGET_SELF ? static_cast<CBattleEntity*>(POwner) : target;
+    CBattleEntity* abilityTarget = PAbility->getValidTarget() == xi::TargetType::Self ? static_cast<CBattleEntity*>(POwner) : target;
     auto*          controller    = static_cast<CTrustController*>(POwner->PAI->GetController());
     if (!controller->Ability(abilityTarget->entityId(), ability))
     {

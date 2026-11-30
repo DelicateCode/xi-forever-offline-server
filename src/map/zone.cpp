@@ -1150,7 +1150,7 @@ void CZone::CharZoneIn(CCharEntity* PChar)
     // riding it, so you were invisible until you zoned again. Those mounts are left at the zone line (get on again with
     // /mount); a chocobo carries on where riding is allowed, as before.
     const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
-    if (PChar->isMounted() && (!CanUseMisc(xi::ZoneMisc::Mount) || (PMounted != nullptr && PMounted->GetPower() != MOUNT_CHOCOBO)))
+    if (PChar->isMounted() && (!CanUseMisc(xi::ZoneMisc::Mount) || (PMounted != nullptr && PMounted->GetPower() != static_cast<uint16>(xi::Mount::Chocobo))))
     {
         PChar->animation = xi::Animation::None;
         PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);

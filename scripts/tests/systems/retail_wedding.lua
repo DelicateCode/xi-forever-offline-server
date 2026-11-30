@@ -361,8 +361,8 @@ describe('Wedding certificate officials', function()
 
         groom:addItem(sandy.certificate)
         local item = assert(groom:findItem(sandy.certificate, xi.inv.INVENTORY))
-        groom.actions:moveItem(xi.inv.INVENTORY, item:getSlotID(), xi.inv.MOGSAFE, 1)
-        assert(groom:findItem(sandy.certificate, xi.inv.MOGSAFE))
+        groom.actions:moveItem(xi.inv.INVENTORY, item:getSlotID(), xi.inv.MOG_SAFE, 1)
+        assert(groom:findItem(sandy.certificate, xi.inv.MOG_SAFE))
         assert(groom:getCharVar(issuerVar) == 0)
 
         groom:gotoZone(xi.zone.METALWORKS)

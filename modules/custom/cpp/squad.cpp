@@ -590,7 +590,7 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
         skill.primary       = ws->getPrimarySkillchain();
         skill.secondary     = ws->getSecondarySkillchain();
         skill.tertiary      = ws->getTertiarySkillchain();
-        skill.valid_targets = battleutils::isValidSelfTargetWeaponskill(id) ? TARGET_SELF : TARGET_ENEMY;
+        skill.valid_targets = battleutils::isValidSelfTargetWeaponskill(id) ? xi::TargetType::Self : xi::TargetType::Enemy;
         skills.push_back(skill);
         kept += (kept.empty() ? "" : ", ") + ws->getName();
     }
@@ -1555,7 +1555,7 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
     else if (PNamed != nullptr)
     {
         // someone else than the caster needs a spell that may go on party members (not a self-only spell like Utsusemi)
-        const bool partySpell = (PSpell->getValidTarget() & (TARGET_PLAYER_PARTY | TARGET_PLAYER_ALLIANCE | TARGET_PLAYER_DEAD)) != 0; // (Raise: dead only)
+        const bool partySpell = (PSpell->getValidTarget() & (xi::TargetType::PlayerParty | xi::TargetType::PlayerAlliance | xi::TargetType::PlayerDead)) != xi::TargetType::None; // (Raise: dead only)
         if (PNamed != PTrust && !partySpell)
         {
             return SpellCastResult::NoTarget;
@@ -1570,7 +1570,7 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
 
     // (2026-11-21, Tasou in co-op: "/p raise tasou" did nothing) a Raise goes on someone who is knocked out; every other
     // spell needs a target that is still standing
-    const bool forTheDead = (PSpell->getValidTarget() & TARGET_PLAYER_DEAD) != 0;
+    const bool forTheDead = (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None;
     if (PTarget == nullptr || PTarget->isDead() != forTheDead || PTarget->getZone() != PTrust->getZone())
     {
         return SpellCastResult::NoTarget;
@@ -1799,9 +1799,9 @@ auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbilit
     // Thin C++ step 2: the player rules (main job and level, sub job, never a pet or two hour ability as the sub job, the owner's merits)
     // are SQ_LOGIC.mayUse in sq_logic.lua, checked in Lua before this function is reached (SquadTryAbility and SquadUseAbility there).
 
-    const uint16   valid   = PAbility->getValidTarget();
+    const uint16   valid   = static_cast<uint16>(PAbility->getValidTarget());
     CBattleEntity* PTarget = nullptr;
-    if (valid & TARGET_ENEMY)
+    if (valid & static_cast<uint16>(xi::TargetType::Enemy))
     {
         PTarget = PChar->GetBattleTarget();
         if (PTarget == nullptr)
@@ -1809,7 +1809,7 @@ auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbilit
             PTarget = PTrust->GetBattleTarget();
         }
     }
-    else if (valid & TARGET_SELF)
+    else if (valid & static_cast<uint16>(xi::TargetType::Self))
     {
         PTarget = PTrust;
     }
@@ -1979,8 +1979,10 @@ auto squadCastSpell(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 s
 // enemy, a Raise on a fallen party member, a buff or heal on a party member, and anything else (Warp, Utsusemi, Reraise) only on its caster.
 // (2026-11-24) A spell cast on the caster that reaches the party around it (Protectra, Shellra, the Bar-ra spells, a Teleport, a song) is
 // "party" too: the rule is in map/ai/helpers/squad_spell_kind.h.
-static_assert(squad::spellkind::TargetSelf == TARGET_SELF && squad::spellkind::TargetParty == TARGET_PLAYER_PARTY &&
-              squad::spellkind::TargetAlliance == TARGET_PLAYER_ALLIANCE && squad::spellkind::TargetDead == TARGET_PLAYER_DEAD);
+static_assert(squad::spellkind::TargetSelf == static_cast<uint16_t>(xi::TargetType::Self) &&
+              squad::spellkind::TargetParty == static_cast<uint16_t>(xi::TargetType::PlayerParty) &&
+              squad::spellkind::TargetAlliance == static_cast<uint16_t>(xi::TargetType::PlayerAlliance) &&
+              squad::spellkind::TargetDead == static_cast<uint16_t>(xi::TargetType::PlayerDead));
 static_assert(squad::spellkind::AoeRadial == SPELLAOE_RADIAL && squad::spellkind::AoePianissimo == SPELLAOE_PIANISSIMO);
 
 auto squadSpellKind(const uint16 spellId) -> std::string
@@ -1993,7 +1995,7 @@ auto squadSpellKind(const uint16 spellId) -> std::string
 
     const squad::spellkind::Facts facts{
         .canTargetEnemy = PSpell->canTargetEnemy(),
-        .validTargets   = PSpell->getValidTarget(),
+        .validTargets   = static_cast<uint16_t>(PSpell->getValidTarget()),
         .aoe            = PSpell->getAOE(),
         .radius         = PSpell->getRadius(),
         .song           = PSpell->getSpellGroup() == SPELLGROUP_SONG,
@@ -2013,7 +2015,7 @@ auto squadSpellOnCaster(const uint16 spellId) -> bool
         return false;
     }
 
-    return PSpell->getSpellGroup() == SPELLGROUP_SONG || PSpell->getValidTarget() == TARGET_SELF;
+    return PSpell->getSpellGroup() == SPELLGROUP_SONG || PSpell->getValidTarget() == xi::TargetType::Self;
 }
 
 // Lua: SquadPathLength(player, x1, y1, z1, x2, y2, z2) -> yalms walked along the navmesh from the first point to the second;
@@ -2286,7 +2288,7 @@ class SquadModule : public CPPModule
 
         auto  items   = ::lua.create_table();
         int   count   = 1;
-        auto* storage = PChar->getStorage(LOC_INVENTORY);
+        auto* storage = PChar->getStorage(xi::Container::Inventory);
 
         for (uint8 i = 0; i < transfer->ItemNum && i < 10; ++i)
         {

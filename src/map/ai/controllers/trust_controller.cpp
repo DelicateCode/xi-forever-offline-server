@@ -1628,10 +1628,10 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
     // pre-Abyssea era data (modules/era/sql/abyssea/spell_adjustments.sql) makes Prelude, the Etudes, Foe Sirvente and
     // Adventurer's Dirge single target (AOE 0, valid targets self + party); sung on the Bard, she kept it herself.
     const auto validTargets = PSpell->getValidTarget();
-    const bool songOnSelf   = PSpell->getSpellGroup() == SPELLGROUP_SONG && (validTargets & TARGET_SELF) != 0 &&
-                            (validTargets & TARGET_ENEMY) == 0 && PSpell->getAOE() != SPELLAOE_NONE &&
+    const bool songOnSelf   = PSpell->getSpellGroup() == SPELLGROUP_SONG && (validTargets & xi::TargetType::Self) != xi::TargetType::None &&
+                            (validTargets & xi::TargetType::Enemy) == xi::TargetType::None && PSpell->getAOE() != SPELLAOE_NONE &&
                             !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Pianissimo);
-    const auto castTarget = (validTargets == TARGET_SELF || songOnSelf) ? EntityId(POwner) : target;
+    const auto castTarget = (validTargets == xi::TargetType::Self || songOnSelf) ? EntityId(POwner) : target;
 
     const auto PTarget      = castTarget.resolve<CBattleEntity>();
     const auto PSpellFamily = PSpell->getSpellFamily();
@@ -1658,7 +1658,7 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
                     // each on herself (Blink, Aquaveil) no longer wait for each other
                     const auto selfOnly = [](const CSpell* S)
                     {
-                        return S->getValidTarget() == TARGET_SELF && S->getAOE() != SPELLAOE_RADIAL && S->getSpellGroup() != SPELLGROUP_SONG;
+                        return S->getValidTarget() == xi::TargetType::Self && S->getAOE() != SPELLAOE_RADIAL && S->getSpellGroup() != SPELLGROUP_SONG;
                     };
                     const trust::castgate::Buff want{ .id = static_cast<uint16>(spellid), .family = static_cast<uint16>(PSpellFamily), .selfOnly = selfOnly(PSpell) };
                     const trust::castgate::Buff other{ .id = static_cast<uint16>(MSpellID), .family = static_cast<uint16>(MSpellFamily), .selfOnly = selfOnly(MSpell) };
@@ -1751,7 +1751,7 @@ auto CTrustController::StepInRadius(const CSpell* PSpell, const CBattleEntity* P
     }
 
     if (PSpell->getAOE() != SPELLAOE_RADIAL || PSpell->getSpellGroup() == SPELLGROUP_SONG || PSpell->getRadius() < 5.0f ||
-        (PSpell->getValidTarget() & TARGET_ENEMY) != 0)
+        (PSpell->getValidTarget() & xi::TargetType::Enemy) != xi::TargetType::None)
     {
         return 0.0f;
     }
@@ -1899,7 +1899,7 @@ auto CTrustController::ApproachTick() -> bool
     CSpell*       PSpell  = spell::GetSpell(spellid);
     auto*         PTarget = m_ApproachTarget.resolve<CBattleEntity>();
     auto*         PMaster = static_cast<CCharEntity*>(POwner->PMaster);
-    const bool    forDead = PSpell != nullptr && (PSpell->getValidTarget() & TARGET_PLAYER_DEAD) != 0;
+    const bool    forDead = PSpell != nullptr && (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None;
 
     ca::StepFacts facts;
     facts.targetOk   = PSpell != nullptr && PTarget != nullptr && !POwner->isDead() && PTarget->getZone() == POwner->getZone() &&
