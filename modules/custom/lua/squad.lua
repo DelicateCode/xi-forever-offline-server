@@ -8218,7 +8218,8 @@ local function ruleAction(spec)
         return { ai.r.MA, ai.s.BEST_AOE_WEAKNESS, 0 }
     elseif kind == 'pact' then
         -- (2026-11-30) a Blood Pact: the engine asks squad_summoner.lua (S.requestFromEngine) to have the avatar use it
-        local id = xi.jobAbility and xi.jobAbility[spec[2]]
+        -- (BURST = "Burst pact": ability 0, the Summoner picks the window's element when the rule fires)
+        local id = spec[2] == 'BURST' and 0 or (xi.jobAbility and xi.jobAbility[spec[2]])
         if id == nil or ai.r.PACT == nil or type(rawget(_G, 'SquadPactEngine')) ~= 'function' then
             print(string.format('[squad] Blood Pact %s needs a known pact and the updated map server - rule skipped', tostring(spec[2])))
             return nil
