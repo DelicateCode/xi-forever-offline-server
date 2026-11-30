@@ -223,11 +223,15 @@ local function spawnCasket(player, x, y, z, rot, level)
     end
 
     npc:timer(LIFETIME * 1000, function(n)
-        if n:getLocalVar('OPENED') == 0 then
+        if n:getLocalVar('OPENED') == 0 or n:getLocalVar('[bots-caskets]SERIAL') > 0 then
             removeCasket(n)
         end
     end)
 
+    if xi.bots and xi.bots.caskets then
+        local ok, err = pcall(xi.bots.caskets.trackExtra, player, npc, removeCasket)
+        if not ok then print('[bots-caskets] extra registration: ' .. tostring(err)) end
+    end
     return npc
 end
 

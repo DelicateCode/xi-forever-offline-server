@@ -1,6 +1,6 @@
 -----------------------------------
--- Normal Treasure Caskets for solo bots and bot-only groups.
--- Extra caskets and player-owned groups do not use this controller.
+-- Normal and extra Treasure Caskets for solo bots and bot-only groups.
+-- Player-owned groups do not use this controller.
 -----------------------------------
 require('modules/module_utils')
 require('scripts/globals/caskets')
@@ -32,12 +32,16 @@ local function group(bot)
 end
 local function valid(job)
     local npc = job.npc
-    return npc:getLocalVar(PREFIX .. 'SERIAL') == job.serial
-        and npc:getLocalVar(PREFIX .. 'DONE') == 0
-        and npc:getLocalVar('[caskets]SPAWNTIME') == job.spawn
+    if now() >= job.spawn + 180 then return false end
+    if npc:getLocalVar(PREFIX .. 'SERIAL') ~= job.serial
+        or npc:getLocalVar(PREFIX .. 'DONE') ~= 0 then return false end
+    if job.extra then
+        return npc:getLocalVar('GONE') == 0 and npc:getLocalVar('PARTYID') == job.owner
+            and npc:getLocalVar('OPENED') == (job.opened and 1 or 0)
+    end
+    return npc:getLocalVar('[caskets]SPAWNTIME') == job.spawn
         and npc:getLocalVar('[caskets]PARTYID') == job.owner
         and npc:getLocalVar('[caskets]SPAWNSTATUS') == (job.opened and 2 or 1)
-        and now() < job.spawn + 180
 end
 local function unsafe(list, job)
     local workerPresent = not job.worker
@@ -69,11 +73,17 @@ end
 local function release(job, delay)
     if job.worker then BotStop(job.worker) end
     job.worker, job.ready, job.approached, job.hp, job.moveAt, job.deadline = nil, nil, nil, nil, nil, nil
+    if job.extra and job.opened and now() < job.spawn + 180 then
+        job.npc:setLocalVar('OPENED', 0)
+        job.npc:setAnimationSub(4)
+        job.opened = nil
+    end
     job.retry = now() + delay
 end
 local function finish(job)
     local npc = job.npc
     npc:clearTimerQueue()
+    if job.extra then job.remove(npc); return end
     npc:setUntargetable(true)
     npc:entityAnimationPacket(xi.animationString.STATUS_DISAPPEAR)
     local stamp = job.serial
@@ -90,15 +100,28 @@ for _, name in ipairs({ 'HANDFUL_OF_STONE_ARROWHEADS', 'HANDFUL_OF_BONE_ARROWHEA
     'BAG_OF_YAGUDO_FLETCHINGS', 'HANDFUL_OF_PLATINUM_ARROWHEADS' }) do
     if xi.item[name] then bulk[xi.item[name]] = true end
 end
+-- Keep future-level gear for the current job; do not score unfamiliar Rare/Ex items
+-- against the auction-house gear list, which is not a complete equipment catalogue.
+local function unusableEquipment(bot, id)
+    local flags = GetItemFlagsByID(id)
+    if bit.band(flags, bit.bor(xi.itemFlag.RARE, xi.itemFlag.EXCLUSIVE)) == 0 then return false end
+    if type(GetReadOnlyItem) ~= 'function' then return false end
+    local item = GetReadOnlyItem(id)
+    if not item or not (item:isType(xi.itemType.ARMOR) or item:isType(xi.itemType.WEAPON)) then return false end
+    for slot = 0, 15 do
+        if bot:getEquipID(slot) == id then return false end
+    end
+    return bot:canEquipItem(id, false) == false
+end
 local function rewards(worker, list, job)
     local npc = job.npc
     -- Claim the completion before giving anything. Errors must never cause a second payout.
     npc:setLocalVar(PREFIX .. 'DONE', 1)
     local obtained, discarded = 0, 0
     local ok, err = pcall(function()
-        local temporary = npc:getLocalVar('[caskets]LOOT_TYPE') == 1
+        local temporary = not job.extra and npc:getLocalVar('[caskets]LOOT_TYPE') == 1
         for slot = 1, temporary and 3 or 4 do
-            local key = '[caskets]' .. (temporary and 'TEMP' or 'ITEM') .. slot
+            local key = (job.extra and '' or '[caskets]') .. (temporary and 'TEMP' or 'ITEM') .. slot
             local item = npc:getLocalVar(key)
             if item > 0 then
                 local taken = false
@@ -107,8 +130,9 @@ local function rewards(worker, list, job)
                     if activeBot(recipient) and not recipient:isDead() and recipient:getZoneID() == job.zone then
                         if temporary then
                             if not recipient:hasItem(item, xi.inventoryLocation.TEMPITEMS) and recipient:addTempItem(item) then taken = true end
-                        elseif recipient:getFreeSlotsCount() > 0 and not (rare and recipient:hasItem(item)) then
-                            if recipient:addItem(item, bulk[item] and 33 or 1) then taken = true end
+                        elseif recipient:getFreeSlotsCount() > 0 and not (rare and recipient:hasItem(item))
+                            and not unusableEquipment(recipient, item) then
+                            if recipient:addItem(item, not job.extra and bulk[item] and 33 or 1) then taken = true end
                         end
                     end
                     if taken then break end
@@ -118,7 +142,7 @@ local function rewards(worker, list, job)
             end
         end
         if npc:getLocalVar('[caskets]GIL_PAID') == 0 then
-            local gil = npc:getLocalVar('[caskets]GIL')
+            local gil = npc:getLocalVar(job.extra and 'GIL' or '[caskets]GIL')
             npc:setLocalVar('[caskets]GIL_PAID', 1)
             if gil > 0 then worker:addGil(gil) end
         end
@@ -162,6 +186,20 @@ m:addOverride('xi.caskets.spawnCasket', function(player, mob, x, y, z, r)
     end
     return result
 end)
+-- Called by extra_caskets.lua only after a successful native dynamic spawn.
+-- Keep its actual loot and removal callback so the zone cap and ghost fix work.
+function C.trackExtra(player, npc, remove)
+    if not group(player) then return false end
+    serial = serial + 1
+    npc:setLocalVar(PREFIX .. 'SERIAL', serial)
+    npc:setLocalVar(PREFIX .. 'DONE', 0)
+    local zoneId, owner = player:getZoneID(), player:getLeaderID()
+    pending[zoneId] = pending[zoneId] or {}
+    pending[zoneId][owner] = pending[zoneId][owner] or {}
+    pending[zoneId][owner][npc:getID()] = { npc = npc, zone = zoneId, owner = owner,
+        spawn = now(), serial = serial, retry = 0, extra = true, remove = remove }
+    return true
+end
 function C.tick(bot, states)
     local zone = pending[bot:getZoneID()]
     local jobs = zone and zone[bot:getLeaderID()]
@@ -225,15 +263,19 @@ function C.tick(bot, states)
     bot:lookAt(job.npc:getPos())
     if not job.approached then
         job.approached = true
-        job.ready = now() + (job.npc:getLocalVar('[caskets]LOCKED') == 1 and math.random(8, 15) or math.random(1, 3))
+        job.ready = now() + (not job.extra and job.npc:getLocalVar('[caskets]LOCKED') == 1 and math.random(8, 15) or math.random(1, 3))
         return true
     end
     if now() < job.ready then return true end
     -- Recheck eligibility after the delay and immediately before changing the chest.
     if not valid(job) or not group(bot) or bot:getLeaderID() ~= job.owner then jobs[job.npc:getID()] = nil; return false end
     if not job.opened then
-        job.npc:setLocalVar('[caskets]LOCKED', 0)
-        job.npc:setLocalVar('[caskets]SPAWNSTATUS', 2)
+        if job.extra then
+            job.npc:setLocalVar('OPENED', 1)
+        else
+            job.npc:setLocalVar('[caskets]LOCKED', 0)
+            job.npc:setLocalVar('[caskets]SPAWNSTATUS', 2)
+        end
         job.npc:setAnimationSub(1)
         job.opened, job.ready = true, now() + 1
         return true
