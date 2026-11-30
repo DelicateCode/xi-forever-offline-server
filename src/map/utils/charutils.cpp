@@ -4258,10 +4258,12 @@ void setTitle(CCharEntity* PChar, const xi::Title Title)
     // (XI: Forever Offline, 2026-11-23) Iron, Steel, Silver and Randomized characters always wear their mode's title
     // (hardcoreutils::modeTitle). Any other title they earn is still added to their list; it just doesn't go on.
     // A mode's title never goes on a character without that mode.
-    const uint16 locked = hardcoreutils::modeTitle(hardcoreutils::mode(PChar));
-    if ((locked != 0 && Title != locked) || (locked == 0 && hardcoreutils::isModeTitle(Title)))
+    // (2026-11-29) Phoenix made titles a typed enum (xi::Title); the mode titles are plain numbers (1078 - 1081)
+    const uint16 locked  = hardcoreutils::modeTitle(hardcoreutils::mode(PChar));
+    const uint16 titleId = static_cast<uint16>(std::to_underlying(Title));
+    if ((locked != 0 && titleId != locked) || (locked == 0 && hardcoreutils::isModeTitle(titleId)))
     {
-        if (!hardcoreutils::isModeTitle(Title))
+        if (!hardcoreutils::isModeTitle(titleId))
         {
             addTitle(PChar, Title);
             SaveTitles(PChar);

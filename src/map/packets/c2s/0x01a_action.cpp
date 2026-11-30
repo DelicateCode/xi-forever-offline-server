@@ -606,7 +606,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             else if (!charutils::hasKeyItem(PChar, xi::KeyItem::ChocoboLicense))
             {
                 // (FFXI Offline mounts) every mount follows the chocobo rules, so it needs the Chocobo License too
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CannotMount);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotMount);
             }
             else if (charutils::hasKeyItem(PChar, mountKeyItem))
             {
