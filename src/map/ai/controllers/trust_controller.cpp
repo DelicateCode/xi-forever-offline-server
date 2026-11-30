@@ -1624,9 +1624,13 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
     // XI: Forever Offline (job expansion): a song is sung on the singer and reaches the party around it; a rule may name a
     // party member as the one it is for (e.g. "a melee member lacks Minuet"). Without Pianissimo such a song can only be
     // cast on oneself, so it is: before, it was aimed at that member and refused. Songs on enemies are unchanged.
+    // (2026-11-29, Discord Norrec: Prelude never reached the Ranger) a song with no area at all is cast on the member: the
+    // pre-Abyssea era data (modules/era/sql/abyssea/spell_adjustments.sql) makes Prelude, the Etudes, Foe Sirvente and
+    // Adventurer's Dirge single target (AOE 0, valid targets self + party); sung on the Bard, she kept it herself.
     const auto validTargets = PSpell->getValidTarget();
     const bool songOnSelf   = PSpell->getSpellGroup() == SPELLGROUP_SONG && (validTargets & TARGET_SELF) != 0 &&
-                            (validTargets & TARGET_ENEMY) == 0 && !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Pianissimo);
+                            (validTargets & TARGET_ENEMY) == 0 && PSpell->getAOE() != SPELLAOE_NONE &&
+                            !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Pianissimo);
     const auto castTarget = (validTargets == TARGET_SELF || songOnSelf) ? EntityId(POwner) : target;
 
     const auto PTarget      = castTarget.resolve<CBattleEntity>();

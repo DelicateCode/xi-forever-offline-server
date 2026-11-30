@@ -37,7 +37,19 @@ xi.combat.abilityAoE.calculateTypeAndRadius = function(caster, ability)
         recastId == xi.recastID.PHANTOM_ROLL or
         recastId == xi.recastID.DOUBLE_UP
     then
-        return { xi.aoeType.ROUND, baseRadius + caster:getMod(xi.mod.ROLL_RANGE) }
+        local rollRadius = baseRadius + caster:getMod(xi.mod.ROLL_RANGE)
+
+        -- XI: Forever Offline (2026-11-29, Discord "COR Range setting issue"): a squad Corsair's rolls reach 20 yalms, as a squad
+        -- Bard's songs do (magic_aoe.lua), so she reaches the party from where she stands. Must match gambits_container.cpp
+        -- (kSquadSongReach). Player Corsairs and other trusts: unchanged.
+        if
+            caster:isTrust() and
+            caster:getLocalVar('SQUAD_ID') ~= 0
+        then
+            rollRadius = math.max(rollRadius, 20)
+        end
+
+        return { xi.aoeType.ROUND, rollRadius }
     end
 
     return { baseType, baseRadius }

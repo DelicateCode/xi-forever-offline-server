@@ -143,6 +143,11 @@ enum class G_CONDITION : uint16
     // XI: Forever Offline (F18, 2026-11-27): always true; marks a rule "Wake to act": a mate resting in a fight runs only
     // these rules (squad.lua adds it to a Rule Set rule with wake = true). An older xi_map makes it false: the rule never runs.
     WAKE               = 48,
+    // XI: Forever Offline (2026-11-29, Discord "Gambit Condition to check Ecosystem"): the enemy belongs to this ecosystem
+    // (condition_arg = xi::Ecosystem, xi.ecosystem: AQUAN, UNDEAD ...). The enemy as for ENEMY_FAMILY: the rule's target when it
+    // is a monster, else the mate's battle target ("Undead -> Holy Circle", "Aquan -> Barwatera"). False with no enemy.
+    ENEMY_ECOSYSTEM    = 49,
+    OUT_OF_COMBAT      = 50, // XI: Forever Offline (2026-11-29): the mate is not engaged; such a rule also runs in the out-of-combat pass
 };
 
 enum class G_REACTION : uint16
@@ -178,6 +183,7 @@ enum class G_SELECT : uint16
     DEF_BAR_ELEMENT     = 17,
     RUNE_DAY            = 18,
     RANDOM_ANIMATION    = 19,
+    BEST_AOE_WEAKNESS   = 20, // XI: Forever Offline (2026-11-29): the best -ga nuke of the enemy's weakest element (BestAoeAgainstWeakness)
 };
 
 enum class G_TP_TRIGGER : uint16
@@ -373,8 +379,9 @@ private:
     auto PartyHasHealer() -> bool;
     auto PartyHasTank() -> bool;
     auto BestBurstSpell(CBattleEntity* target, uint32 maxTier = 0) -> Maybe<SpellID>; // XI: Forever Offline (job expansion): MB_ELEMENT; (F10) tier cap
+    auto BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<SpellID>;             // XI: Forever Offline (2026-11-29): G_SELECT::BEST_AOE_WEAKNESS
     // XI: Forever Offline (F21, 2026-11-27): the add for an ENEMY_ADD rule (squad_add_target.h), or nullptr
-    auto PickAdds(float reach) -> std::vector<CBattleEntity*>; // eligible adds, nearest first
+    auto PickAdds(float reach, bool allowAsleep = false, bool ignoreHolds = false) -> std::vector<CBattleEntity*>; // eligible adds, nearest first
     HashMap<uint32, squad::addtarget::Tries> m_AddTries;        // (F21) this caster's tries per add (the resist backoff)
     auto EstimatedCastTime(CSpell* PSpell) const -> timer::duration;
     auto HoldWeaponSkill(CBattleEntity* target) -> bool; // XI: Forever Offline (job expansion): squad SA/TA before a WS

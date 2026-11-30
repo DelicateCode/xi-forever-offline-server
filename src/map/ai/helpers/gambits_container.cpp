@@ -123,6 +123,8 @@ static_assert(gambits::support::ConditionStatus == static_cast<uint16_t>(G_CONDI
 // the filter value that means "asleep" (Sleep, Sleep II or Lullaby)
 constexpr float  PartyCountReach  = 20.0f;
 constexpr uint32 PartyCountAsleep = 0xFFFE;
+// (2026-11-29) the filter range "below N% HP": PartyCountHpBelow + N, N 1-99 (squad_rulesets.lua R.HP_BELOW_FILTER)
+constexpr uint32 PartyCountHpBelow = 0xF000;
 
 // XI: Forever Offline (F18): a rule marked "Wake to act" (it has the always-true WAKE condition)
 auto IsWakeGambit(const Gambit_t& gambit) -> bool
@@ -149,7 +151,9 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
         for (const auto& predicate : group.predicates)
         {
             // (F22) a condition with a subject counts by its base condition
-            anyStatus = anyStatus || support::IsStatusCondition(squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)));
+            // (2026-11-29) OUT_OF_COMBAT marks a rule for that pass too (the default WHM Protectra / Shellra)
+            const auto base = squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition));
+            anyStatus       = anyStatus || support::IsStatusCondition(base) || base == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT);
         }
     }
 
@@ -218,6 +222,27 @@ auto SquadSongRadius(const CBattleEntity* PCaster, const CSpell* PSpell) -> floa
     return radius;
 }
 
+// XI: Forever Offline (2026-11-29, Discord "COR Range setting issue") a squad Corsair's rolls (the Phantom Roll and Double-Up
+// recasts) reach kSquadSongReach like the songs: scripts/combat/basic/ability_aoe.lua gives them that radius. Any other ability: its own.
+auto SquadRollRadius(const CBattleEntity* PCaster, const CAbility* PAbility) -> float
+{
+    const auto radius = static_cast<float>(PAbility->getRadius());
+    if (PCaster->objtype != TYPE_TRUST || PCaster->GetLocalVar("SQUAD_ID") == 0)
+    {
+        return radius;
+    }
+
+    const auto* PRoll    = ability::GetAbility(ABILITY_PHANTOM_ROLL);
+    const auto* PDoubleUp = ability::GetAbility(ABILITY_DOUBLE_UP);
+    const auto  recast   = PAbility->getRecastId();
+    if ((PRoll != nullptr && recast == PRoll->getRecastId()) || (PDoubleUp != nullptr && recast == PDoubleUp->getRecastId()))
+    {
+        return std::max(radius, kSquadSongReach);
+    }
+
+    return radius;
+}
+
 // XI: Forever Offline (Squad healer range, see gambits_reach.h): the spell or ability a rule will use, when it is known
 // before a target is chosen (a specific spell, or the best of a family), as the reach it gives the rule. A rule made only of
 // spells, or only of job abilities, counts; a spell picked against the target, a ranged attack or a mix gives no reach (the
@@ -256,7 +281,7 @@ auto RuleSpellReach(CTrustEntity* POwner, const Gambit_t& gambit, const bool are
         }
 
         const auto* PAbility = ability::GetAbility(first->select_arg);
-        return PAbility != nullptr ? reach::FromAbilityData(PAbility->getValidTarget(), static_cast<float>(PAbility->getRadius())) : std::nullopt;
+        return PAbility != nullptr ? reach::FromAbilityData(PAbility->getValidTarget(), SquadRollRadius(POwner, PAbility)) : std::nullopt;
     }
 
     if (POwner->SpellContainer == nullptr)
@@ -725,8 +750,26 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         else if (targetType == G_TARGET::ENEMY_ADD)
         {
             // XI: Forever Offline (F21): the awake adds within the rule's spell reach, nearest first (squad_add_target.h)
-            const float reachYalms = ruleSpell.has_value() ? ruleSpell->range + POwner->modelHitboxSize + 1.0f : 20.0f;
-            potentialTargets = PickAdds(reachYalms);
+            float reachYalms   = ruleSpell.has_value() ? ruleSpell->range + POwner->modelHitboxSize + 1.0f : 20.0f;
+            bool  abilityRule  = false; // (2026-11-29) a job ability rule: another mate's hold on an add does not stop it
+            bool  sleepingOkay = false; // ... and Provoke / Animated Flourish (enmity only, they do not wake it) may go on a slept add
+            // (2026-11-29) a rule of a job ability (Provoke, Shield Bash ...) looks as far as that ability reaches, not 20 yalms:
+            // an add out of its reach was picked, the ability refused, and the rule tried again without effect
+            if (!ruleSpell.has_value() && !gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::JA &&
+                gambit.actions.front().select == G_SELECT::SPECIFIC)
+            {
+                if (const auto* PRuleAbility = ability::GetAbility(static_cast<uint16>(gambit.actions.front().select_arg));
+                    PRuleAbility != nullptr)
+                {
+                    abilityRule  = true;
+                    sleepingOkay = PRuleAbility->getID() == ABILITY_PROVOKE || PRuleAbility->getID() == ABILITY_ANIMATED_FLOURISH;
+                    if (PRuleAbility->getRange() > 0.0f)
+                    {
+                        reachYalms = PRuleAbility->getRange() + POwner->modelHitboxSize + 1.0f;
+                    }
+                }
+            }
+            potentialTargets = PickAdds(reachYalms, sleepingOkay, abilityRule);
         }
         else if (targetType == G_TARGET::CURILLA)
         {
@@ -883,6 +926,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 // XI: Forever Offline (job expansion): the burst element, tier and timing are chosen from the real
                 // skillchain effect: see BestBurstSpell. Nothing is cast when no spell can land inside the window.
                 return BestBurstSpell(resolvedTarget, action.select_arg); // (F10) select_arg = the tier cap, 0 none
+            }
+            else if (action.select == G_SELECT::BEST_AOE_WEAKNESS)
+            {
+                return BestAoeAgainstWeakness(resolvedTarget); // (2026-11-29) the -ga of the target's weakness
             }
 
             return std::nullopt;
@@ -1117,6 +1164,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
                         }
                     }
+                    else if (action.select == G_SELECT::BEST_AOE_WEAKNESS)
+                    {
+                        if (auto spell_id = BestAoeAgainstWeakness(target))
+                        {
+                            executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
+                        }
+                    }
                 }
             }
             else if (action.reaction == G_REACTION::JA)
@@ -1201,6 +1255,12 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                          target->objtype != TYPE_MOB)
                 {
                     // keep the rule's resolved target (the ability's own target check refuses a wrong one)
+                }
+                else if (targetType == G_TARGET::ENEMY_ADD && target != nullptr && target->objtype == TYPE_MOB)
+                {
+                    // XI: Forever Offline (2026-11-29, Discord "Add nearest awake > provoke"): an enemy ability on an "Add" rule goes
+                    // to that add (Provoke, Shield Bash, Flourishes, Steal ...). Before, every enemy ability was sent to the mate's
+                    // main target, so an add rule with an ability never reached the add; spells always kept it.
                 }
                 else
                 {
@@ -1485,7 +1545,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         // XI: Forever Offline (F21): a cast on an add reserves it for this mate for a moment, and counts toward the resist
         // backoff (a refused cast reserves nothing)
-        if (executedAnyAction && targetType == G_TARGET::ENEMY_ADD && target != nullptr)
+        // (2026-11-29) only a spell holds the add (the Sleep coordination it is for): a job ability holds nothing
+        const bool spellRule = !gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::MA;
+        if (executedAnyAction && targetType == G_TARGET::ENEMY_ADD && target != nullptr && spellRule)
         {
             namespace at = squad::addtarget;
             const auto now = static_cast<int64_t>(nowSeconds());
@@ -1743,6 +1805,17 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(true); // (F18: only a marker)
                 continue;
             }
+            case G_CONDITION::OUT_OF_COMBAT:
+            {
+                // (2026-11-29) not in a fight: the mate is not engaged and you are not either (the out-of-combat pass)
+                // (2026-11-30, the owner: after Call all, the WHM came out first and cast Protectra before the others were
+                // there, then again for each one) not while the squad is still coming out: squad.lua's callMate sets
+                // SQUAD_SETTLE_UNTIL on you (epoch seconds) a few seconds past each mate's arrival
+                auto*      PMaster  = POwner->PMaster;
+                const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
+                predicateResults.push_back(!settling && !POwner->PAI->IsEngaged() && (PMaster == nullptr || !PMaster->PAI->IsEngaged()));
+                continue;
+            }
             case G_CONDITION::ERASABLE:
             {
                 predicateResults.push_back(triggerTarget->StatusEffectContainer->HasErasableEffect());
@@ -1754,13 +1827,20 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 continue;
             }
             case G_CONDITION::HAS_TOP_ENMITY:
-            {
-                predicateResults.push_back((controller->GetTopEnmity()) ? controller->GetTopEnmity()->targid == POwner->targid : false);
-                continue;
-            }
             case G_CONDITION::NOT_HAS_TOP_ENMITY:
             {
-                predicateResults.push_back((controller->GetTopEnmity()) ? controller->GetTopEnmity()->targid != POwner->targid : false);
+                // XI: Forever Offline (2026-11-29): when the condition is read on a monster other than the mate's main target (an
+                // "Add" rule: "Add: Not top enmity -> Provoke"), that monster's own enmity list decides. Before, it always read the
+                // main target's, so an add rule tested the wrong monster. On anything else: the main target's, as before.
+                const CBattleEntity* PTop = controller->GetTopEnmity();
+                if (const auto* PFoe = dynamic_cast<const CMobEntity*>(triggerTarget); PFoe != nullptr && PFoe != POwner->GetBattleTarget() &&
+                                                                         PFoe->PEnmityContainer != nullptr)
+                {
+                    PTop = PFoe->PEnmityContainer->GetHighestEnmity();
+                }
+
+                const bool mine = PTop != nullptr && PTop->targid == POwner->targid;
+                predicateResults.push_back(PTop != nullptr && (predicate.condition == G_CONDITION::HAS_TOP_ENMITY ? mine : !mine));
                 continue;
             }
             case G_CONDITION::SC_AVAILABLE:
@@ -1965,6 +2045,19 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(PEnemy != nullptr && !PEnemy->isDead() && PEnemy->m_Family == static_cast<uint16>(predicate.condition_arg & 0xFFFF));
                 continue;
             }
+            case G_CONDITION::ENEMY_ECOSYSTEM:
+            {
+                // (2026-11-29) as ENEMY_FAMILY: the rule's target when it is a monster, else the enemy this mate fights
+                const auto* PEnemy = dynamic_cast<const CMobEntity*>(triggerTarget);
+                if (PEnemy == nullptr)
+                {
+                    PEnemy = dynamic_cast<const CMobEntity*>(POwner->GetBattleTarget());
+                }
+
+                predicateResults.push_back(PEnemy != nullptr && !PEnemy->isDead() &&
+                                           static_cast<uint32>(PEnemy->m_EcoSystem) == (predicate.condition_arg & 0xFFFF));
+                continue;
+            }
             case G_CONDITION::PARTY_COUNT:
             {
                 // (F2) e.g. "2 or more party members asleep -> Curaga", else "-> Cure"
@@ -1984,7 +2077,12 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                         }
 
                         bool matches = filter == 0;
-                        if (filter == PartyCountAsleep)
+                        if (filter > PartyCountHpBelow && filter < PartyCountHpBelow + 100)
+                        {
+                            // (2026-11-29) "3 or more members below 40% HP -> Curaga": the members below that HP %
+                            matches = PMember->GetHPP() < static_cast<uint8>(filter - PartyCountHpBelow);
+                        }
+                        else if (filter == PartyCountAsleep)
                         {
                             matches = PMember->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SleepI, xi::StatusEffect::SleepIi, xi::StatusEffect::Lullaby });
                         }
@@ -2773,6 +2871,66 @@ auto CGambitsContainer::EstimatedCastTime(CSpell* PSpell) const -> timer::durati
     return std::max<timer::duration>(cast, 0s);
 }
 
+// XI: Forever Offline (2026-11-29, Discord "best -ga against the weakness"): G_SELECT::BEST_AOE_WEAKNESS.
+//  - the target's weakest element (lowest *_RES_RANK, as GetBestAgainstTargetWeakness), and its -ga family;
+//  - the best spell of that family the mate can cast now (GetBestAvailable: known, MP, no recast);
+//  - else the -ga the mate can cast with the highest MP cost (the highest tier) of any element;
+//  - nothing (the rule waits) when the mate has no -ga: a single-target nuke is left to the rules below.
+// Light and dark have no -ga: a target weakest to them gets the fallback.
+auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<SpellID>
+{
+    if (target == nullptr || POwner->SpellContainer == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    // clang-format off
+    const std::array<std::pair<xi::Mod, SPELLFAMILY>, 6> elements
+    {{
+        { xi::Mod::FIRE_RES_RANK,    SPELLFAMILY_FIRAGA   },
+        { xi::Mod::ICE_RES_RANK,     SPELLFAMILY_BLIZZAGA },
+        { xi::Mod::WIND_RES_RANK,    SPELLFAMILY_AEROGA   },
+        { xi::Mod::EARTH_RES_RANK,   SPELLFAMILY_STONEGA  },
+        { xi::Mod::THUNDER_RES_RANK, SPELLFAMILY_THUNDAGA },
+        { xi::Mod::WATER_RES_RANK,   SPELLFAMILY_WATERGA  },
+    }};
+    // clang-format on
+
+    // the weakest of all eight elements (light / dark included, so a target weakest to light does not pick fire for it)
+    int16 weakest = std::min(target->getMod(xi::Mod::LIGHT_RES_RANK), target->getMod(xi::Mod::DARK_RES_RANK));
+    for (const auto& [mod, family] : elements)
+    {
+        weakest = std::min(weakest, target->getMod(mod));
+    }
+
+    for (const auto& [mod, family] : elements)
+    {
+        if (target->getMod(mod) == weakest)
+        {
+            if (auto spell = POwner->SpellContainer->GetBestAvailable(family))
+            {
+                return spell;
+            }
+        }
+    }
+
+    Maybe<SpellID> choice   = std::nullopt;
+    uint16         bestCost = 0;
+    for (const auto& [mod, family] : elements)
+    {
+        if (const auto spell = POwner->SpellContainer->GetBestAvailable(family))
+        {
+            if (const CSpell* PSpell = spell::GetSpell(*spell); PSpell != nullptr && PSpell->getMPCost() > bestCost)
+            {
+                bestCost = PSpell->getMPCost();
+                choice   = spell;
+            }
+        }
+    }
+
+    return choice;
+}
+
 // XI: Forever Offline (job expansion): the magic burst for G_SELECT::MB_ELEMENT.
 //  - only a formed skillchain (tier > 0); its type is read whole (Darkness II), see resonanceOf;
 //  - the burst elements of that type, each with its single-target nuke family (Light: Banish, then Holy; Dark: Drain);
@@ -2782,7 +2940,9 @@ auto CGambitsContainer::EstimatedCastTime(CSpell* PSpell) const -> timer::durati
 //    then the shorter cast. A weaker spell that lands inside the window beats a stronger one that would not.
 // Nothing (no cast) when no spell fits. Before, the best tier of the first burst element was cast whatever the window.
 // XI: Forever Offline (F21, 2026-11-27): the adds an ENEMY_ADD rule may act on, nearest to this mate first (squad_add_target.h)
-auto CGambitsContainer::PickAdds(const float reach) -> std::vector<CBattleEntity*>
+// (2026-11-29) allowAsleep: a slept add counts too (Provoke on the add the RDM put to sleep, hate ready when it wakes);
+// ignoreHolds: another mate's hold on an add (it just cast on it) does not stop this rule (a tank's Provoke after the Sleep)
+auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds) -> std::vector<CBattleEntity*>
 {
     namespace at = squad::addtarget;
     std::vector<CBattleEntity*> out;
@@ -2835,6 +2995,16 @@ auto CGambitsContainer::PickAdds(const float reach) -> std::vector<CBattleEntity
         if (c.asleep)
         {
             tries = at::Tries{}; // (asleep: the resists before do not count any more)
+        }
+
+        if (allowAsleep)
+        {
+            c.asleep = false; // (counted as awake for this rule)
+        }
+
+        if (ignoreHolds)
+        {
+            c.reservedOther = false;
         }
 
         if (at::Eligible(c))

@@ -2380,6 +2380,10 @@ class SquadModule : public CPPModule
         // (2026-11-27, feedback batch B7-F24) marker: this xi_map has condition subjects (F22), ERASABLE (F20), the ENEMY_ADD target
         // (F21), the burst tier cap (F10), WAKE / rest in fights (F18) and the chat cast results far / approach / stepin (B9, B11)
         ::lua.set_function("SquadCondSubjectEngine", []() -> int32 { return 1; });
+        // (2026-11-29, Discord batches 3-4) markers: PARTY_COUNT "below N% HP" (0xF000 + N); ENEMY_ECOSYSTEM, OUT_OF_COMBAT and the -ga
+        // nuke against the enemy's weakness (G_SELECT::BEST_AOE_WEAKNESS)
+        ::lua.set_function("SquadPartyCountHp", []() -> int32 { return 1; });
+        ::lua.set_function("SquadEcosystemEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadTryAbilityRaw", squadTryAbility);
         ::lua.set_function("GetSquad", getSquad);
         ::lua.set_function("SaveSquadMate", saveSquadMate);

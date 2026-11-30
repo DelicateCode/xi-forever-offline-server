@@ -2021,6 +2021,7 @@ local CALL_GAP_MS = 1500
 RECALL_WAIT_MS = 4000 -- (global: 200-local limit) after sending mates off, wait this long before calling them again: a mate
                       -- called back at once can show up in plain clothes (the game still has the old one on screen)
 ZONE_WAIT_MS = 7000   -- after zoning: the game is still loading the area for a few seconds
+SQUAD_SETTLE_SECS = 5 -- (2026-11-30) after a mate comes out, "Out of combat" rules wait this long (more than CALL_GAP_MS)
 NEW_MATE_MAX_LEVEL = 12   -- (global: this file is near Lua's 200-local limit) the highest level a new mate may start at
 
 -- The basic level 1 sets come from squad_starter_gear.lua (build_starter_gear.py writes it from your database): the game's own
@@ -3365,6 +3366,9 @@ local function callMate(player, mate)
 
     trust:renameEntity(mate.name, true)
     trust:setLocalVar('SQUAD_ID', mate.id) -- make sure the tag is there after spawning
+    -- (2026-11-30) "Out of combat" rules (the WHM's Protectra) wait until the squad is out: every arrival pushes this a few
+    -- seconds on, and mates of one call come CALL_GAP_MS apart, so it holds until the last one is there (gambits_container.cpp)
+    player:setLocalVar('SQUAD_SETTLE_UNTIL', os.time() + SQUAD_SETTLE_SECS)
     if meals then
         pcall(meals.onSpawn, player, trust, mate) -- the food it was told to eat (!squad food <slot>)
     end
@@ -6647,6 +6651,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_AI_' .. mate.id, 0)
         player:setCharVar('SQUAD_SW_' .. mate.id, 0)
         player:setCharVar('SQUAD_CALLED_' .. mate.id, 0)
+        pcall(function() require('modules/custom/lua/squad_jobs').clearJobSettings(player, mate.id) end) -- (2026-11-29) per job
         squadBlueSetPut(player, mate.id, nil)
         chatSend('DELETE', mate.name)
         DeleteSquadMate(charId, mate.slot)
@@ -6697,9 +6702,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- (role clarity) the Role is kept per mate across jobs: say so once, here, when the main job really changes
         -- (squad_jobs.lua J.roleKeptHint; nothing is changed by it)
+        -- (2026-11-29) Role, mode, party role, range and position are kept per main job: the new job's saved ones are loaded
+        -- (squad_jobs.lua J.swapJobSettings); a job without saved ones keeps the mate's, and the hint says so
         local okKept, kept = pcall(function()
-            return require('modules/custom/lua/squad_jobs').roleKeptHint(mate,
-                (decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))), mate.mjob, job, jobNames[job])
+            local Jobs = require('modules/custom/lua/squad_jobs')
+            if Jobs.swapJobSettings and Jobs.swapJobSettings(player, mate.id, mate.mjob, job) then
+                return string.format('Squad: %s changed to %s. Its %s settings restored.', mate.name, jobNames[job], jobNames[job])
+            end
+
+            return Jobs.roleKeptHint(mate, (decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))), mate.mjob, job, jobNames[job])
         end)
         mate.mjob = job
         if mate.sjob == job then
@@ -7348,7 +7359,8 @@ local function classify(action)
     end
 
     if reaction == ai.r.MA then
-        if selector == ai.s.MB_ELEMENT or (ai.s.BEST_AGAINST_TARGET ~= nil and selector == ai.s.BEST_AGAINST_TARGET) then
+        if selector == ai.s.MB_ELEMENT or (ai.s.BEST_AGAINST_TARGET ~= nil and selector == ai.s.BEST_AGAINST_TARGET)
+            or (ai.s.BEST_AOE_WEAKNESS ~= nil and selector == ai.s.BEST_AOE_WEAKNESS) then
             return 'nuke'
         end
 
@@ -7561,8 +7573,15 @@ jobs[jobIds.WHM] =
         addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'SLEEP_I'), spell('CURE'))
         addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'SLEEP_II'), spell('CURE'))
         addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 75), family('CURE'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.NOT_STATUS, 'PROTECT'), family('PROTECTRA'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.NOT_STATUS, 'SHELL'), family('SHELLRA'))
+        -- (2026-11-29, Discord tealeah_: Protectra every fight, the others out of reach) out of combat only, when the squad
+        -- gathers (the step-in waits for the others); with an older map server as before
+        if ai.c.OUT_OF_COMBAT ~= nil and type(rawget(_G, 'SquadEcosystemEngine')) == 'function' then
+            addGambit(mob, ai.t.PARTY, both(cond(ai.c.NOT_STATUS, 'PROTECT'), cond(ai.c.OUT_OF_COMBAT, 0)), family('PROTECTRA'))
+            addGambit(mob, ai.t.PARTY, both(cond(ai.c.NOT_STATUS, 'SHELL'), cond(ai.c.OUT_OF_COMBAT, 0)), family('SHELLRA'))
+        else
+            addGambit(mob, ai.t.PARTY, cond(ai.c.NOT_STATUS, 'PROTECT'), family('PROTECTRA'))
+            addGambit(mob, ai.t.PARTY, cond(ai.c.NOT_STATUS, 'SHELL'), family('SHELLRA'))
+        end
         addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'POISON'), spell('POISONA'))
         addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'PARALYSIS'), spell('PARALYNA'))
         addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'BLINDNESS'), spell('BLINDNA'))
@@ -7964,7 +7983,7 @@ jobs[jobIds.PUP] =
 --   target   SELF, PARTY, MASTER or TARGET                    cond2, retry and level are optional
 --   cond     { condition name, argument }: the argument is a number, an effect name (like 'HASTE'), { flag = 'ERASABLE' },
 --            { ecosystem = 'DRAGON' }, or { main = 0, sub = 60 } for a different number as a sub job
---   action   { 'spell', NAME } | { 'family', NAME } | { 'ja', NAME } | { 'ranged' } | { 'nuke' } | { 'burst' }
+--   action   { 'spell', NAME } | { 'family', NAME } | { 'ja', NAME } | { 'ranged' } | { 'nuke' } | { 'burst' } | { 'gaweak' }
 --   level    the least level a job ability needs (spells are limited by the mate's learned spells instead)
 -- A rule with anything wrong in it is skipped and logged as "[squad] ...", it never stops the mate from spawning.
 -----------------------------------
@@ -8050,6 +8069,18 @@ local function ruleCondition(spec, isSub)
         return { id, packed }
     end
 
+    -- (2026-11-29) ENEMY_ECOSYSTEM { ecosystem = 'UNDEAD' } -> the ecosystem id (R.ecosystemArg)
+    if spec[1] == 'ENEMY_ECOSYSTEM' then
+        local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local packed = okR and type(R) == 'table' and R.ecosystemReady and R.ecosystemReady() and R.ecosystemArg(spec[2]) or nil
+        if packed == nil then
+            print('[squad] ENEMY_ECOSYSTEM has a wrong value or needs the updated map server - rule skipped')
+            return nil
+        end
+
+        return { id, packed }
+    end
+
     -- (Bard song tiers) STATUS / NOT_STATUS { effect = 'MARCH', tier = 2 } -> effect id + tier * 65536 (R.effectArg)
     if (spec[1] == 'STATUS' or spec[1] == 'NOT_STATUS') and type(spec[2]) == 'table' then
         local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
@@ -8101,6 +8132,14 @@ local function ruleAction(spec)
         end
 
         return { ai.r.MA, ai.s.MB_ELEMENT, math.floor(tier) }
+    elseif kind == 'gaweak' then
+        -- (2026-11-29, Discord) the best -ga nuke of the element the monster is weakest to (else the mate's strongest -ga)
+        if ai.s.BEST_AOE_WEAKNESS == nil or type(rawget(_G, 'SquadEcosystemEngine')) ~= 'function' then
+            print('[squad] gaweak needs the updated map server - rule skipped')
+            return nil
+        end
+
+        return { ai.r.MA, ai.s.BEST_AOE_WEAKNESS, 0 }
     end
 
     print(string.format('[squad] unknown action %s - rule skipped', tostring(kind)))
