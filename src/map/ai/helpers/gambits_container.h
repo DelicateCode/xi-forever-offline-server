@@ -394,10 +394,15 @@ private:
     auto TryUseSataWhenReady(timer::time_point tick, bool busy) -> bool;                       // I-B
     auto SataAbilityEndsThisTick(timer::time_point tick) const -> bool;                        // I-C
     void WithdrawSataAfterWeaponSkill(const CBattleEntity* target);                            // R
+    // XI: Forever Offline (2026-11-30, squad_reaction.h): the mate's target is casting / readying a move / using an ability
+    // and the mate has a rule that reacts to that: run the rules on this tick (every tick until the mate acts), not at the
+    // next 2-3 s pass. busy: the mate is in an action state now
+    auto ReactionPassDue(bool busy) -> bool;
 
     CTrustEntity*         POwner;
     timer::time_point     m_lastAction;
     std::vector<Gambit_t> gambits;
+    uintptr_t             m_reactionKey{ 0 }; // (the enemy action an early pass was already run for)
 
     // XI: Forever Offline (2026-11-23, gambits_sata.h): a paired Sneak/Trick Attack was used; until m_sataFollowUpUntil the
     // weapon skill is tried on every tick
