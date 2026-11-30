@@ -146,7 +146,8 @@ auto IsWakeGambit(const Gambit_t& gambit) -> bool
 
 auto IsSupportGambit(const Gambit_t& gambit) -> bool
 {
-    bool anyStatus = false;
+    bool anyStatus   = false;
+    bool outOfCombat = false;
     for (const auto& group : gambit.predicate_groups)
     {
         for (const auto& predicate : group.predicates)
@@ -154,17 +155,23 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
             // (F22) a condition with a subject counts by its base condition
             // (2026-11-29) OUT_OF_COMBAT marks a rule for that pass too (the default WHM Protectra / Shellra)
             const auto base = squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition));
-            anyStatus       = anyStatus || support::IsStatusCondition(base) || base == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT);
+            outOfCombat     = outOfCombat || base == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT);
+            anyStatus       = anyStatus || support::IsStatusCondition(base) || outOfCombat;
         }
     }
 
-    int magic = 0;
+    int magic     = 0;
+    int abilities = 0;
     for (const auto& action : gambit.actions)
     {
         magic += action.reaction == G_REACTION::MA ? 1 : 0;
+        abilities += action.reaction == G_REACTION::JA ? 1 : 0;
     }
 
-    return support::IsSupportRule(static_cast<uint16_t>(gambit.target_selector), anyStatus, static_cast<int>(gambit.actions.size()), magic);
+    const auto target  = static_cast<uint16_t>(gambit.target_selector);
+    const auto actions = static_cast<int>(gambit.actions.size());
+    // (2026-11-30, Discord Cove) an "Out of combat" rule may also use job abilities there (Phantom Roll): gambits_support.h
+    return support::IsSupportRule(target, anyStatus, actions, magic) || support::IsOutOfCombatRule(target, outOfCombat, actions, magic, abilities);
 }
 
 // XI: Forever Offline (job expansion): a party role set for one character by the squad (local var SQUAD_ROLE: 1 tank,
@@ -972,6 +979,17 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 if (action.select == G_SELECT::SPECIFIC)
                 {
                     if (ability::GetAbility(action.select_arg) == nullptr)
+                    {
+                        canExecute[i] = false;
+                    }
+                }
+
+                // (2026-11-30, Discord Cove) out of combat ("Out of combat" rules, gambits_support.h IsOutOfCombatRule): never an
+                // ability that can go on an enemy (Provoke, Steal ...): there is no fight to use it in
+                if (supportOnlyIn && !wakeOnly)
+                {
+                    const auto* PSupportAbility = ability::GetAbility(action.select_arg);
+                    if (PSupportAbility == nullptr || (PSupportAbility->getValidTarget() & xi::TargetType::Enemy) != xi::TargetType::None)
                     {
                         canExecute[i] = false;
                     }

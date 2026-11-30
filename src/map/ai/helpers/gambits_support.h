@@ -85,4 +85,15 @@ constexpr auto IsSupportRule(const uint16_t target, const bool anyStatus, const 
     return IsPartyTarget(target) && anyStatus && actions > 0 && actions == magicActions;
 }
 
+// (2026-11-30, Discord Cove "out of combat corsair rolls": "Self: Out of combat -> Chaos Roll" never fired) a rule that says
+// "Out of combat" itself may also use job abilities in that pass (Phantom Roll, Samba-free buffs, Cover ...), as a player can
+// use them between fights. Only for yourself or the party, as above; an ability that can go on an enemy (Provoke, Steal ...)
+// is still refused where it is used (CGambitsContainer::Tick). Rules without "Out of combat" are unchanged: spells only.
+// outOfCombat: one of its conditions is OUT_OF_COMBAT; abilityActions: how many actions are job abilities
+constexpr auto IsOutOfCombatRule(const uint16_t target, const bool outOfCombat, const int actions, const int magicActions,
+                                 const int abilityActions) -> bool
+{
+    return IsPartyTarget(target) && outOfCombat && actions > 0 && actions == magicActions + abilityActions;
+}
+
 } // namespace gambits::support
