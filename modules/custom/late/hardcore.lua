@@ -157,6 +157,25 @@ local function loadRates()
 end
 
 H.rates = loadRates() -- read by the C++ side too (hardcoreutils::rate)
+
+-- (2026-11-30, Discord Altair: a normal character's mates "did not know Sneak" after the world was started with a Hardcore
+-- character) "Spells from scrolls" is a rule of the mode, kept per character: the profile's spell_scrolls (true / false)
+-- for modes 1-4, read from hardcore_profiles.lua (the launcher writes it from hardcore_profiles.json). nil = the file has
+-- none (an older launcher): squad.lua's squadScrollsOn then uses the world's switch as before.
+H.scrollRules = {}
+do
+    local file = readLuaFile(PROFILES) or {}
+    for mode = 1, 4 do
+        local row = type(file[mode]) == 'table' and file[mode] or {}
+        if type(row.spell_scrolls) == 'boolean' then
+            H.scrollRules[mode] = row.spell_scrolls
+        end
+    end
+end
+
+H.squadScrolls = function(mode)
+    return H.scrollRules[mode]
+end
 -- (2026-11-25, the user) Only Steel and Silver carry their own rates everywhere. Iron and Randomized characters play at
 -- the rates of whatever world they're in (their own world's rules at home, the host's rules when visiting): with no
 -- row here, hardcoreutils::rate, H.withRates, H.noFastTravel and the squad's exp all fall back to the world's settings.

@@ -3877,11 +3877,21 @@ function squadBlueState(player, mate)
 end
 
 -- player (optional): a Randomized character's squad always learns its spells from scrolls, whatever the switch says
+-- (2026-11-30, Discord Altair) a Hardcore character's squad follows its mode's profile (xi.hardcore.squadScrolls), so the
+-- rule goes with the character: a normal character in a world that a Hardcore character started keeps the world's own
+-- switch (the launcher writes your own value there), and a Hardcore character keeps its rule in any world.
 function squadScrollsOn(player)
     if player ~= nil and xi.hardcore ~= nil and type(xi.hardcore.mode) == 'function' then
         local okM, mode = pcall(xi.hardcore.mode, player)
         if okM and mode == 4 then
             return true
+        end
+
+        if okM and type(mode) == 'number' and mode >= 1 and mode <= 3 and type(xi.hardcore.squadScrolls) == 'function' then
+            local okR, on = pcall(xi.hardcore.squadScrolls, mode)
+            if okR and type(on) == 'boolean' then
+                return on
+            end
         end
     end
 
