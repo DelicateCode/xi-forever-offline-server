@@ -1145,7 +1145,12 @@ void CZone::CharZoneIn(CCharEntity* PChar)
     PChar->loc.destination = xi::ZoneId::Unknown;
     PChar->clearTriggerAreas();
 
-    if (PChar->isMounted() && !CanUseMisc(xi::ZoneMisc::Mount))
+    // (XI: Forever Offline, 2026-11-29, Tetsu: "character disappears once new zone loads" after zoning on the crab mount)
+    // the era game shows a mount other than the chocobo only when you get on it, not when you arrive in a zone already
+    // riding it, so you were invisible until you zoned again. Those mounts are left at the zone line (get on again with
+    // /mount); a chocobo carries on where riding is allowed, as before.
+    const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
+    if (PChar->isMounted() && (!CanUseMisc(xi::ZoneMisc::Mount) || (PMounted != nullptr && PMounted->GetPower() != MOUNT_CHOCOBO)))
     {
         PChar->animation = xi::Animation::None;
         PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);

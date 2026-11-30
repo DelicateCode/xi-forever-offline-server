@@ -246,7 +246,7 @@ auto GetWeather(CBattleEntity* PEntity, bool ignoreScholar) -> xi::Weather;
 auto GetWeather(CBattleEntity* PEntity, bool ignoreScholar, xi::Weather zoneWeather) -> xi::Weather;
 auto WeatherMatchesElement(xi::Weather weather, uint8 element) -> bool;
 void DrawIn(CBattleEntity* PTarget, position_t pos, float offset, float degrees);
-void DoWildCardToEntity(CCharEntity* PCaster, CCharEntity* PTarget, uint8 roll);
+void DoWildCardToEntity(CCharEntity* PCaster, CBattleEntity* PTarget, uint8 roll);
 auto DoRandomDealToEntity(CCharEntity* PChar, CBattleEntity* PTarget) -> bool;
 
 void turnTowardsTarget(CBaseEntity* PEntity, CBaseEntity* PTarget, bool force = false);

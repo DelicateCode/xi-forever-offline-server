@@ -5122,8 +5122,15 @@ void DrawIn(CBattleEntity* PTarget, const position_t pos, const float offset, co
  *                                                                       *
  ************************************************************************/
 
-void DoWildCardToEntity(CCharEntity* PCaster, CCharEntity* PTarget, const uint8 roll)
+void DoWildCardToEntity(CCharEntity* PCaster, CBattleEntity* PTarget, const uint8 roll)
 {
+    // (XI: Forever Offline, 2026-11-29) squad mates (trusts) are in the party too: the target is any battle entity, and
+    // only a player gets the recast packet. It was cast to a player before, so Wild Card with a squad crashed the server.
+    if (PTarget == nullptr || PTarget->PRecastContainer == nullptr)
+    {
+        return;
+    }
+
     // No matter the roll, all basic abilities are reset
     PTarget->PRecastContainer->ResetAbilities();
 
@@ -5171,7 +5178,10 @@ void DoWildCardToEntity(CCharEntity* PCaster, CCharEntity* PTarget, const uint8 
             break;
     }
 
-    PTarget->pushPacket<GP_SERV_COMMAND_ABIL_RECAST>(PTarget);
+    if (auto* PChar = dynamic_cast<CCharEntity*>(PTarget))
+    {
+        PChar->pushPacket<GP_SERV_COMMAND_ABIL_RECAST>(PChar);
+    }
 }
 
 /************************************************************************

@@ -15384,7 +15384,13 @@ void CLuaBaseEntity::doWildCard(CLuaBaseEntity* PEntity, uint8 total)
         return;
     }
 
-    battleutils::DoWildCardToEntity(static_cast<CCharEntity*>(m_PBaseEntity), static_cast<CCharEntity*>(PEntity->m_PBaseEntity), total);
+    auto* PTarget = dynamic_cast<CBattleEntity*>(PEntity ? PEntity->m_PBaseEntity : nullptr);
+    if (PTarget == nullptr)
+    {
+        return;
+    }
+
+    battleutils::DoWildCardToEntity(static_cast<CCharEntity*>(m_PBaseEntity), PTarget, total);
 }
 
 /************************************************************************
