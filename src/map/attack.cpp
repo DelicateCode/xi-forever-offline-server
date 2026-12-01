@@ -539,7 +539,7 @@ void CAttack::ProcessDamage()
     {
         // Sneak attack.
         if ((m_attacker->GetMJob() == xi::Job::THF || m_attacker->GetSJob() == xi::Job::THF) && m_isFirstSwing && m_attacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::SneakAttack) &&
-            (behind(m_attacker->loc.p, m_victim->loc.p, 64) || m_attacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Hide) ||
+            (battleutils::IsBehindForSneakAttack(m_attacker, m_victim) || m_attacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Hide) ||
              m_victim->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Doubt)))
         {
             m_isSA = true;
@@ -597,7 +597,7 @@ void CAttack::ProcessDamage()
 
     // Sneak attack.
     if ((m_attacker->GetMJob() == xi::Job::THF || m_attacker->GetSJob() == xi::Job::THF) && m_isFirstSwing && m_attacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::SneakAttack) &&
-        (behind(m_attacker->loc.p, m_victim->loc.p, 64) || m_attacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Hide) ||
+        (battleutils::IsBehindForSneakAttack(m_attacker, m_victim) || m_attacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Hide) ||
          m_victim->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Doubt)))
     {
         m_bonusBasePhysicalDamage += static_cast<float>(m_attacker->DEX()) * (1.0f + std::max(m_attacker->getMod(xi::Mod::SNEAK_ATK_DEX) / 100.0f, 0.f));

@@ -552,15 +552,23 @@ xi.aftermath.effects =
 }
 
 xi.aftermath.addStatusEffect = function(player, tp, weaponSlot, aftermathType)
-    -- Players only!
-    if player:getObjType() ~= xi.objType.PC then
+    -- Players only! (XI: Forever Offline, 2026-12-01: and squad mates, with the weapon they wear; Discord Garrett)
+    local isSquadMate = player:getObjType() == xi.objType.TRUST and player:getLocalVar('SQUAD_ID') ~= 0
+    if player:getObjType() ~= xi.objType.PC and not isSquadMate then
         return
     end
 
     -- Ensures atleast 1000 TP is fed to AM handler, incase of TP Draining ability TODO: Check how this interaction works on retail.
     tp = utils.clamp(tp, 1000, 3000)
 
-    local weapon = player:getStorageItem(0, 0, weaponSlot)
+    local weapon = nil
+    if isSquadMate then
+        local itemId = player:getEquipID(weaponSlot)
+        weapon = itemId ~= 0 and GetReadOnlyItem(itemId) or nil
+    else
+        weapon = player:getStorageItem(0, 0, weaponSlot)
+    end
+
     if not weapon then
         return
     end

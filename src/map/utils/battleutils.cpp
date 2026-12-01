@@ -82,6 +82,7 @@
 #include "trait.h"
 #include "utils/dataset_loader.h"
 #include "utils/petutils.h"
+#include "utils/squad_position_free.h"
 #include "weapon_skill.h"
 #include "ximesh/ximesh.h"
 #include "zoneutils.h"
@@ -1704,11 +1705,11 @@ auto GetRangedDamageRatio(CBattleEntity* PAttacker, CBattleEntity* PDefender, bo
 {
     float pDIF = 1.0;
 
-    auto* targ_weapon = dynamic_cast<CItemWeapon*>(PAttacker->m_Weapons[SLOT_RANGED]);
+    auto* targ_weapon = PAttacker->RangedSlotWeapon(SLOT_RANGED); // (XI: Forever Offline: a squad mate's empty stand-in is none)
     if (!targ_weapon)
     {
         // No ranged weapon, check ammo slot for throwing
-        targ_weapon = dynamic_cast<CItemWeapon*>(PAttacker->m_Weapons[SLOT_AMMO]);
+        targ_weapon = PAttacker->RangedSlotWeapon(SLOT_AMMO);
 
         if (!targ_weapon)
         {
@@ -1832,6 +1833,26 @@ auto GetBaseRangedDelay(CBattleEntity* PEntity) -> uint16
             }
         }
         else if (PAmmo && PAmmo->isRanged()) // Throwing, Pebble/Shuriken in ammo slot
+        {
+            baseDelay = PAmmo->getBaseDelay();
+        }
+    }
+    else if (PEntity != nullptr && PEntity->isSquadMate())
+    {
+        // XI: Forever Offline (2026-12-01, Discord Syfin): a squad mate's ranged TP comes from what it wears, as a player's:
+        // squad.cpp applyEquipment copies the bow / gun / throwing weapon and the ammo into its ranged and ammo slots. The
+        // mob branch below took the MAIN weapon's delay (a dagger's 190 instead of a gun's 480 + bullet).
+        const CItemWeapon* PRanged = PEntity->RangedSlotWeapon(SLOT_RANGED);
+        const CItemWeapon* PAmmo   = PEntity->RangedSlotWeapon(SLOT_AMMO);
+        if (PRanged != nullptr)
+        {
+            baseDelay = PRanged->getBaseDelay();
+            if (PRanged->getSkillType() != xi::SkillType::Throwing && PAmmo != nullptr)
+            {
+                baseDelay += PAmmo->getBaseDelay();
+            }
+        }
+        else if (PAmmo != nullptr)
         {
             baseDelay = PAmmo->getBaseDelay();
         }
@@ -2498,7 +2519,7 @@ auto GetHitRateEx(CBattleEntity* PAttacker, CBattleEntity* PDefender, uint8 atta
 
     bool hasSneakAttack      = PAttacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::SneakAttack);
     bool hasTrickAttack      = PAttacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::TrickAttack);
-    bool isBehind            = behind(PAttacker->loc.p, PDefender->loc.p, 64);
+    bool isBehind            = IsBehindForSneakAttack(PAttacker, PDefender); // (XI: Forever Offline: any side for a squad mate)
     bool hasAssassin         = PAttacker->hasTrait(xi::Trait::Assassin);
     bool hasValidSneakAttack = hasSneakAttack && isBehind;
     bool hasValidTrickAttack = hasTrickAttack && hasAssassin;
@@ -2548,7 +2569,7 @@ auto GetCritHitRate(CBattleEntity* PAttacker, CBattleEntity* PDefender, bool ign
     else if ((dynamic_cast<const CCharEntity*>(PAttacker) != nullptr || dynamic_cast<const CTrustEntity*>(PAttacker) != nullptr) && (!ignoreSneakTrickAttack) && PAttacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::SneakAttack)) // (squad mates and trusts too, XI: Forever Offline)
     {
         const bool targetDoubted = PAttacker->GetMJob() == xi::Job::THF && PDefender->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Doubt);
-        const bool isUnseen      = behind(PAttacker->loc.p, PDefender->loc.p, 64) || PAttacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Hide);
+        const bool isUnseen      = IsBehindForSneakAttack(PAttacker, PDefender) || PAttacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Hide);
         if (targetDoubted || isUnseen)
         {
             critHitRate = 100;
@@ -3797,6 +3818,71 @@ inline auto areInLine(uint8 firstEntityWorldAngle, CBattleEntity* anchorEntity, 
  *   then sort by distance and choose the first that succeeds in meeting the criteria of areInline function
  */
 
+/************************************************************************
+ *                                                                       *
+ *  XI: Forever Offline: position-free Sneak Attack, Trick Attack and   *
+ *  Cover for squad mates (utils/squad_position_free.h)                  *
+ *                                                                       *
+ ************************************************************************/
+
+auto IsSquadPositionFree(const CBattleEntity* PEntity) -> bool
+{
+    return PEntity != nullptr && PEntity->isSquadMate() && settings::get<uint8>("main.SQUAD_POSITION_FREE_ABILITIES") == 1;
+}
+
+auto IsBehindForSneakAttack(CBattleEntity* PAttacker, CBattleEntity* PDefender) -> bool
+{
+    return behind(PAttacker->loc.p, PDefender->loc.p, 64) || IsSquadPositionFree(PAttacker);
+}
+
+namespace
+{
+    // Trick Attack by a squad mate: the receiver is chosen by role (squad::position_free::PickTrickAttackTarget) among
+    // the master's party and its trusts, wherever they stand.
+    auto squadTrickAttackChar(CBattleEntity* taUser, CBattleEntity* PMob) -> CBattleEntity*
+    {
+        auto* PMaster = dynamic_cast<CCharEntity*>(taUser->PMaster);
+        if (PMaster == nullptr || PMob == nullptr)
+        {
+            return nullptr;
+        }
+
+        auto*                                                    PEnemy      = dynamic_cast<CMobEntity*>(PMob);
+        const CBattleEntity*                                     enemyTarget = PMob->GetBattleTarget();
+        std::vector<squad::position_free::TrickAttackCandidate> candidates;
+        std::vector<CBattleEntity*>                              entities;
+
+        // clang-format off
+        PMaster->ForPartyWithTrusts([&](CBattleEntity* PMember)
+        {
+            if (PMember == nullptr)
+            {
+                return;
+            }
+            const auto job   = PMember->GetMJob();
+            int64      enmity = 0;
+            if (PEnemy != nullptr && PEnemy->PEnmityContainer != nullptr)
+            {
+                enmity = static_cast<int64>(PEnemy->PEnmityContainer->GetCE(PMember)) + PEnemy->PEnmityContainer->GetVE(PMember);
+            }
+            candidates.push_back({
+                .id              = PMember->id,
+                .alive           = PMember->isAlive(),
+                .sameZone        = PMember->getZone() == taUser->getZone(),
+                .distanceToEnemy = distance(PMember->loc.p, PMob->loc.p),
+                .tank            = squad::position_free::IsTank(PMember->GetLocalVar("SQUAD_ROLE"), job == xi::Job::PLD || job == xi::Job::RUN),
+                .enemysTarget    = enemyTarget == PMember,
+                .enmity          = enmity,
+            });
+            entities.push_back(PMember);
+        });
+        // clang-format on
+
+        const int pick = squad::position_free::PickTrickAttackTarget(candidates, taUser->id);
+        return pick >= 0 ? entities[pick] : nullptr;
+    }
+} // namespace
+
 auto getAvailableTrickAttackChar(CBattleEntity* taUser, CBattleEntity* PMob) -> CBattleEntity*
 {
     TracyZoneScoped;
@@ -3804,6 +3890,12 @@ auto getAvailableTrickAttackChar(CBattleEntity* taUser, CBattleEntity* PMob) -> 
     if (!taUser->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::TrickAttack))
     {
         return nullptr;
+    }
+
+    // (XI: Forever Offline) a squad mate's Trick Attack goes to a party member chosen by role, wherever it stands
+    if (IsSquadPositionFree(taUser))
+    {
+        return squadTrickAttackChar(taUser, PMob);
     }
 
     // angle and distance between mob and TA user
@@ -6277,18 +6369,71 @@ auto GetCoverAbilityUser(CBattleEntity* PCoverAbilityTarget, CBattleEntity* PMob
         PTargetParty = PCoverAbilityTarget->PMaster->PParty;
     }
 
+    auto isCoverUser = [&](CBattleEntity* PMember)
+    {
+        return PMember != nullptr && coverAbilityTargetID == PMember->GetLocalVar("COVER_ABILITY_TARGET") &&
+               PMember->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Cover) && PMember->isAlive();
+    };
+
+    // (XI: Forever Offline) no party: a player alone with squad mates. Only a squad mate Paladin can cover here (its
+    // master or a fellow mate), and only by the position-free rule below; without it nothing changes (nullptr, as before).
+    if (PTargetParty == nullptr)
+    {
+        auto* PSolo = dynamic_cast<CCharEntity*>(PCoverAbilityTarget->isSquadMate() ? PCoverAbilityTarget->PMaster : PCoverAbilityTarget);
+        if (PSolo != nullptr)
+        {
+            for (auto* PTrust : PSolo->PTrusts)
+            {
+                if (isCoverUser(PTrust) && IsSquadPositionFree(PTrust) &&
+                    squad::position_free::CoverInReach(PTrust->isAlive(), PTrust->getZone() == PMob->getZone(), distance(PTrust->loc.p, PMob->loc.p)))
+                {
+                    return PTrust;
+                }
+            }
+        }
+        return nullptr;
+    }
+
     // If the cover ability target is in a party, try to find a cover ability user
     if (PTargetParty != nullptr)
     {
         for (auto* PMember : PTargetParty->members)
         {
-            if (coverAbilityTargetID == PMember->GetLocalVar("COVER_ABILITY_TARGET") &&
-                PMember->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Cover) &&
-                PMember->isAlive())
+            if (isCoverUser(PMember))
             {
                 PCoverAbilityUser = PMember;
                 break;
             }
+        }
+
+        // (XI: Forever Offline) a squad mate (a trust) is not in the party's member list but in its master's trusts:
+        // look there too, so a squad mate Paladin's Cover is found at all
+        for (auto* PMember : PTargetParty->members)
+        {
+            auto* PCharMember = dynamic_cast<CCharEntity*>(PMember);
+            if (PCoverAbilityUser != nullptr || PCharMember == nullptr)
+            {
+                continue;
+            }
+            for (auto* PTrust : PCharMember->PTrusts)
+            {
+                if (isCoverUser(PTrust))
+                {
+                    PCoverAbilityUser = PTrust;
+                    break;
+                }
+            }
+        }
+
+        // (XI: Forever Offline) a squad mate Paladin covers wherever it stands, while it is near the enemy
+        if (PCoverAbilityUser != nullptr && IsSquadPositionFree(PCoverAbilityUser))
+        {
+            if (squad::position_free::CoverInReach(PCoverAbilityUser->isAlive(), PCoverAbilityUser->getZone() == PMob->getZone(),
+                                                   distance(PCoverAbilityUser->loc.p, PMob->loc.p)))
+            {
+                return PCoverAbilityUser;
+            }
+            return nullptr;
         }
 
         if (PCoverAbilityUser != nullptr)

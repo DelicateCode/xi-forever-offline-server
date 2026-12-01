@@ -82,6 +82,8 @@ enum class Check : uint8_t
     Below,      // ROLL_BELOW: the total is below the rule's number (2-11)
     BelowLucky, // ROLL_BELOW_LUCKY: the total is below the roll's lucky number
     Unlucky,    // ROLL_UNLUCKY: the total is the roll's unlucky number
+    Lucky,      // ROLL_LUCKY (2026-12-01): the total is the roll's lucky number
+    NotLucky,   // ROLL_NOT_LUCKY (2026-12-01): there is a roll (1-11) and its total is not the lucky number
 };
 
 // Does the roll (abilityId, total 1-11; 12 and more is a bust, 0 = no roll) meet the check? below: ROLL_BELOW's number.
@@ -101,6 +103,10 @@ constexpr auto Matches(const Check check, const uint16_t abilityId, const uint8_
             return numbers.lucky != 0 && total < numbers.lucky;
         case Check::Unlucky:
             return numbers.unlucky != 0 && total == numbers.unlucky;
+        case Check::Lucky:
+            return numbers.lucky != 0 && total == numbers.lucky;
+        case Check::NotLucky:
+            return numbers.lucky != 0 && total != numbers.lucky;
     }
 
     return false;

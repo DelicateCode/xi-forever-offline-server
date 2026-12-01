@@ -956,6 +956,8 @@ local function campApply(player, trust)
         trust:setLocalVar('SQUAD_CAMP_Y', campEncode(c.y))
         trust:setLocalVar('SQUAD_CAMP_Z', campEncode(c.z))
         trust:setLocalVar('SQUAD_CAMP', 1)
+        -- (2026-12-01) this mate's pull opener (SQUAD_CAMPX.OPENERS; trust_controller.cpp DoCampPullTick)
+        trust:setLocalVar('SQUAD_PULL_OPENER', player:getCharVar('SQUAD_PULLOPEN_' .. trust:getLocalVar('SQUAD_ID')))
     else
         trust:setLocalVar('SQUAD_CAMP', 0)
         trust:setLocalVar('SQUAD_PULL_PHASE', 0)
@@ -1157,6 +1159,14 @@ function SQUAD_CAMPX.push(player, force)
             say(player, rline)
         end
 
+        -- (2026-12-01) the current puller's opener
+        local oline = SQUAD_CAMPX.openerLine(player)
+        SQUAD_CAMPX.lastOpener = SQUAD_CAMPX.lastOpener or {}
+        if force or SQUAD_CAMPX.lastOpener[player:getID()] ~= oline then
+            SQUAD_CAMPX.lastOpener[player:getID()] = oline
+            say(player, oline)
+        end
+
         local line = SQUAD_CAMPX.line(player)
         SQUAD_CAMPX.last = SQUAD_CAMPX.last or {}
         if force or SQUAD_CAMPX.last[player:getID()] ~= line then
@@ -1166,6 +1176,17 @@ function SQUAD_CAMPX.push(player, force)
     end)
 
     return ok
+end
+
+-- (2026-12-01, Discord Josh / FalconX51; the owner's choice: per puller) how a mate puller opens on its monster. Char var
+-- SQUAD_PULLOPEN_<mate id>: 0 Auto (a pull spell, else a shot), 1 Ranged, 2 Spell, 3 Provoke. What the mate cannot do falls
+-- back to Auto (trust_controller.cpp). squadpanel:pullopen|<the current puller's choice, 0 when you or a bot pull>
+SQUAD_CAMPX.OPENERS = { auto = 0, ranged = 1, spell = 2, provoke = 3 }
+SQUAD_CAMPX.OPENER_NAMES = { [0] = 'Auto', [1] = 'Ranged', [2] = 'Spell', [3] = 'Provoke' }
+function SQUAD_CAMPX.openerLine(player)
+    local c = camps[player:getID()]
+    local who = c and c.puller or 0
+    return string.format('squadpanel:pullopen|%d', who ~= 0 and player:getCharVar('SQUAD_PULLOPEN_' .. who) or 0)
 end
 
 -- (F23, 2026-11-27) squadpanel:camprange|<yalms>|<1 = set with !squad camp range or the menu, 0 = the default>: the pull search
@@ -1638,6 +1659,7 @@ local function campTick(mob)
     SQUAD_CAMPX.push(player) -- (F7) the menu's compact controls: what changed since the last tick
     if player:getZoneID() ~= c.zone then
         camps[player:getID()] = nil
+        player:setLocalVar('SQUAD_CAMP_FOCUS', 0)
         campApplyAll(player)
         say(player, 'Camp lifted: you left the area. Your squad follows you again.')
         SQUAD_CAMPX.push(player, true)
@@ -1679,6 +1701,22 @@ local function campTick(mob)
         squadCampWhy(c, string.format('the puller (mate id %s) is not out or is down; mates out: %d', tostring(c.puller), #trusts))
         return
     end
+
+    -- (2026-12-01, Discord Josh / FalconX51) the camp's focus (trust_controller.cpp campFocus): when it is dead or gone, the
+    -- monster the last pull brought takes over (an early pull's new one, once the old one is down), else none
+    pcall(function()
+        local f = c.focusEnt
+        if f ~= nil and not (f:isAlive() and f:isEngaged()) then
+            local nextF = c.targetEnt
+            if nextF ~= nil and nextF ~= f and c.state ~= 'pulling' and nextF:isAlive() and nextF:isEngaged() then
+                c.focusEnt = nextF
+            else
+                c.focusEnt = nil
+            end
+
+            player:setLocalVar('SQUAD_CAMP_FOCUS', c.focusEnt ~= nil and c.focusEnt:getTargID() or 0)
+        end
+    end)
 
     if c.state == 'pulling' then
         -- (diagnostics for the map log, every 3 seconds: where the puller is and how fast it moves)
@@ -1723,6 +1761,26 @@ local function campTick(mob)
             campSay(player, puller, 'too hurt, dropping it - help')
             print(string.format('[squad] pull: %s at %d%% HP, dropped the pull and headed back', puller:getPacketName(), hpPct))
             return
+        end
+
+        -- (2026-12-01, Discord Quaiton; the owner's choice: drop the pull) a monster comes for the party at camp while the
+        -- puller is still on its way out: it gives the pull up, comes back and helps; the next pull waits until the camp is
+        -- clear, as after any fight. foesBase: the fewest monsters on the party since this pull began (an early pull's monster
+        -- being finished counts there), so only a new one counts. On the way back with the monster (phase 2) it carries on.
+        local pulledOn = false -- (the pulled monster itself just took the bait: the map server turns that into phase 2)
+        pcall(function() pulledOn = c.targetEnt ~= nil and c.targetEnt:isEngaged() end)
+        if puller:getLocalVar('SQUAD_PULL_PHASE') == 1 and not c.dragging and not pulledOn then
+            local n, name = SQUAD_CAMPX.foes(player, c)
+            c.foesBase = math.min(c.foesBase or n, n)
+            if n > c.foesBase then
+                campStop(puller)
+                pcall(function() puller:disengage() end)
+                c.state, c.since, c.nextPull, c.foesBase = 'fighting', now, now + 5, nil
+                SQUAD_HOLD[player:getID()] = nil
+                campSay(player, puller, 'camp is under attack, coming back to help')
+                print(string.format('[squad] pull: %s dropped the pull, %s is on the party at camp', puller:getPacketName(), tostring(name)))
+                return
+            end
         end
 
         local phase = puller:getLocalVar('SQUAD_PULL_PHASE')
@@ -1797,6 +1855,14 @@ local function campTick(mob)
 
             c.drags = nil
             c.state, c.since = 'fighting', now -- back at camp with it (or it is gone)
+            -- (2026-12-01) the monster brought is the camp's focus, unless the one before (an early pull) is still being fought
+            pcall(function()
+                local old, foe = c.focusEnt, c.targetEnt
+                if (old == nil or not (old:isAlive() and old:isEngaged())) and foe ~= nil and foe:isAlive() then
+                    c.focusEnt = foe
+                    player:setLocalVar('SQUAD_CAMP_FOCUS', foe:getTargID())
+                end
+            end)
             -- (2026-11-23, Eureka629; the user's choice: the squad takes what the puller brings) the monster brought to camp is
             -- the squad's fight even while you rest or keep your weapon away: everyone stands up and goes in, the tank
             -- included (it provokes as soon as it is engaged), the same order !squad attack gives
@@ -2000,7 +2066,7 @@ local function campTick(mob)
     puller:setLocalVar('SQUAD_PULL_SHOT_AT', 0)
     puller:setLocalVar('SQUAD_PULL_SHOTS', 0)
     puller:setLocalVar('SQUAD_PULL_PHASE', 1)
-    c.state, c.since = 'pulling', now
+    c.state, c.since, c.foesBase = 'pulling', now, nil
     c.pullStart, c.targetEnt, c.lastPos, c.lastLogAt, c.logAt = now, target, nil, nil, now
     c.pulls = (c.pulls or 0) + 1
     pcall(function()
@@ -5403,7 +5469,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action == 'partyrole' then
         local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
         if okJ and type(J) == 'table' then
-            J.partyRoleCommand(player, squad, arg1, arg2, { say = say, findMate = findMate })
+            J.partyRoleCommand(player, squad, arg1, arg2, { say = say, findMate = findMate, more = { arg3, arg4, arg5 } }) -- (2026-12-01: several roles)
         else
             say(player, 'Party roles are not available: ' .. tostring(J))
         end
@@ -5641,6 +5707,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         say(player, SQUAD_CAMPX.rangeLine(player))
         SQUAD_CAMPX.lastRange = SQUAD_CAMPX.lastRange or {}
         SQUAD_CAMPX.lastRange[player:getID()] = SQUAD_CAMPX.rangeLine(player)
+        say(player, SQUAD_CAMPX.openerLine(player)) -- (2026-12-01) the puller's opener
+        SQUAD_CAMPX.lastOpener = SQUAD_CAMPX.lastOpener or {}
+        SQUAD_CAMPX.lastOpener[player:getID()] = SQUAD_CAMPX.openerLine(player)
 
         -- (servermenu 1.17) the bot players in your party, for the Puller list: campbots|<names, comma list or ->|<pulling bot or ->
         if BotIsBot then
@@ -5734,7 +5803,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- weapontype = !squad weapon and the squadsheet:wtype line (servermenu 1.39: the Gear view's Weapon type)
         -- (2026-11-30) restpose = !squad restpose and the rest| lines (servermenu 1.43 sits a resting mate down in the client);
         -- idlefun = !squad idle and the idle| line (idle emotes and /sit while you stand still)
-        say(player, 'squadpanel:cap|' .. (SquadDismissMate ~= nil and 'reapply1,campmove' or 'campmove') .. capPos .. capRf .. ',camprange,gearlock,weapontype,restpose,idlefun,range7')
+        say(player, 'squadpanel:cap|' .. (SquadDismissMate ~= nil and 'reapply1,campmove' or 'campmove') .. capPos .. capRf .. ',camprange,gearlock,weapontype,restpose,idlefun,range7,pullopener')
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
 
         -- (servermenu 1.8) what the puller goes for, and the kinds of monster around the camp
@@ -5962,6 +6031,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local what = arg1 and string.lower(arg1) or nil
         if what == 'off' then
             camps[charId] = nil
+            player:setLocalVar('SQUAD_CAMP_FOCUS', 0)
             campApplyAll(player)
             say(player, 'Camp lifted. Your squad follows you again.')
             if type(xi.squad.pack) == 'table' then
@@ -6023,6 +6093,29 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 SQUAD_CAMPX.push(player, true) -- (F23: the menu's Pull range follows the command)
             else
                 say(player, string.format('Pull range is %d yalms. Change it with !squad camp range <%d-%d>.', campRange(player), CAMP_RANGE_LIMITS[1], CAMP_RANGE_LIMITS[2]))
+            end
+        elseif what == 'opener' then
+            -- (2026-12-01, Discord Josh / FalconX51) how the puller opens: !squad camp opener <auto|ranged|spell|provoke> [mate slot];
+            -- without a slot, the current puller. Kept per mate (SQUAD_CAMPX.OPENERS).
+            local c = camps[charId]
+            local who = tonumber(arg3 or '') or (c and c.puller or 0)
+            local pick = SQUAD_CAMPX.OPENERS[string.lower(arg2 or '')]
+            if who == 0 then
+                say(player, 'Choose a mate as the puller first (!squad camp puller <slot>), or name one: !squad camp opener <auto|ranged|spell|provoke> <slot>.')
+            elseif pick ~= nil then
+                player:setCharVar('SQUAD_PULLOPEN_' .. who, pick)
+                for _, trust in ipairs(squadTrusts(player)) do
+                    if trust:getLocalVar('SQUAD_ID') == who then
+                        trust:setLocalVar('SQUAD_PULL_OPENER', pick)
+                    end
+                end
+
+                say(player, string.format('The puller opens with: %s%s.', SQUAD_CAMPX.OPENER_NAMES[pick],
+                    pick == 0 and ' (a pull spell, else a shot)' or ' (when it cannot, it opens as on Auto)'))
+                SQUAD_CAMPX.push(player, true)
+            else
+                say(player, string.format('The puller opens with: %s. Change: !squad camp opener <auto|ranged|spell|provoke> [mate slot].',
+                    SQUAD_CAMPX.OPENER_NAMES[player:getCharVar('SQUAD_PULLOPEN_' .. who)] or 'Auto'))
             end
         elseif what == 'links' then
             -- 2026-11-19: how many other monsters may come along with the one the puller goes for (0 = none: a monster with a same-kind
@@ -8280,8 +8373,8 @@ jobs[jobIds.WHM] =
         addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'PETRIFICATION'), spell('STONA'))
         addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'DISEASE'), spell('VIRUNA'))
         addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'CURSE_I'), spell('CURSNA'))
-        addGambit(mob, ai.t.SELF, cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE), spell('ERASE'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE), spell('ERASE'))
+        addGambit(mob, ai.t.SELF, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
+        addGambit(mob, ai.t.PARTY, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
         addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'PARALYSIS'), family('PARALYZE'), 60)
         addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'SLOW'), family('SLOW'), 60)
         addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'FLASH'), spell('FLASH'), 60)
@@ -8396,7 +8489,21 @@ function squadThiefTick(mob)
         local now      = os.time()
         local tryJA    = now - mob:getLocalVar('SQUAD_THF_T') >= 3
 
-        if mob:hasStatusEffect(xi.effect.SNEAK_ATTACK) then
+        -- (main.SQUAD_POSITION_FREE_ABILITIES) Sneak Attack works from any side and Trick Attack finds its receiver by role
+        -- (battleutils.cpp): no flanking, used from melee reach whenever it is ready
+        if (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1 then
+            -- (Trick Attack may follow while Sneak Attack is still on: both land on the next hit, SATA)
+            local hasSA, hasTA = mob:hasStatusEffect(xi.effect.SNEAK_ATTACK), mob:hasStatusEffect(xi.effect.TRICK_ATTACK)
+            if tryJA and mob:checkDistance(target) < 4 and not hasTA then
+                if not hasSA and not mob:hasRecast(xi.recast.ABILITY, xi.jobAbility.SNEAK_ATTACK) then
+                    mob:setLocalVar('SQUAD_THF_T', now)
+                    SquadUseAbility(mob:getMaster(), mob, xi.jobAbility.SNEAK_ATTACK)
+                elseif lvl >= 30 and tank ~= nil and not mob:hasRecast(xi.recast.ABILITY, xi.jobAbility.TRICK_ATTACK) then
+                    mob:setLocalVar('SQUAD_THF_T', now)
+                    SquadUseAbility(mob:getMaster(), mob, xi.jobAbility.TRICK_ATTACK)
+                end
+            end
+        elseif mob:hasStatusEffect(xi.effect.SNEAK_ATTACK) then
             flank = tanking and 0 or 1
         elseif mob:hasStatusEffect(xi.effect.TRICK_ATTACK) then
             flank = (otherTank and mob:checkDistance(target) <= 4) and 2 or 0 -- (too far to swing from there: go in)
@@ -8594,8 +8701,8 @@ jobs[jobIds.DRG] =
         end
 
         addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'HASTE'), family('HASTE'))
-        addGambit(mob, ai.t.SELF, cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE), spell('ERASE'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE), spell('ERASE'))
+        addGambit(mob, ai.t.SELF, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
+        addGambit(mob, ai.t.PARTY, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
         addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 50), family('CURE'))
     end,
 }
@@ -8881,6 +8988,7 @@ local function applyRules(mob, rules, isSub)
                 local okRs, Rs = pcall(require, 'modules/custom/lua/squad_rulesets')
                 local list = (okRs and type(Rs) == 'table' and Rs.condList) and Rs.condList(rule) or { rule.cond, rule.cond2 }
                 local parts, broken = {}, (#list == 0)
+                local orGroup = nil -- (2026-12-01: and / or) the "or" group the conditions just built belong to
                 for _, spec in ipairs(list) do
                     local c = ruleCondition(spec, isSub)
                     if c == nil then
@@ -8895,7 +9003,24 @@ local function applyRules(mob, rules, isSub)
                             end
                         end
 
-                        parts[#parts + 1] = c
+                        -- (2026-12-01) orPrev: joined to the condition before it by "or" (ai.logic.OR: one of the group is
+                        -- enough); the groups themselves are joined by "and", as every condition was before
+                        if type(spec) == 'table' and spec.orPrev == true and #parts > 0 then
+                            if not (okRs and Rs.logicReady and Rs.logicReady()) or ai.logic == nil or ai.logic.OR == nil then
+                                print('[squad] conditions joined by "or" need the updated map server - rule skipped')
+                                broken = true
+                            else
+                                if orGroup == nil then
+                                    orGroup = ai.logic.OR(parts[#parts])
+                                    parts[#parts] = orGroup
+                                end
+
+                                table.insert(orGroup.conditions, c)
+                            end
+                        else
+                            orGroup = nil
+                            parts[#parts + 1] = c
+                        end
                     end
                 end
 
@@ -8909,7 +9034,8 @@ local function applyRules(mob, rules, isSub)
 
                 local condition = nil
                 if not broken then
-                    condition = #parts == 1 and parts[1] or parts
+                    -- (an "or" group always goes in a list: addGambit reads a bare one as no condition at all)
+                    condition = (#parts == 1 and parts[1].logic == nil) and parts[1] or parts
                 end
 
                 -- (Gambits 0.3.3, Bard role targeting) include / exclude roles ride in the target argument's high byte

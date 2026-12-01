@@ -83,6 +83,9 @@ public:
     // XI: Forever Offline (F20, 2026-11-27): true when EraseStatusEffect would remove something (the same filter: the Erasable
     // flag, a duration, not already being removed), so an "erasable debuff" rule never fires on a permanent effect
     auto HasErasableEffect() -> bool;
+    // XI: Forever Offline (2026-12-01, the owner): true when Dispel / Finale would remove something now (DispelStatusEffect's
+    // filter: the Dispelable flag and a duration), so a permanent effect never triggers a Gambits rule
+    auto HasDispelableEffect() -> bool;
 
     auto EraseStatusEffect() -> xi::StatusEffect;                                                             // We delete the first negative effect
     auto HealingWaltz() -> xi::StatusEffect;                                                                  // dancers healing waltz

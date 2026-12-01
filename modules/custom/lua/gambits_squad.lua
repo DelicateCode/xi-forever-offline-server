@@ -466,22 +466,32 @@ end
 -- "w" = Wake to act. Kind "c" = a magic burst of at most tier NAME (1-6, squad_rulesets.lua 'burstcap'). A rule that uses
 -- any of these is always sent with all 16 fields: an older server refuses the field count, an older addon shows it as
 -- "?" (read-only), so neither runs nor edits it without what it does not understand.
-G.SUBJECT_SUFFIX = { S = 'SELF', E = 'ENEMY' }
-G.SUFFIX_OF = { SELF = 'S', ENEMY = 'E' }
+-- (2026-12-01) ".T": the one the mate's enemy is attacking (ENEMY_TARGET); an older server refuses the rule
+G.SUBJECT_SUFFIX = { S = 'SELF', E = 'ENEMY', T = 'ENEMY_TARGET' }
+G.SUFFIX_OF = { SELF = 'S', ENEMY = 'E', ENEMY_TARGET = 'T' }
 
 local function condOf(name, arg)
     if name == nil or name == '' then
         return nil
     end
 
-    local base, suffix = string.match(name, '^([A-Z][A-Z0-9_]*)%.([SE])$')
+    -- (2026-12-01) ".O" after the subject letter (or alone): joined to the condition before it by "or" (orPrev)
+    local base, suffix, orMark = string.match(name, '^([A-Z][A-Z0-9_]*)%.([SET]?)(O?)$')
+    if base ~= nil and suffix == '' and orMark == '' then
+        base, suffix, orMark = nil, nil, nil -- ("NAME.": not a condition this server knows; refused as an unknown name)
+    end
+
     local c = { base or name, argValue(arg) }
     if c[2] == nil then
         c[2] = nil
     end
 
-    if suffix ~= nil then
+    if suffix ~= nil and suffix ~= '' then
         c.of = G.SUBJECT_SUFFIX[suffix]
+    end
+
+    if orMark == 'O' then
+        c.orPrev = true
     end
 
     return c
@@ -720,7 +730,7 @@ function G.encodeRule(rule, index)
             end
 
             for k in pairs(c) do
-                if k ~= 1 and k ~= 2 and k ~= 'of' then
+                if k ~= 1 and k ~= 2 and k ~= 'of' and k ~= 'orPrev' then
                     return nil
                 end
             end
@@ -732,6 +742,12 @@ function G.encodeRule(rule, index)
                     return nil
                 end
 
+                long = true
+            end
+
+            -- (2026-12-01) "or" with the condition before: ".O" (".SO", ".EO", ".TO" with a subject)
+            if c.orPrev == true then
+                suffix = (suffix ~= '' and suffix or '.') .. 'O'
                 long = true
             end
 
@@ -1098,6 +1114,22 @@ function G.caps()
         words[#words + 1] = 'cor1'
     end
 
+    -- (2026-12-01) rcond: ROLL_LUCKY / ROLL_NOT_LUCKY, the role conditions (IN_ROLE_*) and the subject ".T" (its enemy's target)
+    if R ~= nil and type(R.roleCondReady) == 'function' and R.roleCondReady() then
+        words[#words + 1] = 'rcond'
+    end
+
+    -- (2026-12-01) prmulti: several party roles per member (prs role 17-31 = 16 + mask), one role per job by default, and the
+    -- conditions NOT_IN_ROLE_* (Party role is not ...)
+    if R ~= nil and type(R.roleNotReady) == 'function' and R.roleNotReady() then
+        words[#words + 1] = 'prmulti'
+    end
+
+    -- (2026-12-01) logic1: conditions joined by "or" (the ".O" suffix, orPrev) and DISPELLABLE
+    if R ~= nil and type(R.logicReady) == 'function' and R.logicReady() then
+        words[#words + 1] = 'logic1'
+    end
+
     -- (F13) smn: the Summoner section (smg, sms, smr, smd, smm, smp); (F12) wsset: the WS gear set (wxg, wxs, wxc, wxl)
     local okS, Smn = pcall(require, 'modules/custom/lua/squad_summoner')
     if okS and type(Smn) == 'table' and type(Smn.getRules) == 'function' then
@@ -1267,8 +1299,12 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco)
     for name, spec in pairs(R.CONDITIONS) do
         if not offered(name) or (ai ~= nil and ai.c ~= nil and ai.c[name] == nil)
             or (name == 'OUT_OF_COMBAT' and not (withV12 and R.ecosystemReady ~= nil and R.ecosystemReady()))
-            or (R.COR_NAMES ~= nil and R.COR_NAMES[name] and not (withV12 and R.corReady ~= nil and R.corReady())) then
-            -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server; 2026-11-30: the roll conditions too)
+            or (R.COR_NAMES ~= nil and R.COR_NAMES[name] and not (withV12 and R.corReady ~= nil and R.corReady()))
+            or (R.ROLE_COND_NAMES ~= nil and R.ROLE_COND_NAMES[name] and not (withV12 and R.roleCondReady ~= nil and R.roleCondReady()))
+            or (R.ROLE_NOT_NAMES ~= nil and R.ROLE_NOT_NAMES[name] and not (withV12 and R.roleNotReady ~= nil and R.roleNotReady()))
+            or (R.LOGIC_NAMES ~= nil and R.LOGIC_NAMES[name] and not (withV12 and R.logicReady ~= nil and R.logicReady())) then
+            -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server; 2026-11-30: the roll conditions too;
+            -- 2026-12-01: lucky / not lucky and the role conditions too)
         elseif spec == 'ja' then
             if withJa then
                 lists.c[#lists.c + 1] = name .. ':j'
@@ -2341,13 +2377,13 @@ requests.prs = function(player, w)
         not string.match(roleText, '^%d+$') or
         w[5] ~= nil
     then
-        G.reply(player, w[2], 'err', 'badreq', 'prs needs who (0 = you, or a squad slot) and a role 0-4')
+        G.reply(player, w[2], 'err', 'badreq', 'prs needs who (0 = you, or a squad slot) and a role (0-4, or 17-31 for several)')
         return
     end
 
     local role = tonumber(roleText)
-    if J.ROLE_NAME[role] == nil then
-        G.reply(player, w[2], 'err', 'badreq', 'the role must be 0 auto, 1 tank, 2 melee, 3 mage or 4 ranged')
+    if not (J.validRole and J.validRole(role) or J.ROLE_NAME[role] ~= nil) then -- (2026-12-01: 17-31 = several roles, cap prmulti)
+        G.reply(player, w[2], 'err', 'badreq', 'the role must be 0 auto, 1 tank, 2 melee, 3 mage, 4 ranged, or 16 + a mask (1 tank, 2 melee, 4 mage, 8 ranged)')
         return
     end
 

@@ -114,6 +114,7 @@ class CStatusEffectContainer;
 class CPetEntity;
 class CSpell;
 class CItemEquipment;
+class CItemWeapon; // (XI: Forever Offline: RangedSlotWeapon)
 class CAbilityState;
 class CAbility;
 class CAttackState;
@@ -162,6 +163,10 @@ public:
         return false;
     }
     auto usesPlayerCombatModel() const -> bool; // a player character or a squad mate
+    // XI: Forever Offline (2026-12-01, Discord Watts / Zerikferil / Syfin): the weapon in the ranged or ammo slot as a player's
+    // would be. A squad mate's trust stand-in with no skill (nothing that shoots is worn there) counts as empty, so throwing
+    // ammo is used, and the ranged TP, delay and damage come from what the mate wears.
+    auto RangedSlotWeapon(SLOTTYPE slot) const -> CItemWeapon*;
 
     // XI: Forever Offline (squad audit N5): true while a trust or mob cannot use the ability yet. Every trust keeps its
     // recast by ability id, as before. A squad mate also keeps a player's shared recast (the ability's recast id, with

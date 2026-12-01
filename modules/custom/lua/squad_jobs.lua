@@ -44,30 +44,67 @@ function J.engine2()
     return type(rawget(_G, 'SquadJobExpansionEngine')) == 'function'
 end
 
--- the job groups of gambits_container.cpp (TANK = PLD/RUN, MELEE = melee_jobs, CASTER = caster_jobs, RANGED = RNG/COR)
-local MELEE  = { [1] = true, [2] = true, [6] = true, [7] = true, [8] = true, [9] = true, [12] = true, [13] = true, [14] = true,
-                 [16] = true, [18] = true, [19] = true, [22] = true }
-local CASTER = { [3] = true, [4] = true, [5] = true, [10] = true, [15] = true, [16] = true, [20] = true, [21] = true, [22] = true }
+-- (2026-12-01, the owner) a member's roles, as the engine reads them (squad_party_role.h): ONE role per main job (PLD/RUN
+-- tank; WHM BLM RDM BRD SMN BLU SCH GEO mage; RNG/COR ranged; every other job melee), or the roles set for it: SQUAD_ROLE
+-- 1-4 one role (as before), 16 + mask several (mask bits 1 tank, 2 melee, 4 mage, 8 ranged; 16 alone = by job).
+J.ROLE_BIT   = { 1, 2, 4, 8 }        -- role 1-4 -> its bit
+J.MULTI_BASE = 16
+local MAGE_JOB = { [3] = true, [4] = true, [5] = true, [10] = true, [15] = true, [16] = true, [20] = true, [21] = true }
 
--- is this member of that role (1 tank, 2 melee, 3 caster, 4 ranged)? An explicit party role decides; else the main job
+function J.jobRoleBit(jobId)
+    local job = tonumber(jobId) or 0
+    if job == 7 or job == 22 then
+        return 1
+    elseif MAGE_JOB[job] then
+        return 4
+    elseif job == 11 or job == 17 then
+        return 8
+    end
+
+    return (job >= 1 and job <= 22) and 2 or 0
+end
+
+-- the role bits of a stored SQUAD_ROLE (0-4, 16-31) and a main job
+function J.rolesMask(stored, jobId)
+    stored = tonumber(stored) or 0
+    if stored > J.MULTI_BASE and stored <= J.MULTI_BASE + 15 then
+        return stored - J.MULTI_BASE
+    end
+
+    return J.ROLE_BIT[stored] or J.jobRoleBit(jobId)
+end
+
+-- a value SQUAD_ROLE may hold: 0 by job, 1-4 one role, 17-31 several (16 + mask)
+function J.validRole(value)
+    value = tonumber(value)
+    return value ~= nil and value == math.floor(value) and ((value >= 0 and value <= 4) or (value > J.MULTI_BASE and value <= J.MULTI_BASE + 15))
+end
+
+-- the stored value for a set of role bits: one role as 1-4 (what an older menu and server read), several as 16 + mask
+function J.roleValue(mask)
+    mask = tonumber(mask) or 0
+    if mask <= 0 then
+        return 0
+    end
+
+    for role, bit in ipairs(J.ROLE_BIT) do
+        if mask == bit then
+            return role
+        end
+    end
+
+    return J.MULTI_BASE + mask
+end
+
+-- is this member of that role (1 tank, 2 melee, 3 caster, 4 ranged)? A role set for it decides; else the main job
 function J.inRole(member, role)
-    local own = member:getLocalVar('SQUAD_ROLE')
-    if own ~= 0 then
-        return own == role
-    end
+    local bit = J.ROLE_BIT[role]
+    return bit ~= nil and J.hasBit(J.rolesMask(member:getLocalVar('SQUAD_ROLE'), member:getMainJob()), bit)
+end
 
-    local job = member:getMainJob()
-    if role == 1 then
-        return job == 7 or job == 22
-    elseif role == 2 then
-        return MELEE[job] == true
-    elseif role == 3 then
-        return CASTER[job] == true
-    elseif role == 4 then
-        return job == 11 or job == 17
-    end
-
-    return false
+-- (no bit library in every Lua the server and the tests run)
+function J.hasBit(mask, bit)
+    return (math.floor(mask / bit) % 2) == 1
 end
 
 -- the buff songs (xi.magic.spellFamily names); enfeebling songs (Elegy, Requiem, Lullaby) go to the enemy and are never filtered
@@ -383,36 +420,42 @@ J.roleVar = roleVar
 J.TARGET_LETTER = { 'T', 'M', 'C', 'R' }
 J.TARGET_WORD   = { T = 'tank', M = 'melee', C = 'mage', R = 'ranged' }
 
--- the targets the main job alone gives (role auto), in T M C R order: the same groups as J.inRole and the engine
--- (gambits_container.cpp TANK / RANGED, gambits_container.h melee_jobs / caster_jobs). Some jobs give more than one
--- (PLD "TM", RUN "TMC", BLU "MC").
-function J.autoTargets(jobId)
-    local job = tonumber(jobId) or 0
+-- role bits -> letters in T M C R order ("TC" for tank + mage)
+function J.maskLetters(mask)
     local out = {}
-    if job == 7 or job == 22 then
-        out[#out + 1] = 'T'
-    end
-
-    if MELEE[job] then
-        out[#out + 1] = 'M'
-    end
-
-    if CASTER[job] then
-        out[#out + 1] = 'C'
-    end
-
-    if job == 11 or job == 17 then
-        out[#out + 1] = 'R'
+    for i, bit in ipairs(J.ROLE_BIT) do
+        if J.hasBit(mask, bit) then
+            out[#out + 1] = J.TARGET_LETTER[i]
+        end
     end
 
     return table.concat(out)
 end
 
--- what a character counts as for the Gambits targets: an explicit role is exactly that one target (it replaces the
--- job for every target); auto (0) is whatever the main job gives
+-- the target the main job alone gives (role auto): one letter per job since 2026-12-01 (J.jobRoleBit)
+function J.autoTargets(jobId)
+    return J.maskLetters(J.jobRoleBit(jobId))
+end
+
+-- what a character counts as for the Gambits targets: the roles set for it (one or several; they replace the job for every
+-- target), else (auto) the one its main job gives
 function J.effectiveTargets(role, jobId)
-    local letter = J.TARGET_LETTER[tonumber(role) or 0]
-    return letter or J.autoTargets(jobId)
+    return J.maskLetters(J.rolesMask(role, jobId))
+end
+
+-- "tank" / "tank + mage" for a stored role (0 = "by job")
+function J.roleName(value)
+    value = tonumber(value) or 0
+    if value == 0 or value == J.MULTI_BASE then
+        return J.ROLE_NAME[0]
+    end
+
+    local words = {}
+    for c in string.gmatch(J.maskLetters(J.rolesMask(value, 0)), '[TMCR]') do
+        words[#words + 1] = J.TARGET_WORD[c]
+    end
+
+    return table.concat(words, ' + ')
 end
 
 -- "tank, melee" from "TM"
@@ -496,8 +539,8 @@ end
 -- it is out (so no new call is needed). Returns the state read back (J.roleState), or nil and why (nothing written).
 function J.setRole(player, mate, value)
     value = tonumber(value)
-    if value == nil or value ~= math.floor(value) or J.ROLE_NAME[value] == nil then
-        return nil, 'the role must be auto, tank, melee, mage or ranged'
+    if not J.validRole(value) then
+        return nil, 'the role must be auto, or one or more of tank, melee, mage, ranged'
     end
 
     if mate == nil then
@@ -519,12 +562,12 @@ end
 
 -- "by job (tank, melee)" / "tank (set)": a party role for the chat list
 function J.roleText(set, jobId)
-    if (tonumber(set) or 0) == 0 then
+    if (tonumber(set) or 0) == 0 or tonumber(set) == J.MULTI_BASE then
         local words = J.targetWords(J.autoTargets(jobId))
         return 'by job' .. (words ~= '' and (' (' .. words .. ')') or '')
     end
 
-    return (J.ROLE_NAME[set] or '?') .. ' (set)'
+    return J.roleName(set) .. ' (set)'
 end
 
 -- the roles you set, on the mate being called and on you (both read by the engine while the squad is out)
@@ -541,7 +584,27 @@ end
 
 -- !squad partyrole                       list
 -- !squad partyrole <slot|name|me> <tank|melee|mage|ranged|auto>
-J.PARTYROLE_USAGE = '!squad partyrole <slot|name|me> tank|melee|mage|ranged|auto  (slot = the [number] in !squad list)'
+J.PARTYROLE_USAGE = '!squad partyrole <slot|name|me> tank|melee|mage|ranged|auto  (one or more: tank mage; slot = the [number] in !squad list)'
+
+-- (2026-12-01) "tank", "tank mage", "tank,mage" -> the stored value; "auto" -> 0; nil for a word that is no role
+function J.parseRoles(words)
+    local mask, any = 0, false
+    for _, w in ipairs(words or {}) do
+        for word in string.gmatch(string.lower(tostring(w)), '[%a]+') do
+            local r = J.ROLE[word]
+            if r == nil then
+                return nil
+            end
+
+            any = true
+            if r > 0 and not J.hasBit(mask, J.ROLE_BIT[r]) then
+                mask = mask + J.ROLE_BIT[r]
+            end
+        end
+    end
+
+    return any and J.roleValue(mask) or nil
+end
 
 -- the squad mate a chat argument names: its slot number (chat arguments are strings; findMate compares numbers), else
 -- its name in any case - the same lookup as the other !squad commands (camp)
@@ -580,7 +643,13 @@ function J.partyRoleCommand(player, squad, who, role, h)
         return
     end
 
-    local value = J.ROLE[string.lower(role or '')]
+    -- (2026-12-01) one or more roles: the words after the role (h.more) count too
+    local words = { role }
+    for _, extra in ipairs(h.more or {}) do
+        words[#words + 1] = extra
+    end
+
+    local value = role ~= nil and J.parseRoles(words) or nil
     if value == nil then
         say(player, J.PARTYROLE_USAGE)
         return
@@ -588,7 +657,7 @@ function J.partyRoleCommand(player, squad, who, role, h)
 
     if string.lower(who) == 'me' then
         J.setRole(player, nil, value)
-        say(player, string.format('You count as %s for your squad\'s Rule Sets now.', J.ROLE_NAME[value]))
+        say(player, string.format('You count as %s for your squad\'s Rule Sets now.', J.roleName(value)))
         return
     end
 
@@ -601,9 +670,9 @@ function J.partyRoleCommand(player, squad, who, role, h)
 
     local state = J.setRole(player, mate, value)
     if state and state.out then
-        say(player, string.format('%s counts as %s for Rule Sets now.', mate.name, J.ROLE_NAME[value]))
+        say(player, string.format('%s counts as %s for Rule Sets now.', mate.name, J.roleName(value)))
     else
-        say(player, string.format('%s counts as %s for Rule Sets from the next call.', mate.name, J.ROLE_NAME[value]))
+        say(player, string.format('%s counts as %s for Rule Sets from the next call.', mate.name, J.roleName(value)))
     end
 end
 
@@ -697,6 +766,9 @@ function J.thiefManaged(mob, lvl, target, now)
     local tank      = target and target:getTarget() or nil
     local tanking   = tank ~= nil and tank:getID() == mob:getID()
     local otherTank = tank ~= nil and not tanking and tank:isAlive()
+    -- (main.SQUAD_POSITION_FREE_ABILITIES) Sneak Attack works from any side and Trick Attack finds its receiver by role
+    -- (battleutils.cpp): the thief does not move for them and is ready as soon as it is in melee reach
+    local free      = (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1
 
     local function cancel(backoff)
         req = 0
@@ -710,10 +782,10 @@ function J.thiefManaged(mob, lvl, target, now)
     if target == nil or not target:isAlive() then
         cancel(false)
     elseif mob:hasStatusEffect(xi.effect.SNEAK_ATTACK) then
-        flank = tanking and 0 or 1 -- (keep the place behind until the hit used it)
+        flank = (tanking or free) and 0 or 1 -- (keep the place behind until the hit used it)
         cancel(false)
     elseif mob:hasStatusEffect(xi.effect.TRICK_ATTACK) then
-        flank = (otherTank and mob:checkDistance(target) <= 4) and 2 or 0
+        flank = (not free and otherTank and mob:checkDistance(target) <= 4) and 2 or 0
         cancel(false)
     elseif req ~= 0 and mob:hasRecast(xi.recast.ABILITY, req) then
         cancel(false) -- (used meanwhile, or on recast: nothing to prepare; trust recasts are kept by ability id)
@@ -728,6 +800,14 @@ function J.thiefManaged(mob, lvl, target, now)
             cancel(false)
         elseif now - mob:getLocalVar('SQUAD_SATA_REQ_AT') > J.REQUEST_SECS then
             cancel(true)
+        elseif free and (req == J.SA or req == J.TA) then
+            -- position-free: no flanking; Sneak Attack from melee reach, Trick Attack when the enemy fights someone (the
+            -- engine picks the receiver by role: the tank, else the enemy's target, else the most enmity)
+            if (req == J.SA and lvl < 15) or (req == J.TA and (lvl < 30 or tank == nil)) then
+                cancel(true)
+            elseif mob:checkDistance(target) < 4 then
+                ready = req
+            end
         elseif req == J.SA then
             if lvl < 15 or tanking then
                 cancel(true) -- (the enemy faces us: there is no getting behind it)

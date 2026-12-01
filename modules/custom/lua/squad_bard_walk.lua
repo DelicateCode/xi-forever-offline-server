@@ -148,7 +148,8 @@ function W.spot(bard, others, foe, group)
         pool = {}
         for _, p in ipairs(mages) do pool[#pool + 1] = p end
         for _, p in ipairs(fighters) do
-            if RANGED_JOBS[p:getMainJob()] or p:getLocalVar('SQUAD_ROLE') == 4 then pool[#pool + 1] = p end
+            local r = p:getLocalVar('SQUAD_ROLE') -- (2026-12-01: 16 + mask = several roles, bit 8 = ranged)
+            if RANGED_JOBS[p:getMainJob()] or r == 4 or (r > 16 and r <= 31 and math.floor((r - 16) / 8) % 2 == 1) then pool[#pool + 1] = p end
         end
     end
     local sx, sz = 0, 0

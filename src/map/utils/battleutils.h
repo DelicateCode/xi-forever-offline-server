@@ -192,6 +192,10 @@ auto GetEntityArmor(CBattleEntity* PEntity, SLOTTYPE Slot) -> CItemEquipment*;
 void        MakeEntityStandUp(CBattleEntity* PEntity);
 inline auto areInLine(uint8 firstPlayerWA, CBattleEntity* insidePlayer, CBattleEntity* outidePlayer) -> bool;
 auto        getAvailableTrickAttackChar(CBattleEntity* taUser, CBattleEntity* PMob) -> CBattleEntity*;
+// XI: Forever Offline: Sneak Attack, Trick Attack and Cover by a squad mate do not depend on where it stands
+// (main.SQUAD_POSITION_FREE_ABILITIES; utils/squad_position_free.h)
+auto IsSquadPositionFree(const CBattleEntity* PEntity) -> bool;
+auto IsBehindForSneakAttack(CBattleEntity* PAttacker, CBattleEntity* PDefender) -> bool;
 
 auto HasNinjaTool(CBattleEntity* PEntity, CSpell* PSpell, bool ConsumeTool) -> bool;
 

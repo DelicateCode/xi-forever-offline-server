@@ -85,3 +85,20 @@ TEST_CASE("Roll is unlucky")
     CHECK_FALSE(Matches(Check::Unlucky, NotARoll, 8, 0));
     CHECK_FALSE(Matches(Check::Unlucky, ChaosRoll, 12, 0));
 }
+
+TEST_CASE("Roll is / is not its lucky number (2026-12-01, Discord Syfin)")
+{
+    CHECK(Matches(Check::Lucky, ChaosRoll, 4, 0));
+    CHECK_FALSE(Matches(Check::Lucky, ChaosRoll, 3, 0));
+    CHECK(Matches(Check::Lucky, CorsairsRoll, 5, 0));
+    CHECK_FALSE(Matches(Check::Lucky, NotARoll, 4, 0));
+    CHECK_FALSE(Matches(Check::Lucky, ChaosRoll, 0, 0)); // (no roll)
+
+    // "Roll below 6 + not lucky": Double-Up on 1-3 and 5, stop on 4
+    CHECK(Matches(Check::NotLucky, ChaosRoll, 3, 0));
+    CHECK(Matches(Check::NotLucky, ChaosRoll, 5, 0));
+    CHECK_FALSE(Matches(Check::NotLucky, ChaosRoll, 4, 0));
+    CHECK_FALSE(Matches(Check::NotLucky, ChaosRoll, 0, 0));  // (no roll: false, so no Double-Up)
+    CHECK_FALSE(Matches(Check::NotLucky, ChaosRoll, 12, 0)); // (bust)
+    CHECK_FALSE(Matches(Check::NotLucky, NotARoll, 3, 0));
+}

@@ -113,11 +113,22 @@ ai.condition =
     ROLL_BELOW         = 51, -- (XI: Forever Offline, 2026-11-30) the roll the target's Double-Up chance is for is below a number (2-11)
     ROLL_BELOW_LUCKY   = 52, -- (XI: Forever Offline, 2026-11-30) ... below its lucky number
     ROLL_UNLUCKY       = 53, -- (XI: Forever Offline, 2026-11-30) ... on its unlucky number
+    ROLL_LUCKY         = 54, -- (XI: Forever Offline, 2026-12-01) ... on its lucky number
+    ROLL_NOT_LUCKY     = 55, -- (XI: Forever Offline, 2026-12-01) ... a roll that is not on its lucky number
+    IN_ROLE_TANK       = 56, -- (XI: Forever Offline, 2026-12-01) the target has the party role Tank (!squad partyrole, else the main job)
+    IN_ROLE_MELEE      = 57, -- (XI: Forever Offline, 2026-12-01) ... Melee
+    IN_ROLE_MAGE       = 58, -- (XI: Forever Offline, 2026-12-01) ... Mage (caster)
+    IN_ROLE_RANGED     = 59, -- (XI: Forever Offline, 2026-12-01) ... Ranged
+    NOT_IN_ROLE_TANK   = 60, -- (XI: Forever Offline, 2026-12-01) the target is a party member without the role Tank
+    NOT_IN_ROLE_MELEE  = 61, -- (XI: Forever Offline, 2026-12-01) ... without Melee
+    NOT_IN_ROLE_MAGE   = 62, -- (XI: Forever Offline, 2026-12-01) ... without Mage
+    NOT_IN_ROLE_RANGED = 63, -- (XI: Forever Offline, 2026-12-01) ... without Ranged
+    DISPELLABLE        = 64, -- (XI: Forever Offline, 2026-12-01) the target has an effect Dispel / Finale can remove now
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
--- (1 = the mate itself, 2 = the mate's combat target; squad_cond_subject.h)
+-- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)
 ai.SUBJECT_STEP = 0x1000
-ai.subject = { TARGET = 0, SELF = 1, ENEMY = 2 }
+ai.subject = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3 }
 ai.c = ai.condition
 
 -- Reaction

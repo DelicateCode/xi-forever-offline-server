@@ -597,8 +597,9 @@ auto CBattleEntity::GetRangedAttackRange() -> float
 
 auto CBattleEntity::GetRangedWeaponDelay(bool forTPCalc) -> int16
 {
-    CItemWeapon* PRange = dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_RANGED]);
-    CItemWeapon* PAmmo  = dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_AMMO]);
+    // (XI: Forever Offline, 2026-12-01) a squad mate's empty stand-in is no weapon (it carried the trust's melee delay)
+    CItemWeapon* PRange = RangedSlotWeapon(SLOT_RANGED);
+    CItemWeapon* PAmmo  = RangedSlotWeapon(SLOT_AMMO);
 
     // base delay
     int16 delay = 0;
@@ -894,7 +895,8 @@ auto CBattleEntity::GetRangedWeaponDmg() -> uint16
         }
     }
 
-    if (auto* weapon = dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_RANGED]))
+    // (XI: Forever Offline, 2026-12-01) a squad mate's empty stand-in adds no damage (it carried the trust's melee damage)
+    if (auto* weapon = RangedSlotWeapon(SLOT_RANGED))
     {
         if ((weapon->getReqLvl() > GetMLevel()) && dynamic_cast<const CCharEntity*>(this) != nullptr)
         {
@@ -909,7 +911,7 @@ auto CBattleEntity::GetRangedWeaponDmg() -> uint16
             dmg += weapon->getDamage() + weapon->getModifier(xi::Mod::DMG_RATING);
         }
     }
-    if (auto* ammo = dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_AMMO]))
+    if (auto* ammo = RangedSlotWeapon(SLOT_AMMO))
     {
         if ((ammo->getReqLvl() > GetMLevel()) && dynamic_cast<const CCharEntity*>(this) != nullptr)
         {
@@ -967,6 +969,10 @@ auto CBattleEntity::GetRangedWeaponRank() -> uint16
 
     // Check ranged slot first, otherwise use ammo if it's null (throwing weapons)
     CItemEquipment* item = m_Weapons[SLOT_RANGED] ? m_Weapons[SLOT_RANGED] : m_Weapons[SLOT_AMMO];
+    if (isSquadMate()) // (XI: Forever Offline, 2026-12-01) a squad mate's empty stand-in is no weapon
+    {
+        item = RangedSlotWeapon(SLOT_RANGED) != nullptr ? RangedSlotWeapon(SLOT_RANGED) : RangedSlotWeapon(SLOT_AMMO);
+    }
 
     if (auto* weapon = dynamic_cast<CItemWeapon*>(item))
     {
@@ -1184,6 +1190,17 @@ auto CBattleEntity::usesPlayerCombatModel() const -> bool
     return dynamic_cast<const CCharEntity*>(this) != nullptr || isSquadMate();
 }
 
+auto CBattleEntity::RangedSlotWeapon(SLOTTYPE slot) const -> CItemWeapon*
+{
+    auto* weapon = dynamic_cast<CItemWeapon*>(m_Weapons[slot]);
+    if (weapon != nullptr && isSquadMate() && weapon->getSkillType() == xi::SkillType::None)
+    {
+        return nullptr; // (the trust stand-in: squad.cpp applyEquipment copies only a bow, gun or throwing weapon into it)
+    }
+
+    return weapon;
+}
+
 auto CBattleEntity::ATT(SLOTTYPE slot) -> uint16
 {
     TracyZoneScoped;
@@ -1291,7 +1308,7 @@ auto CBattleEntity::RATT(uint16 bonusAtt) -> uint16
     if (usesPlayerCombatModel()) // (XI: Forever Offline) squad mates too: the ranged weapon's skill
     {
         strMultiplier = settings::get<float>("main.RANGED_STR_ATTACK_MULTIPLIER");
-        auto* weapon  = dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_RANGED]);
+        auto* weapon  = RangedSlotWeapon(SLOT_RANGED); // (XI: Forever Offline: a squad mate's empty stand-in is no weapon)
 
         // Return 0 if ranged weapon but no ammo
         if (weapon && weapon->getSkillType() != xi::SkillType::Throwing && dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_AMMO]) == nullptr)
@@ -1302,7 +1319,7 @@ auto CBattleEntity::RATT(uint16 bonusAtt) -> uint16
         // try ammo
         if (weapon == nullptr)
         {
-            weapon = dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_AMMO]);
+            weapon = RangedSlotWeapon(SLOT_AMMO);
         }
 
         if (weapon)
@@ -1385,7 +1402,7 @@ auto CBattleEntity::RACC(uint16 bonusAcc) -> uint16
 
     if (usesPlayerCombatModel()) // (XI: Forever Offline) squad mates too: the ranged weapon's skill
     {
-        auto* weapon = dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_RANGED]);
+        auto* weapon = RangedSlotWeapon(SLOT_RANGED); // (XI: Forever Offline: a squad mate's empty stand-in is no weapon)
 
         // Return 0 if ranged weapon but no ammo
         if (weapon && weapon->getSkillType() != xi::SkillType::Throwing && dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_AMMO]) == nullptr)
@@ -1396,7 +1413,7 @@ auto CBattleEntity::RACC(uint16 bonusAcc) -> uint16
         // try ammo
         if (weapon == nullptr)
         {
-            weapon = dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_AMMO]);
+            weapon = RangedSlotWeapon(SLOT_AMMO);
         }
 
         uint16 skillLevel = 0;

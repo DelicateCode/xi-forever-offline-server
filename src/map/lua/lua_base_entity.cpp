@@ -4430,6 +4430,16 @@ auto CLuaBaseEntity::getEquipID(SLOTTYPE slot) -> uint16
 
     // XI: Forever Offline (2026-11-30, squad ability checks) a squad mate's weapons and ammo (squad.cpp puts them in m_Weapons):
     // Angon and Throwing Tomahawk check the ammo slot
+    // (2026-12-01) every slot: the item the mate wears (CTrustEntity::squadEquip), as a player's equip id; the weapon stand-ins
+    // in m_Weapons are item 0, so they only answer when nothing is recorded (Aftermath reads the main weapon through this)
+    if (IsSquadMate(m_PBaseEntity) && slot <= 15)
+    {
+        if (const auto* PTrust = dynamic_cast<const CTrustEntity*>(m_PBaseEntity); PTrust != nullptr && PTrust->squadEquip(static_cast<uint8>(slot)) != 0)
+        {
+            return PTrust->squadEquip(static_cast<uint8>(slot));
+        }
+    }
+
     if (IsSquadMate(m_PBaseEntity) && slot <= SLOT_AMMO)
     {
         if (const CItem* PItem = static_cast<CBattleEntity*>(m_PBaseEntity)->m_Weapons[slot]; PItem != nullptr)
@@ -16735,7 +16745,8 @@ auto CLuaBaseEntity::addGambit(uint16 targ, const sol::table& predicates, const 
                             auto              predicateArg   = predicateTable.get<uint32>(2);
                             wrappedPredicates.emplace_back(predicateType, predicateArg);
                         }
-                        predicateGroups.emplace_back(logic, wrappedPredicates);
+                        // (XI: Forever Offline, 2026-12-01) the group is added once, below: it was added here AND there, so an
+                        // ai.logic.OR group was checked twice (the same result, but twice the work, and twice in every scan)
                     }
                     else
                     {

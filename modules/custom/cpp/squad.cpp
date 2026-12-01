@@ -298,7 +298,11 @@ void applyEquipment(CTrustEntity* PTrust, const sol::table& equip)
         const uint16 subId     = static_cast<uint16>(entry.second.as<uint32>());
         const auto*  subItem   = dynamic_cast<const CItemWeapon*>(xi::items::lookup<CItemEquipment>(subId));
         auto*        subWeapon = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_SUB]);
-        if (subItem == nullptr || subWeapon == nullptr || subItem->getDamage() == 0 || PTrust->getMod(xi::Mod::DUAL_WIELD) <= 0)
+        // (2026-12-01, Discord Syfin) a grip or strap has damage 1 and delay 999 in the item data, but no weapon skill: like a
+        // player's (battleutils::GetBaseDelay "isnt a grip"), only a sub item with a weapon skill is a second weapon. Before, a
+        // mate with Dual Wield "wielded" the grip: 999 more delay per swing, half TP per hit, the grip hitting as an off-hand.
+        if (subItem == nullptr || subWeapon == nullptr || subItem->getDamage() == 0 || subItem->getSkillType() == xi::SkillType::None ||
+            PTrust->getMod(xi::Mod::DUAL_WIELD) <= 0)
         {
             continue; // (a shield, a grip, or no Dual Wield)
         }
@@ -546,6 +550,23 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
         }
     }
 
+    // (2026-12-01, Discord Garrett: Mandau without Mercy Stroke) a weapon that brings its own weapon skill (item mod
+    // ADDS_WEAPONSKILL: the relics, the mythics, the weapon skill quest weapons ...): the mate gets it as a player does
+    // (charutils::BuildingCharWeaponSkills), whatever its job, skill level or quests. A weapon that must first be unlocked
+    // with weapon skill points does not give it: a squad mate's copy of an item has no points (a player's new one neither).
+    auto grantedBy = [PTrust](const uint8 slot) -> uint16
+    {
+        const auto* item = dynamic_cast<const CItemWeapon*>(xi::items::lookup<CItemEquipment>(PTrust->squadEquip(slot)));
+        if (item == nullptr || item->isUnlockable())
+        {
+            return 0;
+        }
+
+        return static_cast<uint16>(std::max<int16>(item->getModifier(xi::Mod::ADDS_WEAPONSKILL), 0));
+    };
+    const uint16 mainGranted   = grantedBy(SLOT_MAIN);
+    const uint16 rangedGranted = grantedBy(SLOT_RANGED);
+
     // Exactly the weapon skills a player of this job could use with this weapon right now: no Trust-only moves
     // (Peacebreaker and the like), none for another weapon, none above the skill level, none whose quest the player has not done.
     auto* owner = dynamic_cast<CCharEntity*>(PTrust->PMaster);
@@ -555,7 +576,7 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
     for (uint16 id = 1; id < MAX_WEAPONSKILL_ID; ++id)
     {
         auto* ws = battleutils::GetWeaponSkill(id);
-        if (ws == nullptr || ws->getJob(job) == 0)
+        if (ws == nullptr)
         {
             continue;
         }
@@ -567,10 +588,17 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
             continue;
         }
 
+        // (2026-12-01) the weapon's own weapon skill (above): kept with no other check, as for a player
+        const bool granted = (meleeMatch && id == mainGranted) || (rangedMatch && id == rangedGranted);
+        if (!granted && ws->getJob(job) == 0)
+        {
+            continue;
+        }
+
         // (2026-11-20, sparkiie) weapon skills that need a quest (Asuran Fists, Evisceration, Rampage...): the mate gets
         // the ones its player has unlocked. Ones with no skill level of their own need level 75, as for a player
         // (battleutils::CanUseWeaponskill). Before this they were always left out.
-        if (ws->getUnlockId() != 0)
+        if (!granted && ws->getUnlockId() != 0)
         {
             if (owner == nullptr || !charutils::hasLearnedWeaponskill(owner, ws->getUnlockId()) ||
                 (ws->getSkillLevel() == 0 && PTrust->GetMLevel() < 75))
@@ -579,7 +607,7 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
             }
         }
 
-        if (PTrust->GetSkill(static_cast<xi::SkillType>(ws->getType())) < ws->getSkillLevel())
+        if (!granted && PTrust->GetSkill(static_cast<xi::SkillType>(ws->getType())) < ws->getSkillLevel())
         {
             continue;
         }
@@ -2402,6 +2430,14 @@ class SquadModule : public CPPModule
         // ROLL_UNLUCKY: squad_roll_pick.h), a player's checks for a squad Corsair's abilities, rolls for party roles
         // (SQUAD_ROLL_ROLES, xi.squad.rollRecipient) and Wild Card / Random Deal for squad mates
         ::lua.set_function("SquadCorEngine", []() -> int32 { return 1; });
+        // (2026-12-01, Discord Syfin / Neet / Jaymz) marker: this xi_map has ROLL_LUCKY / ROLL_NOT_LUCKY, the role conditions
+        // (IN_ROLE_*) and the condition subject "its enemy's target" (squad_cond_subject.h EnemyTarget)
+        ::lua.set_function("SquadRoleCondEngine", []() -> int32 { return 1; });
+        // (2026-12-01) marker: one party role per main job, several roles per member (SQUAD_ROLE 16 + mask,
+        // squad_party_role.h) and the conditions NOT_IN_ROLE_*
+        ::lua.set_function("SquadRoleNotEngine", []() -> int32 { return 1; });
+        // (2026-12-01) marker: DISPELLABLE, and an "or" group added once by addGambit (Rule Set conditions joined by Or)
+        ::lua.set_function("SquadLogicEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadTryAbilityRaw", squadTryAbility);
         ::lua.set_function("GetSquad", getSquad);
         ::lua.set_function("SaveSquadMate", saveSquadMate);

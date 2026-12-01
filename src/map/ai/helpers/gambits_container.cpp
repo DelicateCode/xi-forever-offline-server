@@ -27,6 +27,7 @@
 #include "squad_cond_subject.h"
 #include "squad_pact_rule.h"
 #include "squad_reaction.h"
+#include "squad_party_role.h"
 #include "squad_roll_pick.h"
 #include "squad_threat.h"
 #include "trust_enmity_target.h"
@@ -687,21 +688,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             // the single-role targets' below (a party role set with !squad partyrole decides; else the main job).
             auto inRole = [this](CBattleEntity* PMember, uint8 bit) -> bool
             {
-                const auto role = squadRole(PMember);
-                const auto job  = PMember->GetMJob();
-                switch (bit)
-                {
-                    case 1:
-                        return role == 1 || (role == 0 && (job == xi::Job::PLD || job == xi::Job::RUN));
-                    case 2:
-                        return role == 2 || (role == 0 && melee_jobs.contains(job));
-                    case 4:
-                        return role == 3 || (role == 0 && caster_jobs.contains(job));
-                    case 8:
-                        return role == 4 || (role == 0 && (job == xi::Job::RNG || job == xi::Job::COR));
-                    default:
-                        return false;
-                }
+                return InRole(PMember, bit);
             };
             auto anyRole = [&inRole](CBattleEntity* PMember, uint8 bits) -> bool
             {
@@ -733,10 +720,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     // XI: Forever Offline (job expansion): a role the squad set for a member (!squad partyrole) decides; without
-                    // one, the main job (as before)
-                    const auto role = squadRole(PMember);
-                    if (isValidMember(target, PMember) &&
-                        (role == 1 || (role == 0 && (PMember->GetMJob() == xi::Job::PLD || PMember->GetMJob() == xi::Job::RUN))))
+                    // one, the main job (2026-12-01: one role per job, several roles possible: InRole, squad_party_role.h)
+                    if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Tank))
                     {
                         potentialTargets.push_back(PMember);
                     }
@@ -748,9 +733,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             // clang-format off
                 static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
-                    const auto role = squadRole(PMember);
-                    if (isValidMember(target, PMember) &&
-                        (role == 2 || (role == 0 && melee_jobs.contains(PMember->GetMJob()))))
+                    if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Melee))
                     {
                         potentialTargets.push_back(PMember);
                     }
@@ -762,9 +745,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             // clang-format off
                 static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
-                    const auto role = squadRole(PMember);
-                    if (isValidMember(target, PMember) &&
-                        (role == 4 || (role == 0 && (PMember->GetMJob() == xi::Job::RNG || PMember->GetMJob() == xi::Job::COR))))
+                    if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Ranged))
                     {
                         potentialTargets.push_back(PMember);
                     }
@@ -776,9 +757,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             // clang-format off
                 static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
-                    const auto role = squadRole(PMember);
-                    if (isValidMember(target, PMember) &&
-                        (role == 3 || (role == 0 && caster_jobs.contains(PMember->GetMJob()))))
+                    if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Mage))
                     {
                         potentialTargets.push_back(PMember);
                     }
@@ -1661,6 +1640,19 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     }
 }
 
+// XI: Forever Offline: does a member have a party role (bit 1 tank, 2 melee, 4 caster, 8 ranged)? A party role set with
+// !squad partyrole decides; else the main job. The role targets (Bard role targeting) and the IN_ROLE_* conditions use it.
+auto CGambitsContainer::InRole(const CBattleEntity* PMember, uint8 bit) const -> bool
+{
+    if (PMember == nullptr)
+    {
+        return false;
+    }
+
+    // (2026-12-01) one role per main job, or the roles set for the member (several possible): squad_party_role.h
+    return squad::partyrole::Has(squadRole(const_cast<CBattleEntity*>(PMember)), static_cast<uint8_t>(PMember->GetMJob()), bit);
+}
+
 auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool
 {
     TracyZoneScoped;
@@ -1685,6 +1677,11 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             namespace cs            = squad::condsubject;
             const auto     subject  = cs::SubjectOf(raw);
             CBattleEntity* PSubject = subject == cs::Subject::Self ? static_cast<CBattleEntity*>(POwner) : POwner->GetBattleTarget();
+            if (subject == cs::Subject::EnemyTarget)
+            {
+                // (2026-12-01, Discord Neet / Jaymz) whom the mate's enemy is attacking: the enemy's own battle target
+                PSubject = PSubject != nullptr && !PSubject->isDead() ? PSubject->GetBattleTarget() : nullptr;
+            }
             PredicateGroup_t one(G_LOGIC::AND, { Predicate_t(static_cast<G_CONDITION>(cs::BaseOf(raw)), predicate.condition_arg) });
             predicateResults.push_back(!cs::UnknownSubject(raw) && PSubject != nullptr && !PSubject->isDead() &&
                                        CheckTrigger(PSubject, gambit, predicateGroupIndex, one));
@@ -1917,9 +1914,16 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(triggerTarget->StatusEffectContainer->HasErasableEffect());
                 continue;
             }
+            case G_CONDITION::DISPELLABLE:
+            {
+                predicateResults.push_back(triggerTarget->StatusEffectContainer->HasDispelableEffect());
+                continue;
+            }
             case G_CONDITION::ROLL_BELOW:
             case G_CONDITION::ROLL_BELOW_LUCKY:
             case G_CONDITION::ROLL_UNLUCKY:
+            case G_CONDITION::ROLL_LUCKY:
+            case G_CONDITION::ROLL_NOT_LUCKY:
             {
                 // (2026-11-30, squad Corsair Gambits) the roll the target's Double-Up chance is for: corsair.lua corsairSetup puts
                 // the roll's ability id in the chance's source type param and the roll's effect in its sub power; that roll
@@ -1935,10 +1939,48 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                     }
                 }
 
-                const auto check = predicate.condition == G_CONDITION::ROLL_BELOW         ? squad::roll::Check::Below
-                                   : predicate.condition == G_CONDITION::ROLL_BELOW_LUCKY ? squad::roll::Check::BelowLucky
-                                                                                          : squad::roll::Check::Unlucky;
+                auto check = squad::roll::Check::Below;
+                switch (predicate.condition)
+                {
+                    case G_CONDITION::ROLL_BELOW_LUCKY:
+                        check = squad::roll::Check::BelowLucky;
+                        break;
+                    case G_CONDITION::ROLL_UNLUCKY:
+                        check = squad::roll::Check::Unlucky;
+                        break;
+                    case G_CONDITION::ROLL_LUCKY:
+                        check = squad::roll::Check::Lucky;
+                        break;
+                    case G_CONDITION::ROLL_NOT_LUCKY:
+                        check = squad::roll::Check::NotLucky;
+                        break;
+                    default:
+                        break;
+                }
+
                 predicateResults.push_back(squad::roll::Matches(check, abilityId, total, predicate.condition_arg & 0xFF));
+                continue;
+            }
+            case G_CONDITION::IN_ROLE_TANK:
+            case G_CONDITION::IN_ROLE_MELEE:
+            case G_CONDITION::IN_ROLE_MAGE:
+            case G_CONDITION::IN_ROLE_RANGED:
+            case G_CONDITION::NOT_IN_ROLE_TANK:
+            case G_CONDITION::NOT_IN_ROLE_MELEE:
+            case G_CONDITION::NOT_IN_ROLE_MAGE:
+            case G_CONDITION::NOT_IN_ROLE_RANGED:
+            {
+                // (2026-12-01, Discord Neet; "is not": the owner) the subject's party role. A monster has none: false either way.
+                namespace pr     = squad::partyrole;
+                const auto  c    = predicate.condition;
+                const bool  neg  = c == G_CONDITION::NOT_IN_ROLE_TANK || c == G_CONDITION::NOT_IN_ROLE_MELEE ||
+                                  c == G_CONDITION::NOT_IN_ROLE_MAGE || c == G_CONDITION::NOT_IN_ROLE_RANGED;
+                const uint8 bit  = (c == G_CONDITION::IN_ROLE_TANK || c == G_CONDITION::NOT_IN_ROLE_TANK)     ? pr::Tank
+                                   : (c == G_CONDITION::IN_ROLE_MELEE || c == G_CONDITION::NOT_IN_ROLE_MELEE) ? pr::Melee
+                                   : (c == G_CONDITION::IN_ROLE_MAGE || c == G_CONDITION::NOT_IN_ROLE_MAGE)   ? pr::Mage
+                                                                                                              : pr::Ranged;
+                const bool member = triggerTarget->objtype == TYPE_PC || triggerTarget->objtype == TYPE_TRUST || triggerTarget->objtype == TYPE_PET;
+                predicateResults.push_back(member && (neg ? !InRole(triggerTarget, bit) : InRole(triggerTarget, bit)));
                 continue;
             }
             case G_CONDITION::STATUS_FLAG:
@@ -2959,7 +3001,9 @@ auto CGambitsContainer::PartyHasTank() -> bool
             auto       jobType = PMember->GetMJob();
             const auto role    = squadRole(PMember); // XI: Forever Offline (job expansion): an explicit squad party role decides
 
-            if (role == 1 || (role == 0 && (jobType == xi::Job::NIN || jobType == xi::Job::PLD || jobType == xi::Job::RUN)))
+            // (2026-12-01) a role set for the member decides (Tank among them); by job: PLD, RUN and, as before, NIN
+            const bool byJob = role == 0 || role == squad::partyrole::MultiBase;
+            if (InRole(PMember, squad::partyrole::Tank) || (byJob && jobType == xi::Job::NIN))
             {
                 hasTank = true;
             }

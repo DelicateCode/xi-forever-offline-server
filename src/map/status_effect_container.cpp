@@ -897,6 +897,16 @@ auto CStatusEffectContainer::HasErasableEffect() -> bool
     return std::ranges::any_of(m_StatusEffectSet, [](const auto& PStatusEffect) { return isErasableNow(*PStatusEffect); });
 }
 
+auto CStatusEffectContainer::HasDispelableEffect() -> bool
+{
+    return std::ranges::any_of(m_StatusEffectSet,
+                               [](const auto& PStatusEffect)
+                               {
+                                   return PStatusEffect->HasEffectFlag(xi::StatusEffectFlag::Dispelable) && PStatusEffect->GetDuration() > 0s &&
+                                          !PStatusEffect->isDeleted();
+                               });
+}
+
 auto CStatusEffectContainer::EraseStatusEffect() -> xi::StatusEffect
 {
     TracyZoneScoped;

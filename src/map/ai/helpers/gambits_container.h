@@ -155,6 +155,25 @@ enum class G_CONDITION : uint16
     ROLL_BELOW         = 51,
     ROLL_BELOW_LUCKY   = 52,
     ROLL_UNLUCKY       = 53,
+    // XI: Forever Offline (2026-12-01, Discord Syfin): the roll is / is not its lucky number ("Double-Up below 6 but stop on 4")
+    ROLL_LUCKY         = 54,
+    ROLL_NOT_LUCKY     = 55,
+    // XI: Forever Offline (2026-12-01, Discord Neet / Jaymz): the subject has a party role (the role targets' roles: a
+    // !squad partyrole setting, else the main job). With the subject "its enemy's target" (squad_cond_subject.h):
+    // "Enemy | Its enemy's target: is a Mage -> Provoke".
+    IN_ROLE_TANK       = 56,
+    IN_ROLE_MELEE      = 57,
+    IN_ROLE_MAGE       = 58,
+    IN_ROLE_RANGED     = 59,
+    // XI: Forever Offline (2026-12-01, the owner) the subject is a party member WITHOUT that role ("Its enemy's target is not a
+    // Tank -> Provoke"). False on a monster, as the roles above.
+    NOT_IN_ROLE_TANK   = 60,
+    NOT_IN_ROLE_MELEE  = 61,
+    NOT_IN_ROLE_MAGE   = 62,
+    NOT_IN_ROLE_RANGED = 63,
+    // XI: Forever Offline (2026-12-01, the owner) the target has an effect Dispel / Finale can remove now (HasDispelableEffect:
+    // the Dispelable flag and a duration), the counterpart of ERASABLE. No argument. "Its enemy: has a dispellable buff".
+    DISPELLABLE        = 64,
 };
 
 enum class G_REACTION : uint16
@@ -379,6 +398,7 @@ public:
     uint16                    tp_value{};
 
 private:
+    auto InRole(const CBattleEntity* PMember, uint8 bit) const -> bool; // XI: Forever Offline: role bit 1 tank, 2 melee, 4 caster, 8 ranged
     auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool;
     auto TryTrustSkill(bool dryRun = false) -> bool;                            // (dryRun: XI: Forever Offline, gambits_sata.h)
     auto TrySettingsTrustSkill(CBattleEntity* target, bool dryRun = false) -> bool; // the OPEN_AT_TP .. AT_TP triggers

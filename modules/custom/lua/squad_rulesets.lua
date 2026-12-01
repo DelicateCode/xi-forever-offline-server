@@ -67,7 +67,8 @@ R.MAX_BURST_TIER = 6
 -- (F18) wake = true: "Wake to act": the rule may run while the mate rests in a fight.
 -----------------------------------
 R.MAX_CONDS = 4
-R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2 }
+-- (2026-12-01) ENEMY_TARGET: the one the mate's enemy is attacking (needs R.roleCondReady)
+R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3 }
 R.SUBJECT_STEP = 0x1000
 -- conditions that do not read a subject (a subject on them would mean nothing)
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
@@ -107,7 +108,7 @@ function R.needsConds(list)
     end
 
     for _, c in ipairs(list) do
-        if type(c) == 'table' and c.of ~= nil and c.of ~= 'TARGET' then
+        if type(c) == 'table' and ((c.of ~= nil and c.of ~= 'TARGET') or c.orPrev == true) then
             return true
         end
     end
@@ -129,6 +130,28 @@ function R.setConds(rule, list)
     end
 
     return rule
+end
+
+-- (2026-12-01, the owner: and / or) a condition with orPrev = true is joined to the one before it by "or"; the others are
+-- joined by "and". The groups are the engine's own (gambits_container.cpp: every group must hold; within an "or" group one
+-- is enough): A, B or C, D = A and (B or C) and D. Returns { { cond, cond }, { cond }, ... } in order.
+function R.condGroups(list)
+    local groups = {}
+    for i, c in ipairs(list or {}) do
+        if i > 1 and type(c) == 'table' and c.orPrev == true and #groups > 0 then
+            table.insert(groups[#groups], c)
+        else
+            groups[#groups + 1] = { c }
+        end
+    end
+
+    return groups
+end
+
+-- true when xi_map has DISPELLABLE and adds an "or" group once (squad.cpp registers SquadLogicEngine)
+R.LOGIC_NAMES = { DISPELLABLE = true }
+function R.logicReady()
+    return type(rawget(_G, 'SquadLogicEngine')) == 'function'
 end
 
 -- the engine's condition id for a subject: id + subject * SUBJECT_STEP
@@ -189,6 +212,16 @@ R.CONDITIONS =
     -- number (2-11), below its lucky number, or on its unlucky number. "Self: Roll below 9 -> Double-Up" Double-Ups until 9
     -- or more; false with no Double-Up chance. Needs that map server (R.corReady).
     ROLL_BELOW = { 2, 11 }, ROLL_BELOW_LUCKY = 'none', ROLL_UNLUCKY = 'none',
+    -- (2026-12-01, Discord Syfin) ... on / not on its lucky number: "Self: Roll below 6 + Roll not lucky -> Double-Up" stops on
+    -- Chaos Roll's 4. (Discord Neet / Jaymz) the subject has a party role (a !squad partyrole setting, else the main job):
+    -- "Enemy | Its enemy's target: In role Mage -> Provoke". Need that map server (R.roleCondReady).
+    ROLL_LUCKY = 'none', ROLL_NOT_LUCKY = 'none',
+    IN_ROLE_TANK = 'none', IN_ROLE_MELEE = 'none', IN_ROLE_MAGE = 'none', IN_ROLE_RANGED = 'none',
+    -- (2026-12-01, the owner) ... a member WITHOUT that role ("Its enemy's target: not a Tank -> Provoke"). R.roleNotReady
+    NOT_IN_ROLE_TANK = 'none', NOT_IN_ROLE_MELEE = 'none', NOT_IN_ROLE_MAGE = 'none', NOT_IN_ROLE_RANGED = 'none',
+    -- (2026-12-01, the owner) the target has an effect Dispel / Finale can remove now (the Dispelable flag and a duration):
+    -- "Its enemy: has a dispellable buff -> Dispel". R.logicReady
+    DISPELLABLE = 'none',
     -- (F2, 2026-11-25) counts, { cmp = AT_LEAST | EXACTLY | AT_MOST | MORE_THAN | FEWER_THAN, count = n, ... }:
     --   PARTY_COUNT { status = NAME or 'ASLEEP' (Sleep, Sleep II, Lullaby) or nil (everyone) }: living party members within
     --               20 yalms of the mate, the mate included, e.g. { status = 'ASLEEP', cmp = 'AT_LEAST', count = 2 } -> Curaga
@@ -250,6 +283,20 @@ end
 R.COR_NAMES = { ROLL_BELOW = true, ROLL_BELOW_LUCKY = true, ROLL_UNLUCKY = true }
 function R.corReady()
     return type(rawget(_G, 'SquadCorEngine')) == 'function'
+end
+
+-- (2026-12-01) true when xi_map has ROLL_LUCKY / ROLL_NOT_LUCKY, the role conditions and the subject ENEMY_TARGET
+-- (squad.cpp registers SquadRoleCondEngine)
+R.ROLE_COND_NAMES = { ROLL_LUCKY = true, ROLL_NOT_LUCKY = true, IN_ROLE_TANK = true, IN_ROLE_MELEE = true,
+                      IN_ROLE_MAGE = true, IN_ROLE_RANGED = true }
+function R.roleCondReady()
+    return type(rawget(_G, 'SquadRoleCondEngine')) == 'function'
+end
+
+-- (2026-12-01) true when xi_map has NOT_IN_ROLE_* and reads several party roles per member (squad.cpp SquadRoleNotEngine)
+R.ROLE_NOT_NAMES = { NOT_IN_ROLE_TANK = true, NOT_IN_ROLE_MELEE = true, NOT_IN_ROLE_MAGE = true, NOT_IN_ROLE_RANGED = true }
+function R.roleNotReady()
+    return type(rawget(_G, 'SquadRoleNotEngine')) == 'function'
 end
 
 -- (2026-11-30) true when xi_map runs Blood Pact rule actions (squad.cpp registers SquadPactEngine)
@@ -473,16 +520,42 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, 2026-11-30 Corsair)'
     end
 
-    -- (F22) the subject: only the keys 1, 2 and of
+    if R.ROLE_COND_NAMES[name] and not R.roleCondReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-01)'
+    end
+
+    if R.ROLE_NOT_NAMES[name] and not R.roleNotReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-01 roles)'
+    end
+
+    -- (F22) the subject: only the keys 1, 2, of and (2026-12-01) orPrev
     for k in pairs(cond) do
-        if k ~= 1 and k ~= 2 and k ~= 'of' then
-            return 'a condition takes { NAME, argument, of = SELF|ENEMY|TARGET } only'
+        if k ~= 1 and k ~= 2 and k ~= 'of' and k ~= 'orPrev' then
+            return 'a condition takes { NAME, argument, of = SELF|ENEMY|ENEMY_TARGET|TARGET, orPrev = true } only'
         end
+    end
+
+    if cond.orPrev ~= nil then
+        if cond.orPrev ~= true then
+            return 'orPrev is true or left out'
+        elseif not R.logicReady() then
+            return 'conditions joined by "or" need the updated map server (xi_map, 2026-12-01 logic)'
+        elseif name == 'OUT_OF_COMBAT' then
+            return 'Out of combat cannot be joined by "or" (it decides when the whole rule runs)'
+        end
+    end
+
+    if R.LOGIC_NAMES[name] and not R.logicReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-01 logic)'
     end
 
     if cond.of ~= nil then
         if R.SUBJECTS[cond.of] == nil then
-            return 'of must be TARGET, SELF or ENEMY'
+            return 'of must be TARGET, SELF or ENEMY (or ENEMY_TARGET)'
+        end
+
+        if cond.of == 'ENEMY_TARGET' and not R.roleCondReady() then
+            return 'a condition about ENEMY_TARGET needs the updated map server (xi_map, 2026-12-01)'
         end
 
         if cond.of ~= 'TARGET' then
@@ -841,6 +914,11 @@ function R.ruleProblems(rule)
                 problem = conditionProblem(c)
                 if problem then
                     out[#out + 1] = string.format('conds[%d]: %s', i, problem)
+                elseif i == 1 and type(c) == 'table' and c.orPrev ~= nil then
+                    out[#out + 1] = 'conds[1]: the first condition cannot be joined by "or" (there is none before it)'
+                elseif i > 1 and type(c) == 'table' and c.orPrev == true and type(rule.conds[i - 1]) == 'table'
+                    and rule.conds[i - 1][1] == 'OUT_OF_COMBAT' then
+                    out[#out + 1] = string.format('conds[%d]: Out of combat cannot be joined by "or" (it decides when the whole rule runs)', i)
                 end
             end
         end
@@ -857,10 +935,14 @@ function R.ruleProblems(rule)
             end
         end
 
-        -- (F22) a subject needs the conds shape (cond / cond2 always meant the rule's target)
+        -- (F22) a subject needs the conds shape (cond / cond2 always meant the rule's target); (2026-12-01) so does "or"
         for _, c in ipairs({ rule.cond, rule.cond2 }) do
             if type(c) == 'table' and c.of ~= nil and c.of ~= 'TARGET' then
                 out[#out + 1] = 'a condition with of = ' .. tostring(c.of) .. ' goes in conds'
+            end
+
+            if type(c) == 'table' and c.orPrev ~= nil then
+                out[#out + 1] = 'conditions joined by "or" go in conds'
             end
         end
     end

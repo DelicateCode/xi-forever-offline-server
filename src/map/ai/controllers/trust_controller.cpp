@@ -197,14 +197,43 @@ auto CTrustController::PartyFoes(CCharEntity* PMaster, const position_t& anchor,
     return out;
 }
 
+namespace
+{
+// (2026-12-01, Discord Josh / FalconX51; the owner's choice) the monster the camp fights first: the one the puller brought.
+// squad.lua sets SQUAD_CAMP_FOCUS (its targid) on the player when a pull reaches camp; with an early pull the new monster
+// waits until the one before is dead. Links and anything else that comes are fought after it. None while it is gone.
+auto campFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
+{
+    const auto targid = PMaster != nullptr ? PMaster->GetLocalVar("SQUAD_CAMP_FOCUS") : 0;
+    if (targid == 0)
+    {
+        return nullptr;
+    }
+
+    auto* PMob = dynamic_cast<CMobEntity*>(PMaster->GetEntity(static_cast<uint16>(targid), TYPE_MOB));
+    if (PMob == nullptr || PMob->isDead() || PMob->status == xi::Status::Disappear || !PMob->PAI->IsEngaged() ||
+        distance(PMob->loc.p, camp) > CampFightRadius)
+    {
+        return nullptr;
+    }
+
+    return PMob;
+}
+} // namespace
+
 // FFXI Offline squad (B1): the nearest monster fighting the party at this camp. The one a mate is pulling in is left to the pull
-// (squad.lua holds the camp until it is close, so nobody runs out to meet it), as before.
+// (squad.lua holds the camp until it is close, so nobody runs out to meet it), as before. (2026-12-01) The camp's focus first.
 auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
 {
     auto* PMaster = dynamic_cast<CCharEntity*>(POwner->PMaster);
     if (PMaster == nullptr)
     {
         return nullptr;
+    }
+
+    if (auto* PFocus = campFocus(PMaster, camp); PFocus != nullptr)
+    {
+        return PFocus;
     }
 
     std::vector<uint16> pulling;
@@ -427,6 +456,15 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
         {
             PTrust->PAI->Internal_Disengage();
             m_CombatEndTime = m_Tick;
+        }
+        else if (!PMaster->PAI->IsEngaged())
+        {
+            // (2026-12-01) the camp's focus first (campFocus): the pulled monster before links, the old one before an early
+            // pull's new one. While you fight yourself, your target decides, as before.
+            if (auto* PFocus = campFocus(PMaster, camp); PFocus != nullptr && PFocus != PTarget)
+            {
+                PTrust->PAI->Internal_ChangeTarget(EntityId(PFocus));
+            }
         }
     }
     else if (!PMaster->PAI->IsEngaged())
@@ -1276,6 +1314,23 @@ auto hasRangedWeapon(const CTrustEntity* PTrust) -> bool
     const auto* ammo = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_AMMO]);
     return ammo && ammo->getSkillType() == xi::SkillType::Throwing;
 }
+
+// (2026-12-01, Discord Josh / FalconX51) the puller's opener (local var SQUAD_PULL_OPENER, squad.lua: !squad opener):
+// 0 Auto (a pull spell, else a shot, as before), 1 Ranged, 2 Spell, 3 Provoke. A choice the mate cannot make right now
+// (no ranged weapon, no pull spell, no Provoke from its main or support job) falls back to Auto, so the pull still happens.
+constexpr uint16 AbilityProvoke = 35;
+
+auto knowsProvoke(const CTrustEntity* PTrust) -> bool
+{
+    auto* PAbility = ability::GetAbility(AbilityProvoke);
+    if (PAbility == nullptr)
+    {
+        return false;
+    }
+
+    return (PTrust->GetMJob() == xi::Job::WAR && PTrust->GetMLevel() >= PAbility->getLevel()) ||
+           (PTrust->GetSJob() == xi::Job::WAR && PTrust->GetSLevel() >= PAbility->getLevel());
+}
 } // namespace
 
 auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& camp) -> Task<void>
@@ -1316,11 +1371,30 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
             co_return;
         }
 
+        // (2026-12-01) the opener the player chose for this puller (knowsProvoke above); what it cannot do falls back to Auto
+        const auto  openerChoice = PTrust->GetLocalVar("SQUAD_PULL_OPENER");
+        const auto  pullSpell    = campPullSpell(PTrust);
+        const bool  canShoot     = hasRangedWeapon(PTrust);
+        const bool  useProvoke   = openerChoice == 3 && knowsProvoke(PTrust);
+        const bool  useSpell     = !useProvoke && pullSpell.has_value() && !(openerChoice == 1 && canShoot);
+        const bool  useShot      = !useProvoke && canShoot && !(openerChoice == 2 && pullSpell.has_value());
+
         // (2026-11-28, Discord "Squad Members pulling from below ground", Beadeaux) a shot or spell only with the monster in
         // sight: before, one in the room under the floor was opened on through the floor. Not in sight: the puller walks on.
         if (away <= CampPullShootRange && tick - m_CampPullTry > 4s && PTrust->CanSeeTarget(PMob))
         {
-            if (const auto spell = campPullSpell(PTrust); spell && away <= CampPullCastRange)
+            if (useProvoke)
+            {
+                auto* PProvoke = ability::GetAbility(AbilityProvoke);
+                if (PProvoke != nullptr && away <= PProvoke->getRange() - 1.0f && Ability(EntityId(PMob), AbilityProvoke))
+                {
+                    PTrust->PAI->PathFind->Clear();
+                    m_CampPullTry = tick;
+                    co_return;
+                }
+            }
+
+            if (const auto spell = useSpell ? pullSpell : std::nullopt; spell && away <= CampPullCastRange)
             {
                 PTrust->PAI->PathFind->Clear();
                 m_CampPullTry = tick;
@@ -1338,7 +1412,7 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
                 PTrust->SetLocalVar("SQUAD_PULL_SHOTS", 0);
             }
 
-            if (hasRangedWeapon(PTrust) && PTrust->GetLocalVar("SQUAD_PULL_SHOTS") < 3 &&
+            if (useShot && PTrust->GetLocalVar("SQUAD_PULL_SHOTS") < 3 &&
                 away <= std::min(CampPullShootRange, PTrust->GetRangedAttackRange() - 1.0f))
             {
                 PTrust->PAI->PathFind->Clear();
@@ -1350,7 +1424,7 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
         }
 
         // a shooter already in range waits for its next try where it stands instead of walking up to the monster
-        if (hasRangedWeapon(PTrust) && PTrust->GetLocalVar("SQUAD_PULL_SHOT_AT") == PMob->targid && PTrust->GetLocalVar("SQUAD_PULL_SHOTS") < 3 &&
+        if (useShot && PTrust->GetLocalVar("SQUAD_PULL_SHOT_AT") == PMob->targid && PTrust->GetLocalVar("SQUAD_PULL_SHOTS") < 3 &&
             away <= std::min(CampPullShootRange, PTrust->GetRangedAttackRange() - 1.0f) && tick - m_CampPullTry <= 4s)
         {
             PTrust->PAI->PathFind->Clear();
@@ -1743,7 +1817,14 @@ auto CTrustController::RangedAttack(const EntityId target) -> bool
     TracyZoneScoped;
 
     timer::duration rangedDelay = 10s;
-    if (const CItemWeapon* PRange = dynamic_cast<CItemWeapon*>(POwner->m_Weapons[SLOT_RANGED]))
+    // (XI: Forever Offline, 2026-12-01) a squad mate throwing ammo (shuriken) waits by that ammo, not by its empty ranged stand-in
+    const CItemWeapon* PRange = POwner->isSquadMate() ? POwner->RangedSlotWeapon(SLOT_RANGED) : dynamic_cast<CItemWeapon*>(POwner->m_Weapons[SLOT_RANGED]);
+    if (PRange == nullptr && POwner->isSquadMate())
+    {
+        PRange = POwner->RangedSlotWeapon(SLOT_AMMO);
+    }
+
+    if (PRange != nullptr)
     {
         rangedDelay = std::chrono::milliseconds(PRange->getDelay());
     }
