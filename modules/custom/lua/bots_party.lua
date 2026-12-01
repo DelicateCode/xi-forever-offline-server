@@ -84,6 +84,29 @@ function P.standOff(bot)
     return o and STAND_OFF[o.range] or nil
 end
 
+-----------------------------------
+-- (2026-11-30, Discord SprinklesAK B15: "bots I play with regularly should come back with the same Rule Set") what you
+-- gave a bot is also saved on your character, per bot: [BotRS]<bot id> = set number * 100 + the bot's main job,
+-- [BotOpt]<bot id> = role * 10 + range + 1 (0: nothing saved). When the bot plays in your party again (rejoins, after a
+-- restart) it comes back, once per time it joins. "!bots gambit <Name> off" and auto/job settings forget them.
+-----------------------------------
+local restored = {} -- [bot id] = owner char id it was restored for (until it leaves that party)
+
+local function remember(player, bot, key, value)
+    pcall(function()
+        player:setCharVar(key .. bot:getID(), value)
+    end)
+end
+
+local function savedOpts(player, bot)
+    local o = opts[bot:getID()]
+    if o and o.owner == player:getID() and (o.role ~= 0 or o.range ~= 0) then
+        remember(player, bot, '[BotOpt]', o.role * 10 + o.range + 1)
+    else
+        remember(player, bot, '[BotOpt]', 0)
+    end
+end
+
 -- key 'role' (0-4) or 'range' (0-3); returns ok, text
 function P.setOpt(player, bot, key, value)
     if not inPartyOf(bot, player:getID()) then
@@ -107,6 +130,7 @@ function P.setOpt(player, bot, key, value)
             bot:setLocalVar('SQUAD_ROLE', value)
         end)
     end
+    savedOpts(player, bot)
 
     local what = key == 'role' and (value == 0 and 'its role by its job' or ('the ' .. names[value] .. ' role'))
         or (value == 0 and 'the range its job likes' or (names[value] .. ' range'))
@@ -195,6 +219,10 @@ end
 
 -- (bots.lua, every think while it has no real player to follow) the Rule Set and the settings end with the party
 function P.dropIfLeft(bot)
+    local mark = restored[bot:getID()]
+    if mark and not inPartyOf(bot, mark) then
+        restored[bot:getID()] = nil      -- (2026-11-30) it left that party: restored again when it next joins
+    end
     optsOf(bot)
     local t = temp[bot:getID()]
     if t and not inPartyOf(bot, t.owner) then
@@ -210,6 +238,7 @@ function P.setTemp(player, bot, num)
 
     if num == nil then
         temp[bot:getID()] = nil
+        remember(player, bot, '[BotRS]', 0)
         return true, bot:getName() .. ' is back on its own job rules.'
     end
 
@@ -231,6 +260,7 @@ function P.setTemp(player, bot, num)
         temp[bot:getID()] = nil
         return false, string.format('%s can use none of the rules of Rule Set %d at level %d.', bot:getName(), num, bot:getMainLvl())
     end
+    remember(player, bot, '[BotRS]', num * 100 + bot:getMainJob())
 
     local text = string.format('%s uses Rule Set %d (%s) while it is in your party.', bot:getName(), num, tostring(set.name))
     -- (2026-11-30, Discord SprinklesAK) say which rules a bot cannot use, instead of leaving them silently unused
@@ -250,6 +280,66 @@ function P.setTemp(player, bot, num)
     end
 
     return true, text
+end
+
+-- (bots.lua, while the bot plays with its real player) bring back what that player saved for it, once per joining.
+-- Returns the text told to the player, or nil.
+function P.restore(bot, player)
+    local id = bot:getID()
+    if restored[id] == player:getID() then
+        return nil
+    end
+    restored[id] = player:getID()
+    local said = {}
+    local okOpt, packed = pcall(function()
+        return player:getCharVar('[BotOpt]' .. id)
+    end)
+    packed = okOpt and tonumber(packed) or 0
+    local o = opts[id]
+    if packed > 0 and not (o and o.owner == player:getID()) then
+        local v = packed - 1
+        local role, range = math.floor(v / 10), v % 10
+        if P.ROLE_NAMES[role] ~= nil and P.RANGE_NAMES[range] ~= nil then
+            opts[id] = { owner = player:getID(), role = role, range = range }
+            pcall(function()
+                bot:setLocalVar('SQUAD_ROLE', role)
+            end)
+            if role ~= 0 then
+                said[#said + 1] = 'the ' .. P.ROLE_NAMES[role] .. ' role'
+            end
+            if range ~= 0 then
+                said[#said + 1] = P.RANGE_NAMES[range] .. ' range'
+            end
+        end
+    end
+    local okRs, rs = pcall(function()
+        return player:getCharVar('[BotRS]' .. id)
+    end)
+    rs = okRs and tonumber(rs) or 0
+    local t = temp[id]
+    if rs > 0 and not (t and t.owner == player:getID()) then
+        local num, job = math.floor(rs / 100), rs % 100
+        local R = rulesetsMod()
+        local set = R and R.load().byNum[num]
+        -- only for the job it was chosen for, and only while that Rule Set still exists for that job
+        if set and job == bot:getMainJob() and set.job == R.jobName(job) then
+            temp[id] = { owner = player:getID(), num = num, job = job, set = set, name = set.name }
+            if tempProfile(bot) ~= nil then
+                said[#said + 1] = string.format('Rule Set %d (%s)', num, tostring(set.name))
+            else
+                temp[id] = nil
+            end
+        end
+    end
+    if #said > 0 then
+        local text = string.format('%s is back on %s, as you set it last time. (!bots gambit %s off / !bots set to change it)',
+            bot:getName(), table.concat(said, ', '), bot:getName())
+        pcall(function()
+            player:printToPlayer('[Bots] ' .. text, (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 29)
+        end)
+        return text
+    end
+    return nil
 end
 
 -- the set chosen for bot now: number, name (or nil)

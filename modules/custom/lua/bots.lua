@@ -867,6 +867,8 @@ local function noticeChanges(bot, st)
     end
 end
 
+local WAIT_FOR_LEADER = 45 -- (2026-11-30) seconds a bot in a party waits for its player to come back from a zone change
+
 local function schedule(bot, token)
     bot:timer(THINK_MS, function(b)
         think(b, token)
@@ -931,6 +933,14 @@ think = function(bot, token)
         end
     end
     local leader = realLeader(bot)
+    -- (2026-11-30, Discord SprinklesAK B15 / B18) while you change areas your character is not in the party for a moment,
+    -- so the bot found no player: it dropped the Rule Set, role and range you gave it, and ran a tick of its own life
+    -- (it started its subjob quest, then dropped it when you came back). A bot still in a party whose player it saw
+    -- within WAIT_FOR_LEADER seconds now just waits for that player.
+    if not leader and st.leaderSeenAt and os.time() - st.leaderSeenAt < WAIT_FOR_LEADER and bot:getPartySize() > 1 then
+        schedule(bot, token)
+        return
+    end
     if not leader and partyPlay and partyPlay.dropIfLeft then
         pcall(partyPlay.dropIfLeft, bot) -- (the settings and Rule Set you gave it end with your party)
     end
@@ -955,6 +965,12 @@ think = function(bot, token)
     -- that player again and keep following.
     if leader then
         st.withName, st.withZone, st.myZone, st.withLostAt = leader:getName(), leader:getZoneID(), bot:getZoneID(), nil
+        st.leaderSeenAt = os.time()
+        -- (2026-11-30, SprinklesAK B15) the Rule Set, role and range you gave this bot before come back when it plays
+        -- with you again (saved on your character, per bot)
+        if partyPlay and partyPlay.restore then
+            pcall(partyPlay.restore, bot, leader)
+        end
     elseif st.withName and st.mode == 'follow' then
         st.withLostAt = st.withLostAt or os.time()
         local p = GetPlayerByName(st.withName)

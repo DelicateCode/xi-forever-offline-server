@@ -43,6 +43,9 @@ local FLEE_LOW_HP_CHANCE  = 0.12      -- a hurt Slime/She-Slime (under 35% HP) m
 local METAL_FLEE_CHANCE   = 0.15      -- a Metal Slime may run off after any hit
 local AWARD_RANGE         = 40
 local GOO_SECONDS         = 3600
+-- (2026-11-30, the user: "the xp from the slime event is a lot") a caught slime gives this share of the exp the game would
+-- give (you are level 1 and the slimes 1-3, so every catch was a full low-level kill); squad mates get the same share
+local EXP_SHARE_PCT       = 25
 local MOB_GROUP           = { id = 90, zone = 73 } -- Slime_Mold (a slime-family pool) used as the base for event slimes
 
 local LOOK = { slime = 2881, she = 2907, metal = 2908, horro = 2430 }
@@ -611,6 +614,7 @@ spawnSlime = function(zoneId, kind, at)
     end
 
     mob:setSpawn(at.x, at.y, at.z, 0)
+    mob:setLocalVar('EXP_SHARE_PCT', EXP_SHARE_PCT)   -- read by the exp override below and by squad.lua for the mates
     mob:setMobMod(xi.mobMod.NO_DROPS, 1)
     mob:setMobMod(xi.mobMod.NO_AGGRO, 1)
     mob:setMobMod(xi.mobMod.NO_LINK, 1)
@@ -825,6 +829,18 @@ for zoneId in pairs(CAMPS) do
         initCamp(zone)
     end)
 end
+
+-- (2026-11-30) the exp of a monster that carries EXP_SHARE_PCT (the event slimes) is cut to that share. Marked on the
+-- result, so squad.lua's mates get the same share once, whichever of the two modules loads first.
+m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
+    local result = super(member, mob, data)
+    local pct = mob and mob:getLocalVar('EXP_SHARE_PCT') or 0
+    if pct > 0 and type(result) == 'table' and type(result.exp) == 'number' and not result.expShared then
+        result.exp = math.floor(result.exp * pct / 100)
+        result.expShared = true
+    end
+    return result
+end)
 
 m:addOverride('xi.server.onServerStart', function()
     super()

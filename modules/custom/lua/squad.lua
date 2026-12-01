@@ -331,7 +331,7 @@ local function usage(player)
     say(player, '!squad autoequip now [slot]   - put the best gear on once, right now, and keep choosing by hand')
     say(player, '!squad gearlock <slot> [<equip slot> | all] [on | off]   - slots auto-equip leaves alone (per job); a piece chosen by hand there keeps auto-equip on')
     say(player, '!squad weapon <slot> main <type> | sub <type>   - the kind of weapon auto-equip uses (per job): it picks the best of that kind')
-    say(player, '!squad spells   - spells your squad learned from scrolls (when the launcher option is on; trade scrolls to a mate)')
+    say(player, '!squad spells [locked]   - spells your squad learned from scrolls (when the launcher option is on; trade scrolls to a mate); locked = the ones still missing')
     say(player, '!squad juice   - the juices each mate carries (trade juices to a mate: it drinks one when its MP runs low)')
     say(player, '!squad meds    - the medicines each mate carries (trade Echo Drops, Antidotes, Eye Drops, Holy Water, Remedies: used when the healers cannot cure it in time)')
     say(player, '!squad delay <slot> <0-10>   - seconds a mate waits before joining a fight (let the tank get hate first; mages: 3 unless you choose)')
@@ -3003,8 +3003,17 @@ end
 -- for another race (the game's own rule, CItemEquipment::isEquippableByRace). Gear you gave is chosen as before, and
 -- wins a tie.
 SQUAD_GEAR_POOL = SQUAD_GEAR_POOL or {}
+-- (2026-11-30, the user: "when new players or squad mates are starting out the cassie earring should no longer spawn")
+-- never put on by auto-equip either: a level 1 earring every new mate took. It can still be given and worn by hand.
+SQUAD_AUTO_NEVER = { cassie_earring = true }
+
 function squadAutoSkips(name)
-    return type(name) == 'string' and name:lower():find('^judges_') ~= nil
+    if type(name) ~= 'string' then
+        return false
+    end
+
+    local low = name:lower()
+    return low:find('^judges_') ~= nil or SQUAD_AUTO_NEVER[low] == true
 end
 
 function squadAutoPoolFits(info, race, job)
@@ -6593,6 +6602,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
+        -- (2026-11-30, Cove) !squad spells locked: what the mates' jobs could cast now but still need a scroll for
+        if string.lower(arg1 or '') == 'locked' then
+            require('modules/custom/lua/squad_spells_locked')(player, squad or {}, GetSquadUnlocks(charId) or {},
+                { say = say, pretty = prettySpellName, jobNames = jobNames, levelsFor = levelsFor, spellKey = SQUAD_SPELL_KEY })
+            return
+        end
+
         local byId = {}
         for name, id in pairs(xi.magic.spell or {}) do
             byId[id] = name
@@ -6623,6 +6639,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         for i = 1, #names, 12 do
             say(player, table.concat(names, ', ', i, math.min(i + 11, #names)))
         end
+        say(player, '!squad spells locked   - the spells your mates could cast now but still need the scroll for')
 
         return
     end
@@ -9316,6 +9333,12 @@ local function awardSquadExp(calc, master, mate, mob, data, squadId)
         end
     end
     local gain    = math.max(math.floor(result.exp * expRate), 0)
+    -- (2026-11-30) a monster whose exp a module cut (Horro's Visit slimes: EXP_SHARE_PCT) pays the mates the same share,
+    -- unless that cut was already made in the calculation this result came from
+    local sharePct = mob and mob:getLocalVar('EXP_SHARE_PCT') or 0
+    if sharePct > 0 and not result.expShared then
+        gain = math.floor(gain * sharePct / 100)
+    end
     grantSquadExp(master, mate, squadId, gain)
 end
 
