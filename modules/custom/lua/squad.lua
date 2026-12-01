@@ -1009,6 +1009,7 @@ end
 -- (2026-11-25, community feedback milestone) camp helpers. Globals in one table: this file is at Lua's limit for locals.
 SQUAD_CAMPX = SQUAD_CAMPX or {}
 SQUAD_CAMPX.READY_MP = CAMP_READY_MP -- (for the !squad command: its function is at Lua's limit of 60 upvalues)
+SQUAD_CAMPX.GEAR_LIST_MAX = 150 -- (2026-12-01) the most pieces !squad gearlist sends for one slot (it was 40)
 
 -- B1: the monsters fighting the party within the camp's reach (links, a monster's pet, the one being fought). Returns count,
 -- name of the nearest, its targid. 0 when the engine function is missing (an older xi_map): the camp then works as before.
@@ -3109,6 +3110,100 @@ function squadGearPool(job)
     return SQUAD_GEAR_POOL[job] or nil
 end
 
+-- (2026-12-01, the owner: "very much gear that is not era") with "Squad gets all gear" on, only gear a player of this
+-- server could get: squad_gear_era.lua (tools/make_squad_gear_era.py) names for each piece the earliest expansion with a
+-- source here (a drop, a recipe, a shop, a quest...), and that expansion must be on, as the server's own content check
+-- does it (luautils::IsContentEnabled: ENABLE_<TAG>, or RESTRICT_CONTENT off). A piece with no source here is out.
+-- Gear you gave the squad, or carry and keep, is never held back by this. Globals: squad.lua is at Lua's local limit.
+SQUAD_GEAR_ERA = nil
+function squadGearEraTable()
+    if SQUAD_GEAR_ERA == nil then
+        package.loaded['modules/custom/lua/squad_gear_era'] = nil
+        local ok, data = pcall(require, 'modules/custom/lua/squad_gear_era')
+        SQUAD_GEAR_ERA = false
+        if ok and type(data) == 'table' then
+            SQUAD_GEAR_ERA = {}
+            for tag, ids in pairs(data) do
+                for _, id in ipairs(type(ids) == 'table' and ids or {}) do
+                    SQUAD_GEAR_ERA[id] = tag
+                end
+            end
+        end
+    end
+
+    return SQUAD_GEAR_ERA or nil
+end
+
+function squadContentOn(tag)
+    if tag == 'none' or tag == 'rotz' then
+        return true
+    end
+
+    local main = xi and xi.settings and xi.settings.main or {}
+    local function on(value)
+        return value == true or (type(value) == 'number' and value ~= 0)
+    end
+
+    return not on(main.RESTRICT_CONTENT) or on(main['ENABLE_' .. string.upper(tag)])
+end
+
+function squadGearEraFits(itemId)
+    local era = squadGearEraTable()
+    if era == nil then
+        return true -- (no table: as before)
+    end
+
+    local tag = era[itemId]
+    return tag ~= nil and squadContentOn(tag)
+end
+
+-- (2026-12-01) !squad equip / lockstyle with "Squad gets all gear" on: an era piece, or one the player carries or keeps
+function squadAllGearAllows(player, itemId)
+    if not squadAllGear() then
+        return false
+    end
+
+    if squadGearEraFits(itemId) then
+        return true
+    end
+
+    local ok, has = pcall(function()
+        return player:hasItem(itemId)
+    end)
+    return ok and has == true
+end
+
+function squadNotGivenWhy(info, itemText)
+    if squadAllGear() then
+        return string.format('%s cannot be had on this server (not from this era): give it to your squad first if you have it (!squad give %s).', info.name, itemText)
+    end
+
+    return string.format('%s has not been given to your squad yet. Use !squad give %s first.', info.name, itemText)
+end
+
+-- (2026-12-01) every piece of the pool a mate can wear in one slot at its level, era only, best level first
+function squadPoolSlotFits(job, eq, level, skip)
+    local pool = squadGearPool(job)
+    if pool == nil then
+        return nil
+    end
+
+    local out = {}
+    for itemId, info in pairs(pool) do
+        if not (skip and skip[itemId]) and not SQUAD_SHELVED_GEAR[itemId] and info.valid ~= false and
+            hasBit(info.slot or 0, eq) and (info.level or 0) <= level and squadGearEraFits(itemId)
+        then
+            out[#out + 1] = { id = itemId, level = info.level or 0, name = info.name or tostring(itemId) }
+        end
+    end
+
+    table.sort(out, function(x, y)
+        return x.level > y.level or (x.level == y.level and x.name < y.name)
+    end)
+
+    return out
+end
+
 -- (2026-11-28, Dream: Garrison Hose and Voyager's Sallet never showed with "Squad gets all gear" on) the gear lists show
 -- 40 pieces, highest level first, so low-level pieces never made it in: with all gear on, the pieces that fit and that
 -- you carry or keep (bags, Mog Safe, storage, wardrobes) come right after the given ones. (global: see squadGmSetLevel)
@@ -3186,7 +3281,7 @@ function squadAutoEquip(player, mate)
     if pool then
         local race = (mate.race or 0) > 0 and mate.race or 1 -- (a mate with no race chosen is a Hume male)
         for itemId, info in pairs(pool) do
-            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) then
+            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) and squadGearEraFits(itemId) then
                 local ok, value = pcall(rate, info, job, lvl)
                 if ok and type(value) == 'number' and value > (info.level or 0) * 0.005 + 0.0001 then
                     cand[#cand + 1] = { id = itemId, info = info, score = value }
@@ -7055,7 +7150,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     end
 
     if action == 'gearlist' then
-        -- (servermenu 1.14's gear picker) the given gear this mate can wear in one slot, as panel lines:
+        -- (servermenu 1.14's gear picker) the given gear this mate can wear in one slot, as panel lines (2026-12-01: up to
+        -- SQUAD_CAMPX.GEAR_LIST_MAX, was 40: rings, earrings and body pieces were cut off; servermenu 1.46 scrolls them):
         -- squadpanel:gl|<mate slot>|<equip slot>|<item id>|<level>|<name>, then squadpanel:gle|<mate slot>|<equip slot>|<count>
         local eq = tonumber(arg2 or '')
         if eq == nil or eq < 0 or eq > 15 then
@@ -7085,16 +7181,31 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
 
             for _, c in ipairs(squadOwnedFits(player, eq, mate.mjob, mainLevel)) do
-                if #found < 40 and not listed[c.id] then
+                if #found < SQUAD_CAMPX.GEAR_LIST_MAX and not listed[c.id] then
                     listed[c.id] = true
                     found[#found + 1] = c
                 end
             end
 
-            local ok, choices = pcall(GetSquadGearChoices, eq, mate.mjob, mainLevel, 80)
+            -- (2026-12-01) era only (squadGearEraFits), from the job's pool, so a filtered list is still full; an xi_map
+            -- without GetSquadGearPool asks GetSquadGearChoices as before (also era only)
+            local ok, choices = true, squadPoolSlotFits(mate.mjob, eq, mainLevel, listed)
+            if choices == nil then
+                ok, choices = pcall(GetSquadGearChoices, eq, mate.mjob, mainLevel, SQUAD_CAMPX.GEAR_LIST_MAX + 40)
+                if ok and type(choices) == 'table' then
+                    local kept = {}
+                    for _, c in ipairs(choices) do
+                        if squadGearEraFits(c.id) then
+                            kept[#kept + 1] = c
+                        end
+                    end
+                    choices = kept
+                end
+            end
+
             if ok and type(choices) == 'table' then
                 for _, c in ipairs(choices) do
-                    if #found >= 40 then
+                    if #found >= SQUAD_CAMPX.GEAR_LIST_MAX then
                         break
                     end
 
@@ -7115,7 +7226,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
         found = fits
 
-        for k = 1, math.min(#found, 40) do
+        for k = 1, math.min(#found, SQUAD_CAMPX.GEAR_LIST_MAX) do
             say(player, string.format('squadpanel:gl|%d|%d|%d|%d|%s', mate.slot, eq, found[k].id, found[k].level, found[k].name))
         end
 
@@ -7135,8 +7246,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        if REQUIRE_UNLOCK and not squadAllGear() and not GetSquadUnlocks(charId)[itemId] then
-            say(player, string.format('%s has not been given to your squad yet. Use !squad give %s first.', info.name, itemText))
+        if REQUIRE_UNLOCK and not GetSquadUnlocks(charId)[itemId] and not squadAllGearAllows(player, itemId) then
+            say(player, squadNotGivenWhy(info, itemText))
             return
         end
 
@@ -7338,8 +7449,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        if REQUIRE_UNLOCK and not squadAllGear() and not GetSquadUnlocks(charId)[itemId] then
-            say(player, string.format('%s has not been given to your squad yet. Use !squad give %s first.', info.name, itemText))
+        if REQUIRE_UNLOCK and not GetSquadUnlocks(charId)[itemId] and not squadAllGearAllows(player, itemId) then
+            say(player, squadNotGivenWhy(info, itemText))
             return
         end
 
