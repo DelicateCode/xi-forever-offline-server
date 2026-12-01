@@ -35,6 +35,26 @@ local function chosenRace(player)
     return player:getRace()
 end
 
+-- (XI: Forever Offline) your own race's piece comes with a spare to give your squad, so you can give one and keep one.
+-- (2026-11-30, Jaymz: the spare sells for about 80k on the auction house) only when giving a piece to the squad really
+-- takes it from you: not with the launcher's "Keep gear you give" or "Squad gets all gear" on (squad_config.lua; hardcore
+-- characters always count as off), where the squad gets its own and the spare would only be gil.
+local function wantsSpare(player)
+    if chosenRace(player) ~= player:getRace() then
+        return false
+    end
+
+    if type(squadKeepGear) == 'function' and squadKeepGear() then
+        return false
+    end
+
+    if type(squadAllGear) == 'function' and squadAllGear() then
+        return false
+    end
+
+    return true
+end
+
 local function gearVar(player)
     if chosenRace(player) == player:getRace() then
         return '[RSE]Gear'
@@ -153,7 +173,7 @@ quest.sections =
                         return
                     end
 
-                    if chosenRace(player) == player:getRace() and player:getFreeSlotsCount() < 2 then
+                    if wantsSpare(player) and player:getFreeSlotsCount() < 2 then
                         -- (XI: Forever Offline) your own race's piece comes with a spare for your squad: room for both
                         player:printToPlayer('Make room for two items (one is a spare for your squad), then talk to Guttrix again.', xi.msg.channel.SYSTEM_3)
                         return
@@ -165,7 +185,7 @@ quest.sections =
 
                         -- XI: Forever Offline: your own race's piece comes with a spare to give your squad
                         -- (trade it to a mate or !squad give). Other races' pieces can be made again, so no spare.
-                        if chosenRace(player) == player:getRace() then
+                        if wantsSpare(player) then
                             local piece = rseTable[chosenRace(player)][option]
                             if player:addItem(piece) then
                                 player:messageSpecial(zones[player:getZoneID()].text.ITEM_OBTAINED, piece)

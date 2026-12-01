@@ -131,6 +131,8 @@ custom/lua/squad_chain.lua
 custom/lua/gambits_squad.lua
 # Jon Tanta (2026-11-21): training dummies (off unless switched on), !idle, Actions ON/OFF, Bard walking
 custom/lua/squad_sandbox.lua
+# (2026-11-30, Tetsu) squad mates wait while you ride a mount and come back when you get off (!squad mount on | off)
+custom/lua/squad_mount.lua
 custom/lua/squad_idle.lua
 custom/lua/squad_actions.lua
 custom/lua/squad_bard_walk.lua

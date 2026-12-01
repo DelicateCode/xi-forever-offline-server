@@ -941,8 +941,16 @@ local function chirp(npc)
     end
 end
 
+-- (2026-11-30, FalconX51: "Can target, can't see") the zone data gives 7 of the San d'Oria goblins and all ten in
+-- Bastok Markets model 50, the blank placeholder model, so they were targetable but invisible. 85 is the goblin
+-- (Ramblix, Grumblix and the Windurst Merrymakers use it).
+local GOBLIN_MODEL = 85
+
 local function goblinWalk(npc, zoneId, index)
     local g = data.goblins[zoneId]
+    if npc:getModelId() ~= GOBLIN_MODEL then
+        npc:setModelId(GOBLIN_MODEL)
+    end
     if npc:getLocalVar('[Starlight]Ai') == 0 then
         npc:initNpcAi()
         npc:setLocalVar('[Starlight]Ai', 1)
