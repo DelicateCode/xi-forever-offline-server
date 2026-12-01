@@ -45,7 +45,7 @@ local function jobsInSquad(player, squad, levelsFor)
     return jobs
 end
 
-return function(player, squad, unlocks, ctx)
+local function locked(player, squad, unlocks, ctx)
     local okData, D = pcall(require, 'modules/custom/lua/core_spell_data')
     if not okData or type(D) ~= 'table' or type(D.SPELL) ~= 'table' then
         ctx.say(player, 'The spell list could not be read, so the locked spells cannot be shown.')
@@ -123,3 +123,37 @@ return function(player, squad, unlocks, ctx)
         ctx.say(player, string.format('%d more of their jobs\' spells come at higher levels (they need scrolls too).', later))
     end
 end
+
+-- (2026-12-01, Hasuko: "it says she learnt them and she doesn't know them") the level-up line ("<mate> learns: ...")
+-- named every spell of the new level. With spells from scrolls on, the ones the job gets at 18 or above come only from
+-- a scroll: they are named only when the squad already learned that scroll. Anything that goes wrong: the list as it was.
+local function levelUpShown(mate, names, scrollsOn, unlocks, spellKey)
+    if not scrollsOn or type(names) ~= 'table' or #names == 0 then
+        return names
+    end
+
+    local ok, result = pcall(function()
+        local D = require('modules/custom/lua/core_spell_data')
+        local job = mate:getMainJob()
+        local out = {}
+        for _, name in ipairs(names) do
+            local s = D.SPELL[string.upper(tostring(name))]
+            local at = s and type(s.lv) == 'table' and s.lv[job]
+            if not (at and at >= AUTO_BELOW and at < 255) or (s.id and unlocks[(spellKey or 60000) + s.id]) then
+                out[#out + 1] = name
+            end
+        end
+
+        return out
+    end)
+
+    return ok and type(result) == 'table' and result or names
+end
+
+-- require('modules/custom/lua/squad_spells_locked')(player, squad, unlocks, ctx) lists the locked spells;
+-- .levelUpShown(mate, names, scrollsOn, unlocks, spellKey) filters the level-up line
+return setmetatable({ levelUpShown = levelUpShown }, {
+    __call = function(_, ...)
+        return locked(...)
+    end,
+})

@@ -57,5 +57,12 @@ said = {}
 locked(nil, {}, {}, ctx)
 check(said[1] == 'You have no squad mates yet.', 'empty squad')
 
+-- (2026-12-01, Hasuko) the level-up line: a spell at 18+ only once its scroll was given (scrolls on)
+local mod = dofile(SERVER .. '/modules/custom/lua/squad_spells_locked.lua')
+local whm = { getMainJob = function() return 3 end }
+local shown = mod.levelUpShown(whm, { 'cure_ii', 'raise', 'holy', 'not_a_spell' }, true, { [60021] = true }, 60000)
+check(table.concat(shown, ',') == 'cure_ii,holy,not_a_spell', 'level-up line: ' .. table.concat(shown, ','))
+check(#mod.levelUpShown(whm, { 'raise' }, false, {}, 60000) == 1, 'scrolls off: everything named')
+
 io.write(('squad_spells_locked: %d passed, %d failed\n'):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

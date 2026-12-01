@@ -172,6 +172,20 @@ local function onCasketTrigger(player, npc)
     end)
 end
 
+-- (2026-12-01, Hasuko: "Golden caskets dropping dupe items") a super casket's costume piece is one you don't own yet
+-- (Rare: you couldn't take a second one). nil when you own them all: then it is an ordinary casket.
+local function newCosmeticFor(player)
+    local fresh = {}
+    for _, itemId in ipairs(loot.cosmetics) do
+        local ok, has = pcall(function() return player:hasItem(itemId) end)
+        if not (ok and has) then
+            fresh[#fresh + 1] = itemId
+        end
+    end
+
+    return #fresh > 0 and utils.randomEntry(fresh) or nil
+end
+
 local function spawnCasket(player, x, y, z, rot, level)
     local zone = player:getZone()
     local zoneId = player:getZoneID()
@@ -180,8 +194,9 @@ local function spawnCasket(player, x, y, z, rot, level)
     end
 
     local model, items, gil
-    if #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE then
-        model, items, gil = MODEL_SUPER, { utils.randomEntry(loot.cosmetics) }, rollGil(level, SUPER_GIL)
+    local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(player)
+    if cosmetic then
+        model, items, gil = MODEL_SUPER, { cosmetic }, rollGil(level, SUPER_GIL)
     elseif math.randomFloat(0, 1) < BROWN_CHANCE then
         model, items, gil = MODEL_BROWN, rollItems(poolFor(loot.brown, level), BROWN_COUNTS), rollGil(level, BROWN_GIL)
     else

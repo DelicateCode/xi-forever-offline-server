@@ -18353,6 +18353,24 @@ auto CLuaBaseEntity::isUndead() -> bool
  *  Example : if mob:isNM() then
  ************************************************************************/
 
+/************************************************************************
+ *  Function: isTimedNM()
+ *  Purpose : (XI: Forever Offline, 2026-12-01) a notorious monster, or one that waits an hour or more between spawns
+ *            (many timed NMs, like Orcish Barricader, are not marked notorious in the zone data). nm_timers.lua.
+ *  Example : mob:isTimedNM()
+ ************************************************************************/
+
+auto CLuaBaseEntity::isTimedNM() -> bool
+{
+    if (m_PBaseEntity->objtype != TYPE_MOB)
+    {
+        return false;
+    }
+
+    auto* PMob = static_cast<CMobEntity*>(m_PBaseEntity);
+    return (PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal || PMob->m_RespawnTime >= std::chrono::seconds(3600);
+}
+
 auto CLuaBaseEntity::isNM() -> bool
 {
     if (m_PBaseEntity->objtype == TYPE_MOB && (static_cast<CMobEntity*>(m_PBaseEntity)->m_Type & xi::MobType::Notorious) != xi::MobType::Normal)
@@ -18752,7 +18770,9 @@ void CLuaBaseEntity::setRespawnTime(const uint32 seconds) const
     // (XI: Forever Offline, 2026-11-29, Truth) Rules "Timed NM wait": a notorious monster's own respawn wait times
     // main.NM_TIMED_RESPAWN (1 = retail, the default; 0.1 = a tenth), never under a minute. Normal monsters keep theirs.
     uint32 wait = seconds;
-    if ((PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal)
+    // (2026-12-01, Gael: Orcish Barricader never came back at Timed NM wait 0.05) many timed NMs are not marked notorious
+    // in the zone data; an hour or more between spawns is a timed NM's wait, not an ordinary monster's
+    if ((PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal || seconds >= 3600)
     {
         const float rate = settings::get<float>("main.NM_TIMED_RESPAWN");
         if (rate > 0.0f && rate != 1.0f)
@@ -21882,6 +21902,7 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("isMobType", CLuaBaseEntity::isMobType);
     SOL_REGISTER("isUndead", CLuaBaseEntity::isUndead);
     SOL_REGISTER("isNM", CLuaBaseEntity::isNM);
+    SOL_REGISTER("isTimedNM", CLuaBaseEntity::isTimedNM);
 
     SOL_REGISTER("getModelSize", CLuaBaseEntity::getModelSize);
     SOL_REGISTER("setModelSize", CLuaBaseEntity::setModelSize);

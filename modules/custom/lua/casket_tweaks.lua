@@ -116,6 +116,20 @@ local function randomized(player, items)
     return items
 end
 
+-- (2026-12-01, Hasuko: "Golden caskets dropping dupe items") a super casket's costume piece is one you don't own yet
+-- (Rare: you couldn't take a second one). nil when you own them all: then it is an ordinary casket.
+local function newCosmeticFor(player)
+    local fresh = {}
+    for _, itemId in ipairs(loot.cosmetics) do
+        local ok, has = pcall(function() return player:hasItem(itemId) end)
+        if not (ok and has) then
+            fresh[#fresh + 1] = itemId
+        end
+    end
+
+    return #fresh > 0 and utils.randomEntry(fresh) or nil
+end
+
 local function tweakNewCaskets(player, zone, since)
     for _, npc in ipairs(zone:queryEntitiesByName('Treasure_Casket')) do
         if
@@ -128,11 +142,12 @@ local function tweakNewCaskets(player, zone, since)
             local level  = npc:getLocalVar('[caskets]MOBLVL')
             local locked = npc:getLocalVar('[caskets]LOCKED') == 1
 
-            if #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE then
+            local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(player)
+            if cosmetic then
                 npc:setModelId(SUPER_MODEL)
                 npc:setLocalVar('[caskets]LOCKED', 0)
                 npc:setLocalVar('[caskets]SUPER', 1)
-                fillChest(npc, { utils.randomEntry(loot.cosmetics), 0, 0, 0 }, rollGil(level, SUPER_GIL))
+                fillChest(npc, { cosmetic, 0, 0, 0 }, rollGil(level, SUPER_GIL))
                 say(player, '...and it is a golden super casket!')
             elseif locked then
                 -- (2026-11-29, Hasuko; the user: "brown chests should be giving gear") a brown casket keeps its weapons

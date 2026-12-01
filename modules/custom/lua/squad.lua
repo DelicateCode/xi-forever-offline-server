@@ -9514,6 +9514,9 @@ grantSquadExp = function(master, mate, squadId, gain)
 
         -- Squad mates learn their job's new spells automatically when they level, no scrolls needed
         local learned = SquadNewSpells(mate:getMainJob(), outcome.level - outcome.gained, outcome.level)
+        -- (2026-12-01, Hasuko) with spells from scrolls on, a spell at 18+ is named only once its scroll was given
+        learned = require('modules/custom/lua/squad_spells_locked').levelUpShown(mate, learned, squadScrollsOn(master),
+            GetSquadUnlocks(master:getID()) or {}, SQUAD_SPELL_KEY)
         if #learned > 0 then
             local shown = {}
             for i = 1, math.min(#learned, 8) do

@@ -90,9 +90,16 @@ local function collect()
                 end)
 
                 for _, mob in ipairs(okMobs and mobs or {}) do
+                    -- (2026-12-01, Gael) a newer map server also counts NMs the zone data doesn't mark notorious
+                    -- (an hour or more between spawns, like Orcish Barricader): mob:isTimedNM()
                     local okNm, isNm = pcall(function()
-                        return mob:isNM()
+                        return mob:isTimedNM()
                     end)
+                    if not okNm then -- (an older map server)
+                        okNm, isNm = pcall(function()
+                            return mob:isNM()
+                        end)
+                    end
 
                     if okNm and isNm then
                         local okSlot, slot = pcall(function()

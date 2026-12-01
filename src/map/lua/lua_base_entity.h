@@ -890,6 +890,7 @@ public:
     auto isMobType(xi::MobType mobType) const -> bool; // True if mob is of type passed to function
     auto isUndead() -> bool;
     auto isNM() -> bool;
+    auto isTimedNM() -> bool; // (XI: Forever Offline) notorious, or an hour or more between spawns
 
     auto getModelSize() -> uint8;
     void setModelSize(uint8 newSize);
