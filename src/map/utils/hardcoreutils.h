@@ -167,7 +167,7 @@ namespace hardcoreutils
         bool  trial   = false;
         bool  mentor  = false;
         bool  recruit = false;
-        bool  master  = false; // (2026-12-01) Randomized with permadeath: the Job Master mark (see modeMarks)
+        bool  away    = false; // (2026-12-01) Randomized with permadeath: the away mark (see modeMarks)
     };
 
     inline auto modeMarks(const CCharEntity* PChar) -> ModeMarks
@@ -178,11 +178,12 @@ namespace hardcoreutils
         marks.pol     = marks.mode == 2;
         marks.mentor  = marks.mode == 3;
         // (2026-12-01, the user: "when adding permadeath can we add a mark onto the randomized shield ... also their icon
-        // in game") a Randomized character made with permadeath keeps its shield beside the name and also shows the Job
-        // Master mark the era never uses (no master levels in the era): the game's three gold stars above the name
+        // in game", then "do the away icon and take away the /away command") a Randomized character made with
+        // permadeath has its own shield: the away mark, which the launcher draws as the Randomized shield cursed, with
+        // a skull. Nobody else shows the away mark any more (/away is switched off: CCharEntity::isAway, 0x0dc_config).
         const bool perma = marks.mode == 4 && PChar->getCharVar(PermaVar) == 1;
-        marks.recruit    = marks.mode == 4;
-        marks.master     = perma;
+        marks.recruit    = marks.mode == 4 && !perma;
+        marks.away       = perma;
         return marks;
     }
 

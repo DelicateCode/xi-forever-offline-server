@@ -31,6 +31,8 @@
 #include "packets/s2c/0x051_grap_list.h"
 #include "packets/s2c/0x053_systemmes.h"
 #include "packets/s2c/0x0b4_config.h"
+#include "enums/chat_message_type.h"
+#include "packets/s2c/0x017_chat_std.h"
 #include "utils/charutils.h"
 
 auto GP_CLI_COMMAND_CONFIG::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
@@ -60,10 +62,12 @@ void GP_CLI_COMMAND_CONFIG::process(MapSession* PSession, CCharEntity* PChar) co
     }
 
     // Flag set if the client is away. (/away)
-    if (this->AwayFlg && PChar->playerConfig.AwayFlg != value)
+    // (XI: Forever Offline, 2026-12-01, the user: "take away the /away command") the away mark is the permadeath
+    // Randomized shield now (hardcoreutils::modeMarks): /away is not kept, and the player is told so
+    if (this->AwayFlg && value)
     {
-        updated                     = true;
-        PChar->playerConfig.AwayFlg = value;
+        PChar->playerConfig.AwayFlg = false;
+        PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3, "/away is not used in XI: Forever Offline.");
     }
 
     // Flag set if the client is anon. (/anon)
