@@ -343,6 +343,10 @@ CCharStatusPacket::CCharStatusPacket(CCharEntity* PChar)
         flags3.TrialFlag       = marks.trial;
         flags3.MentorFlag      = marks.mentor;
         flags3.LfgMasterFlag   = marks.recruit;
+        if (marks.master)
+        {
+            flags4.JobMasterFlag = 1; // (2026-12-01) Randomized with permadeath
+        }
         if (marks.mode != 0)
         {
             flags3.NewCharacterFlag = false;

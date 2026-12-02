@@ -458,6 +458,10 @@ void CCharUpdatePacket::updateWith(CCharEntity* PChar, ENTITYUPDATE type, uint8 
             packet->Flags4.TrialFlag        = marks.trial;
             packet->Flags3.MentorFlag       = marks.mentor;
             packet->Flags3.LfgMasterFlag    = marks.recruit;
+            if (marks.master)
+            {
+                packet->Flags4.JobMasterFlag = 1; // (2026-12-01) Randomized with permadeath
+            }
             if (marks.mode != 0)
             {
                 packet->Flags3.NewCharacterFlag = 0;

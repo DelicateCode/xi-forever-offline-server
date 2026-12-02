@@ -27,6 +27,7 @@
 namespace hardcoreutils
 {
     inline const std::string ModeVar = "[HC]Mode";
+    inline const std::string PermaVar = "[HC]Perma"; // (2026-11-25) a Randomized character made with permadeath
 
     inline auto cleanMode(int32 value) -> int32
     {
@@ -166,6 +167,7 @@ namespace hardcoreutils
         bool  trial   = false;
         bool  mentor  = false;
         bool  recruit = false;
+        bool  master  = false; // (2026-12-01) Randomized with permadeath: the Job Master mark (see modeMarks)
     };
 
     inline auto modeMarks(const CCharEntity* PChar) -> ModeMarks
@@ -175,7 +177,12 @@ namespace hardcoreutils
         marks.trial   = marks.mode == 1;
         marks.pol     = marks.mode == 2;
         marks.mentor  = marks.mode == 3;
-        marks.recruit = marks.mode == 4;
+        // (2026-12-01, the user: "when adding permadeath can we add a mark onto the randomized shield ... also their icon
+        // in game") a Randomized character made with permadeath shows a fifth mark the era never uses, the Job Master
+        // mark (no master levels in the era), which the launcher draws as the Randomized shield with a skull
+        const bool perma = marks.mode == 4 && PChar->getCharVar(PermaVar) == 1;
+        marks.recruit    = marks.mode == 4 && !perma;
+        marks.master     = perma;
         return marks;
     }
 
