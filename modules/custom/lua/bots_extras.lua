@@ -4,6 +4,7 @@
 --   bots_memory.lua  staying away from where it died        (!extras bot_memory)
 --   bots_story.lua   a life story that survives restarts    (!extras bot_story)
 --   bots_gates.lua   out and home through the town gates    (!extras bot_gates)
+--   bots_signet.lua  always has Signet                      (!extras bot_signet)
 -- bots.lua, bots_hunt.lua and bots_life.lua call the functions below (each call in a pcall). A part that is
 -- switched off, missing or broken does nothing, and the bots behave as they did before.
 -----------------------------------
@@ -28,6 +29,7 @@ local social = part('bots_social')
 local memory = part('bots_memory')
 local story  = part('bots_story')
 local gates  = part('bots_gates')
+local signet = part('bots_signet')
 
 local function on(key)
     return extras ~= nil and extras.on(key)
@@ -48,6 +50,10 @@ end
 
 -- once a second per bot
 function X.tick(bot, st)
+    if signet then
+        pcall(signet.tick, bot, on('bot_signet')) -- (off: it takes the Signet away again)
+    end
+
     if social and on('bot_social') then
         social.tick(bot, st)
     end

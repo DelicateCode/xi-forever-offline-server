@@ -387,6 +387,12 @@ if not gearOk or type(gear) ~= 'table' then
     gear = nil
 end
 
+local stackOk, stacking = pcall(require, 'modules/custom/lua/bots_stack')
+if not stackOk or type(stacking) ~= 'table' then
+    print('[bots] bag stacking is off: bots_stack.lua could not be loaded: ' .. tostring(stacking))
+    stacking = nil
+end
+
 local petsOk, petsMod = pcall(require, 'modules/custom/lua/bots_pets')
 if not petsOk or type(petsMod) ~= 'table' then
     print('[bots] pets are off: bots_pets.lua could not be loaded: ' .. tostring(petsMod))
@@ -895,6 +901,14 @@ think = function(bot, token)
     end
 
     pcall(noticeChanges, bot, st)
+    if stacking and not st.stackErr then
+        local okS, err = pcall(stacking.check, bot) -- (loose items into stacks: bots_stack.lua)
+        if not okS then
+            st.stackErr = true
+            print('[bots] bag stacking failed: ' .. tostring(err))
+        end
+    end
+
     if friends then
         pcall(friends.notice, bot, st) -- (time with you, being raised with you, its level ups for its friends)
     end

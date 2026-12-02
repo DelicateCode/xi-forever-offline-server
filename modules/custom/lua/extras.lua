@@ -8,6 +8,7 @@
 --   bot_memory    bot players remember where they died and stay away for a while (bots_memory.lua)
 --   bot_story     bot players keep a life story across restarts (bots_story.lua)
 --   bot_gates     bot players leave town through its gates and come home through them (bots_gates.lua)
+--   bot_signet    bot players always have Signet (bots_signet.lua)
 --
 -- Everything is ON unless switched off.
 --   * The launcher: World page (Town crowds, Bot players), or the classic Rates list. It writes extras_config.lua
@@ -19,7 +20,7 @@
 local E = {}
 
 local PATH = 'modules/custom/lua/extras_config.lua'
-local ORDER = { 'crowd_gates', 'crowd_meet', 'bot_social', 'bot_memory', 'bot_story', 'bot_gates' }
+local ORDER = { 'crowd_gates', 'crowd_meet', 'bot_social', 'bot_memory', 'bot_story', 'bot_gates', 'bot_signet' }
 local ABOUT =
 {
     crowd_gates = 'crowd members come and go through zone lines and Mog House doors',
@@ -28,6 +29,7 @@ local ABOUT =
     bot_memory  = 'bot players remember where they died',
     bot_story   = 'bot players keep a life story',
     bot_gates   = 'bot players leave and come home through the town gates',
+    bot_signet  = 'bot players always have Signet',
 }
 local KNOWN = {}
 for _, key in ipairs(ORDER) do
