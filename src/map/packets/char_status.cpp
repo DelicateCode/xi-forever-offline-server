@@ -347,6 +347,16 @@ CCharStatusPacket::CCharStatusPacket(CCharEntity* PChar)
         {
             flags4.JobMasterFlag = 1; // (2026-12-01) Randomized with permadeath
         }
+        if (const auto test = hardcoreutils::markTest(PChar); test != 0) // (2026-12-01) GM test: !marktest
+        {
+            flags0.PlayOnelineFlag = 0;
+            flags3.TrialFlag       = 0;
+            flags3.MentorFlag      = 0;
+            flags3.LfgMasterFlag   = 0;
+            flags4.JobMasterFlag   = 0;
+            flags3.BallistaTeam    = hardcoreutils::markTestTeam(test, flags3.BallistaTeam);
+            flags2.AutoPartyFlag   = test == 9;
+        }
         if (marks.mode != 0)
         {
             flags3.NewCharacterFlag = false;
