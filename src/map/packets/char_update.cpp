@@ -462,16 +462,6 @@ void CCharUpdatePacket::updateWith(CCharEntity* PChar, ENTITYUPDATE type, uint8 
             {
                 packet->Flags4.JobMasterFlag = 1; // (2026-12-01) Randomized with permadeath
             }
-            if (const auto test = hardcoreutils::markTest(PChar); test != 0) // (2026-12-01) GM test: !marktest
-            {
-                packet->Flags1.PlayOnelineFlag = 0;
-                packet->Flags4.TrialFlag       = 0;
-                packet->Flags3.MentorFlag      = 0;
-                packet->Flags3.LfgMasterFlag   = 0;
-                packet->Flags4.JobMasterFlag   = 0;
-                packet->Flags3.BallistaTeam    = hardcoreutils::markTestTeam(test, packet->Flags3.BallistaTeam);
-                packet->Flags2.AutoPartyFlag   = test == 9;
-            }
             if (marks.mode != 0)
             {
                 packet->Flags3.NewCharacterFlag = 0;

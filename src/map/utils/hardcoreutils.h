@@ -186,30 +186,6 @@ namespace hardcoreutils
         return marks;
     }
 
-    // (2026-12-01) GM test for a spare name mark (!marktest N, custom/late/gm_marktest.lua): 1-9 show one candidate
-    // mark on the GM's own character instead of its mode mark, 0 = off. Only for finding which marks the game draws.
-    inline auto markTest(const CCharEntity* PChar) -> uint32
-    {
-        return PChar ? PChar->GetLocalVar("[HC]MarkTest") : 0;
-    }
-
-    // the candidate's BallistaTeam value (1-8), or 0 for none
-    inline auto markTestTeam(uint32 test, uint8 current) -> uint8
-    {
-        switch (test)
-        {
-            case 1: return static_cast<uint8>(current | 0x08); // Monstrosity's sword and shield
-            case 2: return 0x10;
-            case 3: return 0x20;
-            case 4: return 0x40;
-            case 5: return 0x80;
-            case 6: return 2;
-            case 7: return 3;
-            case 8: return 4;
-            default: return current;
-        }
-    }
-
     inline auto isModeTitle(uint16 title) -> bool
     {
         return title >= 1078 && title <= 1081;

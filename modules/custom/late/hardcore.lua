@@ -483,7 +483,9 @@ local function becomeHardcore(player, mode, entry)
         player:setNewPlayer(false)
     end)
     pcall(function()
-        player:setCostume(player:getCostume())
+        -- (2026-12-01) recalculateStats sends the status packet every time; setCostume(getCostume()) sent nothing (it
+        -- only sends when the costume really changes), so the shield used to show only after the next zone
+        player:recalculateStats()
     end)
     tell(player, string.format('Your title is now "%s". It stays on as long as you play this mode.', H.TITLE_NAMES[mode]))
     print(string.format('[hardcore] %s is now %s', player:getName(), H.modeName(mode)))
