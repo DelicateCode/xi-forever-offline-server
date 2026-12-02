@@ -185,6 +185,15 @@ void garbageCollectStep();
 void garbageCollectFull();
 void cleanup();
 
+// (XI: Forever Offline diagnostic) Logs the Lua stack after a warning or error that a Lua binding just logged, once per
+// binding line and calling script line (at most 500 in a server run), so a log names the script that called the
+// binding wrongly. Off with logging.LUA_STACK_ON_BINDING_WARNING = false. Used by the Show* macros in lua_base_entity.cpp.
+void TraceLuaStackOnce(const char* file, int line);
+
+// (XI: Forever Offline guard) A Lua method was called on an entity handle whose entity no longer exists (lua_base_entity.cpp,
+// map.LUA_STALE_ENTITY_GUARD): logs a warning with the Lua stack, once per method and calling script line (at most 500).
+void ReportStaleEntityOnce();
+
 // Find and call a global function in Lua from C++.
 //
 // If the function is not found or an error occurs, an error message is printed to the console.

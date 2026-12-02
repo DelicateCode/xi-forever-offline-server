@@ -328,4 +328,10 @@ xi.settings.map =
     -- Positioning and movement only matter with 'retail'. With 'extended', buffs reach every mate at any distance, so placement,
     -- Bard song positioning, COR roll stacking, healer and GEO positioning have no effect.
     TRUST_AOE_RANGE = 'retail',
+
+    -- [XI: Forever Offline] A Lua script that kept an entity after it was deleted (a character replaced as it zones or logs
+    -- out, a despawned monster) could crash the map server by calling a function on it. With this on, such a call is
+    -- skipped and returns an empty value (nothing, 0, false or nil), with a warning and the Lua stack in the log (once
+    -- per function and calling line). Read once at start.
+    LUA_STALE_ENTITY_GUARD = true,
 }

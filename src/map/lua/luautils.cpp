@@ -29,6 +29,7 @@
 #include <common/logging.h>
 #include <common/settings.h>
 #include <common/timer.h>
+#include <common/tombstone.h>
 #include <common/types/maybe.h>
 #include <common/utils.h>
 #include <common/vana_time.h>
@@ -124,8 +125,38 @@
 
 #include <fmt/ranges.h>
 
+#include <cstring>
+#include <unordered_set>
+
 namespace
 {
+
+// (XI: Forever Offline diagnostic) The Lua stack of the main Lua state as text, for a tombstone: which script was
+// running when the map server went down. Only reads the stack (luaL_traceback) and restores its top. Runs inside the
+// crash handler, after the normal tombstone is written, guarded there (tombstone.cpp).
+std::size_t luaStackForTombstone(char* buf, std::size_t cap)
+{
+    lua_State* L = lua.lua_state();
+    if (L == nullptr || buf == nullptr || cap == 0)
+    {
+        return 0;
+    }
+
+    const int top = lua_gettop(L);
+    luaL_traceback(L, L, "Lua stack of the main Lua state (level 0 = the innermost call; nothing listed = no Lua was running)", 0);
+
+    std::size_t len  = 0;
+    const char* text = lua_tolstring(L, -1, &len);
+    std::size_t n    = 0;
+    if (text != nullptr)
+    {
+        n = std::min(len, cap);
+        std::memcpy(buf, text, n);
+    }
+
+    lua_settop(L, top);
+    return n;
+}
 
 void ReportErrorToPlayer(CBaseEntity* PEntity, const std::string& message = "") noexcept
 {
@@ -264,6 +295,9 @@ void init(IPP mapIPP, bool isRunningInCI)
     TracyZoneScoped;
 
     ShowInfo("luautils: Lua initializing");
+
+    // (XI: Forever Offline diagnostic) a map server tombstone also shows which Lua script was running
+    tombstone::setExtraSection("Lua stack at the crash", &luaStackForTombstone);
 
     // XI: Forever Offline: this engine builds a squad Puppetmaster mate's automaton from her own record (petutils::LoadPet, puppetutils::LoadSquadAutomaton).
     // The Squads pet table adds a Puppetmaster row only when this is set, so a build without the patch never raises a stat-less automaton.
@@ -596,8 +630,109 @@ void init(IPP mapIPP, bool isRunningInCI)
     TracyReportLuaMemory(lua.lua_state());
 }
 
+namespace
+{
+// The calling script line (the first Lua frame, not a C one) and the name of the innermost C function (the binding).
+struct LuaCaller
+{
+    std::string where = "no Lua running";
+    std::string binding;
+};
+
+auto currentCaller(lua_State* L) -> LuaCaller
+{
+    LuaCaller  out;
+    lua_Debug  ar{};
+    for (int level = 0; lua_getstack(L, level, &ar) != 0; ++level)
+    {
+        if (lua_getinfo(L, "Sln", &ar) == 0)
+        {
+            continue;
+        }
+
+        if (out.binding.empty() && ar.what != nullptr && std::strcmp(ar.what, "C") == 0 && ar.name != nullptr)
+        {
+            out.binding = ar.name;
+        }
+
+        if (ar.currentline > 0)
+        {
+            out.where = fmt::format("{}:{}", ar.short_src, ar.currentline);
+            break;
+        }
+    }
+
+    return out;
+}
+
+auto currentStack(lua_State* L) -> std::string
+{
+    const int top = lua_gettop(L);
+    luaL_traceback(L, L, nullptr, 0);
+    const char* text  = lua_tostring(L, -1);
+    auto        stack = std::string(text != nullptr ? text : "stack traceback: <none>");
+    lua_settop(L, top);
+    return stack;
+}
+
+// true the first time a key is seen (at most 500 keys per server run, so the log cannot be flooded)
+auto firstTime(std::unordered_set<std::string>& seen, std::string key) -> bool
+{
+    return seen.size() < 500 && seen.insert(std::move(key)).second;
+}
+} // namespace
+
+void TraceLuaStackOnce(const char* file, const int line)
+{
+    if (!settings::get<bool>("logging.LUA_STACK_ON_BINDING_WARNING"))
+    {
+        return;
+    }
+
+    lua_State* L = lua.lua_state();
+    if (L == nullptr)
+    {
+        return;
+    }
+
+    const std::string_view path(file != nullptr ? file : "?");
+    const auto             slash  = path.find_last_of("/\\");
+    const auto             name   = slash == std::string_view::npos ? path : path.substr(slash + 1);
+    const auto             caller = currentCaller(L);
+
+    static std::unordered_set<std::string> seen;
+    if (!firstTime(seen, fmt::format("{}:{} <- {}", name, line, caller.where)))
+    {
+        return;
+    }
+
+    ShowWarningFmt("Lua stack for the warning above ({}:{}, called from {}; shown once for this pair):\n{}", name, line, caller.where, currentStack(L));
+}
+
+void ReportStaleEntityOnce()
+{
+    lua_State* L = lua.lua_state();
+    if (L == nullptr)
+    {
+        return;
+    }
+
+    const auto caller = currentCaller(L);
+
+    static std::unordered_set<std::string> seen;
+    if (!firstTime(seen, fmt::format("{} <- {}", caller.binding, caller.where)))
+    {
+        return;
+    }
+
+    ShowWarningFmt("A Lua script called {} on an entity that no longer exists (deleted since the script got it); the call was skipped "
+                   "and returned an empty value. Called from {}; shown once for this pair:\n{}",
+                   caller.binding.empty() ? std::string("a method") : caller.binding, caller.where, currentStack(L));
+}
+
 void cleanup()
 {
+    tombstone::setExtraSection(nullptr, nullptr); // (the Lua state is being torn down)
     luaCache.clear();
 
     moduleutils::CleanupLuaModules();

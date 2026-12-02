@@ -34,6 +34,7 @@
 
 #include <cpptrace/cpptrace.hpp>
 
+#include <cstddef>
 #include <string>
 
 namespace tombstone
@@ -48,6 +49,13 @@ struct Reason
 
 // Records an approximate process-start time for the "Uptime" field.
 void markStartTime();
+
+// (XI: Forever Offline) An extra section an executable can add at the end of its tombstones, e.g. the map server's
+// Lua stack: which script was running when the process went down. The function writes plain text into `buf`
+// (at most `cap` bytes, no terminator needed) and returns how many bytes it wrote. It runs AFTER the normal report
+// is written (stderr and file), and on Windows inside its own SEH guard, so a fault in it costs only this section.
+using ExtraSectionFn = std::size_t (*)(char* buf, std::size_t cap);
+void setExtraSection(const char* title, ExtraSectionFn fn);
 
 // Build the annotated tombstone report as a string. Performs no I/O.
 [[nodiscard]] auto build(const Reason& reason, const cpptrace::stacktrace& trace, const Maybe<cpptrace::stacktrace>& mainThreadTrace = std::nullopt) -> std::string;

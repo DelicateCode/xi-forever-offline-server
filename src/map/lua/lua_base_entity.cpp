@@ -179,6 +179,103 @@
 
 #include <magic_enum/magic_enum.hpp>
 
+#include <type_traits>
+#include <utility>
+
+//======================================================//
+// (XI: Forever Offline diagnostic + guard, hand-off 2026-12-01; R0 reports from Neet and Art-Machine)
+//
+// A. Every warning or error a binding in THIS file logs is followed by the Lua stack, once per binding line and calling
+//    script line (luautils::TraceLuaStackOnce; off with logging.LUA_STACK_ON_BINDING_WARNING = false). The stock
+//    macros already expand to two statements, and this file has no Show* call without braces, so adding a third is safe.
+#undef ShowWarning
+#undef ShowError
+#undef ShowWarningFmt
+#undef ShowErrorFmt
+#define ShowWarning(...)    LOGGER_BODY_CONDITIONAL(SPDLOG_LOGGER_WARN, "warn", "logging.LOG_WARNING", __FILE__, __LINE__, __VA_ARGS__); logging::tapWarningOrError(); luautils::TraceLuaStackOnce(__FILE__, __LINE__)
+#define ShowError(...)      LOGGER_BODY(SPDLOG_LOGGER_ERROR, "error", __FILE__, __LINE__, __VA_ARGS__); logging::tapWarningOrError(); luautils::TraceLuaStackOnce(__FILE__, __LINE__)
+#define ShowWarningFmt(...) LOGGER_BODY_CONDITIONAL_FMT(SPDLOG_LOGGER_WARN, "warn", "logging.LOG_WARNING", __FILE__, __LINE__, __VA_ARGS__); logging::tapWarningOrError(); luautils::TraceLuaStackOnce(__FILE__, __LINE__)
+#define ShowErrorFmt(...)   LOGGER_BODY_FMT(SPDLOG_LOGGER_ERROR, "error", __FILE__, __LINE__, __VA_ARGS__); logging::tapWarningOrError(); luautils::TraceLuaStackOnce(__FILE__, __LINE__)
+
+// B. A stale handle: a Lua closure or table kept an entity handle after the entity was deleted (a character replaced as
+//    it zones or logs out, a despawned dynamic entity). Calling any method on it read freed memory and could take the
+//    map server down (getMainLvl in Neet's tombstones; isEngaged was already guarded for the same reason). Every method
+//    registered below first asks CBaseEntity::isLive; a dead handle logs a warning with the Lua stack (once per method
+//    and calling script line) and the call returns an empty value instead (nothing, 0, false, nil), as isEngaged does.
+//    Off with map.LUA_STALE_ENTITY_GUARD = false (read once at start).
+namespace
+{
+auto staleGuardOn() -> bool
+{
+    static const bool on = settings::get<bool>("map.LUA_STALE_ENTITY_GUARD");
+    return on;
+}
+
+template <typename R>
+auto emptyResult() -> R
+{
+    if constexpr (std::is_void_v<R>)
+    {
+        return;
+    }
+    else if constexpr (std::is_default_constructible_v<R>)
+    {
+        return R{};
+    }
+    else
+    {
+        // (a few methods return a Lua object by value that has no empty form: the script gets a Lua error instead,
+        // which its pcall or the action queue logs; the server keeps running)
+        throw sol::error("the entity no longer exists");
+    }
+}
+
+// (the member function's type is matched here, and the function itself is a plain template argument of `call`:
+// MSVC cannot pick between partial specializations that deduce a member pointer together with its types)
+template <typename T>
+struct LiveGuarded;
+
+template <typename R, typename... A>
+struct LiveGuarded<R (CLuaBaseEntity::*)(A...)>
+{
+    template <R (CLuaBaseEntity::*F)(A...)>
+    static auto call(CLuaBaseEntity& self, A... args) -> R
+    {
+        if (staleGuardOn() && !self.isLiveHandle())
+        {
+            luautils::ReportStaleEntityOnce();
+            return emptyResult<R>();
+        }
+
+        return (self.*F)(std::forward<A>(args)...);
+    }
+};
+
+template <typename R, typename... A>
+struct LiveGuarded<R (CLuaBaseEntity::*)(A...) const>
+{
+    template <R (CLuaBaseEntity::*F)(A...) const>
+    static auto call(const CLuaBaseEntity& self, A... args) -> R
+    {
+        if (staleGuardOn() && !self.isLiveHandle())
+        {
+            luautils::ReportStaleEntityOnce();
+            return emptyResult<R>();
+        }
+
+        return (self.*F)(std::forward<A>(args)...);
+    }
+};
+} // namespace
+
+#undef SOL_REGISTER
+#define SOL_REGISTER(FuncName, Func) lua[className][FuncName] = &LiveGuarded<decltype(&Func)>::template call<&Func>
+
+auto CLuaBaseEntity::isLiveHandle() const -> bool
+{
+    return CBaseEntity::isLive(m_PBaseEntity, m_Serial);
+}
+
 //======================================================//
 
 CLuaBaseEntity::CLuaBaseEntity(CBaseEntity* PEntity)

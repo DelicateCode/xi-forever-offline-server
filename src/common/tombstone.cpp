@@ -32,12 +32,17 @@
 #include <fmt/chrono.h>
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string_view>
+
+#ifdef _WIN32
+#include <excpt.h>
+#endif
 
 namespace
 {
@@ -202,6 +207,62 @@ auto build(const Reason& reason, const cpptrace::stacktrace& trace, const Maybe<
     return fmt::to_string(buf);
 }
 
+namespace
+{
+const char*    extraTitle = nullptr;
+ExtraSectionFn extraFn    = nullptr;
+
+#ifdef _WIN32
+// No C++ objects with destructors in here: __try cannot be used in a function that needs unwinding (C2712).
+std::size_t callExtraGuarded(ExtraSectionFn fn, char* buf, std::size_t cap)
+{
+    __try
+    {
+        return fn(buf, cap);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return static_cast<std::size_t>(-1);
+    }
+}
+#else
+std::size_t callExtraGuarded(ExtraSectionFn fn, char* buf, std::size_t cap)
+{
+    return fn(buf, cap);
+}
+#endif
+
+// The extra section, or an empty string. Called after the report is on disk.
+auto extraSection() -> std::string
+{
+    if (extraFn == nullptr)
+    {
+        return {};
+    }
+
+    static char buf[16384]; // (static: no large stack allocation on a thread that may be short of stack)
+    const auto  n = callExtraGuarded(extraFn, buf, sizeof(buf));
+
+    fmt::memory_buffer out;
+    fmt::format_to(std::back_inserter(out), "{}\n{}:\n", kThin, extraTitle != nullptr ? extraTitle : "Extra");
+    if (n == static_cast<std::size_t>(-1))
+    {
+        fmt::format_to(std::back_inserter(out), "{}<could not be read: it faulted>\n", kIndent);
+    }
+    else if (n == 0)
+    {
+        fmt::format_to(std::back_inserter(out), "{}<empty>\n", kIndent);
+    }
+    else
+    {
+        appendIndented(out, std::string(buf, std::min(n, sizeof(buf))), kIndent);
+    }
+
+    fmt::format_to(std::back_inserter(out), "{}\n", kRule);
+    return fmt::to_string(out);
+}
+} // namespace
+
 auto write(const Reason& reason, const cpptrace::stacktrace& trace, const Maybe<cpptrace::stacktrace>& mainThreadTrace) -> std::string
 {
     const auto report = build(reason, trace, mainThreadTrace);
@@ -225,6 +286,16 @@ auto write(const Reason& reason, const cpptrace::stacktrace& trace, const Maybe<
             return {};
         }
         file << report;
+        file.flush();
+
+        // (XI: Forever Offline) the extra section last: the report above is already written if reading it goes wrong
+        const auto extra = extraSection();
+        if (!extra.empty())
+        {
+            file << extra;
+            std::fwrite(extra.data(), 1, extra.size(), stderr);
+            std::fflush(stderr);
+        }
     }
     catch (...)
     {
@@ -233,6 +304,12 @@ auto write(const Reason& reason, const cpptrace::stacktrace& trace, const Maybe<
     }
 
     return path;
+}
+
+void setExtraSection(const char* title, ExtraSectionFn fn)
+{
+    extraTitle = title;
+    extraFn    = fn;
 }
 
 } // namespace tombstone

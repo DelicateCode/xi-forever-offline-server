@@ -46,6 +46,9 @@ CLuaTestEntity::~CLuaTestEntity() = default;
 void CLuaTestEntity::setEntity(CBaseEntity* entity)
 {
     m_PBaseEntity = entity;
+    // (XI: Forever Offline) the handle now stands for the new entity: take its serial too, or CBaseEntity::isLive (the
+    // stale-handle guard, isEngaged) sees the old, deleted one
+    m_Serial = entity != nullptr ? entity->serial() : 0;
 }
 
 /************************************************************************

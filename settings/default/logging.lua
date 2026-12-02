@@ -46,6 +46,10 @@ xi.settings.logging =
     LOG_WARNING = true,
     LOG_LUA     = true, -- Prints from Lua using `print()`
 
+    -- [XI: Forever Offline] After a warning or error from a Lua entity function (e.g. "Invalid entity type calling
+    -- function"), also print the Lua stack: which script called it. Once per function line and calling script line.
+    LUA_STACK_ON_BINDING_WARNING = true,
+
     -- Specific Debug loggers
     DEBUG_SOCKETS        = false, -- Calls in C++: DebugSockets(...)
     DEBUG_IPC            = false, -- Calls in C++: DebugIPC(...)

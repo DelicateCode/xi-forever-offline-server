@@ -72,6 +72,10 @@ public:
         return m_PBaseEntity;
     }
 
+    // (XI: Forever Offline) false once the entity this handle was made for no longer exists (it was deleted; a recycled
+    // address has another serial). See CBaseEntity::isLive and the stale-handle guard in lua_base_entity.cpp.
+    auto isLiveHandle() const -> bool;
+
     friend auto operator<<(std::ostream& out, const CLuaBaseEntity& entity) -> std::ostream&;
 
     // Messaging System
