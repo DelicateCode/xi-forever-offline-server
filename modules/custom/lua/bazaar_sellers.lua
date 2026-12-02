@@ -52,14 +52,14 @@ B.THEME_WEIGHT = { crystals = 30, food = 24, medicine = 18, materials = 15, ninj
 
 -- the collector's pop items (crafted only, never on the Auction House): item id, price, stock per day
 B.COLLECTOR = {
-    { 1298,  30000, 2 },  -- Hakutaku Eye Cluster (Hakutaku, Den of Rancor)
-    { 1825,  15000, 2 },  -- Antlion Trap (Feeler Antlion, Attohwa Chasm)
-    { 1823,  15000, 2 },  -- Shrimp Lantern (Shen, Bibiki Bay)
-    { 5210,  10000, 2 },  -- Bowl of Adamantoise Soup (Kurrea, Lufaise Meadows)
-    { 12359, 10000, 2 },  -- Hickory Shield (Gration, Misareaux Coast)
-    { 1827,  50000, 1 },  -- Premium Bag (Goblin Collector, Newton Movalpolos)
-    { 18014, 15000, 2 },  -- Odorous Knife (Culberry, Pso'Xja)
-    { 1824,  20000, 2 },  -- Haunted Muleta (Geush Urvan, Uleguerand Range)
+    { 1298, 500000, 2 },  -- Hakutaku Eye Cluster (Hakutaku, Den of Rancor)
+    { 1825, 500000, 2 },  -- Antlion Trap (Feeler Antlion, Attohwa Chasm)
+    { 1823, 500000, 2 },  -- Shrimp Lantern (Shen, Bibiki Bay)
+    { 5210, 500000, 2 },  -- Bowl of Adamantoise Soup (Kurrea, Lufaise Meadows)
+    { 12359, 500000, 2 },  -- Hickory Shield (Gration, Misareaux Coast)
+    { 1827, 500000, 1 },  -- Premium Bag (Goblin Collector, Newton Movalpolos)
+    { 18014, 500000, 2 },  -- Odorous Knife (Culberry, Pso'Xja)
+    { 1824, 500000, 2 },  -- Haunted Muleta (Geush Urvan, Uleguerand Range)
 }
 B.COLLECTOR_NAME, B.CRAFTER_NAME = 'Curiomira', 'Tinkertoto'
 
