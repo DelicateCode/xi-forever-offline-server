@@ -1,5 +1,9 @@
 -----------------------------------
 -- Hardcore cosmetic wardrobe (XI: Forever Offline, 2026-11-27, the user)
+-- (2026-12-01, the user, from Tetsu's suggestion: "make it cosmetic for people who dont have the expanded inventory
+-- option on") With classic bags every character gets it, not only hardcore ones: Mog Wardrobe 8 opens at 80 slots
+-- for costumes and event gear (beta gifts included). With full bags on, a normal character's Wardrobe 8 stays an
+-- ordinary wardrobe, as before.
 --
 -- With classic bags (CONFIG > Rates, full bags off) a hardcore character (Iron, Steel, Silver, Randomized) has Mog
 -- Wardrobe 8 open at 80 slots from the start, for costumes and event gear only. Wardrobe 8 is the one no mission or
@@ -20,6 +24,7 @@ local EXTRA =
     23868, -- Forever Jeans
     25725, -- Forever Beta Shirt
     23869, -- Forever Gloves (2026-11-28, Saru: they would not go in on Steel)
+    25723, -- FOXI Polo (2026-12-01)
 }
 
 local function classicBags()
@@ -65,6 +70,8 @@ m:addOverride('xi.server.onServerStart', function()
     -- a Steel or Silver character has classic bags too, and Wardrobe 8 must not become 80 free slots for it
     local allowed, count = buildList()
     xi.hardcore.cosmeticWardrobe = allowed
+    -- (2026-12-01) read by the C++ half: with classic bags, everyone's Wardrobe 8 is the cosmetic wardrobe
+    xi.hardcore.cosmeticWardrobeForAll = classicBags()
     print(string.format('hardcore_wardrobe: Mog Wardrobe 8 is the hardcore cosmetic wardrobe (%d items allowed%s)', count,
         classicBags() and '' or ', full bags on'))
 
@@ -77,14 +84,20 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         return result
     end
 
-    if (BotIsBot and BotIsBot(player:getID())) or type(xi.hardcore.mode) ~= 'function' or xi.hardcore.mode(player) == 0 then
+    if (BotIsBot and BotIsBot(player:getID())) or type(xi.hardcore.mode) ~= 'function' then
         return result
+    end
+
+    local hardcore = xi.hardcore.mode(player) ~= 0
+    if not hardcore and not xi.hardcore.cosmeticWardrobeForAll then
+        return result   -- full bags: a normal character's Wardrobe 8 is an ordinary wardrobe
     end
 
     local size = player:getContainerSize(xi.inv.WARDROBE_8)
     if size < 80 then
         player:changeContainerSize(xi.inv.WARDROBE_8, 80 - size)
-        player:printToPlayer('Your Mog Wardrobe 8 is open: 80 slots for costumes and event gear (hardcore cosmetic wardrobe).', xi.msg.channel.SYSTEM_3)
+        player:printToPlayer(string.format('Your Mog Wardrobe 8 is open: 80 slots for costumes and event gear (%s).',
+            hardcore and 'hardcore cosmetic wardrobe' or 'cosmetic wardrobe'), xi.msg.channel.SYSTEM_3)
     end
 
     return result

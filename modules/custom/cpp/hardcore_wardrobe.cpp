@@ -8,6 +8,9 @@
  * is xi.hardcore.cosmeticWardrobe, published by the Lua half. No list (full bags, or the Lua half is not loaded)
  * means this does nothing. Items already inside stay; taking items out is never restricted.
  *
+ * (2026-12-01, the user) With classic bags it is everyone's cosmetic wardrobe, not only hardcore characters': the Lua
+ * half publishes xi.hardcore.cosmeticWardrobeForAll. With full bags a normal character's Wardrobe 8 stays ordinary.
+ *
  * Same approach as Phoenix's cosmetic_wardrobe.cpp: the client has drawn the move already, so a refused move
  * resends the source slot and the item snaps back.
  ************************************************************************/
@@ -47,9 +50,9 @@ class HardcoreWardrobe : public CPPModule
             return false;
         }
 
-        if (hardcoreutils::mode(PChar) == 0)
+        if (hardcoreutils::mode(PChar) == 0 && !::lua["xi"]["hardcore"]["cosmeticWardrobeForAll"].get_or(false))
         {
-            return false;
+            return false; // full bags: a normal character's Wardrobe 8 is an ordinary wardrobe
         }
 
         const auto maybeList = ::lua["xi"]["hardcore"]["cosmeticWardrobe"].get<sol::optional<sol::table>>();
