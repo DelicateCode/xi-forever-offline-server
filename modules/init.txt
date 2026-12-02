@@ -227,6 +227,8 @@ custom/sql/shelved_gear.sql
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua
+# AFK bazaars by the Auction House (1-4 per town, new every day), the collector and the crafter in Lower Jeuno
+custom/lua/bazaar_sellers.lua
 
 # Bot players (step 4): real characters with no game window (bots.cpp needs a rebuild)
 custom/cpp/bots.cpp

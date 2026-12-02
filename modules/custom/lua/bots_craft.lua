@@ -331,6 +331,12 @@ function C.priceOf(id)
     return (priceOf(id))
 end
 
+-- (2026-12-01) single price, stack price, stack size (bazaar_sellers.lua: the AFK bazaars sell 10% under these)
+function C.priceOfFull(id)
+    local single, stack, size = priceOf(id)
+    return single, stack, size
+end
+
 -- the lowest NPC shop price of an item, or nil (bots_trade.lua: a WTB offer never goes above it)
 function C.npcCap(id)
     return npcCap(id)

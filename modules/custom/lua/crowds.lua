@@ -439,6 +439,20 @@ xi.crowds.makeName = function(race, used)
     return makeName(race, used or {})
 end
 xi.crowds.zoneSpots = zoneSpots
+-- (2026-12-01) for bazaar_sellers.lua: the same looks, jobs and flags as the crowds
+xi.crowds.makeLook = function(race, face, job, bracket)
+    return makeLook(race, face, job, bracket)
+end
+xi.crowds.pickJob = function(level)
+    return pickJob(level)
+end
+xi.crowds.entityFlags = function()
+    return cfg.entityFlags
+end
+xi.crowds.levels = function(zoneId)
+    local zd = data.zones[zoneId]
+    return zd and zd.levels or nil
+end
 xi.crowds.botChatter = function(zoneId, speakers, players, speak)
     if chat and chat.onBotThink then
         chat.onBotThink(zoneId, speakers, players, speak)
