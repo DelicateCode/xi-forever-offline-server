@@ -260,7 +260,9 @@ function W.choices(player, job, slot, level, limit)
                 break
             end
 
-            if not listed[c.id] then
+            -- (2026-12-01) era only, as the gear list (squad.lua squadGearEraFits)
+            local era = type(rawget(_G, 'squadGearEraFits')) ~= 'function' or squadGearEraFits(c.id)
+            if not listed[c.id] and era then
                 listed[c.id] = true
                 found[#found + 1] = { id = c.id, level = c.level, name = c.name }
             end
