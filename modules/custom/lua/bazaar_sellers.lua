@@ -11,9 +11,10 @@
 --     bought beyond it (the shop window cannot shrink while it is open) is taken back and the gil given back.
 --   * The collector (Lower Jeuno, always there): sells the era NM pop items that can only be crafted and never go
 --     on the Auction House (Hakutaku Eye Cluster and the others in COLLECTOR below), one or two of each per day.
---   * The crafter (Lower Jeuno, always there): trade a crystal and every ingredient of one synthesis and get the
---     result, for a small fee. A crafter with every craft at 100: never breaks, high quality at the game's own rates
---     for that skill. Era recipes only (the server's own synth_recipes.sql, content switches as for your own synths).
+--   * The crafter (Lower Jeuno, always there): crafts only the collector's pop items (Hakutaku Eye Cluster and the
+--     others in COLLECTOR), from your own crystal and ingredients, for a small fee. Never breaks, and always gives the
+--     pop item itself (never an HQ version, which would not pop the NM). Era recipes only (the server's own
+--     synth_recipes.sql, content switches as for your own synths). Every other synth you still make yourself.
 --   * Hardcore Iron, Steel and Silver characters cannot use them (no bazaars, no trades); Randomized can.
 -- They look like players (the crowds' looks and names) and sit by the counter. Talk to a seller to open the bazaar.
 -----------------------------------
@@ -62,6 +63,12 @@ B.COLLECTOR = {
     { 1824, 500000, 2 },  -- Haunted Muleta (Geush Urvan, Uleguerand Range)
 }
 B.COLLECTOR_NAME, B.CRAFTER_NAME = 'Curiomira', 'Tinkertoto'
+
+-- the only things the crafter makes: the collector's pop items
+B.CRAFTS = {}
+for _, c in ipairs(B.COLLECTOR) do
+    B.CRAFTS[c[1]] = true
+end
 
 local ANIM_SIT = 47
 local RACE_WEIGHT = { 16, 14, 14, 10, 14, 12, 12, 8 }
@@ -444,7 +451,7 @@ function B.parseRecipe(line)
         return nil
     end
 
-    local body = line:match('VALUES%s*%((.*)%)%s*;%s*$')
+    local body = line:match('VALUES%s*%((.*)%)%s*;')   -- a comment may follow the ';' (Premium Bag's line has one)
     if not body then
         return nil
     end
@@ -494,7 +501,7 @@ function B.loadRecipes(path)
 
     for line in file:lines() do
         local r = B.parseRecipe(line)
-        if r then
+        if r and B.CRAFTS[r.result[1]] then
             for _, crystal in ipairs({ r.crystal, r.hqCrystal }) do
                 if crystal and crystal > 0 then
                     local key = keyOf(crystal, r.ingredients)
@@ -563,8 +570,9 @@ local function onCrafterTrigger(player, npc)
         return
     end
 
-    say(player, npc:getPacketName(), 'need something made? trade me the crystal and every ingredient for one synth. '
-        .. 'i have all crafts at 100, never break, and charge 20 gil per recipe level (100 at least)')
+    say(player, npc:getPacketName(), "i only make the rare pop items nobody sells, like Curiomira's: Hakutaku Eye Cluster, "
+        .. 'Antlion Trap, Shrimp Lantern, Adamantoise Soup, Hickory Shield, Premium Bag, Odorous Knife, Haunted Muleta. '
+        .. 'trade me the crystal and every ingredient, i never break, 20 gil per recipe level')
 end
 
 local function onCrafterTrade(player, npc, trade)
@@ -602,7 +610,8 @@ local function onCrafterTrade(player, npc, trade)
 
     local recipe = recipes[keyOf(crystal, ingredients)]
     if not recipe then
-        say(player, name, "hmm, i don't know a synth with exactly those. check the recipe and try again")
+        say(player, name, "sorry, i only make the rare pop items, like the Hakutaku Eye Cluster. "
+            .. 'check the recipe, or make that one yourself')
         return
     end
 
@@ -612,11 +621,7 @@ local function onCrafterTrade(player, npc, trade)
         return
     end
 
-    local hq = B.quality(recipe)
-    local result, qty = recipe.result[hq + 1], recipe.qty[hq + 1]
-    if not result or result == 0 then
-        result, qty = recipe.result[1], recipe.qty[1]
-    end
+    local result, qty = recipe.result[1], recipe.qty[1]   -- always the pop item itself, never an HQ version
 
     local item = GetItemByID(result)
     if item and bit.band(item:getFlag(), xi.itemFlag.RARE) ~= 0 and player:hasItem(result) then
@@ -630,7 +635,7 @@ local function onCrafterTrade(player, npc, trade)
 
     player:confirmTrade()
     player:delGil(fee)
-    say(player, name, (hq > 0 and 'nice, high quality! ' or '') .. string.format('there you go. %d gil please, thanks!', fee))
+    say(player, name, string.format('there you go. %d gil please, thanks!', fee))
 end
 
 -------------------------------------------------------------------------------- an area's sellers

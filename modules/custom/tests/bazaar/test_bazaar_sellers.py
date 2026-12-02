@@ -115,8 +115,10 @@ class BazaarTest(unittest.TestCase):
 
     def test_recipes_from_the_real_file_with_era_switches(self):
         recipes = self.B.loadRecipes("sql/synth_recipes.sql")
-        n = sum(1 for _ in recipes.keys())
-        self.assertGreater(n, 2000)
+        # only the collector's pop items (any crystal that works for them)
+        results = {r.result[1] for r in recipes.values()}
+        self.assertEqual(results, {1298, 1825, 1823, 5210, 12359, 1827, 18014, 1824})
+        self.assertIsNone(recipes["4098:715,850"])      # Ash Clogs: an ordinary synth is not his
         cluster = recipes["4102:924,1288,1289,1290,1291,1292"]
         self.assertEqual(cluster.result[1], 1298)
         self.assertEqual(cluster.level, 84)
@@ -175,8 +177,12 @@ class BazaarTest(unittest.TestCase):
           p4 = makePlayer({ mode = 1 }); B.onCrafterTrade(p4, npc, trade)
           p5 = makePlayer({ full = true }); B.onCrafterTrade(p5, npc, trade)
           p6 = makePlayer({ mode = 4 }); B.onCrafterTrade(p6, npc, trade)
+          p7 = makePlayer(); B.onCrafterTrade(p7, npc, makeTrade({ { 4098, 1 }, { 715, 1 }, { 850, 1 } }))  -- Ash Clogs
+          p8 = makePlayer()
+          B.onCrafterTrade(p8, npc, makeTrade({ { 4096, 1 }, { 654, 1 }, { 677, 1 }, { 724, 1 } }))  -- Odorous Knife
         """)
-        for name in ("p2", "p3", "p4", "p5"):
+        self.assertEqual(L.eval("given[#given][1]"), 18014)   # never the HQ knife, which pops nothing
+        for name in ("p2", "p3", "p4", "p5", "p7"):
             self.assertFalse(L.eval(name).confirmed, name)
         self.assertTrue(L.eval("p6").confirmed)          # Randomized may
         self.assertEqual(L.eval("p3").gil, 50)
