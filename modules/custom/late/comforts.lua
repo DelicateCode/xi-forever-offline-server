@@ -17,6 +17,10 @@
 --     (xi.chocoboDig.experiencePerItem, the Phoenix digging module), so digging skill rises faster.
 --   main.TREASURE_WAIT_MULTIPLIER (Rysan, Frost; 1 = the era): scales the 15-60 minute "illusion" wait after a chest or
 --     coffer is opened (main.CHEST_/COFFER_MIN/MAX_ILLUSION_TIME). 0 = every chest and coffer gives its loot.
+--   main.TRADEABLE_DROPS (Hurami, 2026-12-01; off = as before): a monster drop that Square Enix later made Rare/Ex comes
+--     as the item it was before (the same stats and look, but you can trade it, bazaar it, sell it): Bounding Boots ->
+--     Leaping Boots, Empress Hairpin -> Emperor Hairpin and the others in TRADEABLE below. Monster drops only (mob
+--     death, mob_entity.cpp calls xi.lootSwap); not for Hardcore or Randomized characters (their rules stay as they are).
 -----------------------------------
 require('modules/module_utils')
 require('scripts/globals/caskets')
@@ -28,6 +32,36 @@ local m = Module:new('comforts')
 local function on(name)
     local v = xi.settings and xi.settings.main and xi.settings.main[name]
     return v == true or (type(v) == 'number' and v ~= 0)
+end
+
+-- Tradeable drops ---------------------------------------------------------------
+-- the Rare/Ex drop -> the item it was before (same equipment row, same stats; found by comparing item_equipment,
+-- item_weapon and item_mods, kept to the ones a monster drops)
+local TRADEABLE = {
+    [15351] = 13014,   -- Bounding Boots -> Leaping Boots (Leaping Lizzy)
+    [15224] = 12486,   -- Empress Hairpin -> Emperor Hairpin
+    [15515] = 13056,   -- Peacock Amulet -> Peacock Charm
+    [15899] = 13189,   -- Velocious Belt -> Speed Belt
+    [15551] = 13514,   -- Shikaree Ring -> Archer's Ring
+    [27456] = 15322,   -- Crier's Gaiters -> Herald's Gaiters
+    [18714] = 17187,   -- Valis Bow -> Eurytos Bow
+    [18752] = 17472,   -- Retaliators -> Cross-Counters
+}
+xi.comfortsTradeable = TRADEABLE
+
+xi.lootSwap = function(player, itemId)
+    if not on('TRADEABLE_DROPS') then
+        return nil
+    end
+
+    if player and xi.hardcore and type(xi.hardcore.mode) == 'function' then
+        local ok, mode = pcall(xi.hardcore.mode, player)
+        if ok and mode ~= nil and mode ~= 0 then
+            return nil
+        end
+    end
+
+    return TRADEABLE[itemId]
 end
 
 -- Treasure caskets ------------------------------------------------------------

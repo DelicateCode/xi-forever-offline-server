@@ -1099,6 +1099,29 @@ void CMobEntity::DropItems(CCharEntity* PChar)
                 }
             }
         }
+        else
+        {
+            // XI: Forever Offline (2026-12-01, comfort main.TRADEABLE_DROPS): xi.lootSwap(player, itemId) may hand back
+            // the item a drop was before Square Enix made it Rare/Ex (Bounding Boots -> Leaping Boots). The Lua side
+            // (custom/late/comforts.lua) decides whether the switch is on; nil keeps the drop as it is.
+            const sol::optional<sol::table> xiTable = ::lua["xi"].get<sol::optional<sol::table>>();
+            if (xiTable)
+            {
+                const sol::optional<sol::protected_function> swap = (*xiTable)["lootSwap"].get<sol::optional<sol::protected_function>>();
+                if (swap)
+                {
+                    auto result = (*swap)(CLuaBaseEntity(PChar), ItemID);
+                    if (result.valid())
+                    {
+                        const sol::optional<uint16> swapped = result.get<sol::optional<uint16>>();
+                        if (swapped && *swapped != 0)
+                        {
+                            ItemID = *swapped;
+                        }
+                    }
+                }
+            }
+        }
 
         PChar->PTreasurePool->addItem(ItemID, this);
         PAI->EventHandler.triggerListener("TREASUREPOOL", CLuaBaseEntity(this), CLuaBaseEntity(PChar), ItemID);
