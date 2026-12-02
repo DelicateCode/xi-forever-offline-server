@@ -9,7 +9,8 @@
 --   * Trust cipher purchases (Koru-Moru, Sakura): Trusts are not part of this server.
 --   * The random Grounds of Valor prowess buffs (casket rate, skill-up rate, crystal yield, treasure hunter,
 --     attack speed, HP/MP, accuracy, attack, magic, cure potency, weapon skill damage, killer) and their lines.
---     The repeat-clear counter that raises the page reward (up to double) stays.
+--   * (2026-12-01, silenthill27) the "Prowess" repeat-clear counter too, and with it the page reward raised up to
+--     double: all of it came with the December 2011 Grounds of Valor update (99 era), so pages pay the era reward.
 -- Page exp: multiplied by "Experience from Fields/Grounds pages" on the launcher's Rates tab (0.125 = 1/8),
 -- then capped like one era kill (200 up to level 50, 250 at 51-60, 300 at 61-75).
 -- Squad mates out with you get the page's exp too (capped for their level); needs squad.lua 1.7+ (xi.squad.grantExp).
@@ -96,9 +97,15 @@ for _, name in ipairs(prowessEffects) do
     end
 end
 
+-- (2026-12-01) the repeat-clear counter: never given, so regimes.lua never raises the reward for repeat clears
+-- (no line of its own, so it is not in prowessMessage)
+if xi.effect.PROWESS then
+    prowessBuff[xi.effect.PROWESS] = true
+end
+
 -- The page code is run with a stand-in for the player that forwards everything to the real one, except:
 --   addExp:          held back, then capped and given to you and your squad mates below
---   addStatusEffect: the random Grounds prowess buffs are not given (the repeat-clear counter is)
+--   addStatusEffect: the random Grounds prowess buffs and the repeat-clear counter are not given
 --   messageBasic:    their "prowess" lines are not shown
 -- The stand-in must never reach the engine itself: arguments that are the stand-in (or a table whose origin is the
 -- stand-in, e.g. the Grounds repeat-clear counter's { power = n, origin = player }) are swapped for the real player.
@@ -168,6 +175,11 @@ m:addOverride('xi.regime.checkRegime', function(player, mob, regimeId, index, re
         return super(player, mob, regimeId, index, regimeType)
     end
 
+    -- (2026-12-01) a repeat-clear counter from before this change would still raise this page's pay: clear it first
+    if regimeType == xi.regime.type.GROUNDS and xi.effect.PROWESS and player:hasStatusEffect(xi.effect.PROWESS) then
+        player:delStatusEffectSilent(xi.effect.PROWESS)
+    end
+
     local held = {}
     super(standIn(player, held), mob, regimeId, index, regimeType)
 
@@ -180,7 +192,7 @@ m:addOverride('xi.regime.checkRegime', function(player, mob, regimeId, index, re
         end
     end
 
-    -- the page's exp (already x "Experience from Fields/Grounds pages" and the Grounds repeat bonus), capped like one era kill
+    -- the page's exp (already x "Experience from Fields/Grounds pages"), capped like one era kill
     local pageExp = math.floor(held.exp or 0)
     if pageExp <= 0 then
         return
