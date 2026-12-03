@@ -64,5 +64,27 @@ local shown = mod.levelUpShown(whm, { 'cure_ii', 'raise', 'holy', 'not_a_spell' 
 check(table.concat(shown, ',') == 'cure_ii,holy,not_a_spell', 'level-up line: ' .. table.concat(shown, ','))
 check(#mod.levelUpShown(whm, { 'raise' }, false, {}, 60000) == 1, 'scrolls off: everything named')
 
+-- (2026-12-02, Hasuko) out-of-era spells left out (sql/spell_list.sql content_tag), lines that fit the chat (no name cut
+-- off), and nothing counted above the era's level cap. Run from the server root so the spell list is found.
+package.loaded['modules/custom/lua/core_spell_data'] = nil
+local many = { BOOST_STR = { id = 479, lv = { [3] = 30 } }, HOLY_II = { id = 22, lv = { [3] = 95 } } }
+local names = { 'BATTLEFIELD_ELEGY', 'CARNAGE_ELEGY', 'VALOR_MINUET_III', 'VALOR_MINUET_IV', 'SWORD_MADRIGAL',
+    'BLADE_MADRIGAL', 'ARMYS_PAEON_IV', 'ARMYS_PAEON_V', 'MAGES_BALLAD_II', 'ADVANCING_MARCH', 'VICTORY_MARCH',
+    'SHEEPFOE_MAMBO', 'DRAGONFOE_MAMBO', 'HUNTERS_PRELUDE', 'ARCHERS_PRELUDE', 'QUICK_ETUDE', 'LEARNED_ETUDE' }
+for i, n in ipairs(names) do many[n] = { id = 400 + i, lv = { [10] = 20 + i } } end
+package.loaded['modules/custom/lua/core_spell_data'] = { SPELL = many }
+squadContentOn = function(tag) return tag ~= 'abyssea' end
+local fresh = dofile(SERVER .. '/modules/custom/lua/squad_spells_locked.lua')
+said = {}
+fresh(nil, { { mjob = 3, lvl = 75 }, { mjob = 10, lvl = 75 } }, {}, { say = ctx.say, pretty = ctx.pretty, spellKey = 60000,
+    jobNames = { [3] = 'WHM', [10] = 'BRD' }, levelsFor = ctx.levelsFor })
+text = table.concat(said, '\n')
+check(text:find('Boost') == nil, 'Abyssea spell (Boost-STR) left out: ' .. text)
+local longest = 0
+for _, line in ipairs(said) do longest = math.max(longest, #line) end
+check(longest <= 118, 'every line fits the chat (longest ' .. longest .. ')')
+check(text:find('Battlefield Elegy,') ~= nil and text:find('Learned Etude') ~= nil, 'whole names, first and last')
+check(text:find('more of their') == nil, 'Holy II (95) is above the cap: not counted')
+
 io.write(('squad_spells_locked: %d passed, %d failed\n'):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

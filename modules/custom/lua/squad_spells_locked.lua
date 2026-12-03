@@ -13,7 +13,8 @@
 local BLU          = 16
 local SCROLL_BASE  = 4608 -- a spell's scroll is item 4608 + spell id (squad.cpp squadScrollSpell)
 local AUTO_BELOW   = 18
-local PER_LINE     = 10
+local LINE_CHARS   = 118 -- (2026-12-02, Hasuko: names cut off) a chat line is cut after about 150 characters
+local MAX_LEVEL    = 75  -- the era's level cap: spells above it are never counted
 
 local hasScroll = {} -- [spell id] = true / false (cached: SquadScrollSpell looks at the item)
 
@@ -24,6 +25,69 @@ local function scrollTeaches(spellId)
     end
 
     return hasScroll[spellId]
+end
+
+-- (2026-12-02, Hasuko: "also some OOE spells") the expansion each spell belongs to, from the server's own spell list
+-- (sql/spell_list.sql content_tag); a spell of an expansion this world has off is never listed. nil: could not be read.
+local contentOf = nil
+local function spellContent()
+    if contentOf ~= nil then
+        return contentOf or nil
+    end
+
+    contentOf = false
+    local f = io.open('sql/spell_list.sql', 'r')
+    if not f then
+        return nil
+    end
+
+    local map = {}
+    for line in f:lines() do
+        local id = line:match('^INSERT INTO `spell_list` VALUES %((%d+),')
+        if id then
+            local tag = line:match(',([^,]+),[^,]+,[^,]+%);%s*$')
+            tag = tag and tag:match("^'(%w+)'$")
+            if tag then
+                map[tonumber(id)] = string.lower(tag)
+            end
+        end
+    end
+
+    f:close()
+    contentOf = map
+    return map
+end
+
+local function inEra(spellId)
+    local map = spellContent()
+    local tag = map and map[spellId]
+    if not tag then
+        return true
+    end
+
+    if type(squadContentOn) == 'function' then
+        local ok, on = pcall(squadContentOn, tag)
+        return not ok or on == true
+    end
+
+    return true
+end
+
+-- the names in lines that fit the chat: the first with the job, the rest indented
+local function wrap(head, names)
+    local lines, cur = {}, head
+    for i, name in ipairs(names) do
+        local piece = (i == #names) and name or (name .. ',')
+        if #cur + 1 + #piece > LINE_CHARS and cur ~= head and cur ~= '   ' then
+            lines[#lines + 1] = cur
+            cur = '   ' .. piece
+        else
+            cur = (cur == head or cur == '   ') and (cur .. piece) or (cur .. ' ' .. piece)
+        end
+    end
+
+    lines[#lines + 1] = cur
+    return lines
 end
 
 -- [job id] = the highest level a mate has it at right now (main or support job)
@@ -70,7 +134,7 @@ local function locked(player, squad, unlocks, ctx)
             local anyNow, anyLater = false, false
             for job, level in pairs(jobs) do
                 local at = s.lv[job]
-                if job ~= BLU and at and at >= AUTO_BELOW and at < 255 and scrollTeaches(id) then
+                if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) then
                     if at <= level then
                         now[job] = now[job] or {}
                         table.insert(now[job], { at = at, name = ctx.pretty(string.lower(name)) })
@@ -112,15 +176,14 @@ local function locked(player, squad, unlocks, ctx)
                 names[#names + 1] = entry.name
             end
 
-            for i = 1, #names, PER_LINE do
-                ctx.say(player, string.format('%s%s', i == 1 and ((ctx.jobNames[job] or ('job ' .. job)) .. ' (lv ' .. jobs[job] .. '): ') or '   ',
-                    table.concat(names, ', ', i, math.min(i + PER_LINE - 1, #names))))
+            for _, line in ipairs(wrap((ctx.jobNames[job] or ('job ' .. job)) .. ' (lv ' .. jobs[job] .. '): ', names)) do
+                ctx.say(player, line)
             end
         end
     end
 
     if later > 0 then
-        ctx.say(player, string.format('%d more of their jobs\' spells come at higher levels (they need scrolls too).', later))
+        ctx.say(player, string.format('%d more of their jobs\' spells come at higher levels, up to %d (they need scrolls too).', later, MAX_LEVEL))
     end
 end
 
