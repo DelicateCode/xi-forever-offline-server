@@ -201,19 +201,20 @@ check(p:getCharVar('[HC]RSJobs803') == bit.bor(bit.lshift(1, 1), bit.lshift(1, 1
 check(p:getCharVar('[HC]RSJobs804') == bit.lshift(1, 5) and p:getCharVar('[HC]RSJobs805') == bit.lshift(1, 2), 'repair: a right mate and a mate with no levels are left as they are')
 check(nfix == 1, 'repair counts the one mate it changed')
 mates = saveMates
--- (2026-12-03, Hasuko) !squad random looks keep: once, every mate with its own looks gets them as its fated looks
-local lk = newPlayer(31, 'Looker'); lk.vars['[HC]Mode'] = 4
-mates = { { id = 901, slot = 1, name = 'Gregor', race = 8, face = 5, mjob = 1, sjob = 0, jobs = {} },
-          { id = 902, slot = 2, name = 'Fated', race = 1, face = 0, mjob = 1, sjob = 0, jobs = {} } }
-lk.vars['[HC]RSLook901'] = 7 * 1000 + 30 + 1; lk.vars['[HC]RSLook902'] = 3 * 1000 + 20 + 2; lk.vars['SQUAD_SIZE_901'] = 3
-local nk = H.randomSquadKeepLooks(lk)
-check(nk == 1 and lk:getCharVar('[HC]RSLook901') == 8 * 1000 + 50 + 3, 'looks keep: Gregor is a Galka again (race 8, face 5, his size)')
-check(lk:getCharVar('[HC]RSLook902') == 3 * 1000 + 20 + 2, 'looks keep: a mate Fate made (race 1, face 0) keeps its rolled looks')
-mates[1].race = 4; check(H.randomSquadKeepLooks(lk) == 0 and lk:getCharVar('[HC]RSLook901') == 8 * 1000 + 50 + 3, 'looks keep works only once')
-local lk2 = newPlayer(32, 'Nolooks'); lk2.vars['[HC]Mode'] = 4
-mates = { { id = 903, slot = 1, name = 'Fated2', race = 1, face = 0, mjob = 1, sjob = 0, jobs = {} } }
-check(H.randomSquadKeepLooks(lk2) == 0 and lk2:getCharVar('[HC]RLooksKept') == 0, 'looks keep with nothing to keep does not use up the one time')
-H.randomSquadCommand(lk2, 'looks')
+-- (2026-12-03, Hasuko) !squad random race <mate> <race>: once per mate, the race and gender; face and size stay
+local lk = newPlayer(31, 'Picker'); lk.vars['[HC]Mode'] = 4
+mates = { { id = 901, slot = 1, name = 'Gregor', race = 1, face = 0, mjob = 1, sjob = 0, jobs = {} },
+          { id = 902, slot = 2, name = 'Lyra', race = 1, face = 0, mjob = 1, sjob = 0, jobs = {} } }
+lk.vars['[HC]RSLook901'] = 7 * 1000 + 30 + 1; lk.vars['[HC]RSJobs901'] = 2
+check(H.raceFromWords('Galka') == 8 and H.raceFromWords('hume  F') == 2 and H.raceFromWords('taru') == 5 and H.raceFromWords('orc') == nil, 'race words')
+check(H.randomSquadPickRace(lk, 'gregor', 'galka') and lk:getCharVar('[HC]RSLook901') == 8 * 1000 + 30 + 1, 'Gregor is a Galka now, face and size kept')
+local r, f = H.randomSquadLook(lk, mates[1]); check(r == 8 and f == 3, 'randomSquadLook gives the rolled race and face (for the summon line and sheet)')
+check(not H.randomSquadPickRace(lk, 'Gregor', 'mithra') and lk:getCharVar('[HC]RSLook901') == 8031, 'only once per mate')
+check(H.randomSquadPickRace(lk, '2', 'elvaan f') and math.floor(lk:getCharVar('[HC]RSLook902') / 1000) == 4, 'another mate (by slot) still has its own one time; a mate without rolled looks gets them first')
+check(not H.randomSquadPickRace(lk, 'Nobody', 'galka') and not H.randomSquadPickRace(lk, 'Lyra', 'dragon'), 'unknown mate or race: nothing changes')
+H.randomSquadCommand(lk, 'race', 'Gregor', 'hume', 'm')
+local plain = newPlayer(33, 'Plain'); plain.vars['[HC]Mode'] = 1
+check(H.randomSquadLook(plain, mates[1]) == nil, 'not Randomized: no rolled looks to show')
 mates = saveMates
 local iron = newPlayer(12, 'Irony'); iron.vars['[HC]Mode'] = 1
 H.randomSquadCommand(iron, 'on'); check(iron:getCharVar('[HC]RSquad') == 0, 'only Randomized characters have a random squad')

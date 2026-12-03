@@ -1497,45 +1497,87 @@ H.randomSquadRepair = function(player)
     return fixed
 end
 
--- (2026-12-03, Hasuko: "is it possible to get a one time race/sex change on my squad after the reroll? I gave them
--- names/personalities based on their races and genders") !squad random looks keep: once per character, every mate's
--- fated looks become its own saved looks (race, face, size: the ones you gave it). Skipped: a mate with no looks of its
--- own (made by Fate when the squad was filled: race 1, face 0), whose rolled looks are its only looks.
-local VAR_LOOKS_KEPT = '[HC]RLooksKept' -- (not '[HC]RS...': squad backups carry those per mate id)
+-- (2026-12-03, Hasuko: "is it possible to get a one time race/sex change on my squad after the reroll? I gave them all
+-- names/personalities based on their races and genders but they all got scrambled") !squad random race <mate> <race>:
+-- once per mate, the player picks its race and gender; its rolled face and size stay. (A Randomized squad's own looks
+-- in squad_mate are the placeholder Hume male, so there is nothing of its own to go back to: the player picks.)
+-- The flag is [HC]RRace<id>, deliberately not [HC]RS...: squad backups carry those per mate id.
+local RACE_WORDS =
+{
+    { 1, { 'humem', 'hume m', 'hume male', 'hume' } },
+    { 2, { 'humef', 'hume f', 'hume female' } },
+    { 3, { 'elvaanm', 'elvaan m', 'elvaan male', 'elvaan' } },
+    { 4, { 'elvaanf', 'elvaan f', 'elvaan female' } },
+    { 5, { 'tarum', 'taru m', 'tarutaru m', 'tarutaru male', 'taru male', 'taru', 'tarutaru' } },
+    { 6, { 'taruf', 'taru f', 'tarutaru f', 'tarutaru female', 'taru female' } },
+    { 7, { 'mithra', 'mithra f', 'mithraf' } },
+    { 8, { 'galka', 'galka m', 'galkam' } },
+}
+local RACE_LABEL = { 'Hume male', 'Hume female', 'Elvaan male', 'Elvaan female', 'Tarutaru male', 'Tarutaru female', 'Mithra', 'Galka' }
 
-H.randomSquadKeepLooks = function(player)
-    if player:getCharVar(VAR_LOOKS_KEPT) ~= 0 then
-        tell(player, 'Your squad already kept its own looks once. Fate decides the rest!')
-        return 0
-    end
-
-    local squad = type(GetSquad) == 'function' and GetSquad(player:getID()) or {}
-    local kept = 0
-    for _, mate in ipairs(squad) do
-        local race, face = tonumber(mate.race) or 0, tonumber(mate.face) or 0
-        if race >= 1 and race <= 8 and not (race == 1 and face == 0) then
-            local size = player:getCharVar('SQUAD_SIZE_' .. mate.id)
-            if size < 1 or size > 3 then
-                size = 2
+H.raceFromWords = function(text)
+    text = string.lower(tostring(text or '')):gsub('^%s+', ''):gsub('%s+$', ''):gsub('%s+', ' ')
+    for _, entry in ipairs(RACE_WORDS) do
+        for _, word in ipairs(entry[2]) do
+            if text == word then
+                return entry[1]
             end
-            player:setCharVar(rsVar('Look', mate.id), race * 1000 + math.min(face, 99) * 10 + size)
-            kept = kept + 1
-            tell(player, string.format('%s keeps their own looks.', tostring(mate.name or mate.id)))
         end
     end
-
-    if kept > 0 then
-        player:setCharVar(VAR_LOOKS_KEPT, 1)
-        tell(player, string.format('%d squad mate%s back in their own looks. Call them again to see them. (This was your one time.)',
-            kept, kept == 1 and ' is' or 's are'))
-    else
-        tell(player, 'None of your squad mates has looks of their own to go back to (Fate made them). Nothing changed, and your one time is still unused.')
-    end
-    return kept
+    return nil
 end
 
--- !squad random [repair | looks keep]
-H.randomSquadCommand = function(player, arg)
+-- the race (1-8) and face a Randomized mate shows (its fated looks), or nil when the random squad is off or not rolled
+H.randomSquadLook = function(player, mate)
+    if mate == nil or not H.randomSquadOn(player) then
+        return nil
+    end
+    local look = player:getCharVar(rsVar('Look', mate.id))
+    local race = math.floor(look / 1000)
+    if race < 1 or race > 8 then
+        return nil
+    end
+    return race, math.floor(look / 10) % 100
+end
+
+H.randomSquadPickRace = function(player, who, raceText)
+    local usage = 'Usage: !squad random race <mate> <race>   races: hume m, hume f, elvaan m, elvaan f, taru m, taru f, mithra, galka (once per mate)'
+    local race = H.raceFromWords(raceText)
+    if who == nil or who == '' or race == nil then
+        tell(player, usage)
+        return false
+    end
+
+    local mate = nil
+    for _, m in ipairs(type(GetSquad) == 'function' and GetSquad(player:getID()) or {}) do
+        if string.lower(tostring(m.name or '')) == string.lower(who) or tostring(m.slot) == tostring(who) then
+            mate = m
+            break
+        end
+    end
+    if mate == nil then
+        tell(player, string.format('No squad mate called %s.', who))
+        return false
+    end
+
+    local flag = '[HC]RRace' .. tostring(mate.id)
+    if player:getCharVar(flag) ~= 0 then
+        tell(player, string.format('%s already picked their race once. Fate decides the rest!', mate.name))
+        return false
+    end
+
+    mateRolled(player, mate) -- (makes sure it has rolled looks to keep the face and size of)
+    local look = player:getCharVar(rsVar('Look', mate.id))
+    local rest = look % 1000 -- face * 10 + size
+    player:setCharVar(rsVar('Look', mate.id), race * 1000 + rest)
+    player:setCharVar(flag, 1)
+    tell(player, string.format('%s is a %s now (their face and size stay). Call them again to see them. (Their one time is used.)',
+        mate.name, RACE_LABEL[race]))
+    return true
+end
+
+-- !squad random [repair | race <mate> <race>]
+H.randomSquadCommand = function(player, arg, arg2, arg3, arg4)
     if H.mode(player) ~= H.RANDOM then
         tell(player, 'The random squad is for Randomized characters only.')
         return
@@ -1544,12 +1586,12 @@ H.randomSquadCommand = function(player, arg)
     arg = string.lower(tostring(arg or ''))
     if arg == 'repair' then
         H.randomSquadRepair(player)
-    elseif arg == 'looks keep' or arg == 'looks' or arg == 'keep looks' then
-        H.randomSquadKeepLooks(player)
+    elseif arg == 'race' then
+        H.randomSquadPickRace(player, arg2, table.concat({ arg3 or '', arg4 or '' }, ' '))
     elseif arg == 'on' or arg == 'off' then
         tell(player, 'A Randomized character always has the random squad: it cannot be switched off. (!squad random repair puts back jobs a mate leveled.)')
     else
-        tell(player, 'Random squad: on (always, for a Randomized character). !squad random repair puts back jobs a mate leveled; !squad random looks keep (once) puts mates back in their own looks.')
+        tell(player, 'Random squad: on (always, for a Randomized character). !squad random repair puts back jobs a mate leveled; !squad random race <mate> <race> picks the race and gender of a mate (once per mate).')
         -- (2026-11-28, Hasuko, Billy: hard to tell which jobs a randomized mate got) each mate's rolled jobs
         if H.randomSquadOn(player) and type(GetSquad) == 'function' then
             for _, mate in ipairs(GetSquad(player:getID()) or {}) do
