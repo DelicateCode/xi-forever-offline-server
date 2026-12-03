@@ -176,7 +176,14 @@ p:setCharVar('[HC]RSJobs801', 0)
 H.randomSquadPrepare(p, lost)
 local lm = p:getCharVar('[HC]RSJobs801')
 check(lm == bit.bor(bit.lshift(1, 12), bit.lshift(1, 1)) and lost.mjob == 12, 'a leveled mate with no rolls keeps SAM 10 and WAR 7 (not a fresh level 1 job), stays SAM')
-check(p:getCharVar('[HC]RSFirst801') == 12 and p:getCharVar('[HC]RSGrants801') == 1, 'its first job is the one it is on; one extra job counted as a grant')
+check(p:getCharVar('[HC]RSFirst801') == 12 and p:getCharVar('[HC]RSGrants801') == 0, 'its first job is the one it is on; the extra job (best level 10, below 18) does not use up a grant')
+-- (2026-12-03, Hasuko) grants never count more than the milestones the best job reached
+local hi = { id = 806, slot = 8, name = 'Hi', mjob = 1, sjob = 0, jobs = { [1] = { level = 40 }, [5] = { level = 3 } } }
+p:setCharVar('[HC]RSJobs806', 0); H.randomSquadJobs(p, hi)
+check(p:getCharVar('[HC]RSGrants806') == 1, 'WAR 40 + WHM 3: one grant counted (18 and 33 reached, only one extra job)')
+local many = { id = 807, slot = 9, name = 'Many', mjob = 1, sjob = 0, jobs = { [1] = { level = 20 }, [5] = { level = 3 }, [6] = { level = 2 }, [7] = { level = 2 } } }
+p:setCharVar('[HC]RSJobs807', 0); H.randomSquadJobs(p, many)
+check(p:getCharVar('[HC]RSGrants807') == 1, 'WAR 20 + three small jobs: only the level 18 grant counted (33 and 65 still to come)')
 local fresh = { id = 802, slot = 4, name = 'Newbie', mjob = 1, sjob = 0, jobs = { [1] = { level = 1 } } }
 p:setCharVar('[HC]RSJobs802', 0); H.randomSquadPrepare(p, fresh)
 local fm, fn = p:getCharVar('[HC]RSJobs802'), 0; for j = 1, 18 do if bit.band(fm, bit.lshift(1, j)) ~= 0 then fn = fn + 1 end end
@@ -193,6 +200,20 @@ local nfix = H.randomSquadRepair(p)
 check(p:getCharVar('[HC]RSJobs803') == bit.bor(bit.lshift(1, 1), bit.lshift(1, 12)) and broken.mjob == 1 and broken.sjob == 0, 'repair: WAR 20 and SAM 12 back, the level 1 DRG / WHM rolls gone, on WAR')
 check(p:getCharVar('[HC]RSJobs804') == bit.lshift(1, 5) and p:getCharVar('[HC]RSJobs805') == bit.lshift(1, 2), 'repair: a right mate and a mate with no levels are left as they are')
 check(nfix == 1, 'repair counts the one mate it changed')
+mates = saveMates
+-- (2026-12-03, Hasuko) !squad random looks keep: once, every mate with its own looks gets them as its fated looks
+local lk = newPlayer(31, 'Looker'); lk.vars['[HC]Mode'] = 4
+mates = { { id = 901, slot = 1, name = 'Gregor', race = 8, face = 5, mjob = 1, sjob = 0, jobs = {} },
+          { id = 902, slot = 2, name = 'Fated', race = 1, face = 0, mjob = 1, sjob = 0, jobs = {} } }
+lk.vars['[HC]RSLook901'] = 7 * 1000 + 30 + 1; lk.vars['[HC]RSLook902'] = 3 * 1000 + 20 + 2; lk.vars['SQUAD_SIZE_901'] = 3
+local nk = H.randomSquadKeepLooks(lk)
+check(nk == 1 and lk:getCharVar('[HC]RSLook901') == 8 * 1000 + 50 + 3, 'looks keep: Gregor is a Galka again (race 8, face 5, his size)')
+check(lk:getCharVar('[HC]RSLook902') == 3 * 1000 + 20 + 2, 'looks keep: a mate Fate made (race 1, face 0) keeps its rolled looks')
+mates[1].race = 4; check(H.randomSquadKeepLooks(lk) == 0 and lk:getCharVar('[HC]RSLook901') == 8 * 1000 + 50 + 3, 'looks keep works only once')
+local lk2 = newPlayer(32, 'Nolooks'); lk2.vars['[HC]Mode'] = 4
+mates = { { id = 903, slot = 1, name = 'Fated2', race = 1, face = 0, mjob = 1, sjob = 0, jobs = {} } }
+check(H.randomSquadKeepLooks(lk2) == 0 and lk2:getCharVar('[HC]RLooksKept') == 0, 'looks keep with nothing to keep does not use up the one time')
+H.randomSquadCommand(lk2, 'looks')
 mates = saveMates
 local iron = newPlayer(12, 'Irony'); iron.vars['[HC]Mode'] = 1
 H.randomSquadCommand(iron, 'on'); check(iron:getCharVar('[HC]RSquad') == 0, 'only Randomized characters have a random squad')

@@ -1130,12 +1130,21 @@ local function countBits(mask)
 end
 
 -- makes a mate's rolls its leveled jobs: first job = the one it is on (if leveled) or its best; grants = the extra jobs
-local function adoptLeveled(player, mate, mask, best)
+-- (2026-12-03, Hasuko: "now they list two fated jobs, is that going to eat one of their rolls?") grants = the extra jobs,
+-- but never more than the milestones (18 / 33 / 65) its best job has reached: a job the lost-id bug rolled stays as a
+-- bonus and does not use up one of its three new jobs.
+local function adoptLeveled(player, mate, mask, best, bestLevel)
     local full = mateWithJobs(player, mate)
     local first = (full.mjob ~= nil and hasBit(mask, full.mjob)) and full.mjob or best
+    local reached = 0
+    for _, at in ipairs(GRANT_AT) do
+        if (bestLevel or 0) >= at then
+            reached = reached + 1
+        end
+    end
     player:setCharVar(rsVar('Jobs', mate.id), mask)
     player:setCharVar(rsVar('First', mate.id), first or 0)
-    player:setCharVar(rsVar('Grants', mate.id), math.min(#GRANT_AT, math.max(0, countBits(mask) - 1)))
+    player:setCharVar(rsVar('Grants', mate.id), math.min(reached, math.max(0, countBits(mask) - 1)))
     return mask
 end
 
@@ -1147,9 +1156,9 @@ local function mateRolled(player, mate)
 
     if mask == 0 then
         -- (2026-12-02) a mate with real levels keeps them as its fated jobs (never a fresh level 1 roll)
-        local leveled, best = leveledMask(player, mate)
+        local leveled, best, bestLevel = leveledMask(player, mate)
         if leveled ~= 0 then
-            adoptLeveled(player, mate, leveled, best)
+            adoptLeveled(player, mate, leveled, best, bestLevel)
             mask = leveled
         end
     end
@@ -1448,10 +1457,10 @@ H.randomSquadRepair = function(player)
     local squad = type(GetSquad) == 'function' and GetSquad(player:getID()) or {}
     local fixed = 0
     for _, mate in ipairs(squad) do
-        local leveled, best = leveledMask(player, mate)
+        local leveled, best, bestLevel = leveledMask(player, mate)
         if leveled ~= 0 then
             local before = player:getCharVar(rsVar('Jobs', mate.id))
-            adoptLeveled(player, mate, leveled, best)
+            adoptLeveled(player, mate, leveled, best, bestLevel)
             local changed = before ~= leveled
             if not hasBit(leveled, mate.mjob) and best then
                 mate.mjob = best
@@ -1488,7 +1497,44 @@ H.randomSquadRepair = function(player)
     return fixed
 end
 
--- !squad random [repair]
+-- (2026-12-03, Hasuko: "is it possible to get a one time race/sex change on my squad after the reroll? I gave them
+-- names/personalities based on their races and genders") !squad random looks keep: once per character, every mate's
+-- fated looks become its own saved looks (race, face, size: the ones you gave it). Skipped: a mate with no looks of its
+-- own (made by Fate when the squad was filled: race 1, face 0), whose rolled looks are its only looks.
+local VAR_LOOKS_KEPT = '[HC]RLooksKept' -- (not '[HC]RS...': squad backups carry those per mate id)
+
+H.randomSquadKeepLooks = function(player)
+    if player:getCharVar(VAR_LOOKS_KEPT) ~= 0 then
+        tell(player, 'Your squad already kept its own looks once. Fate decides the rest!')
+        return 0
+    end
+
+    local squad = type(GetSquad) == 'function' and GetSquad(player:getID()) or {}
+    local kept = 0
+    for _, mate in ipairs(squad) do
+        local race, face = tonumber(mate.race) or 0, tonumber(mate.face) or 0
+        if race >= 1 and race <= 8 and not (race == 1 and face == 0) then
+            local size = player:getCharVar('SQUAD_SIZE_' .. mate.id)
+            if size < 1 or size > 3 then
+                size = 2
+            end
+            player:setCharVar(rsVar('Look', mate.id), race * 1000 + math.min(face, 99) * 10 + size)
+            kept = kept + 1
+            tell(player, string.format('%s keeps their own looks.', tostring(mate.name or mate.id)))
+        end
+    end
+
+    if kept > 0 then
+        player:setCharVar(VAR_LOOKS_KEPT, 1)
+        tell(player, string.format('%d squad mate%s back in their own looks. Call them again to see them. (This was your one time.)',
+            kept, kept == 1 and ' is' or 's are'))
+    else
+        tell(player, 'None of your squad mates has looks of their own to go back to (Fate made them). Nothing changed, and your one time is still unused.')
+    end
+    return kept
+end
+
+-- !squad random [repair | looks keep]
 H.randomSquadCommand = function(player, arg)
     if H.mode(player) ~= H.RANDOM then
         tell(player, 'The random squad is for Randomized characters only.')
@@ -1498,10 +1544,12 @@ H.randomSquadCommand = function(player, arg)
     arg = string.lower(tostring(arg or ''))
     if arg == 'repair' then
         H.randomSquadRepair(player)
+    elseif arg == 'looks keep' or arg == 'looks' or arg == 'keep looks' then
+        H.randomSquadKeepLooks(player)
     elseif arg == 'on' or arg == 'off' then
         tell(player, 'A Randomized character always has the random squad: it cannot be switched off. (!squad random repair puts back jobs a mate leveled.)')
     else
-        tell(player, 'Random squad: on (always, for a Randomized character). !squad random repair puts back jobs a mate leveled.')
+        tell(player, 'Random squad: on (always, for a Randomized character). !squad random repair puts back jobs a mate leveled; !squad random looks keep (once) puts mates back in their own looks.')
         -- (2026-11-28, Hasuko, Billy: hard to tell which jobs a randomized mate got) each mate's rolled jobs
         if H.randomSquadOn(player) and type(GetSquad) == 'function' then
             for _, mate in ipairs(GetSquad(player:getID()) or {}) do
