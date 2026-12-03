@@ -22,6 +22,7 @@
 #include "0x102_extended_job.h"
 
 #include "blue_spell.h"
+#include "common/settings.h"
 #include "entities/automaton_entity.h"
 #include "entities/char_entity.h"
 #include "packets/c2s/validation.h"
@@ -165,7 +166,25 @@ void GP_CLI_COMMAND_EXTENDED_JOB::process(MapSession* PSession, CCharEntity* PCh
                 if (spell != nullptr)
                 {
                     const uint8 mLevel = PChar->m_LevelRestriction != 0 && PChar->m_LevelRestriction < PChar->GetMLevel() ? PChar->m_LevelRestriction : PChar->GetMLevel();
-                    const uint8 sLevel = floor(mLevel / 2);
+                    // XI: Forever Offline (2026-12-03, shamwow_guy): the support job's level follows "Support job level"
+                    // (map.SUBJOB_RATIO, the same steps as CBattleEntity::SetSLevel). It was always counted as half the main
+                    // level, so with the ratio at "equal" a 25RDM/25BLU could set Blue Magic only up to level 12.
+                    const uint8 sjRatio = settings::get<uint8>("map.SUBJOB_RATIO");
+                    uint8       sjCap   = mLevel == 1 ? 1 : static_cast<uint8>(mLevel / 2); // 1: half, the era
+                    if (sjRatio == 0)
+                    {
+                        sjCap = 0;
+                    }
+                    else if (sjRatio == 2)
+                    {
+                        sjCap = mLevel == 1 ? 1 : static_cast<uint8>((mLevel * 2) / 3);
+                    }
+                    else if (sjRatio == 3)
+                    {
+                        sjCap = mLevel;
+                    }
+
+                    const uint8 sLevel = PChar->GetSLevel() < sjCap ? PChar->GetSLevel() : sjCap;
 
                     if (mLevel < spell->getJob(PChar->GetMJob()) && sLevel < spell->getJob(PChar->GetSJob()))
                     {
