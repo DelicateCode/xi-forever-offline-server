@@ -837,6 +837,14 @@ local function marketStep(bot, task)
         for _, r in ipairs(ah) do
             local stack = r.stack > 1 and r.qty >= r.stack
             local price = math.max(MIN_AH, math.floor(r.price * mood))
+            -- (2026-12-03) the mood comes first, the shop's price last: a bot asking more never asks more than an NPC
+            -- shop sells it for (no buyer pays that: ah_sim.py never does, and such a listing never sold). The same
+            -- rule as the AH simulator's: a shop price only counts when it is above what a shop pays for the item.
+            local cap = npcCap(r.id)
+            if cap and cap > shopPrice(r.id) then
+                price = math.min(price, cap * (stack and r.stack or 1))
+            end
+
             if BotAucSell(id, r.id, price, stack) then
                 note(string.format('%s puts %s %d on the auction house for %d gil', bot:getName(), stack and 'a stack of item' or 'item', r.id, price))
                 task.sold = task.sold + 1
