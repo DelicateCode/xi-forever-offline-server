@@ -157,6 +157,10 @@ public:
     // Liveness check for raw handles (Lua userdata, queued callbacks). A pointer is only live while the
     // entity that registered it still exists; serials are never reused, so a recycled address is not live.
     static auto isLive(const CBaseEntity* PEntity, uint64 serial) -> bool;
+    // (2026-12-03, Red's xi_map crash: ~CMobEntity -> CEnmityContainer::Clear -> CNotorietyContainer::remove on a bot
+    // that had zoned away) a raw pointer kept without its serial (enmity lists keep their owner across zoning, to rebind
+    // it on zone-in): true while some entity lives at that address. Never dereference a pointer that fails this.
+    static auto exists(const CBaseEntity* PEntity) -> bool;
     uint32         id;             // global identifier unique on the server
     uint16         targid;         // local identifier unique to the zone
     ENTITYTYPE     objtype;        // Type of entity

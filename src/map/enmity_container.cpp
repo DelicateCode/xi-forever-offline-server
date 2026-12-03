@@ -67,7 +67,9 @@ void CEnmityContainer::Clear(uint32 EntityID)
             if (const auto& maybeEntityObj = m_EnmityList.find(listEntry.first); maybeEntityObj != m_EnmityList.end())
             {
                 auto entry = maybeEntityObj->second;
-                if (entry.PEnmityOwner && m_EnmityHolder)
+                // (2026-12-03, Red) the owner may have zoned away and been deleted since (the list keeps it to rebind
+                // on zone-in): only a living one still has a notoriety list to take this holder out of
+                if (entry.PEnmityOwner && m_EnmityHolder && CBaseEntity::exists(entry.PEnmityOwner))
                 {
                     entry.PEnmityOwner->PNotorietyContainer->remove(m_EnmityHolder);
                 }
@@ -81,7 +83,7 @@ void CEnmityContainer::Clear(uint32 EntityID)
         if (const auto& maybeEntityObj = m_EnmityList.find(EntityID); maybeEntityObj != m_EnmityList.end())
         {
             auto entry = maybeEntityObj->second;
-            if (entry.PEnmityOwner && m_EnmityHolder)
+            if (entry.PEnmityOwner && m_EnmityHolder && CBaseEntity::exists(entry.PEnmityOwner))
             {
                 entry.PEnmityOwner->PNotorietyContainer->remove(m_EnmityHolder);
             }

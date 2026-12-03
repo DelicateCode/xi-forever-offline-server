@@ -123,6 +123,18 @@ auto CBaseEntity::isLive(const CBaseEntity* PEntity, uint64 serial) -> bool
     return itr != entities.end() && itr->second == serial;
 }
 
+auto CBaseEntity::exists(const CBaseEntity* PEntity) -> bool
+{
+    if (PEntity == nullptr)
+    {
+        return false;
+    }
+
+    std::scoped_lock lock(liveEntitiesMutex());
+    const auto& entities = liveEntities();
+    return entities.find(PEntity) != entities.end();
+}
+
 void CBaseEntity::Spawn()
 {
     status = allegiance == xi::Allegiance::Mob ? xi::Status::Update : xi::Status::Normal;
