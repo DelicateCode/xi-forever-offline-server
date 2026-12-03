@@ -134,6 +134,11 @@ private:
     timer::time_point m_EngageWaitSince;      // ...and since when
     trust_hold::State m_ScriptHold;           // XI: Forever Offline: the script hold, one state for both bits (trust_hold.h)
 
+    // XI: Forever Offline (2026-12-03, Discord Y'shtola): where the player last stood still, and since when (MasterStill)
+    position_t        m_MasterStillPos{};
+    timer::time_point m_MasterStillSince{};
+    auto              MasterStill(const CBattleEntity* PMaster) -> bool; // stood (within 1 yalm) for MasterStillSecs
+
     // FFXI Offline squad (2026-11-22): an area spell cast on oneself (Protectra, Shellra, the Bar spells) is held back
     // until its caster has stepped within reach of the player; see Cast and StepInTick
     SpellID           m_StepInSpell   = SpellID::None; // the spell that is waiting

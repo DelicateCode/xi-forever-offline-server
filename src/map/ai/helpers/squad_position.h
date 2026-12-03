@@ -36,7 +36,30 @@ enum Mode : int32_t
     Normal    = 0,
     Behind    = 1,
     TaPartner = 2,
+    // (2026-12-03, Discord Phenomffxi; the owner: an extra position choice) With you: in a fight the mate stands next to the
+    // player, not by the enemy (Fafnir's breath, a spike field): each on its own spot WithYouRadius from the player. A melee
+    // mate then only swings at an enemy within its reach from there. Not part of the arc behind the enemy.
+    WithYou   = 3,
 };
+
+inline constexpr float WithYouRadius = 2.5f;
+inline constexpr float WithYouSlack  = 1.5f;
+
+struct WithYouPoint
+{
+    float x{};
+    float z{};
+};
+
+// the spot of the index-th With you mate (0-based, the master's order) around the player standing at (masterX, masterZ) and
+// facing masterFacing (radians): behind the player first (away from the enemy in front of him), then out to the sides
+inline auto WithYouSpot(const float masterX, const float masterZ, const float masterFacing, const int index) -> WithYouPoint
+{
+    constexpr float Half      = 3.14159265f;
+    const float     offsets[] = { 0.0f, 0.6f, -0.6f, 1.2f, -1.2f, 1.8f, -1.8f, 0.3f, -0.3f, 0.9f };
+    const float     angle     = masterFacing + Half + offsets[(index < 0 ? 0 : index) % 10];
+    return { masterX + WithYouRadius * std::cos(angle), masterZ + WithYouRadius * std::sin(angle) };
+}
 
 inline constexpr float Pi = 3.14159265f;
 
@@ -273,6 +296,7 @@ enum State : int32_t
     StateOtherFoe   = 4, // its usual place: it is not fighting the enemy its master's party fights here
     StateTankTooFar = 5, // its usual place: from the spot behind, the tank would be out of a heal's reach
     StateThief      = 6, // the thief logic places it for Sneak / Trick Attack right now
+    StateWithYou    = 7, // (2026-12-03) on its spot next to the player (With you)
 };
 
 } // namespace squad::position

@@ -24,9 +24,10 @@
 -----------------------------------
 local J = {}
 
-J.ROLE      = { auto = 0, tank = 1, melee = 2, mage = 3, caster = 3, ranged = 4 }
-J.ROLE_NAME = { [0] = 'by job', 'tank', 'melee', 'mage', 'ranged' }
-J.TARGET_ROLE = { TANK = 1, MELEE = 2, CASTER = 3, RANGED = 4 }
+-- (2026-12-03, Discord Zariyah / Kupo Nut) healer: the fifth role (one role: 5; bit 16 of the mask), White Mage by job
+J.ROLE      = { auto = 0, tank = 1, melee = 2, mage = 3, caster = 3, ranged = 4, healer = 5, heal = 5 }
+J.ROLE_NAME = { [0] = 'by job', 'tank', 'melee', 'mage', 'ranged', 'healer' }
+J.TARGET_ROLE = { TANK = 1, MELEE = 2, CASTER = 3, RANGED = 4, HEALER = 5 }
 
 J.SA, J.TA = 44, 76          -- xi.ja.SNEAK_ATTACK, xi.ja.TRICK_ATTACK (ability.h)
 J.REQUEST_SECS = 8           -- a Sneak/Trick Attack request the squad could not place in time is cancelled ...
@@ -47,14 +48,17 @@ end
 -- (2026-12-01, the owner) a member's roles, as the engine reads them (squad_party_role.h): ONE role per main job (PLD/RUN
 -- tank; WHM BLM RDM BRD SMN BLU SCH GEO mage; RNG/COR ranged; every other job melee), or the roles set for it: SQUAD_ROLE
 -- 1-4 one role (as before), 16 + mask several (mask bits 1 tank, 2 melee, 4 mage, 8 ranged; 16 alone = by job).
-J.ROLE_BIT   = { 1, 2, 4, 8 }        -- role 1-4 -> its bit
+J.ROLE_BIT   = { 1, 2, 4, 8, 16 }    -- role 1-5 -> its bit (5 healer, 2026-12-03)
 J.MULTI_BASE = 16
+J.ALL_ROLES  = 31                    -- every role bit (16 + 31 = 47 the highest stored value)
 local MAGE_JOB = { [3] = true, [4] = true, [5] = true, [10] = true, [15] = true, [16] = true, [20] = true, [21] = true }
 
 function J.jobRoleBit(jobId)
     local job = tonumber(jobId) or 0
     if job == 7 or job == 22 then
         return 1
+    elseif job == 3 then
+        return 4 + 16 -- (2026-12-03) White Mage: mage, as before, and healer
     elseif MAGE_JOB[job] then
         return 4
     elseif job == 11 or job == 17 then
@@ -64,20 +68,20 @@ function J.jobRoleBit(jobId)
     return (job >= 1 and job <= 22) and 2 or 0
 end
 
--- the role bits of a stored SQUAD_ROLE (0-4, 16-31) and a main job
+-- the role bits of a stored SQUAD_ROLE (0-5, 16-47) and a main job
 function J.rolesMask(stored, jobId)
     stored = tonumber(stored) or 0
-    if stored > J.MULTI_BASE and stored <= J.MULTI_BASE + 15 then
+    if stored > J.MULTI_BASE and stored <= J.MULTI_BASE + J.ALL_ROLES then
         return stored - J.MULTI_BASE
     end
 
     return J.ROLE_BIT[stored] or J.jobRoleBit(jobId)
 end
 
--- a value SQUAD_ROLE may hold: 0 by job, 1-4 one role, 17-31 several (16 + mask)
+-- a value SQUAD_ROLE may hold: 0 by job, 1-5 one role, 17-47 several (16 + mask)
 function J.validRole(value)
     value = tonumber(value)
-    return value ~= nil and value == math.floor(value) and ((value >= 0 and value <= 4) or (value > J.MULTI_BASE and value <= J.MULTI_BASE + 15))
+    return value ~= nil and value == math.floor(value) and ((value >= 0 and value <= 5) or (value > J.MULTI_BASE and value <= J.MULTI_BASE + J.ALL_ROLES))
 end
 
 -- the stored value for a set of role bits: one role as 1-4 (what an older menu and server read), several as 16 + mask
@@ -417,8 +421,8 @@ end
 J.roleVar = roleVar
 
 -- (party roles UI) the Gambits targets a role stands for, as letters: T tank, M melee, C mage (caster), R ranged
-J.TARGET_LETTER = { 'T', 'M', 'C', 'R' }
-J.TARGET_WORD   = { T = 'tank', M = 'melee', C = 'mage', R = 'ranged' }
+J.TARGET_LETTER = { 'T', 'M', 'C', 'R', 'H' }
+J.TARGET_WORD   = { T = 'tank', M = 'melee', C = 'mage', R = 'ranged', H = 'healer' }
 
 -- role bits -> letters in T M C R order ("TC" for tank + mage)
 function J.maskLetters(mask)
@@ -451,7 +455,7 @@ function J.roleName(value)
     end
 
     local words = {}
-    for c in string.gmatch(J.maskLetters(J.rolesMask(value, 0)), '[TMCR]') do
+    for c in string.gmatch(J.maskLetters(J.rolesMask(value, 0)), '[TMCRH]') do
         words[#words + 1] = J.TARGET_WORD[c]
     end
 
@@ -461,7 +465,7 @@ end
 -- "tank, melee" from "TM"
 function J.targetWords(letters)
     local words = {}
-    for c in string.gmatch(letters or '', '[TMCR]') do
+    for c in string.gmatch(letters or '', '[TMCRH]') do
         words[#words + 1] = J.TARGET_WORD[c]
     end
 
@@ -584,7 +588,7 @@ end
 
 -- !squad partyrole                       list
 -- !squad partyrole <slot|name|me> <tank|melee|mage|ranged|auto>
-J.PARTYROLE_USAGE = '!squad partyrole <slot|name|me> tank|melee|mage|ranged|auto  (one or more: tank mage; slot = the [number] in !squad list)'
+J.PARTYROLE_USAGE = '!squad partyrole <slot|name|me> tank|melee|mage|ranged|healer|auto  (one or more: tank mage; slot = the [number] in !squad list)'
 
 -- (2026-12-01) "tank", "tank mage", "tank,mage" -> the stored value; "auto" -> 0; nil for a word that is no role
 function J.parseRoles(words)

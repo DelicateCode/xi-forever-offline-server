@@ -49,6 +49,7 @@ constexpr uint16_t TargetMelee          = 5;
 constexpr uint16_t TargetRanged         = 6;
 constexpr uint16_t TargetCaster         = 7;
 constexpr uint16_t TargetPartyLowestHpp = 14;
+constexpr uint16_t TargetHealer         = 16; // XI: Forever Offline (2026-12-03): G_TARGET::HEALER
 
 constexpr uint16_t ConditionStatus     = 9;
 constexpr uint16_t ConditionStatusFlag = 11;
@@ -67,6 +68,7 @@ constexpr auto IsPartyTarget(const uint16_t target) -> bool
         case TargetRanged:
         case TargetCaster:
         case TargetPartyLowestHpp:
+        case TargetHealer:
             return true;
         default:
             return false;

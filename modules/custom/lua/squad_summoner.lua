@@ -56,7 +56,6 @@ S.SWAP_SECONDS    = 45  -- no automatic switch within this long of the last one 
 S.FIXED_HOLD      = 10  -- (2026-11-28) a fixed avatar: after it is called (or back), a buff may borrow another this soon
 S.RELEASE_SECONDS = 60
 S.MANUAL_SECONDS  = 300
-S.AF_SECONDS      = 7200
 S.PENDING_SECONDS = 6   -- a dispatched pact that has not gone off in this long did not go
 S.RETRY_STEP      = 5   -- retry after 5, 10, 15 s
 S.RETRY_MAX       = 15
@@ -1391,7 +1390,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     local rules = S.getRules(master, mateId)
     -- (2026-11-30, the owner) the mate's live Rule Set has Blood Pact rules (squad.lua counts them in SQUAD_PACT_RULES): they
     -- decide the pacts (S.requestFromEngine). The Summoner section's pact rules and the built-in Rage / Ward choice are not
-    -- used; its settings (avatar, normal attacks, between pulls, Astral Flow on a notorious monster) still are.
+    -- used; its settings (avatar, normal attacks, between pulls) still are.
     local fromSet = mob:getLocalVar('SQUAD_PACT_RULES') > 0
     if fromSet then
         rules = {}
@@ -1482,18 +1481,13 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
         end
     end
 
-    -- Astral Flow: asked for ("2hr") or by itself on a notorious monster under 70%; the avatar's own Astral Flow pact
-    -- (the player's check: Astral Flow on, MP >= level x 2)
+    -- Astral Flow, once it is on (asked for in party chat: "2hr" or its name, or a Gambits rule): the avatar's own Astral
+    -- Flow pact (the player's check: Astral Flow on, MP >= level x 2).
+    -- (2026-12-02, Discord Seinto / the owner) no longer by itself on a notorious monster under 70%: it fired on Promyvion's
+    -- Memory Receptacles (flagged notorious) and other easy NMs, and no other job uses its 2-hour ability by itself.
     local afId = xi.effect and xi.effect.ASTRAL_FLOW
     if afId and fighting then
         local flowing = mob:hasStatusEffect(afId)
-        if not flowing and target:isMob() and target:isNM() and target:getHPP() <= 70
-            and os.time() >= master:getCharVar('SQUAD_AF_' .. mateId) then
-            master:setCharVar('SQUAD_AF_' .. mateId, os.time() + S.AF_SECONDS)
-            mob:addStatusEffect(afId, { power = 1, duration = 180, origin = mob })
-            flowing = true
-        end
-
         if flowing and mob:getLocalVar('SMN_AF_USED') == 0 and current and S.ASTRAL[current] then
             if dispatch(mob, pet, S.ASTRAL[current], target, now, nil) then
                 mob:setLocalVar('SMN_AF_USED', 1)

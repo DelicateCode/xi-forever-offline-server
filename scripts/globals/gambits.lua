@@ -23,6 +23,7 @@ ai.target =
     TRIGGER_TARGET_ACTION_SELF = 13, -- Triggers get checked on the battleTarget but the action target is the trust
     PARTY_LOWEST_HPP           = 14, -- (XI: Forever Offline) like PARTY, tried from the lowest HP% up
     ENEMY_ADD                  = 15, -- (XI: Forever Offline, F21) the nearest awake add fighting the party (not its combat target)
+    HEALER                     = 16, -- (XI: Forever Offline, 2026-12-03) the party members with the role Healer (else White Mage)
 }
 ai.t = ai.target
 
@@ -124,6 +125,12 @@ ai.condition =
     NOT_IN_ROLE_MAGE   = 62, -- (XI: Forever Offline, 2026-12-01) ... without Mage
     NOT_IN_ROLE_RANGED = 63, -- (XI: Forever Offline, 2026-12-01) ... without Ranged
     DISPELLABLE        = 64, -- (XI: Forever Offline, 2026-12-01) the target has an effect Dispel / Finale can remove now
+    IN_ROLE_HEALER     = 65, -- (XI: Forever Offline, 2026-12-03) the target has the party role Healer
+    NOT_IN_ROLE_HEALER = 66, -- (XI: Forever Offline, 2026-12-03) ... without Healer
+    IMMUNE_TO          = 67, -- (XI: Forever Offline, 2026-12-03) the target (a monster) is immune to it: argument xi.immunity bits
+    NOT_IMMUNE_TO      = 68, -- (XI: Forever Offline, 2026-12-03) ... is not immune to it
+    PHYSICAL_IMMUNE    = 69, -- (XI: Forever Offline, 2026-12-03) the target takes no physical damage
+    MAGIC_IMMUNE       = 70, -- (XI: Forever Offline, 2026-12-03) the target takes no magic damage
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)

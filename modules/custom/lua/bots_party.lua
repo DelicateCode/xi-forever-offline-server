@@ -1085,7 +1085,7 @@ function P.act(bot, st, leader, mob)
             ctx.members[#ctx.members + 1] = m
             -- (2026-12-01) a set role of 16 + mask holds several roles: bit 1 = tank; 16 alone = by job
             local r = roleOf(m)
-            if r == 1 or (r > 16 and r <= 31 and (r - 16) % 2 == 1) then
+            if r == 1 or (r > 16 and r <= 47 and (r - 16) % 2 == 1) then
                 ctx.tank = m -- (a tank you named comes first)
             elseif not ctx.tank and (r == 0 or r == 16) and TANKS[m:getMainJob()] then
                 ctx.tank = m

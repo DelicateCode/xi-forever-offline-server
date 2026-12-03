@@ -1313,7 +1313,8 @@ auto CBattleEntity::RATT(uint16 bonusAtt) -> uint16
         auto* weapon  = RangedSlotWeapon(SLOT_RANGED); // (XI: Forever Offline: a squad mate's empty stand-in is no weapon)
 
         // Return 0 if ranged weapon but no ammo
-        if (weapon && weapon->getSkillType() != xi::SkillType::Throwing && dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_AMMO]) == nullptr)
+        // (XI: Forever Offline, 2026-12-02) RangedSlotWeapon: a squad mate's empty ammo stand-in is no ammo either
+        if (weapon && weapon->getSkillType() != xi::SkillType::Throwing && RangedSlotWeapon(SLOT_AMMO) == nullptr)
         {
             return 0;
         }
@@ -1407,7 +1408,8 @@ auto CBattleEntity::RACC(uint16 bonusAcc) -> uint16
         auto* weapon = RangedSlotWeapon(SLOT_RANGED); // (XI: Forever Offline: a squad mate's empty stand-in is no weapon)
 
         // Return 0 if ranged weapon but no ammo
-        if (weapon && weapon->getSkillType() != xi::SkillType::Throwing && dynamic_cast<CItemWeapon*>(m_Weapons[SLOT_AMMO]) == nullptr)
+        // (XI: Forever Offline, 2026-12-02) RangedSlotWeapon: a squad mate's empty ammo stand-in is no ammo either
+        if (weapon && weapon->getSkillType() != xi::SkillType::Throwing && RangedSlotWeapon(SLOT_AMMO) == nullptr)
         {
             return 0;
         }
