@@ -348,15 +348,21 @@ end
 --     more than a shop pays (NPC_MARGIN): no 18-gil fishing rods, no armor listed under its shop price
 --   * the rest goes to a shop at the shop's price (what a player does with junk), at most NPC_PER_STEP a step
 --   * crystals and its craft's materials: a reserve is kept, only whole stacks above it are sold
---   * cheap part stacks wait to fill up, unless its bag is getting full (TIGHT free places or fewer)
+--   * part stacks of things it does not craft with wait to fill up only while its bag has room (more than PART_ROOM
+--     free places); then they go (to the auction house as singles if they are worth it, else to a shop)
+--   * what it has no use for, by job or by craft, is sold: gear of other jobs or levels (bots_gear.lua decides what
+--     is useful), materials of other crafts, scrolls of other jobs' spells. A scroll of its own job's spell is learned
+--     (or kept for a few levels); things worth nothing anywhere are thrown away when room gets short
 -- One pass over the bag; the craft's materials and the shop prices are worked out once and reused.
 -----------------------------------
 local MIN_AH       = 100    -- gil a listing must earn at least
 local NPC_MARGIN   = 1.25   -- an AH listing must earn this much more than the shop pays
-local NPC_PER_STEP = 4      -- shop sales in one market step (each is a database write: spread out)
-local TIGHT        = 5      -- free places at or below which its bag counts as getting full
+local NPC_PER_STEP = 4      -- shop sales (and scrolls learned) in one market step (database writes: spread out)
+local TIGHT        = 5      -- free places at or below which its bag counts as getting full (extra steps, no shopping)
 local ROOMY        = 8      -- ... and how many free places it sells back up to
+local PART_ROOM    = 20     -- part stacks wait to fill up only while it has more free places than this
 local ROD, BAIT_ID = 17391, 17396
+local SCROLLS      = { 4609, 5119 } -- spell scrolls (item 4608 + spell id)
 
 local function isCrystal(id)
     return id >= 4096 and id <= 4103
@@ -415,7 +421,8 @@ end
 
 -- how many of an item it keeps for itself (0: it may sell them all)
 --   crystals: 2 or 3 stacks of those its craft uses (its own number per crystal), 1 stack of the others
---   its craft's materials: enough for a long crafting session (SYNTHS[2] syntheses), at least a stack
+--   its craft's materials: enough for a long crafting session (SYNTHS[2] syntheses), at least a stack; of a material
+--   that does not stack (rusty gear a smith refines) only two syntheses' worth: each piece takes a place in its bag
 --   one fishing rod
 local function reserveOf(bot, id, size, keep)
     if isCrystal(id) then
@@ -424,35 +431,57 @@ local function reserveOf(bot, id, size, keep)
 
     local per = keep[id]
     if per then
-        return math.max(size, per * SYNTHS[2])
+        return size == 1 and per * 2 or math.max(size, per * SYNTHS[2])
     end
 
     return id == ROD and 1 or 0
 end
 
--- a material it should buy: it has less than a crafting session's worth of it
+-- a material it should buy: it has less than its reserve of it (never more than it would keep)
 local function needs(bot, id, have, keep)
-    local per = keep[id]
-    return per ~= nil and (have or 0) < math.max(select(3, priceOf(id)) or 1, per * SYNTHS[2])
+    if not keep[id] then
+        return false
+    end
+
+    local size = select(3, priceOf(id)) or 1
+    if isCrystal(id) then
+        return (have or 0) < size -- (crystals: it buys a stack when it has less than one; Signet brings the rest)
+    end
+
+    return (have or 0) < reserveOf(bot, id, size, keep)
 end
 
--- its bag, sorted out: ah = rows worth an auction listing (best first when mode is 'sorted'), shop = rows for a shop,
--- tight = bag getting full; mode 'any': it stops at the first thing it could sell (C.hasSellables)
+-- its bag, sorted out: ah = rows worth an auction listing (best first when mode is 'sorted'), shop = rows for a shop
+-- (r.toss: worth nothing anywhere, thrown away), tight = bag getting full, learn = scrolls whose spell it learns now;
+-- mode 'any': it stops at the first thing it could do (C.hasSellables)
 local function sellPlan(bot, keep, mode)
     local count, rows = inventory(bot)
     local equipped = equippedIds(bot)
-    local tight = bot:getFreeSlotsCount() <= TIGHT
-    local ah, shop, left = {}, {}, {} -- left: what stays after the rows already picked (several slots of one item
-                                      -- never eat into its reserve)
+    local free = bot:getFreeSlotsCount()
+    local tight, roomy = free <= TIGHT, free > PART_ROOM
+    local scrollUse = xi.bots and xi.bots.scrollUse
+    local ah, shop, learn, left = {}, {}, {}, {} -- left: what stays after the rows already picked (several slots of
+                                                 -- one item never eat into its reserve)
 
     for _, r in ipairs(rows) do
         local id = r.id
-        if r.ah and not equipped[id] and not TOOL_PRICE[id] and id ~= BAIT_ID and not KEEP_FOR_ORBS[id] then
+        local use = nil
+        if scrollUse and id >= SCROLLS[1] and id <= SCROLLS[2] then
+            use = scrollUse(bot, id) -- 'learn', 'later' (kept for a few levels) or nil (of no use to it: sold)
+            if use == 'learn' then
+                learn[#learn + 1] = r
+                if mode == 'any' then
+                    return ah, shop, tight, count, learn
+                end
+            end
+        end
+
+        if not use and r.ah and not equipped[id] and not TOOL_PRICE[id] and id ~= BAIT_ID and not KEEP_FOR_ORBS[id] then
             local single, stackPrice, size, ahOk = priceOf(id)
             local stays = (left[id] or count[id]) - r.qty
             if not keeps(bot, id, single) and stays >= reserveOf(bot, id, size, keep) then
                 local full = size > 1 and r.qty >= size
-                local worth = (full and stackPrice) or ((size == 1 or tight) and single) or nil
+                local worth = (full and stackPrice) or ((size == 1 or not roomy) and single) or nil
                 local vendor = shopPrice(id) * r.qty
                 if id ~= ROD and worth and ahOk and worth >= MIN_AH and worth >= vendor * NPC_MARGIN then
                     -- what it crafts with and crystals go last (it sells those only above its reserve anyway)
@@ -461,16 +490,25 @@ local function sellPlan(bot, keep, mode)
                     ah[#ah + 1] = r
                     left[id] = stays
                     if mode == 'any' then
-                        return ah, shop, tight, count
+                        return ah, shop, tight, count, learn
                     end
                 elseif isCrystal(id) or keep[id] then
                     -- (a loose part of its reserve stock: kept, bag stacking puts it together)
-                elseif vendor > 0 and (size == 1 or full or tight or (single or 0) * size < MIN_AH) then
-                    -- junk, an item a shop pays more for, or a cheap part stack when room is short
+                elseif vendor > 0 and (size == 1 or full or not roomy or (single or 0) * size < MIN_AH) then
+                    -- junk, an item a shop pays more for, or a part stack once room is getting short
+                    r.toss = nil
                     shop[#shop + 1] = r
                     left[id] = stays
                     if mode == 'any' then
-                        return ah, shop, tight, count
+                        return ah, shop, tight, count, learn
+                    end
+                elseif vendor == 0 and not roomy and not (worth and ahOk and worth >= MIN_AH) then
+                    -- worth nothing at a shop or the auction house, and room is getting short: thrown away
+                    r.toss = true
+                    shop[#shop + 1] = r
+                    left[id] = stays
+                    if mode == 'any' then
+                        return ah, shop, tight, count, learn
                     end
                 end
             end
@@ -487,7 +525,7 @@ local function sellPlan(bot, keep, mode)
         end)
     end
 
-    return ah, shop, tight, count
+    return ah, shop, tight, count, learn
 end
 
 -- (bots_trade.lua: what it can put in its bazaar: the same things it would list at the auction house)
@@ -499,9 +537,15 @@ function C.sellables(bot)
     return (sellPlan(bot, wanted(bot, craftOfBot(bot)), 'sorted'))
 end
 
+-- (for checks and !bots debugging) what it would list and what it would take to a shop right now
+function C.sellPlan(bot)
+    local ah, shop, tight, _, learn = sellPlan(bot, wanted(bot, craftOfBot(bot)), 'sorted')
+    return ah, shop, tight, learn
+end
+
 function C.hasSellables(bot)
-    local ah, shop = sellPlan(bot, wanted(bot, craftOfBot(bot)), 'any')
-    return #ah + #shop > 0
+    local ah, shop, _, _, learn = sellPlan(bot, wanted(bot, craftOfBot(bot)), 'any')
+    return #ah + #shop + #learn > 0
 end
 
 -----------------------------------
@@ -756,31 +800,47 @@ local function marketStep(bot, task)
         C.collectSales(bot) -- (the gil from what sold since its last visit)
     end
 
-    local ah, shop, tight, have = sellPlan(bot, keep, 'sorted')
+    local ah, shop, tight, have, learn = sellPlan(bot, keep, 'sorted')
 
-    -- 1. a shop takes the junk (at most NPC_PER_STEP a step: each sale is a database write)
+    -- 1. scrolls of its own job's spells: learned (used up), as a player would
     local sold = 0
+    for _, r in ipairs(learn) do
+        if sold >= NPC_PER_STEP then
+            break
+        end
+
+        if xi.bots.learnScroll and xi.bots.learnScroll(bot, r.id) then
+            sold = sold + 1
+            task.learned = (task.learned or 0) + 1
+        end
+    end
+
+    -- 2. a shop takes the junk; worthless things are thrown away (at most NPC_PER_STEP a step: database writes)
     for _, r in ipairs(shop) do
         if sold >= NPC_PER_STEP then
             break
         end
 
-        local price = shopPrice(r.id) * r.qty
-        local ok = pcall(function()
-            bot:delItem(r.id, r.qty)
+        local price = r.toss and 0 or shopPrice(r.id) * r.qty
+        local ok, removed = pcall(function()
+            return bot:delItem(r.id, r.qty)
         end)
-        if ok then
+        if ok and removed ~= false then -- (delItem says false when the item was not there: no gil for nothing)
             if price > 0 then
                 bot:addGil(price)
             end
 
             sold = sold + 1
-            task.shopped = (task.shopped or 0) + 1
-            task.shopGil = (task.shopGil or 0) + price
+            if r.toss then
+                task.tossed = (task.tossed or 0) + 1
+            else
+                task.shopped = (task.shopped or 0) + 1
+                task.shopGil = (task.shopGil or 0) + price
+            end
         end
     end
 
-    -- 2. one auction listing, while it has fewer than MAX_LISTINGS up
+    -- 3. one auction listing, while it has fewer than MAX_LISTINGS up
     local listed = false
     if #ah > 0 and BotAucCount(id) < MAX_LISTINGS then
         local mood = 0.85 + math.random() * 0.3 + (task.thrift - 2) * 0.05
@@ -800,7 +860,7 @@ local function marketStep(bot, task)
         return -- (no shopping while it is still making room)
     end
 
-    -- 3. buy: a material its craft needs (at about the fair price), else now and then a bargain
+    -- 4. buy: a material its craft needs (at about the fair price), else now and then a bargain
     local budget = bot:getGil() * 0.3
     local listings = BotAucListings(id, 200) or {}
     for _ = 1, 20 do
@@ -851,8 +911,9 @@ local function thinkMarket(bot, st)
 
     if task.steps <= 0 then
         local ah, shop = sellPlan(bot, wanted(bot, task.craft))
-        note(string.format('%s leaves the auction house: %d listed, %d sold to a shop for %d gil, %d bought (%d more it could list, %d for a shop, %d free places, %d gil)',
-            bot:getName(), task.sold, task.shopped or 0, task.shopGil or 0, task.bought, #ah, #shop, bot:getFreeSlotsCount(), bot:getGil()))
+        note(string.format('%s leaves the auction house: %d listed, %d sold to a shop for %d gil, %d thrown away, %d scrolls learned, %d bought (%d more it could list, %d for a shop, %d free places, %d gil)',
+            bot:getName(), task.sold, task.shopped or 0, task.shopGil or 0, task.tossed or 0, task.learned or 0, task.bought, #ah, #shop,
+            bot:getFreeSlotsCount(), bot:getGil()))
         st.task = nil
         -- with the gil from its sales: a look at gear upgrades (bots_gear.lua; not more often than GEAR_LOOK)
         if gearMod and gearMod.check and t - bot:getCharVar('[Bot]GearAt') >= GEAR_LOOK then
