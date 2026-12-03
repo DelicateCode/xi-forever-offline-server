@@ -782,7 +782,8 @@ local function startMarket(bot, st, p)
     return true
 end
 
-local GEAR_LOOK = 15 * 60 -- (2026-12-03) a market visit is a look at gear upgrades too, if the last one is this old
+local GEAR_LOOK = 60 * 60 -- (2026-12-03) a market visit is a look at gear upgrades too, if the last one is this old
+                          -- (bots_gear.lua looks about hourly anyway: never more often than that)
 
 -- one market step: shop sales (junk), one auction listing, then shopping (what it needs, or a bargain)
 local function marketStep(bot, task)

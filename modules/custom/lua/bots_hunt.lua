@@ -126,7 +126,7 @@ end
 -- the leader of a Level Sync party (the sync goes with the leader), never while a real player is in its party (a bot
 -- in your party, or in a bot party that asked you along, stays with you, full bag or not).
 -----------------------------------
-local ERRAND_CHECK = 30 -- seconds between two looks at its bag while hunting
+local ERRAND_CHECK = 5 * 60 -- seconds between two looks at its bag while hunting (a full bag waits at most this long)
 local craftMod          -- bots_craft.lua (the market)
 
 function H.setCraft(c)
@@ -138,12 +138,16 @@ local function wantsErrand(bot, st, h, t)
         return false
     end
 
-    -- (cheap, every second: a full bag between two fights; the look through its bag at most every ERRAND_CHECK)
-    if bot:getFreeSlotsCount() > 0 or bot:isEngaged() or h.phase == 'fight' or t < (h.bagCheckAt or 0) then
+    -- its bag is looked at once every ERRAND_CHECK (in between: only this time comparison); a look that falls in a fight
+    -- waits for the end of that fight, not for the next ERRAND_CHECK
+    if t < (h.bagCheckAt or 0) or h.phase == 'fight' or bot:isEngaged() then
         return false
     end
 
     h.bagCheckAt = t + ERRAND_CHECK
+    if bot:getFreeSlotsCount() > 0 then
+        return false
+    end
     -- a real player in its party (a bot party that asked you along): it stays, full bag or not - nobody walks out on you
     for _, m in pairs(bot:getParty() or {}) do
         if m:getObjType() == xi.objType.PC and not BotIsBot(m:getID()) then
