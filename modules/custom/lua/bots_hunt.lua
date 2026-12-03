@@ -123,7 +123,8 @@ end
 --                     own timer goes on meanwhile, so it hunts until the party's original end
 --   the party leader: it hands the lead to a member first (camp and timer stay with the party), then as a member
 -- Once per hunt (no back and forth), only with something to sell, never in a fight or on a quest hunt, never for
--- the leader of a Level Sync party (the sync goes with the leader).
+-- the leader of a Level Sync party (the sync goes with the leader), never while a real player is in its party (a bot
+-- in your party, or in a bot party that asked you along, stays with you, full bag or not).
 -----------------------------------
 local ERRAND_CHECK = 30 -- seconds between two looks at its bag while hunting
 local craftMod          -- bots_craft.lua (the market)
@@ -143,6 +144,13 @@ local function wantsErrand(bot, st, h, t)
     end
 
     h.bagCheckAt = t + ERRAND_CHECK
+    -- a real player in its party (a bot party that asked you along): it stays, full bag or not - nobody walks out on you
+    for _, m in pairs(bot:getParty() or {}) do
+        if m:getObjType() == xi.objType.PC and not BotIsBot(m:getID()) then
+            return false
+        end
+    end
+
     local ok, has = pcall(craftMod.hasSellables, bot)
     return ok and has == true
 end
