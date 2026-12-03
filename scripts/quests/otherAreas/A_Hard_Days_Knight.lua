@@ -134,16 +134,22 @@ quest.sections =
             {
                 [631] = function(player, csid, option, npc)
                     if quest:getVar(player, 'Prog') == 2 then
-                        -- TODO: This is most likely not retail accurate, and need to check captures
-                        -- for forced zoning events.
+                        -- (XI: Forever Offline, 2026-12-03, Magnum: traded both crest keys, got nothing) the key is
+                        -- given here; it used to wait for a second event (632) started from this one, which never
+                        -- paid out. 632 still plays as the scene.
+                        player:confirmTrade()
+                        quest:setVar(player, 'Prog', 0)
+                        npcUtil.giveKeyItem(player, xi.keyItem.TEMPLE_KNIGHT_KEY)
                         player:startEvent(632)
                     end
                 end,
 
                 [632] = function(player, csid, option, npc)
-                    player:confirmTrade()
-                    quest:setVar(player, 'Prog', 0)
-                    npcUtil.giveKeyItem(player, xi.keyItem.TEMPLE_KNIGHT_KEY)
+                    if not player:hasKeyItem(xi.keyItem.TEMPLE_KNIGHT_KEY) then
+                        player:confirmTrade()
+                        quest:setVar(player, 'Prog', 0)
+                        npcUtil.giveKeyItem(player, xi.keyItem.TEMPLE_KNIGHT_KEY)
+                    end
                 end
             },
         },
