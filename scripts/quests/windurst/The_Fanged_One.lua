@@ -51,10 +51,12 @@ quest.sections =
             ['Perih_Vashai'] =
             {
                 onTrigger = function(player, npc)
-                    if quest:getVar(player, 'Prog') == 0 then
-                        return quest:event(352)
-                    elseif player:hasKeyItem(xi.keyItem.OLD_TIGERS_FANG) then
+                    -- (XI: Forever Offline, 2026-12-03, Khiyo) the fang first: a character copied in from another
+                    -- server can hold the Old Tiger's Fang without this quest's own progress variable.
+                    if player:hasKeyItem(xi.keyItem.OLD_TIGERS_FANG) then
                         return quest:progressEvent(357)
+                    elseif quest:getVar(player, 'Prog') == 0 then
+                        return quest:event(352)
                     end
                 end,
 
@@ -109,6 +111,12 @@ quest.sections =
                     local oldTiger = GetMobByID(sauromugueID.mob.OLD_SABERTOOTH)
 
                     if not oldTiger then
+                        return quest:noAction()
+                    end
+
+                    -- (XI: Forever Offline, 2026-12-03, Khiyo) already holding the fang: nothing more to do here,
+                    -- so Old Sabertooth is not called again (it looped for a character copied in with the fang).
+                    if player:hasKeyItem(xi.keyItem.OLD_TIGERS_FANG) then
                         return quest:noAction()
                     end
 

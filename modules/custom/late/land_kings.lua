@@ -68,4 +68,27 @@ for _, pair in ipairs(pairOf) do
     end
 end
 
+-- (2026-12-03, Phenomffxi: "the ??? is still there and functional") the era module hides each king's ??? when the
+-- zone starts, but Phoenix's npc_visibility.lua (phoenix/lua, loaded after era/lua) puts any hidden ??? it lists back,
+-- qm_fafnir, qm_adamantoise and qm_behemoth included. This file loads after both, so it hides them again.
+local qmOf =
+{
+    { path = 'Dragons_Aery',       zone = 'DRAGONS_AERY',       key = 'FAFNIR_QM' },
+    { path = 'Valley_of_Sorrows',  zone = 'VALLEY_OF_SORROWS',  key = 'ADAMANTOISE_QM' },
+    { path = 'Behemoths_Dominion', zone = 'BEHEMOTHS_DOMINION', key = 'BEHEMOTH_QM' },
+}
+
+for _, entry in ipairs(qmOf) do
+    m:addOverride('xi.zones.' .. entry.path .. '.Zone.onInitialize', function(zone)
+        super(zone)
+        pcall(function()
+            local ID = zones[xi.zone[entry.zone]]
+            local qm = ID and ID.npc and ID.npc[entry.key] and GetNPCByID(ID.npc[entry.key])
+            if qm then
+                qm:setStatus(xi.status.DISAPPEAR)
+            end
+        end)
+    end)
+end
+
 return m
