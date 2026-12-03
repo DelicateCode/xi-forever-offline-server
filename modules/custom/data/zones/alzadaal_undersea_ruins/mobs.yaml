@@ -1,0 +1,41 @@
+# XI: Forever Offline (2026-12-03, Hurami): Ob's automaton attachments from after the era are swapped for in-era
+# ones of the same element (modules/custom/lua/era_automaton.lua has the full list). Same drop chances.
+#   Coiler -> Dynamo, Steam Jacket -> Condenser, Barrier Module II -> Schurzen, Percolator -> Condenser,
+#   Vivi-Valve -> Optic Fiber, Disruptor -> Economizer
+
+templates:
+  Ob:
+    loot:
+      drops:
+        - chance: always
+          item:   obs_arm
+        - chance: common
+          item:   guignol_earring
+        - chance: uncommon
+          item:   dynamo
+        - chance: uncommon
+          item:   condenser
+        - chance: rare
+          item:   schurzen
+        - chance: rare
+          item:   condenser
+        - chance: rare
+          item:   optic_fiber
+        - chance: rare
+          item:   economizer
+        - chance: very_rare
+          item:   equalizer
+        - chance: rare
+          item:   drum_magazine
+        - chance: very_rare
+          item:   mana_channeler
+        - chance: very_rare
+          item:   eraser
+        - chance: very_rare
+          item:   attuner
+        - chance: very_rare
+          item:   target_marker
+        - chance: very_rare
+          item:   smoke_screen
+        - chance: very_rare
+          item:   tactical_processor

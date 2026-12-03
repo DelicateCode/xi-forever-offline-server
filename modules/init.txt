@@ -147,6 +147,7 @@ custom/lua/fov_no_buffs.lua
 # Casket changes
 custom/lua/casket_tweaks.lua
 custom/lua/extra_caskets.lua
+custom/lua/era_automaton.lua
 # Survival Guides carry their own name (the era name lists show a neighbour's: "Summoner"; Syfin, 2026-11-26)
 custom/lua/survival_guide_names.lua
 custom/lua/gambit_status.lua
@@ -210,6 +211,8 @@ custom/lua/forever_gloves.lua
 # Forever Whistle (23875): the beta mount whistle, 15 charges (game files: FFXISOLO\forever_whistle.py)
 custom/sql/forever_whistle.sql
 custom/lua/forever_whistle.lua
+# Skateboard: mount 51 (the game's 50), key item 3122; towns and dungeons too; /jump = ollie (game files: FFXISOLO\forever_skateboard.py)
+custom/lua/skateboard.lua
 # Forever Ring: Kupofried's Ring as the Forever Ring (+67%, 24 h, 8000, 3 charges, never recharged)
 custom/lua/forever_ring.lua
 # The tutorial (Alaune / Gulldago / Selele) our way: no Records of Eminence or Trust steps, the Forever Ring at the end
