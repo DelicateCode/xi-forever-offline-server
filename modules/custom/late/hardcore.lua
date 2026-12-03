@@ -995,8 +995,11 @@ end
 -----------------------------------
 local VAR_RSQUAD = '[HC]RSquad'
 
+-- (2026-12-02, the user: "always on for randomized characters, shouldn't give the randomized character an option") a
+-- Randomized character always has the random squad. The old switch ([HC]RSquad) is no longer read: turning it off and
+-- on swapped every mate between its own jobs and its rolls, which muddled squads (Hasuko, Ricc).
 H.randomSquadOn = function(player)
-    return H.mode(player) == H.RANDOM and player:getCharVar(VAR_RSQUAD) == 1
+    return H.mode(player) == H.RANDOM
 end
 
 local function rsVar(kind, mateId)
@@ -1075,10 +1078,80 @@ local function mateReroll(player, mate, mask)
     return mask
 end
 
+-- (2026-12-02, Hasuko, Ricc: squads rolled new level 1 jobs and "lost all their levels") the jobs a mate has really
+-- leveled (squad_job: above level 1, or any exp), as a mask. A mate whose rolls went missing (it got a new id: a squad
+-- backup restore, a hub trip on an older launcher) keeps these instead of rolling a new level 1 job, and
+-- !squad random repair rebuilds the rolls from them. PUP is left out as for any roll.
+local function mateWithJobs(player, mate)
+    if type(mate.jobs) == 'table' or type(GetSquad) ~= 'function' then
+        return mate
+    end
+
+    for _, other in ipairs(GetSquad(player:getID()) or {}) do
+        if other.id == mate.id then
+            return other
+        end
+    end
+
+    return mate
+end
+
+local function leveledMask(player, mate)
+    local full = mateWithJobs(player, mate)
+    local mask, best, bestLevel = 0, nil, 0
+    if type(full.jobs) ~= 'table' then
+        return 0, nil, 0
+    end
+
+    for job = 1, ERA_JOBS do
+        local row = full.jobs[job]
+        if type(row) == 'table' and not MATE_NO_JOB[job] and ((row.level or 1) > 1 or (row.exp or 0) > 0) then
+            mask = bit.bor(mask, bit.lshift(1, job))
+            if (row.level or 1) > bestLevel or (best ~= nil and (row.level or 1) == bestLevel and job == full.mjob) then
+                best, bestLevel = job, row.level or 1
+            end
+        end
+    end
+
+    return mask, best, bestLevel
+end
+
+H.leveledMask = leveledMask -- (for the tests)
+
+local function countBits(mask)
+    local n = 0
+    for job = 1, ERA_JOBS do
+        if hasBit(mask, job) then
+            n = n + 1
+        end
+    end
+
+    return n
+end
+
+-- makes a mate's rolls its leveled jobs: first job = the one it is on (if leveled) or its best; grants = the extra jobs
+local function adoptLeveled(player, mate, mask, best)
+    local full = mateWithJobs(player, mate)
+    local first = (full.mjob ~= nil and hasBit(mask, full.mjob)) and full.mjob or best
+    player:setCharVar(rsVar('Jobs', mate.id), mask)
+    player:setCharVar(rsVar('First', mate.id), first or 0)
+    player:setCharVar(rsVar('Grants', mate.id), math.min(#GRANT_AT, math.max(0, countBits(mask) - 1)))
+    return mask
+end
+
 local function mateRolled(player, mate)
     local mask = player:getCharVar(rsVar('Jobs', mate.id))
     if mask ~= 0 then
         mask = mateReroll(player, mate, mask)
+    end
+
+    if mask == 0 then
+        -- (2026-12-02) a mate with real levels keeps them as its fated jobs (never a fresh level 1 roll)
+        local leveled, best = leveledMask(player, mate)
+        if leveled ~= 0 then
+            adoptLeveled(player, mate, leveled, best)
+            mask = leveled
+        end
     end
 
     if mask == 0 then
@@ -1368,7 +1441,54 @@ end
 
 H.randomSquadSwitch = randomSquadSwitch -- (the first log in fills the squad with it, below)
 
--- !squad random [on | off]
+-- (2026-12-02, Hasuko, Ricc) !squad random repair: each mate's fated jobs become the jobs it has really leveled, the
+-- fresh level 1 rolls from a lost id are dropped, and it goes back onto its best job. A mate with no levels anywhere
+-- keeps its rolls. New jobs it has earned by its level (18 / 33 / 65) come again the next time it is called.
+H.randomSquadRepair = function(player)
+    local squad = type(GetSquad) == 'function' and GetSquad(player:getID()) or {}
+    local fixed = 0
+    for _, mate in ipairs(squad) do
+        local leveled, best = leveledMask(player, mate)
+        if leveled ~= 0 then
+            local before = player:getCharVar(rsVar('Jobs', mate.id))
+            adoptLeveled(player, mate, leveled, best)
+            local changed = before ~= leveled
+            if not hasBit(leveled, mate.mjob) and best then
+                mate.mjob = best
+                changed = true
+            end
+
+            if (mate.sjob or 0) ~= 0 and (not hasBit(leveled, mate.sjob) or mate.sjob == mate.mjob) then
+                mate.sjob = 0
+                changed = true
+            end
+
+            if type(SaveSquadMate) == 'function' then
+                SaveSquadMate(player:getID(), mate.slot, mate)
+            end
+
+            local names = {}
+            for job = 1, ERA_JOBS do
+                if hasBit(leveled, job) then
+                    local row = mate.jobs and mate.jobs[job]
+                    names[#names + 1] = string.format('%s %d', jobName(job), type(row) == 'table' and (row.level or 1) or 1)
+                end
+            end
+
+            tell(player, string.format('%s: %s%s', tostring(mate.name or mate.id), table.concat(names, ', '),
+                changed and '' or ' (already right)'))
+            if changed then
+                fixed = fixed + 1
+            end
+        end
+    end
+
+    tell(player, fixed > 0 and string.format('Repaired %d squad mate%s. Call them again to see them.', fixed, fixed == 1 and '' or 's')
+        or 'Nothing to repair: every mate already has the jobs it leveled.')
+    return fixed
+end
+
+-- !squad random [repair]
 H.randomSquadCommand = function(player, arg)
     if H.mode(player) ~= H.RANDOM then
         tell(player, 'The random squad is for Randomized characters only.')
@@ -1376,12 +1496,12 @@ H.randomSquadCommand = function(player, arg)
     end
 
     arg = string.lower(tostring(arg or ''))
-    if arg == 'on' then
-        randomSquadSwitch(player, true)
-    elseif arg == 'off' then
-        randomSquadSwitch(player, false)
+    if arg == 'repair' then
+        H.randomSquadRepair(player)
+    elseif arg == 'on' or arg == 'off' then
+        tell(player, 'A Randomized character always has the random squad: it cannot be switched off. (!squad random repair puts back jobs a mate leveled.)')
     else
-        tell(player, string.format('Random squad is %s. !squad random on | off', H.randomSquadOn(player) and 'on' or 'off'))
+        tell(player, 'Random squad: on (always, for a Randomized character). !squad random repair puts back jobs a mate leveled.')
         -- (2026-11-28, Hasuko, Billy: hard to tell which jobs a randomized mate got) each mate's rolled jobs
         if H.randomSquadOn(player) and type(GetSquad) == 'function' then
             for _, mate in ipairs(GetSquad(player:getID()) or {}) do

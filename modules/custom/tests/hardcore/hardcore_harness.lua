@@ -1,6 +1,7 @@
 -- stand-ins for the server pieces hardcore.lua uses
 xi = { msg = { channel = { SYSTEM_3 = 29 }, area = { SYSTEM = 1 } }, objType = { PC = 1 }, settings = { main = { GIL_RATE = 1, HOMEPOINT_TELEPORT = 1, ENABLE_SURVIVAL_GUIDE = 1, TABS_RATE = 1 } } }
 xi.module = { registry = {}, commands = {} }
+xi.job = xi.job or { WAR = 1, SMN = 15, PUP = 18 } -- (2026-12-02: hardcore.lua reads xi.job.PUP since the no-PUP mates change)
 xi.module.registerCommand = function(name, c) xi.module.commands[name] = c end
 local function getpath(s) local t = _G; for part in s:gmatch('[^.]+') do t = t and t[part] end; return t end
 local function setpath(s, v) local t = _G; local parts = {}; for p in s:gmatch('[^.]+') do parts[#parts+1]=p end

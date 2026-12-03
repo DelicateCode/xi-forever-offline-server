@@ -116,17 +116,15 @@ despawned.listeners.HC_FATED_DESPAWN(despawned)
 check(despawned.name == 'Hare' and despawned.size == 0, 'a Fated monster that despawns is normal again')
 
 -- random squad
-local mates = { { id = 501, slot = 1, name = 'Bob', mjob = 1, sjob = 2, race = 1, face = 0, jobs = { [1] = { level = 30 } } },
+local mates = { { id = 501, slot = 1, name = 'Bob', mjob = 1, sjob = 2, race = 1, face = 0, jobs = { [1] = { level = 1 } } },
                 { id = 502, slot = 2, name = 'Ann', mjob = 3, sjob = 0, race = 2, face = 1, jobs = {} } }
 local saved = {}
 GetSquad = function() return mates end
 SaveSquadMate = function(cid, slot, m) saved[#saved + 1] = { slot, m.mjob, m.sjob } end
-check(H.randomSquadPrepare(p, mates[1]) == nil and mates[1].mjob == 1, 'off by default: the squad is normal')
-check(H.randomSquadJobAllowed(p, mates[1], 9), 'off: any job is allowed')
-H.randomSquadCommand(p, 'on')
-check(p:getCharVar('[HC]RSquad') == 1, 'random squad on')
-local mask1 = p:getCharVar('[HC]RSJobs501')
+-- (2026-12-02, the user) a Randomized character always has the random squad: no switch needed
+check(p:getCharVar('[HC]RSquad') == 0 and H.randomSquadOn(p), 'random squad always on for a Randomized character, no switch set')
 local look = H.randomSquadPrepare(p, mates[1])
+local mask1 = p:getCharVar('[HC]RSJobs501')
 check(look and look.race >= 1 and look.race <= 8 and look.face >= 0 and look.face <= 15 and look.size >= 1 and look.size <= 3, 'a mate gets its own rolled looks')
 check(bit.band(mask1, bit.lshift(1, mates[1].mjob)) ~= 0, 'and is on its rolled job')
 check(mates[1].sjob == 0 or bit.band(p:getCharVar('[HC]RSJobs501'), bit.lshift(1, mates[1].sjob)) ~= 0, 'a support job only from its rolled jobs')
@@ -149,6 +147,7 @@ for i, job in ipairs(listed) do
 end
 check(inOrder and allRolled, 'randomSquadJobs: the four rolled jobs, in job order')
 check(H.randomSquadJobs(p, nil) == nil, 'randomSquadJobs: no mate, nothing')
+H.randomSquadPrepare(p, mates[2])
 check(p:getCharVar('[HC]RSJobs502') ~= 0 and p:getCharVar('[HC]RSJobs502') ~= nil, 'every mate rolls for itself')
 -- (2026-11-29 evening) squad mates never roll PUP; a mate that already has it rolls again
 local PUPBIT = bit.lshift(1, 18)
@@ -168,12 +167,33 @@ local fixed = p:getCharVar('[HC]RSJobs502')
 local count = 0; for j = 1, 18 do if bit.band(fixed, bit.lshift(1, j)) ~= 0 then count = count + 1 end end
 check(bit.band(fixed, PUPBIT) == 0 and count == 2 and bit.band(fixed, 2) ~= 0, 'a mate that rolled PUP gets another job in its place, the rest kept')
 check(p:getCharVar('[HC]RSFirst502') ~= 18 and p:getCharVar('[HC]RSFirst502') ~= 0, 'and its first job is no longer PUP')
+local kept = p:getCharVar('[HC]RSJobs501')
 H.randomSquadCommand(p, 'off')
-check(p:getCharVar('[HC]RSquad') == 0 and mates[1].mjob == 1 and mates[1].sjob == 2, 'off: the mate is itself again (WAR / MNK)')
-check(H.randomSquadPrepare(p, mates[1]) == nil, 'off: its own looks')
-check(H.randomSquadJobs(p, mates[1]) == nil, 'off: no fated jobs for the menu')
-local kept = p:getCharVar('[HC]RSJobs501'); H.randomSquadCommand(p, 'on')
-check(p:getCharVar('[HC]RSJobs501') == kept, 'on again: the same rolls come back')
+check(H.randomSquadOn(p) and H.randomSquadJobs(p, mates[1]) ~= nil and p:getCharVar('[HC]RSJobs501') == kept, 'off is refused: still on, the rolls kept')
+-- (2026-12-02, Hasuko, Ricc) a mate that lost its rolls (new id) but has real levels keeps the jobs it leveled
+local lost = { id = 801, slot = 3, name = 'Gregor', mjob = 12, sjob = 0, jobs = { [12] = { level = 10, exp = 300 }, [1] = { level = 7 }, [9] = { level = 1 } } }
+p:setCharVar('[HC]RSJobs801', 0)
+H.randomSquadPrepare(p, lost)
+local lm = p:getCharVar('[HC]RSJobs801')
+check(lm == bit.bor(bit.lshift(1, 12), bit.lshift(1, 1)) and lost.mjob == 12, 'a leveled mate with no rolls keeps SAM 10 and WAR 7 (not a fresh level 1 job), stays SAM')
+check(p:getCharVar('[HC]RSFirst801') == 12 and p:getCharVar('[HC]RSGrants801') == 1, 'its first job is the one it is on; one extra job counted as a grant')
+local fresh = { id = 802, slot = 4, name = 'Newbie', mjob = 1, sjob = 0, jobs = { [1] = { level = 1 } } }
+p:setCharVar('[HC]RSJobs802', 0); H.randomSquadPrepare(p, fresh)
+local fm, fn = p:getCharVar('[HC]RSJobs802'), 0; for j = 1, 18 do if bit.band(fm, bit.lshift(1, j)) ~= 0 then fn = fn + 1 end end
+check(fn == 1, 'a brand new level 1 mate still rolls a job')
+-- !squad random repair: the bogus level 1 roll goes, the leveled jobs come back, the mate goes back onto its best job
+local broken = { id = 803, slot = 5, name = 'Wilma', mjob = 14, sjob = 3, jobs = { [14] = { level = 1 }, [3] = { level = 1 }, [1] = { level = 20, exp = 50 }, [12] = { level = 12 } } }
+local both = { id = 804, slot = 6, name = 'Okay', mjob = 5, sjob = 0, jobs = { [5] = { level = 9 } } }
+p:setCharVar('[HC]RSJobs803', bit.bor(bit.lshift(1, 14), bit.lshift(1, 3)))
+p:setCharVar('[HC]RSJobs804', bit.lshift(1, 5))
+local saveMates = mates
+mates = { broken, both, { id = 805, slot = 7, name = 'Zero', mjob = 2, sjob = 0, jobs = {} } }
+p:setCharVar('[HC]RSJobs805', bit.lshift(1, 2))
+local nfix = H.randomSquadRepair(p)
+check(p:getCharVar('[HC]RSJobs803') == bit.bor(bit.lshift(1, 1), bit.lshift(1, 12)) and broken.mjob == 1 and broken.sjob == 0, 'repair: WAR 20 and SAM 12 back, the level 1 DRG / WHM rolls gone, on WAR')
+check(p:getCharVar('[HC]RSJobs804') == bit.lshift(1, 5) and p:getCharVar('[HC]RSJobs805') == bit.lshift(1, 2), 'repair: a right mate and a mate with no levels are left as they are')
+check(nfix == 1, 'repair counts the one mate it changed')
+mates = saveMates
 local iron = newPlayer(12, 'Irony'); iron.vars['[HC]Mode'] = 1
 H.randomSquadCommand(iron, 'on'); check(iron:getCharVar('[HC]RSquad') == 0, 'only Randomized characters have a random squad')
 -- (2026-11-24) the first roll: every mate a different race (then a different race and gender)
@@ -183,7 +203,7 @@ for trial = 1, 20 do
     local six = {}
     for i = 1, 6 do six[i] = { id = 600 + i, slot = i, name = 'M' .. i, mjob = 1, sjob = 0, race = 1, face = 0, jobs = {} } end
     GetSquad = function() return six end
-    H.randomSquadCommand(rp, 'on')
+    H.randomSquadSwitch(rp, true) -- (the first log in runs this: rolls and fills)
     local races, models = {}, {}
     for i = 1, 6 do
         local m = math.floor(rp:getCharVar('[HC]RSLook' .. (600 + i)) / 1000)
@@ -208,7 +228,7 @@ do
     end
     SetSquadJob = function(id, job, level) levels[id] = { job, level } end
     local fp = newPlayer(150, 'Fillme'); fp.vars['[HC]Mode'] = 4
-    H.randomSquadCommand(fp, 'on')
+    H.randomSquadSwitch(fp, true)
     local slots, names = {}, {}
     for _, r in ipairs(roster) do slots[r.slot] = true; names[r.name] = true end
     local n = 0; for _ in pairs(names) do n = n + 1 end
@@ -228,7 +248,7 @@ do
     end
     check(fits, 'each new mate has its looks rolled and a name to fit its race')
     local tr = H.mateNameFor(5); check(tr:lower():match('^(%a%a?%a?)%1') ~= nil, 'a Tarutaru name is made of a doubled sound (' .. tr .. ')')
-    local before = #roster; H.randomSquadCommand(fp, 'off'); H.randomSquadCommand(fp, 'on')
+    local before = #roster; H.randomSquadSwitch(fp, true)
     check(#roster == before, 'turning it on again with a full squad makes no more')
     -- (2026-11-29, the user: "they all have to be a different job for their first spawn") each mate's first job differs
     local firsts = {}
