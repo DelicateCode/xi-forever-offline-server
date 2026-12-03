@@ -367,8 +367,12 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                 // (zone.cpp CharZoneIn: the era game can't show it after zoning), and that silent dismount during the zone
                 // change left riders invisible until a cutscene or another zone. Such a mount stops at every zone line
                 // instead, the way a rented chocobo stops at a town: get off (a normal dismount) and walk on through.
+                // (2026-12-02) the invisible rider is fixed (zone.cpp CharZoneIn sets the mount's model again on arrival): such a
+                // mount now goes on through like the chocobo wherever the next area allows riding; only into a town (or
+                // anywhere riding isn't allowed) does it stop, as below
                 if (const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
-                    PMounted != nullptr && PMounted->GetPower() != static_cast<uint16>(xi::Mount::Chocobo))
+                    PMounted != nullptr && PMounted->GetPower() != static_cast<uint16>(xi::Mount::Chocobo) &&
+                    !zoneutils::CanZoneUseMisc(PZoneLine->destinationZoneId, xi::ZoneMisc::Mount))
                 {
                     // (2026-12-02, Hasuko, Yurial, peachy_lili: "cannot enter while mounted" read as a bug) with Auto-dismount
                     // at zone lines on, a normal dismount here, BEFORE the zone change (the game is told at once, unlike
@@ -385,7 +389,7 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                     {
                         denyZone(PChar, MsgStd::CannotEnterAreaWhileMounted);
                         PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3,
-                                                                    "Only a chocobo can carry you into the next area: get off (/dismount) and walk through. "
+                                                                    "You can't ride into this area: get off (/dismount) and walk through. "
                                                                     "The launcher's Rules > Travel > Auto-dismount at zone lines does it for you.");
                         return;
                     }

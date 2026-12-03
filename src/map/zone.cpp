@@ -1146,14 +1146,22 @@ void CZone::CharZoneIn(CCharEntity* PChar)
     PChar->clearTriggerAreas();
 
     // (XI: Forever Offline, 2026-11-29, Tetsu: "character disappears once new zone loads" after zoning on the crab mount)
-    // the era game shows a mount other than the chocobo only when you get on it, not when you arrive in a zone already
-    // riding it, so you were invisible until you zoned again. Those mounts are left at the zone line (get on again with
-    // /mount); a chocobo carries on where riding is allowed, as before.
-    const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
-    if (PChar->isMounted() && (!CanUseMisc(xi::ZoneMisc::Mount) || (PMounted != nullptr && PMounted->GetPower() != static_cast<uint16>(xi::Mount::Chocobo))))
+    // (2026-12-02, the cause) the character is loaded afresh in the new area: the Mounted effect comes back from the
+    // database, but the mount's model number (m_mountId, sent as the mount index in every update) is not kept and was 0,
+    // the chocobo, so a rider on any other mount arrived in the mount pose with no mount to draw. It is set again from
+    // the effect (its power is the mount number, as /mount stores it). Where riding is not allowed, you get off as before.
+    if (PChar->isMounted())
     {
-        PChar->animation = xi::Animation::None;
-        PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);
+        const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
+        if (!CanUseMisc(xi::ZoneMisc::Mount))
+        {
+            PChar->animation = xi::Animation::None;
+            PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);
+        }
+        else if (PMounted != nullptr)
+        {
+            PChar->m_mountId = static_cast<xi::Mount>(PMounted->GetPower());
+        }
     }
 
     if (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Costume))
