@@ -41,12 +41,23 @@ function GetSquadUnlocks(charId) local out = {}; for k in pairs(unlockRows[charI
 function UnlockSquadItem(charId, itemId) unlockRows[charId] = unlockRows[charId] or {}; unlockRows[charId][itemId] = true end
 
 local function newPlayer(id)
-    local p = { id = id, vars = {}, lv = {}, lines = {}, said = {}, effects = {}, bag = {}, own = {}, party = {}, event = false }
+    -- vars: what the map server has in memory for this character; db: rows the launcher wrote to the database since
+    local p = { id = id, vars = {}, db = {}, lv = {}, lines = {}, said = {}, effects = {}, bag = {}, own = {}, party = {}, event = false }
     function p:getID() return self.id end
     function p:getObjType() return xi.objType.PC end
     function p:getName() return 'Hurami' end
     function p:getCharVar(k) return self.vars[k] or 0 end
     function p:setCharVar(k, v) self.vars[k] = (v ~= 0) and v or nil end
+    function p:getCharVarsWithPrefix(prefix) -- (reads the database and renews the kept values of the rows found)
+        local out = {}
+        for k, v in pairs(self.db) do
+            if k:sub(1, #prefix) == prefix then
+                self.vars[k] = (v ~= 0) and v or nil
+                out[k] = v
+            end
+        end
+        return out
+    end
     function p:getLocalVar(k) return self.lv[k] or 0 end
     function p:setLocalVar(k, v) self.lv[k] = v end
     function p:printToPlayer(text, channel, name)
@@ -547,6 +558,81 @@ do
     trust.pet = pet
     fn(player, player, nil)
     check(superCalls == 2, 'a player: the game\'s own check')
+end
+
+section('the launcher saves a setup while you play')
+do
+    local trust = player.party[1]
+    PU.change(player, mate, 'reset', {})
+    trust.engaged, trust.target = false, nil
+    PU.recall(trust, 0)
+    clock = clock + 1; PU.tick(player, trust)
+    check(trust.pet ~= nil and trust.pet.petId == 70, 'her automaton is out: the melee preset\'s Valoredge')
+    local before = #spawned
+    -- the launcher writes rows to the database; the map server still has the old values in memory
+    player.db['SQUAD_PUPS_12'], player.db['SQUAD_PUPF_12'], player.db['SQUAD_PUPH_12'] = 1, 34, 3
+    player.db['SQUAD_PUPA_12_1'], player.db['SQUAD_PUPA_12_2'] = 8449, 8452
+    clock = clock + 5; PU.tick(player, trust)
+    check(trust.pet ~= nil and #spawned == before, 'a few seconds later: nothing yet (a setup is kept ' .. PU.KEEP_SECS .. ' seconds)')
+    clock = clock + PU.KEEP_SECS; PU.tick(player, trust)
+    check(trust.pet == nil, 'then it is read from the database again: the automaton is put away')
+    clock = clock + 3; PU.tick(player, trust)
+    check(#spawned == before + 1 and trust.pet.petId == 71 and trust.pet.answer.frame == 34 and trust.pet.answer.head == 3,
+        'and called again as the launcher saved it: Sharpshot frame and head')
+    check(table.concat(trust.pet.answer.attachments, ',') == '1,4', 'with the attachments saved there (Strobe, Tension Spring II)')
+    clock = clock + PU.KEEP_SECS + 1; PU.tick(player, trust)
+    clock = clock + 1; PU.tick(player, trust)
+    check(trust.pet ~= nil and #spawned == before + 1, 'read again later with nothing changed: it stays out')
+
+    -- in a fight the change waits for its end; a 0 the launcher wrote empties a slot
+    local foe = { isAlive = function() return true end }
+    trust.engaged, trust.target = true, foe
+    player.db['SQUAD_PUPA_12_2'] = 0
+    clock = clock + PU.KEEP_SECS + 1; PU.tick(player, trust)
+    check(trust.pet ~= nil and trust.vars.SQUAD_PUP_REDO == 1, 'saved during a fight: the automaton stays until it is over')
+    clock = clock + 1; PU.tick(player, trust)
+    check(trust.pet ~= nil, 'still fighting: still out')
+    trust.engaged, trust.target = false, nil
+    clock = clock + 1; PU.tick(player, trust)
+    clock = clock + 3; PU.tick(player, trust)
+    check(trust.pet ~= nil and #spawned == before + 2 and table.concat(trust.pet.answer.attachments, ',') == '1', 'then called again: the emptied slot is empty')
+
+    -- the menu and a typed command see what the launcher saved at once
+    player.db['SQUAD_PUPH_12'] = 5
+    player.lines = {}
+    PU.command(player, squads[7], 'ui', '2')
+    check(player.lines[2]:find('^squadpup:hdr|Ayame|50|sharpshot|soulsoother|1|') ~= nil, 'the Squads menu asks: the head saved a moment ago: ' .. player.lines[2])
+    player.db['SQUAD_PUPM_12'] = 228
+    player.lines = {}
+    PU.command(player, squads[7], '2', 'maneuvers')
+    check(player.lines[1] == 'Ayame\'s maneuvers in a fight: Ice, Ice, Dark.', 'a typed command too: ' .. tostring(player.lines[1]))
+
+    -- an attachment the squad is given goes on the automaton of a mate who follows a preset
+    PU.change(player, mate, 'reset', {})
+    player.db = {}
+    PU.recall(trust, 0)
+    clock = clock + 1; PU.tick(player, trust)
+    local parts = #trust.pet.answer.attachments
+    before = #spawned
+    UnlockSquadItem(7, 2257) -- Stabilizer II (in the melee preset)
+    PU.forget(player)        -- (as the trade does)
+    clock = clock + 1; PU.tick(player, trust)
+    clock = clock + 3; PU.tick(player, trust)
+    check(#spawned == before + 1 and #trust.pet.answer.attachments == parts + 1, 'given Stabilizer II: called again with it on')
+    unlockRows[7][2257] = nil
+    PU.forget(player)
+    PU.recall(trust, 0)
+    clock = clock + 1; PU.tick(player, trust)
+
+    -- switched off in the launcher
+    player.db['SQUAD_PUP_OFF'] = 1
+    clock = clock + PU.KEEP_SECS + 1; PU.tick(player, trust)
+    check(trust.pet == nil, 'switched off in the launcher: put away within ' .. PU.KEEP_SECS .. ' seconds')
+    player.db['SQUAD_PUP_OFF'] = 0
+    clock = clock + PU.KEEP_SECS + 1; PU.tick(player, trust)
+    clock = clock + 3; PU.tick(player, trust)
+    check(trust.pet ~= nil, 'and on again')
+    player.db = {}
 end
 
 section('the chat command')

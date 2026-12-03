@@ -30,7 +30,10 @@
 --  - a preset is followed, not copied: it takes in the attachments the squad gets later;
 --  - the setup's variables have names the passport and the squad backup carry and renumber with the mate
 --    (SQUAD_PUP?_<mate id>); a setup saved by Levi's file (SQX_PUP_<mate id>_*) is taken over once;
---  - the Squads menu's Automaton view (servermenu 1.53): !squad puppet ui <slot> ..., answered on squadpup: lines.
+--  - the Squads menu's Automaton view (servermenu 1.53): !squad puppet ui <slot> ..., answered on squadpup: lines;
+--  - the launcher's Squad tab has an Automaton page too (launcher_puppet.py). It saves to the database while you
+--    play, so a setup is read from the database again every PU.KEEP_SECS (PU.refresh), and an automaton that is out
+--    is called again when the setup in force is no longer what it was built from.
 --
 -- Commands: !squad puppet (help). Switch: !squad puppet on | off (off: no automaton, as before this file).
 -- Needs an xi_map with that engine (it sets SQUAD_MATE_AUTOMATON = 1); with an older one this file does nothing.
@@ -52,9 +55,9 @@ PU.MANEUVER_SECS = 10   -- the maneuvers' shared recast
 PU.OVERLOAD_CAP  = 40   -- no new maneuver while its overload chance (percent) is above this
 PU.ATTACH_BASE   = 0x2100
 PU.PART_LEVEL    = 10   -- below this level: the Harlequin head and frame only
-PU.KEEP_SECS     = 60   -- a setup is worked out again after this long (what the squad has may have changed)
+PU.KEEP_SECS     = 20   -- a setup is worked out again after this long (the launcher saved one, the squad was given a part)
 PU.JOB           = 18   -- Puppetmaster
-PU.kept          = { rules = {}, rec = {} }
+PU.kept          = { rules = {}, rec = {}, fresh = {}, built = {} }
 
 -- ---------------------------------------------------------------- data (sql/item_puppet.sql, sql/item_basic.sql)
 -- element capacity per element, packed 4 bits each: fire, ice, wind, earth, thunder, water, light, dark
@@ -353,6 +356,20 @@ local function engineReady()
 end
 PU.engineReady = engineReady
 
+-- The launcher's Squad tab (Automaton) saves a setup straight to the database, also while you play, and the map
+-- server keeps a character's variables in memory. So before a setup is worked out its variables are read from the
+-- database again: getCharVarsWithPrefix does that and renews the kept values of the rows it finds (which is why
+-- the launcher writes a 0 and never deletes a row). At most once a second per player.
+function PU.refresh(player)
+    local id, now = player:getID(), os.time()
+    if PU.kept.fresh[id] == now then
+        return
+    end
+
+    PU.kept.fresh[id] = now
+    pcall(function() player:getCharVarsWithPrefix('SQUAD_PUP') end)
+end
+
 -- { free: "Squad gets all gear" is on; later: attachments from after the era may be used; on: !squad puppet is on }
 function PU.rules(player)
     local id = player:getID()
@@ -361,6 +378,8 @@ function PU.rules(player)
     if kept ~= nil and now - kept.at < PU.KEEP_SECS then
         return kept
     end
+
+    PU.refresh(player)
 
     -- (asked by name at each call: hardcore.lua wraps squadAllGear for a hardcore character's world)
     -- (free too on a server where gear needs no giving at all: squad.lua's REQUIRE_UNLOCK = false)
@@ -381,6 +400,7 @@ end
 -- forget what was worked out for this player (one mate, or everything)
 function PU.forget(player, mateId)
     local id = player:getID()
+    PU.kept.fresh[id] = nil -- (worked out again means read again)
     if mateId == nil then
         PU.kept.rules[id] = nil
         PU.kept.rec[id] = nil
@@ -600,6 +620,7 @@ function PU.record(player, mate)
         return kept
     end
 
+    PU.refresh(player)
     local rules = PU.rules(player)
     local set = rules.free and {} or PU.unlocks(player)
     local ctx = {
@@ -635,6 +656,7 @@ function PU.record(player, mate)
         custom = state == 1, preset = preset, chosen = PU.PRESET_ORDER[state - 1] ~= nil, rolePreset = rolePreset,
         level = ctx.level, free = rules.free, later = rules.later,
         roleCode = tonumber(player:getCharVar('SQUAD_AI_' .. mateId)) or 0,
+        built = frame .. '|' .. head .. '|' .. table.concat(list, ','), -- (what an automaton is built from)
     }
 
     local mv = player:getCharVar(key(mateId, 'M'))
@@ -998,6 +1020,7 @@ function PU.tick(player, trust)
             local petId = 69 + (PU.FRAMES[rec.frame].id - 32) -- PETID_HARLEQUINFRAME.. (the map server asks the hook)
             local ok, spawned = pcall(SquadSpawnPet, trust, petId)
             if ok and spawned then
+                PU.kept.built[player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')] = rec.built
                 trust:setLocalVar('SQUAD_PUP_HAD', 1)
                 trust:setLocalVar('SQUAD_PUP_REDO', 0)
                 line(player, trust, 'A', 'Activate! Come on out, partner.')
@@ -1019,6 +1042,16 @@ function PU.tick(player, trust)
         return
     end
 
+    -- The setup in force is no longer what this automaton was built from (saved in the launcher, a new Role, an
+    -- attachment the squad was given, level 10 reached): it is called again, after the fight when she is fighting.
+    local rec = PU.recordOut(player, trust)
+    local builtKey = player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')
+    if PU.kept.built[builtKey] == nil then
+        PU.kept.built[builtKey] = rec.built -- (out before this file knew it: taken as it is)
+    elseif PU.kept.built[builtKey] ~= rec.built and trust:getLocalVar('SQUAD_PUP_REDO') == 0 and not PU.apply(trust) then
+        return -- (put away now; the next ticks call it again)
+    end
+
     local pet = petOf(trust)
     if pet == nil then
         return
@@ -1038,7 +1071,7 @@ function PU.tick(player, trust)
     end
 
     if target ~= nil then
-        keepManeuvers(player, trust, PU.recordOut(player, trust))
+        keepManeuvers(player, trust, rec)
     end
 end
 
@@ -1337,6 +1370,7 @@ local function uiCommand(player, squad, slotArg, verb, words)
         return
     end
 
+    PU.forget(player, mate.id) -- (the launcher may have saved a setup a moment ago: worked out again)
     local trust = PU.trustOf(player, mate.id)
     local okNote, text = nil, nil
     if verb ~= nil and verb ~= 'parts' then
@@ -1450,6 +1484,7 @@ function PU.command(player, squad, arg1, arg2, arg3, arg4, arg5, arg6)
         return
     end
 
+    PU.forget(player) -- (a typed command sees what is saved now, also what the launcher saved a moment ago)
     if a1 == 'on' or a1 == 'off' then
         player:setCharVar('SQUAD_PUP_OFF', a1 == 'off' and 1 or 0)
         PU.forget(player)
