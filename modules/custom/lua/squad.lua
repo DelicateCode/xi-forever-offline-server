@@ -790,7 +790,15 @@ local function describe(mate, player)
     local main, sub, subLevel = levelsFor(mate, nil, player)
     local subText = sub ~= 0 and string.format('/%s%d', jobNames[sub], subLevel) or ''
     local race = mate.race > 0 and mate.race or 1 -- a mate with no race chosen is a Hume male
-    local look = ' - ' .. raceNames[race] .. ' face ' .. (mate.face + 1)
+    local face = mate.face
+    -- (2026-12-03, Hasuko: "it still says Hume M when I summon them") a Randomized squad mate shows its rolled looks
+    if xi.hardcore ~= nil and type(xi.hardcore.randomSquadLook) == 'function' then
+        local okL, fateRace, fateFace = pcall(xi.hardcore.randomSquadLook, player, mate)
+        if okL and fateRace then
+            race, face = fateRace, fateFace
+        end
+    end
+    local look = ' - ' .. raceNames[race] .. ' face ' .. (face + 1)
     return string.format('[%d] %s  %s%d%s%s', mate.slot, mate.name, jobNames[mate.mjob] or '???', main, subText, look)
 end
 
@@ -5522,7 +5530,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-11-24) !squad random on | off: a Randomized character's random squad (hardcore.lua)
     if action == 'random' then
         if xi.hardcore ~= nil and type(xi.hardcore.randomSquadCommand) == 'function' then
-            xi.hardcore.randomSquadCommand(player, arg1)
+            xi.hardcore.randomSquadCommand(player, arg1, arg2, arg3, arg4)
         else
             say(player, 'The random squad needs the hardcore module.')
         end
@@ -5944,12 +5952,20 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
         local live               = summonedMate(player, mate.id)
         local clean              = function(text) return tostring(text or '?'):gsub('|', '/') end
+        -- (2026-12-03) a Randomized squad mate's sheet shows its rolled race, not the placeholder Hume male
+        local sheetRace          = mate.race
+        if xi.hardcore ~= nil and type(xi.hardcore.randomSquadLook) == 'function' then
+            local okL, fateRace = pcall(xi.hardcore.randomSquadLook, player, mate)
+            if okL and fateRace then
+                sheetRace = fateRace
+            end
+        end
 
         -- squadsheet:slot|<slot> first (UI milestone): the menu's Profile window can go to another mate while this
         -- answer is on its way, and must know whose it is. A menu that does not know the line skips it.
         say(player, string.format('squadsheet:slot|%d', tonumber(mate.slot) or 0))
         say(player, string.format('squadsheet:hdr|%s|%s|%d|%s|%d|%s|%s|%s|%d', clean(mate.name), jobNames[mate.mjob] or '???', main,
-            sub ~= 0 and jobNames[sub] or ((mate.sjob ~= 0 and mate.sjob ~= mate.mjob) and jobNames[mate.sjob] or '-'), subLevel, role, mode, raceNames[mate.race] or '?', switchesOf(player, mate.id))) -- (a support job set but not active yet: level 0)
+            sub ~= 0 and jobNames[sub] or ((mate.sjob ~= 0 and mate.sjob ~= mate.mjob) and jobNames[mate.sjob] or '-'), subLevel, role, mode, raceNames[sheetRace] or '?', switchesOf(player, mate.id))) -- (a support job set but not active yet: level 0)
 
         local jobs = {}
         for job = 1, 18 do
