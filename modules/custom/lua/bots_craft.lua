@@ -342,15 +342,51 @@ function C.npcCap(id)
     return npcCap(id)
 end
 
--- items it would put on the auction house: crafted, gathered or looted things with a known fair price
+-- (2026-12-01, the user: bots keep their crystals most of the time but sell a stack when they have 3 or 4; materials
+-- of their craft are kept for crafting and the rest sold, so the auction house fills from what bots really have)
+local function isCrystal(id)
+    return id >= 4096 and id <= 4103
+end
+
+-- 3 or 4: a bot puts a crystal stack up only when it holds that many stacks of it (its own number for each crystal,
+-- the same every time), so it always keeps 2 or 3 stacks
+local function crystalStacks(bot, id)
+    return 3 + (bot:getID() * 7 + id) % 2
+end
+
+-- how many of an item it keeps for itself (0: it may sell them all)
+--   crystals: 2 or 3 stacks (crystalStacks - 1), crafter or not
+--   materials of its craft near its level (keep[id] = how many one synthesis uses): enough for a long crafting
+--     session (SYNTHS[2] syntheses), at least a stack
+local function reserveOf(bot, id, stackSize, keep)
+    if isCrystal(id) then
+        return (crystalStacks(bot, id) - 1) * stackSize
+    end
+
+    local per = keep and keep[id]
+    if per then
+        return math.max(stackSize, per * SYNTHS[2])
+    end
+
+    return 0
+end
+
+-- materials of its own craft near its level: [item id] = how many one synthesis uses (the most of its recipes)
+-- (it keeps a reserve of those and may buy them; defined with the auction house below)
+local wanted
+
+-- items it would put on the auction house: crafted, gathered or looted things with a known fair price; of crystals and
+-- its craft's materials only what is above its reserve; cheap things (below 50 gil each) only as a full stack
 local function sellables(bot, keep)
-    local _, rows = inventory(bot)
+    local count, rows = inventory(bot)
     local equipped = equippedIds(bot)
     local out = {}
     for _, r in ipairs(rows) do
-        local single, _, _, ahOk = priceOf(r.id)
-        local crystal = r.id >= 4096 and r.id <= 4103
-        if r.ah and ahOk and single and single >= 50 and not equipped[r.id] and not crystal and not TOOL_PRICE[r.id] and r.id ~= 17391 and r.id ~= 17396 and not KEEP_FOR_ORBS[r.id] and not (keep and keep[r.id]) and not keeps(bot, r.id, single) then
+        local single, stackPrice, stackSize, ahOk = priceOf(r.id)
+        local full = stackSize > 1 and r.qty >= stackSize
+        local worth = single and (single >= 50 or (full and (stackPrice or 0) >= 200))
+        local spare = (count[r.id] or 0) - r.qty >= reserveOf(bot, r.id, stackSize, keep)
+        if r.ah and ahOk and worth and spare and not (isCrystal(r.id) and not full) and not equipped[r.id] and not TOOL_PRICE[r.id] and r.id ~= 17391 and r.id ~= 17396 and not KEEP_FOR_ORBS[r.id] and not keeps(bot, r.id, single) then
             out[#out + 1] = r
         end
     end
@@ -358,13 +394,13 @@ local function sellables(bot, keep)
     return out
 end
 
--- (bots_trade.lua: what it can put in its bazaar)
+-- (bots_trade.lua: what it can put in its bazaar; the same reserves as at the auction house)
 function C.sellables(bot)
-    return sellables(bot)
+    return sellables(bot, wanted(bot, C.personality(bot).craft))
 end
 
 function C.hasSellables(bot)
-    return #sellables(bot) > 0
+    return #C.sellables(bot) > 0
 end
 
 -----------------------------------
@@ -608,15 +644,19 @@ local function startMarket(bot, st, p)
     return true
 end
 
--- materials of its own craft near its level (it does not sell those, it may buy them)
-local function wanted(bot, craft)
+-- materials of its own craft near its level (it keeps a reserve of those, reserveOf, and may buy them)
+wanted = function(bot, craft)
     local lvl = craftLevel(bot, craft)
     local out = {}
     for _, r in ipairs(craftData().recipes) do
         if r[1] == craft and r[2] > lvl - 2 and r[2] <= lvl + 8 then
-            out[r[3]] = true
+            local per = { [r[3]] = 1 }
             for _, ing in ipairs(r[4]) do
-                out[ing] = true
+                per[ing] = (per[ing] or 0) + 1
+            end
+
+            for item, n in pairs(per) do
+                out[item] = math.max(out[item] or 0, n)
             end
         end
     end
@@ -667,6 +707,13 @@ local function marketStep(bot, task)
     local gil = bot:getGil()
     local budget = gil * 0.3
     local listings = BotAucListings(id, 200) or {}
+    local have = inventory(bot)
+    -- a material of its craft (crystals too) is a need only while it has less than a crafting session's worth
+    -- (so it never buys what it would put back up at its next visit)
+    local function needs(item)
+        local per = keep[item]
+        return per and (have[item] or 0) < math.max(select(3, priceOf(item)) or 1, per * SYNTHS[2])
+    end
     for _ = 1, 20 do
         if #listings == 0 then
             break
@@ -676,13 +723,14 @@ local function marketStep(bot, task)
         local single, stackPrice = priceOf(l.id)
         local fair = l.stack and stackPrice or single
         if fair and fair > 0 and l.price <= budget then
-            local limit = keep[l.id] and fair * 1.05 or fair * (0.85 - (task.thrift - 1) * 0.1)
+            local need = needs(l.id)
+            local limit = need and fair * 1.05 or fair * (0.85 - (task.thrift - 1) * 0.1)
             local cap = npcCap(l.id)
             if cap then
                 -- never more than an NPC shop asks (materials at 1.05 x fair could go above it)
                 limit = math.min(limit, l.stack and cap * (select(3, priceOf(l.id)) or 1) or cap)
             end
-            if l.price <= limit and (keep[l.id] or math.random() < 0.4) then
+            if l.price <= limit and (need or math.random() < 0.4) then
                 if BotAucBuy(id, l.id, l.price, l.stack) then
                     note(string.format('%s bids %d gil for item %d%s (seller %d)', bot:getName(), l.price, l.id, l.stack and ' (stack)' or '', l.seller))
                     task.bought = task.bought + 1
