@@ -1,7 +1,7 @@
--- lua/skateboard.lua: the skateboard mount's names, numbers and commands (2026-12-03).
+-- lua/skateboard.lua: the skateboard mount's names, numbers, commands and how a venture brings it home (2026-12-03).
 -- The file is loaded the way the map server loads a module file (the real modules/module_utils.lua) with the real
--- generated enums (scripts/enum/mount.codegen.lua, key_item.codegen.lua) and stand-in players.
--- No server, no database; nothing is written.
+-- generated enums (scripts/enum/mount.codegen.lua, key_item.codegen.lua), the real squad_ventures.lua and stand-in
+-- players. No server, no database; nothing is written.
 --   luajit test_skateboard.lua <server folder>
 local SERVER = arg[1]
 assert(SERVER, 'usage: test_skateboard.lua <server folder>')
@@ -11,7 +11,8 @@ local function check(c, label) if c then passed = passed + 1 else failed = faile
 local function section(n) io.write('\n== ', n, '\n') end
 
 package.path = SERVER .. '/?.lua;' .. package.path
-xi    = { settings = { main = { SKATEBOARD_ZONES = 2 } }, msg = { channel = { SYSTEM_3 = 29 } }, effect = { MOUNTED = 252 } }
+xi    = { settings = { main = { SKATEBOARD_ZONES = 2, SKATEBOARD_VENTURE_CHANCE = 1.0, MOUNTS = 1 } }, msg = { channel = { SYSTEM_3 = 29 } },
+          effect = { MOUNTED = 252 }, objType = { TRUST = 2 } }
 utils = { splitStr = function() return {} end }
 zones = { [230] = { text = { KEYITEM_OBTAINED = 6400 } } }
 
@@ -19,8 +20,11 @@ assert(loadfile(SERVER .. '/scripts/enum/mount.codegen.lua'))()
 assert(loadfile(SERVER .. '/scripts/enum/key_item.codegen.lua'))()
 assert(loadfile(SERVER .. '/modules/module_utils.lua'))()                       -- as the loader does first
 package.loaded['modules/module_utils'] = true                                   -- the file's own require
-xi.xifoMounts = { NAMES = { [39] = 'Forever Crab' } }                           -- mounts.lua is loaded before it
+package.preload['modules/custom/lua/kit_paths'] = function() return { kit = '/nowhere/' } end   -- no venture files are read here
+xi.xifoMounts = { NAMES = { [39] = 'Forever Crab' },                            -- mounts.lua is loaded before it
+    enabled = function() return xi.settings.main.MOUNTS ~= 0 end }
 assert(loadfile(SERVER .. '/modules/custom/lua/skateboard.lua'))()
+local V = require('modules/custom/lua/squad_ventures')                          -- the same table squad.lua gets
 
 section('numbers')
 local S = xi.xifoSkateboard
@@ -35,11 +39,13 @@ check(xi.xifoMounts.NAMES[51] == 'Skateboard' and xi.xifoMounts.NAMES[39] == 'Fo
 
 section('what the file registers')
 check(#xi.module.registry == 1 and xi.module.registry[1].name == 'xifo_skateboard', 'one module')
-check(#xi.module.registry[1].overrides == 0, 'no override: nothing gives the mount by itself')
+check(#xi.module.registry[1].overrides == 0, 'no override')
 local commands = {}
 for _, c in ipairs(xi.module.commandRegistry) do commands[c.name] = c.command end
 check(commands.skateboard ~= nil and commands.ollie ~= nil, '!skateboard and !ollie')
-check(commands.skateboard.cmdprops.permission == 0 and commands.ollie.cmdprops.permission == 1, '!skateboard for everyone, !ollie for GMs')
+check(commands.skateboard.cmdprops.permission == 1 and commands.ollie.cmdprops.permission == 1,
+    'both for GMs only: a player who types them learns nothing (it is a surprise)')
+check(type(V.homeHooks) == 'table' and type(V.homeHooks.skateboard) == 'function', 'a hook on ventures that come home')
 
 local function newPlayer(o)
     local p = { keys = {}, said = {}, special = {}, anims = {}, gm = 0, mount = nil, zone = 230 }
@@ -62,26 +68,23 @@ local function newPlayer(o)
     return p
 end
 
-section('!skateboard')
-local p = newPlayer()
-commands.skateboard.onTrigger(p)
-check(#p.said == 1 and p.said[1]:find('don\'t have it yet', 1, true) and p.said[1]:find('towns and dungeons', 1, true), 'tells a player what they have and where it goes')
-commands.skateboard.onTrigger(p, 'give')
-check(not p.keys[3122] and p.said[2] == 'Only a GM can do that.', 'a player cannot give it to themselves')
-commands.skateboard.onTrigger(p, 'take')
-check(p.said[3] == 'Only a GM can do that.', 'nor use take')
-
+section('!skateboard (GM)')
 local gm = newPlayer({ gm = 1 })
+commands.skateboard.onTrigger(gm)
+check(#gm.said == 1 and gm.said[1]:find('don\'t have it yet', 1, true) and gm.said[1]:find('towns and dungeons', 1, true)
+    and gm.said[1]:find('1% an hour (12% for 12 hours)', 1, true), 'tells what you have, where it goes and the venture chance')
 commands.skateboard.onTrigger(gm, 'GIVE')
-check(gm.keys[3122] == true, 'a GM gets the key item')
+check(gm.keys[3122] == true, 'give: the key item')
 check(#gm.special == 1 and gm.special[1][1] == 6400 and gm.special[1][2] == 3122, 'with the game\'s own "obtained" line')
 commands.skateboard.onTrigger(gm, 'give')
 check(#gm.special == 1 and gm.said[#gm.said]:find('already', 1, true), 'a second give changes nothing')
-commands.skateboard.onTrigger(gm)
-check(gm.said[#gm.said]:find('you have it', 1, true), 'and the plain command says so')
 gm.mount = 51
 commands.skateboard.onTrigger(gm, 'take')
 check(gm.keys[3122] == nil and gm.mount == nil, 'take removes it, and gets the rider off first')
+commands.skateboard.onTrigger(gm, 'venture')
+check(gm.keys[3122] == true and gm.said[#gm.said]:find('New mount: Skateboard!', 1, true), 'venture: handed over with the venture lines')
+commands.skateboard.onTrigger(gm, 'venture')
+check(gm.said[#gm.said]:find('already have', 1, true), 'venture again: nothing twice')
 local elsewhere = newPlayer({ gm = 1, zone = 999 })
 commands.skateboard.onTrigger(elsewhere, 'give')
 check(elsewhere.keys[3122] == true and #elsewhere.special == 0, 'an area without that text still gives it')
@@ -94,6 +97,57 @@ xi.settings.main.SKATEBOARD_ZONES = 0
 check(S.zonesText() == 'only where every mount can go', 'SKATEBOARD_ZONES 0')
 xi.settings.main.SKATEBOARD_ZONES = nil
 check(S.zonesText() == 'only where every mount can go', 'a missing setting is the strict one')
+
+section('the venture chance')
+check(S.ventureChance(12) == 12 and S.ventureChance(1) == 1 and S.ventureChance(4) == 4, '1% an hour')
+check(S.ventureChance(0.5) == 0.5, 'a venture called home after half an hour: half a percent')
+check(S.ventureChance(40) == 12, 'never more than a 12-hour venture')
+check(S.ventureChance(0) == 0 and S.ventureChance(nil) == 0 and S.ventureChance(-3) == 0, 'no time out, no chance')
+xi.settings.main.SKATEBOARD_VENTURE_CHANCE = 0
+check(S.ventureChance(12) == 0, 'the setting at 0 switches it off')
+xi.settings.main.SKATEBOARD_VENTURE_CHANCE = nil
+check(S.ventureChance(12) == 0, 'a missing setting too')
+xi.settings.main.SKATEBOARD_VENTURE_CHANCE = 50
+check(S.ventureChance(12) == 100, 'never more than 100')
+xi.settings.main.SKATEBOARD_VENTURE_CHANCE = 1.0
+
+section('a venture comes home')
+local realRandom = math.random
+local rolls = 0
+local function roll(value) math.random = function() rolls = rolls + 1 return value end end
+local told = {}
+local function tell(_, text) told[#told + 1] = text end
+local hook = V.homeHooks.skateboard
+
+roll(0.5)                                                                       -- 50 on the 0-100 scale: not under 12
+local p = newPlayer()
+check(hook(p, { id = 'v1', camp = 'Qufim Island', hours = 12, mates = 2 }, tell) == false and not p.keys[3122] and #told == 0,
+    'a roll over the chance: nothing, and not a word')
+roll(0.119)                                                                     -- 11.9: under 12
+check(hook(p, { id = 'v2', camp = 'Qufim Island', hours = 12, mates = 2 }, tell) == true and p.keys[3122] == true,
+    'a roll under the chance: the key item')
+check(#told == 2 and told[1]:find('Qufim Island', 1, true) and told[1]:find('skateboard', 1, true)
+    and told[2]:find('/mount skateboard', 1, true), 'two lines: where it turned up, and how to ride it')
+check(#p.special == 1 and p.special[1][2] == 3122, 'and the game\'s own "obtained" line')
+for _, line in ipairs(told) do check(#line < 200, 'a line fits the chat log') end
+rolls = 0
+check(hook(p, { id = 'v3', camp = 'X', hours = 12, mates = 1 }, tell) == false and rolls == 0 and #told == 2,
+    'a character who has it: no roll, nothing more')
+roll(0.0)
+local short = newPlayer()
+check(hook(short, { id = 'v4', camp = 'X', hours = 0, mates = 1 }, tell) == false and not short.keys[3122],
+    'a venture with no time out (called home at once): never, whatever the roll')
+roll(0.0099)                                                                    -- 0.99: under the 1% of one hour
+check(hook(short, { id = 'v5', camp = 'X', hours = 1, mates = 1 }, tell) == true, 'one hour: 1%')
+xi.settings.main.MOUNTS = 0
+roll(0.0)
+local off = newPlayer()
+check(hook(off, { id = 'v6', camp = 'X', hours = 12, mates = 1 }, tell) == false and not off.keys[3122],
+    'mounts switched off on this world: not found')
+xi.settings.main.MOUNTS = 1
+check(hook(off, { id = 'v7', camp = 'X', hours = 12, mates = 1 }, tell) == true, 'and found again once they are on')
+check(hook(newPlayer(), nil, tell) == false, 'a hand-in without details: nothing, no error')
+math.random = realRandom
 
 section('!ollie')
 local rider = newPlayer({ gm = 1, mount = 51 })

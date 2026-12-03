@@ -7,6 +7,8 @@
 --   in.txt     id|char|gil|camp|slot:exp,...   a venture that is over: each mate gets its exp, the character the gil
 --   out.txt    id|ok                           written here once that is done (the launcher then delivers the items)
 -- Exp goes straight to the mate's main job (AddSquadExp, capped at 75), the same as exp from a fight.
+-- (2026-12-03) in.txt may carry a sixth field, the seconds the venture lasted, and V.homeHooks lets other files hand
+-- over something more when a venture comes home (a function per name: hook(player, venture, say)).
 -----------------------------------
 local V = {}
 
@@ -20,6 +22,8 @@ end)()
 
 V.LOOK_SEC = 20
 local MAX_LEVEL = 75
+local EXP_PER_HOUR = 3000          -- what a venture gives a mate below 75 (dev/armory/ventures.py)
+V.homeHooks = V.homeHooks or {}
 local cache = { at = 0, away = {} }
 local done = nil
 
@@ -130,6 +134,7 @@ V.look = function(player, squad, dismiss, say)
     for _, line in ipairs(lines) do
         local p = split(line)
         local id, char, gil, camp, mates = p[1], p[2], tonumber(p[3]) or 0, p[4] or 'a camp', p[5] or ''
+        local secs, best = tonumber(p[6]), 0
         if id and id ~= '' and char and char:lower() == me and not seen[id] then
             seen[id] = true
             local bySlot = {}
@@ -143,6 +148,7 @@ V.look = function(player, squad, dismiss, say)
                 if mate ~= nil then
                     names[#names + 1] = mate.name
                     local gain = tonumber(exp) or 0
+                    best = math.max(best, gain)
                     if gain > 0 and type(AddSquadExp) == 'function' then
                         local ok, outcome = pcall(AddSquadExp, mate.id, mate.mjob, gain, MAX_LEVEL)
                         if ok and type(outcome) == 'table' and (outcome.gained or 0) > 0 then
@@ -162,6 +168,15 @@ V.look = function(player, squad, dismiss, say)
                     say(player, string.format('They hand you %s gil. Anything else they found is in your delivery box.', commas(gil)))
                 else
                     say(player, 'Anything they found is in your delivery box.')
+                end
+                -- (2026-12-03) anything more they bring home. hours: how long they were out, from the launcher's
+                -- sixth field; an older launcher or hub does not send it: then from the exp (0 for mates already 75)
+                local venture = { id = id, camp = camp, mates = #names, hours = secs and secs / 3600 or best / EXP_PER_HOUR }
+                for name, hook in pairs(V.homeHooks) do
+                    local ok, problem = pcall(hook, player, venture, say)
+                    if not ok then
+                        print('[ventures] ' .. tostring(name) .. ': ' .. tostring(problem))
+                    end
                 end
             end
             local out = io.open(DIR .. 'out.txt', 'a')
