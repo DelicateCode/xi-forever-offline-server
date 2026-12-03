@@ -556,6 +556,10 @@ if hunt then
     if partyPlay and hunt.setParty then
         hunt.setParty(partyPlay)
     end
+
+    if craft and hunt.setCraft then
+        hunt.setCraft(craft) -- (2026-12-03: a full bag on a hunt is a market errand, bots_hunt.lua)
+    end
 end
 
 if botExtras then
@@ -1097,6 +1101,10 @@ think = function(bot, token)
         st.hunt = nil -- it joined you: its own hunt is over
     end
 
+    if leader then
+        st.errand = nil -- (2026-12-03: nor a market errand from that hunt)
+    end
+
     if leader and st.task and craft then
         craft.drop(bot, st)
     end
@@ -1347,6 +1355,15 @@ think = function(bot, token)
         elseif r == 'home' and quests and st.quest and quests.afterHunt(bot, st) == 'zoning' then
             return -- a quest errand is done: back to the questgiver
         elseif r == 'home' and not st.quest and life and life.goHome(bot) then
+            return
+        end
+    elseif not leader and hunt and st.errand and hunt.resume then
+        -- (2026-12-03) back from a market errand in the middle of a hunt: back to that hunt (bots_hunt.lua)
+        local okR, r = pcall(hunt.resume, bot, st)
+        if not okR then
+            st.errand = nil
+            print('[bots] back to the hunt failed: ' .. tostring(r))
+        elseif r == 'zoning' then
             return
         end
     elseif not leader and quests and st.quest then
@@ -1905,7 +1922,7 @@ local function joinAskedParty(bot, from)
     local function joined()
         local st = state[id] or { mode = 'follow' }
         st.mode, st.awaySince, st.attacking = 'follow', nil, nil
-        st.hunt, st.bf, st.task = nil, nil, nil
+        st.hunt, st.bf, st.task, st.errand = nil, nil, nil, nil
         state[id] = st
 
         local leader = GetPlayerByName(from)
@@ -2117,7 +2134,7 @@ xi.bots.onInvite = function(bot, inviterName)
             -- joined a real player: follow them, and drop any bot-party plan it had
             local st = state[id] or { mode = 'follow' }
             st.mode, st.awaySince, st.attacking = 'follow', nil, nil
-            st.hunt, st.bf, st.task = nil, nil, nil
+            st.hunt, st.bf, st.task, st.errand = nil, nil, nil, nil
             state[id] = st
 
             -- look the leader up by name again: the character object changes when they zone
