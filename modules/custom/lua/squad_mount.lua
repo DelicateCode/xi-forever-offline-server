@@ -5,7 +5,9 @@
 -- When you get on a chocobo or a mount, the squad mates who are out wait (they leave the party), and when you get off
 -- they come back by themselves, in their usual order and with no call timer. It works like the town wait: if you get
 -- off in your Mog House, or in a town while the squad waits outside towns, they keep waiting and rejoin you when you
--- leave. !squad mount off: they run along with you as before (char var SQUAD_MOUNT_FOLLOW = 1).
+-- leave.
+-- (2026-12-03, the user) This is now the choice !squad mount wait (char var SQUAD_MOUNT_WAIT = 1). By default the mates
+-- ride along on chocobos (mounts.lua rideLoop) and nothing here happens.
 -- Needs squad.lua (xi.squad.callMate and the rest, set at its end); without it nothing changes.
 -----------------------------------
 require('modules/module_utils')
@@ -21,7 +23,7 @@ local function ready()
 end
 
 local function wanted(target)
-    return target ~= nil and target:isPC() and target:getCharVar('SQUAD_MOUNT_FOLLOW') == 0 and
+    return target ~= nil and target:isPC() and target:getCharVar('SQUAD_MOUNT_WAIT') == 1 and
         not (BotIsBot and BotIsBot(target:getID()))
 end
 
@@ -56,7 +58,7 @@ local function onMount(player)
         end
     end
 
-    xi.squad.say(player, 'Your squad waits while you ride. They come back when you get off (!squad mount off: they run along).')
+    xi.squad.say(player, 'Your squad waits while you ride. They come back when you get off (!squad mount ride: they ride along).')
 end
 
 local function onDismount(player)

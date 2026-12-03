@@ -43,7 +43,7 @@ xi.squad = {
 
 local function player(opts)
     opts = opts or {}
-    local p = { town = opts.town, mh = opts.mh, vars = { SQUAD_MOUNT_FOLLOW = opts.follow or 0, SQUAD_TOWN_FOLLOW = 0 } }
+    local p = { town = opts.town, mh = opts.mh, vars = { SQUAD_MOUNT_WAIT = opts.wait == nil and 1 or opts.wait, SQUAD_TOWN_FOLLOW = 0 } }
     function p:isPC() return true end
     function p:getID() return 1 end
     function p:getCharVar(k) return self.vars[k] or 0 end
@@ -76,11 +76,11 @@ me.town = true
 call('xi.effects.mounted.onEffectLose', me, {})
 check(#called == 0 and zoneOut[1].mh == true and zoneOut[1][13] ~= nil, 'in town they wait with the others')
 
--- !squad mount off: nothing happens
+-- (2026-12-03) the default now: they ride along, nothing happens here (mounts.lua puts them on chocobos)
 dismissed, called = {}, {}
-local runner = player({ follow = 1 })
+local runner = player({ wait = 0 })
 call('xi.effects.mounted.onEffectGain', runner, {})
-check(#dismissed == 0, 'mount off: they run along')
+check(#dismissed == 0, 'default (ride): nobody is sent off')
 
 io.write(('squad_mount: %d passed, %d failed\n'):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

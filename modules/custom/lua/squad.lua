@@ -338,7 +338,7 @@ local function usage(player)
     say(player, '!squad blu <slot> [set | unset <spell>] | clear | auto | save | load <name> | builds   - a Blue Mage mate\'s set blue magic (automatic until you pick)')
     say(player, '!squad follow close | normal | far   - how closely your mates follow you')
     say(player, '!squad town on | off   - on (the default): mates wait outside towns and rejoin you when you leave, no call timer')
-    say(player, '!squad mount on | off   - on (the default): mates wait while you ride and come back when you get off, no call timer')
+    say(player, '!squad mount ride | wait - ride (the default): mates ride along on chocobos; wait: they wait and come back when you get off')
     say(player, '!squad idle on | off   - on (the default): while you stand still out of a fight, mates do an emote now and then and may sit down')
     say(player, '!squad order <slots, e.g. 3,1,2,4,5>   - who "call all" brings out first (and party order)   |   !squad order reset')
     say(player, '!squad camp rest on | off   - mates sit and rest at camp while the pull is out')
@@ -6621,17 +6621,20 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
-    -- (2026-11-30, Tetsu) !squad mount on | off: the mates wait while you ride (squad_mount.lua) or run along as before
+    -- (2026-11-30, Tetsu) the mates wait while you ride (squad_mount.lua) ...
+    -- (2026-12-03, the user: "riding along should be the default") ... or, by default now, ride along on chocobos at your
+    -- pace (mounts.lua rideLoop). SQUAD_MOUNT_WAIT = 1 is the waiting choice. !squad mount on|off still work (on = wait).
     if action == 'mount' then
-        if arg1 and string.lower(arg1) == 'off' then
-            player:setCharVar('SQUAD_MOUNT_FOLLOW', 1)
-        elseif arg1 and string.lower(arg1) == 'on' then
-            player:setCharVar('SQUAD_MOUNT_FOLLOW', 0)
+        local word = arg1 and string.lower(arg1) or ''
+        if word == 'wait' or word == 'on' then
+            player:setCharVar('SQUAD_MOUNT_WAIT', 1)
+        elseif word == 'ride' or word == 'off' then
+            player:setCharVar('SQUAD_MOUNT_WAIT', 0)
         end
 
-        say(player, player:getCharVar('SQUAD_MOUNT_FOLLOW') == 0
-            and 'Mount: your squad waits while you ride and comes back when you get off (!squad mount off: they run along with you).'
-            or 'Mount: your squad runs along while you ride (!squad mount on: they wait and come back when you get off).')
+        say(player, player:getCharVar('SQUAD_MOUNT_WAIT') == 1
+            and 'Mount: your squad waits while you ride and comes back when you get off (!squad mount ride: they ride along with you).'
+            or 'Mount: your squad rides along with you on chocobos (!squad mount wait: they wait and come back when you get off).')
         return
     end
 
