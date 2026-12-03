@@ -939,11 +939,13 @@ end
 
 -- (2026-12-03, DelicateCode) a spell scroll in its bag (looted or bought): 'learn' = a spell of its main or sub job at
 -- its level that it does not know yet, 'later' = one its job learns within SCROLL_LATER levels (kept), nil = of no
--- use to it (it knows it already, or it is another job's spell): bots_craft.lua sells those like any loot
+-- use to it: bots_craft.lua sells those like any loot. A bot learns its spells by itself (P.learn): all of them
+-- with "Spells from scrolls" off, those below SCROLL_LEVEL with it on, so only a SCROLL_LEVEL+ spell with the switch
+-- on is worth a scroll; any other scroll is of no use (it would know the spell anyway when it gets there)
 local SCROLL_LATER = 10
 function P.scrollUse(bot, itemId)
     local id = itemId - SCROLL_ITEM
-    if id < 1 or id >= 512 then
+    if id < 1 or id >= 512 or not P.scrollsOn() then
         return nil
     end
 
@@ -954,6 +956,8 @@ function P.scrollUse(bot, itemId)
         end
 
         local a, b = learnLevel(sp, bot:getMainJob()), learnLevel(sp, bot:getSubJob())
+        a = (a and a >= SCROLL_LEVEL) and a or nil -- (below that it learns the spell by itself)
+        b = (b and b >= SCROLL_LEVEL) and b or nil
         local mlvl, slvl = bot:getMainLvl(), bot:getSubLvl()
         if (a and a <= mlvl) or (b and b <= slvl) then
             return 'learn'

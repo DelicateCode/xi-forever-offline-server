@@ -352,7 +352,7 @@ end
 --     free places); then they go (to the auction house as singles if they are worth it, else to a shop)
 --   * what it has no use for, by job or by craft, is sold: gear of other jobs or levels (bots_gear.lua decides what
 --     is useful), materials of other crafts, scrolls of other jobs' spells. A scroll of its own job's spell is learned
---     (or kept for a few levels); things worth nothing anywhere are thrown away when room gets short
+--     (only with "Spells from scrolls" on; else it learns them all by itself); nothing is ever thrown away
 -- One pass over the bag; the craft's materials and the shop prices are worked out once and reused.
 -----------------------------------
 local MIN_AH       = 100    -- gil a listing must earn at least
@@ -452,7 +452,7 @@ local function needs(bot, id, have, keep)
 end
 
 -- its bag, sorted out: ah = rows worth an auction listing (best first when mode is 'sorted'), shop = rows for a shop
--- (r.toss: worth nothing anywhere, thrown away), tight = bag getting full, learn = scrolls whose spell it learns now;
+-- tight = bag getting full, learn = scrolls whose spell it learns now;
 -- mode 'any': it stops at the first thing it could do (C.hasSellables)
 local function sellPlan(bot, keep, mode)
     local count, rows = inventory(bot)
@@ -496,21 +496,14 @@ local function sellPlan(bot, keep, mode)
                     -- (a loose part of its reserve stock: kept, bag stacking puts it together)
                 elseif vendor > 0 and (size == 1 or full or not roomy or (single or 0) * size < MIN_AH) then
                     -- junk, an item a shop pays more for, or a part stack once room is getting short
-                    r.toss = nil
-                    shop[#shop + 1] = r
-                    left[id] = stays
-                    if mode == 'any' then
-                        return ah, shop, tight, count, learn
-                    end
-                elseif vendor == 0 and not roomy and not (worth and ahOk and worth >= MIN_AH) then
-                    -- worth nothing at a shop or the auction house, and room is getting short: thrown away
-                    r.toss = true
                     shop[#shop + 1] = r
                     left[id] = stays
                     if mode == 'any' then
                         return ah, shop, tight, count, learn
                     end
                 end
+                -- (nothing is ever thrown away: what a shop takes for nothing and the auction house prices under
+                -- MIN_AH stays; goblin masks and the like are priced from the market data in bots_craft_data.lua)
             end
         end
     end
@@ -815,13 +808,13 @@ local function marketStep(bot, task)
         end
     end
 
-    -- 2. a shop takes the junk; worthless things are thrown away (at most NPC_PER_STEP a step: database writes)
+    -- 2. a shop takes the junk (at most NPC_PER_STEP a step: database writes)
     for _, r in ipairs(shop) do
         if sold >= NPC_PER_STEP then
             break
         end
 
-        local price = r.toss and 0 or shopPrice(r.id) * r.qty
+        local price = shopPrice(r.id) * r.qty
         local ok, removed = pcall(function()
             return bot:delItem(r.id, r.qty)
         end)
@@ -831,12 +824,8 @@ local function marketStep(bot, task)
             end
 
             sold = sold + 1
-            if r.toss then
-                task.tossed = (task.tossed or 0) + 1
-            else
-                task.shopped = (task.shopped or 0) + 1
-                task.shopGil = (task.shopGil or 0) + price
-            end
+            task.shopped = (task.shopped or 0) + 1
+            task.shopGil = (task.shopGil or 0) + price
         end
     end
 
@@ -911,8 +900,8 @@ local function thinkMarket(bot, st)
 
     if task.steps <= 0 then
         local ah, shop = sellPlan(bot, wanted(bot, task.craft))
-        note(string.format('%s leaves the auction house: %d listed, %d sold to a shop for %d gil, %d thrown away, %d scrolls learned, %d bought (%d more it could list, %d for a shop, %d free places, %d gil)',
-            bot:getName(), task.sold, task.shopped or 0, task.shopGil or 0, task.tossed or 0, task.learned or 0, task.bought, #ah, #shop,
+        note(string.format('%s leaves the auction house: %d listed, %d sold to a shop for %d gil, %d scrolls learned, %d bought (%d more it could list, %d for a shop, %d free places, %d gil)',
+            bot:getName(), task.sold, task.shopped or 0, task.shopGil or 0, task.learned or 0, task.bought, #ah, #shop,
             bot:getFreeSlotsCount(), bot:getGil()))
         st.task = nil
         -- with the gil from its sales: a look at gear upgrades (bots_gear.lua; not more often than GEAR_LOOK)
