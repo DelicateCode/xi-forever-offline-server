@@ -3884,6 +3884,9 @@ local function callMate(player, mate)
         pcall(skillchainTick, mobArg)
         eatIfNeeded(mobArg)
         petTick(mobArg)
+        if rawget(_G, 'SQUAD_PUPPET') ~= nil then
+            pcall(SQUAD_PUPPET.tick, mobArg:getMaster(), mobArg) -- (2026-12-03) a Puppetmaster's automaton: sent at her target, repaired, maneuvers (squad_puppet.lua)
+        end
         -- Also poll the chat bridge here: a trust in combat still gets COMBAT_TICK,
         -- and this makes sure replies are not held back if the idle tick is late.
         chatTick(mobArg)
@@ -3914,6 +3917,9 @@ local function callMate(player, mate)
         end
         if SQUAD_RESTPOSE ~= nil then
             pcall(SQUAD_RESTPOSE.tick, mobArg, owner) -- (2026-11-30) tells servermenu when this mate sits down or gets up
+        end
+        if rawget(_G, 'SQUAD_PUPPET') ~= nil then
+            pcall(SQUAD_PUPPET.tick, owner, mobArg) -- (2026-12-03) a Puppetmaster calls her automaton and keeps it out (squad_puppet.lua)
         end
         if owner ~= nil and xi.squad.summonerIdle ~= nil then
             xi.squad.summonerIdle(mobArg, owner) -- (F13: a Summoner between fights)
@@ -5509,6 +5515,11 @@ xi.squad.onTrade = function(player, trust, items)
         elseif squadLearnScroll(owner, function(text) player:printToPlayer(text, xi.msg.channel.SYSTEM_3) end, offer.itemId,
             function() return player:delItemAt(offer.itemId, 1, xi.inv.INVENTORY, offer.slot) end) then
             -- (a spell scroll: learned or told why not)
+        elseif rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.isPart(offer.itemId) then
+            -- (2026-12-03) an automaton attachment: the squad's Puppetmasters can attach it from now on (squad_puppet.lua)
+            SQUAD_PUPPET.onTrade(player, owner, trust, offer, function(event, vars)
+                speak(player, who, event, vars)
+            end)
         elseif not info.valid then
             speak(player, who, 'cannotuse')
         elseif unlocked[offer.itemId] then
@@ -5635,11 +5646,23 @@ end
 
 commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9)
     local charId = player:getID()
-    if action ~= 'panel' and action ~= 'sheet' then
+    if action ~= 'panel' and action ~= 'sheet' and not (action == 'puppet' and arg1 == 'ui') then
         print(string.format('[squad] %s: !squad %s %s %s', player:getName(), tostring(action or ''), tostring(arg1 or ''), tostring(arg2 or '')))
     end
     local squad = GetSquad(charId)
     action = action and string.lower(action) or nil
+
+    -- (2026-12-03) !squad puppet ...: a squad Puppetmaster's automaton, its frame, head, attachments and maneuvers
+    -- (squad_puppet.lua, from Levi Masterson's file; the Squads menu's Automaton view asks with "puppet ui")
+    if action == 'puppet' or action == 'automaton' then
+        if rawget(_G, 'SQUAD_PUPPET') == nil then
+            say(player, 'Squad automatons are not available (squad_puppet.lua did not load).')
+            return
+        end
+
+        SQUAD_PUPPET.command(player, squad, arg1, arg2, arg3, arg4, arg5, arg6)
+        return
+    end
 
     -- (2026-11-24) !squad avatar [mate] [avatar|auto]: which avatar a squad Summoner brings (squad_summoner.lua)
     if action == 'avatar' then
@@ -6046,7 +6069,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- lost "withyou"), so words added from now on go on cap2 lines, which servermenu 1.52+ adds to the cap words and an
         -- older menu ignores. campwait = the campwait| line; avoidlinks = !squad camp avoidlinks and camplinks|;
         -- idlerest = !squad idlerest and idlerest|; withyou = !squad position <slot> withyou (needs SquadHealerEngine)
-        say(player, 'squadpanel:cap2|campwait,avoidlinks,idlerest' .. (rawget(_G, 'SquadHealerEngine') ~= nil and ',withyou' or ''))
+        -- (2026-12-03) puppet = !squad puppet ui and the squadpup: lines (servermenu 1.53: a Puppetmaster's Automaton view)
+        say(player, 'squadpanel:cap2|campwait,avoidlinks,idlerest' .. (rawget(_G, 'SquadHealerEngine') ~= nil and ',withyou' or '')
+            .. ((rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.engineReady()) and ',puppet' or ''))
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -6838,6 +6863,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     end
 
     if action == 'give' then
+        -- (2026-12-03) an automaton attachment by its name or id (squad_puppet.lua): the item finder below knows equipment
+        -- and scrolls, and "strobe" is two items to it (the one you trade and the automaton's own)
+        local part = rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.typedPart({ arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }) or nil
+        if part ~= nil then
+            SQUAD_PUPPET.give(player, part)
+            return
+        end
+
         local itemId, _, why = squadFindItem(player, { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, 'give', false)
         if itemId == 0 then
             say(player, why)
@@ -6850,9 +6883,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
+        if rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.isPart(itemId) then
+            SQUAD_PUPPET.give(player, itemId) -- (2026-12-03) an automaton attachment (squad_puppet.lua)
+            return
+        end
+
         local info = GetSquadItemInfo(itemId)
         if not info.valid then
-            say(player, 'Your squad can only be given equipment (and spell scrolls).')
+            say(player, 'Your squad can only be given equipment, spell scrolls and automaton attachments.')
             return
         end
 
@@ -6890,7 +6928,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 count = count + 1
                 if #names < 15 then
                     local info = GetSquadItemInfo(itemId)
-                    names[#names + 1] = info.valid and info.name or tostring(itemId)
+                    names[#names + 1] = info.valid and info.name
+                        or (rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.tradeName(itemId)) or tostring(itemId)
                 end
             end
         end
@@ -9084,9 +9123,9 @@ jobs[jobIds.COR] =
     end,
 }
 
--- Puppetmaster (v1.17): hand-to-hand, weapon skills as soon as it has the TP. It has NO automaton: the game's
--- automaton belongs to a player character (its frame, head, attachments and skills are read from the character),
--- so a squad mate cannot own one without a change to the pet code itself.
+-- Puppetmaster (v1.17): hand-to-hand, weapon skills as soon as it has the TP. Her automaton (2026-12-03) is not
+-- here: the map server builds it for a squad mate (puppetutils::LoadSquadAutomaton) and squad_puppet.lua says which
+-- frame, head and attachments, calls it and keeps her maneuvers up. Without that engine she fights alone, as before.
 jobs[jobIds.PUP] =
 {
     -- (the weapon skill timing sits in stance: an edited PUP rule list from the launcher replaces "ja", 2026-11-17)
