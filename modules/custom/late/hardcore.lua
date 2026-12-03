@@ -679,6 +679,13 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             pcall(H.randomLogin, entity)
         end)
         if not zoning then
+            -- (2026-12-03) the mates' rolled looks into their rows (once per mate: afterwards nothing is written)
+            player:timer(2000, function(entity)
+                pcall(H.randomSquadKeepLooks, entity)
+            end)
+        end
+
+        if not zoning then
             player:timer(5000, function(entity)
                 payDueGifts(entity)             -- milestone cosmetics that did not fit in the delivery box
             end)
@@ -1280,6 +1287,7 @@ H.randomSquadPrepare = function(player, mate)
     end
 
     local mask = mateRolled(player, mate)
+    pcall(H.randomSquadKeepLook, player, mate) -- (2026-12-03) its rolled race and face into its row, and into this copy
     local highest = 0
     for job = 1, ERA_JOBS do
         if hasBit(mask, job) and type(mate.jobs) == 'table' and type(mate.jobs[job]) == 'table' then
@@ -1387,11 +1395,14 @@ H.fillRandomSquad = function(player)
             if not name then
                 break
             end
-            local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = 0, mjob = 1, sjob = 0, template = 0 })
+            -- its looks are rolled now (the name fits them); the first call keeps them. (2026-12-03) The race and
+            -- face go into its row as well (H.randomSquadKeepLook, below), not the placeholder Hume male
+            local face = math.random(0, 15)
+            local size = math.random(1, 3)
+            local id = SaveSquadMate(charId, slot, { name = name, race = model, face = face, nation = 0, mjob = 1, sjob = 0, template = 0 })
             if id then
                 SetSquadJob(id, 1, 1, 0)
-                -- its looks are rolled now (the name fits them); the first call keeps them
-                player:setCharVar(rsVar('Look', id), model * 1000 + math.random(0, 15) * 10 + math.random(1, 3))
+                player:setCharVar(rsVar('Look', id), model * 1000 + face * 10 + size)
                 -- (2026-11-29) and its first job, one at a time, so each new mate starts on a job the others don't have
                 mateRolled(player, { id = id })
                 made = made + 1
@@ -1540,6 +1551,64 @@ H.randomSquadLook = function(player, mate)
     return race, math.floor(look / 10) % 100
 end
 
+-- (2026-12-03, Hasuko: "the game still thinks they're base Hume Ms"; the user: the launcher shows it too) a Randomized
+-- mate's rolled race and face are also kept in its own squad_mate row. The row used to stay the placeholder Hume male,
+-- and whatever reads the row took the mate for one: the squad chat's sheets (every mate "a Hume man"), the dialogue
+-- pack's race lines, the race check on gear (a Mithra mate was refused Mithra gear and allowed a Hume man's), the
+-- launcher's Personality page and the character pages. The roll itself stays in [HC]RSLook<id>; this only copies it.
+-- fresh: the mate was just read with GetSquad. Otherwise the row is read again before it is saved, because
+-- SaveSquadMate writes the whole row and an older copy would put old jobs back. Returns true when the row was written.
+H.randomSquadKeepLook = function(player, mate, fresh)
+    if mate == nil or type(SaveSquadMate) ~= 'function' then
+        return false
+    end
+
+    local race, face = H.randomSquadLook(player, mate)
+    if race == nil or face > 15 then
+        return false
+    end
+
+    if mate.race == race and mate.face == face then
+        return false
+    end
+
+    local row = mate
+    if not fresh then
+        row = nil
+        for _, other in ipairs(type(GetSquad) == 'function' and GetSquad(player:getID()) or {}) do
+            if other.id == mate.id then
+                row = other
+                break
+            end
+        end
+    end
+
+    mate.race, mate.face = race, face -- (this copy too: the call that follows reads the race for gear and greetings)
+    if row == nil or row.slot == nil or (row ~= mate and row.race == race and row.face == face) then
+        return false
+    end
+
+    row.race, row.face = race, face
+    SaveSquadMate(player:getID(), row.slot, row)
+    return true
+end
+
+-- every mate of a Randomized character, at log in. Returns how many rows were written.
+H.randomSquadKeepLooks = function(player)
+    if not H.randomSquadOn(player) or type(GetSquad) ~= 'function' then
+        return 0
+    end
+
+    local written = 0
+    for _, mate in ipairs(GetSquad(player:getID()) or {}) do
+        if H.randomSquadKeepLook(player, mate, true) then
+            written = written + 1
+        end
+    end
+
+    return written
+end
+
 H.randomSquadPickRace = function(player, who, raceText)
     local usage = 'Usage: !squad random race <mate> <race>   races: hume m, hume f, elvaan m, elvaan f, taru m, taru f, mithra, galka (once per mate)'
     local race = H.raceFromWords(raceText)
@@ -1571,6 +1640,7 @@ H.randomSquadPickRace = function(player, who, raceText)
     local rest = look % 1000 -- face * 10 + size
     player:setCharVar(rsVar('Look', mate.id), race * 1000 + rest)
     player:setCharVar(flag, 1)
+    pcall(H.randomSquadKeepLook, player, mate, true) -- (2026-12-03) and into its row
     tell(player, string.format('%s is a %s now (their face and size stay). Call them again to see them. (Their one time is used.)',
         mate.name, RACE_LABEL[race]))
     return true

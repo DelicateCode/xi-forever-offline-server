@@ -300,4 +300,102 @@ do
     roster = {}
     SetSquadJob = nil
 end
+-- (2026-12-03, Hasuko: "the game still thinks they're base Hume Ms"; the launcher showed it too) a Randomized mate's
+-- rolled race and face are also kept in its own squad_mate row (H.randomSquadKeepLook), which everything else reads
+do
+    local rows, writes = {}, {}                      -- the squad_mate table (id -> row), and the ids written
+    local function put(id, slot, name, race, face, mjob)
+        rows[id] = { id = id, slot = slot, name = name, race = race, face = face, nation = 0, mjob = mjob or 1, sjob = 0, template = 0 }
+    end
+    local function copy(r)
+        return { id = r.id, slot = r.slot, name = r.name, race = r.race, face = r.face, nation = r.nation, mjob = r.mjob, sjob = r.sjob,
+                 template = r.template, jobs = {} }
+    end
+    local nextId = 990
+    GetSquad = function()
+        local out = {}
+        for _, r in pairs(rows) do out[#out + 1] = copy(r) end
+        table.sort(out, function(a, b) return a.slot < b.slot end)
+        return out
+    end
+    SaveSquadMate = function(cid, slot, m)
+        for id, r in pairs(rows) do
+            if r.slot == slot then
+                r.name, r.race, r.face, r.mjob, r.sjob = m.name, m.race, m.face, m.mjob, m.sjob
+                writes[#writes + 1] = id
+                return id
+            end
+        end
+        nextId = nextId + 1
+        put(nextId, slot, m.name, m.race, m.face, m.mjob)
+        writes[#writes + 1] = nextId
+        return nextId
+    end
+    SetSquadJob = function() end
+    local function mateById(id) for _, mm in ipairs(GetSquad()) do if mm.id == id then return mm end end end
+
+    local kp = newPlayer(160, 'Keeper'); kp.vars['[HC]Mode'] = 4; kp.vars['[HC]RSFilled'] = 1
+    put(951, 1, 'Dhima', 1, 0); kp.vars['[HC]RSLook951'] = 7 * 1000 + 14 * 10 + 1; kp.vars['[HC]RSJobs951'] = 2
+    put(952, 2, 'Newcomer', 1, 0)                                                    -- not rolled yet
+    put(953, 3, 'Faurel', 3, 5); kp.vars['[HC]RSLook953'] = 3 * 1000 + 5 * 10 + 2    -- its row is right already
+    put(954, 4, 'Broken', 1, 0); kp.vars['[HC]RSLook954'] = 2 * 1000 + 99 * 10 + 1   -- a damaged roll (face 99)
+    check(H.randomSquadKeepLooks(kp) == 1 and rows[951].race == 7 and rows[951].face == 14, 'log in: a rolled Mithra is a Mithra in her row too (was the placeholder Hume male)')
+    check(#writes == 1 and writes[1] == 951, 'only the row that was wrong is written')
+    check(rows[952].race == 1 and rows[952].face == 0 and rows[954].race == 1, 'a mate with no roll yet, or a damaged roll, is left alone')
+    check(H.randomSquadKeepLooks(kp) == 0 and #writes == 1, 'the next log in writes nothing')
+
+    -- through the log in itself, and not when changing areas
+    rows[951].race, rows[951].face = 1, 0
+    xi.player.onGameIn(kp, false, true); runTimers()
+    check(rows[951].race == 1, 'changing areas does not look at the rows')
+    xi.player.onGameIn(kp, false, false); runTimers()
+    check(rows[951].race == 7 and rows[951].face == 14, 'a log in does')
+
+    -- at a call: a mate that rolls its looks now has them in its row and in the copy the call goes on with
+    local called = mateById(952)
+    local fate = H.randomSquadPrepare(kp, called)
+    check(fate.race >= 1 and fate.race <= 8 and rows[952].race == fate.race and rows[952].face == fate.face, 'called for the first time: its new looks are in its row')
+    check(called.race == fate.race and called.face == fate.face, 'and in the copy the call uses (gear and greetings read the race from it)')
+    local before = #writes
+    H.randomSquadPrepare(kp, mateById(952))
+    check(#writes == before, 'calling it again writes nothing')
+
+    -- an older copy of a mate (a call a few seconds after the squad was read): the row's newer jobs are not put back
+    put(955, 5, 'Stale', 1, 0, 1); kp.vars['[HC]RSLook955'] = 8 * 1000 + 3 * 10 + 2; kp.vars['[HC]RSJobs955'] = bit.bor(2, bit.lshift(1, 6))
+    local old = mateById(955)                        -- read while it was a Warrior
+    rows[955].mjob = 6                               -- (changed to Thief since)
+    check(H.randomSquadKeepLook(kp, old) == true and rows[955].race == 8 and rows[955].face == 3, 'an older copy still gets the looks into the row')
+    check(rows[955].mjob == 6, 'and the row keeps the job it has now, not the copy\'s old one')
+    check(old.race == 8 and old.face == 3, 'the older copy is brought up to date as well')
+    local older = copy(rows[955]); older.race, older.face = 1, 0
+    before = #writes
+    check(H.randomSquadKeepLook(kp, older) == false and #writes == before and older.race == 8, 'a copy that is merely old: the row is right, nothing is written')
+
+    -- the one-time race pick
+    check(H.randomSquadPickRace(kp, 'Dhima', 'galka') and rows[951].race == 8 and rows[951].face == 14, '!squad random race: the row follows the pick, the face stays')
+
+    -- a new squad made by Fate: the rows carry the rolled looks from the start
+    rows, writes = {}, {}
+    local np = newPlayer(161, 'Fresh'); np.vars['[HC]Mode'] = 4
+    xi.squad = xi.squad or {}; xi.squad.MAX_SLOTS = 9
+    check(H.fillRandomSquad(np) == 9, 'Fate fills a new squad')
+    local same, n = true, 0
+    for id, r in pairs(rows) do
+        n = n + 1
+        local look = np.vars['[HC]RSLook' .. id] or 0
+        if r.race ~= math.floor(look / 1000) or r.face ~= math.floor(look / 10) % 100 or r.race < 1 or r.race > 8 or r.face > 15 then same = false end
+        if look % 10 < 1 or look % 10 > 3 then same = false end
+    end
+    check(n == 9 and same, 'each new mate\'s row has the race and face that were rolled for it (no placeholder)')
+    before = #writes
+    check(H.randomSquadKeepLooks(np) == 0 and #writes == before, 'so there is nothing left to put right at log in')
+
+    -- not a Randomized character: rolls that came with a restored squad are ignored, as the game ignores them
+    rows, writes = {}, {}
+    local ip = newPlayer(162, 'Ironside'); ip.vars['[HC]Mode'] = 1
+    put(961, 1, 'Mine', 4, 9); ip.vars['[HC]RSLook961'] = 7 * 1000 + 14 * 10 + 1
+    check(H.randomSquadKeepLooks(ip) == 0 and H.randomSquadKeepLook(ip, mateById(961)) == false and rows[961].race == 4 and rows[961].face == 9 and #writes == 0,
+        'an Iron character\'s mates keep their own looks')
+    SetSquadJob = nil
+end
 print('ROUND4 PASSED')
