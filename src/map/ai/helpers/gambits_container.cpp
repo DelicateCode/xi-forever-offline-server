@@ -120,7 +120,8 @@ static_assert(gambits::support::TargetSelf == static_cast<uint16_t>(G_TARGET::SE
               gambits::support::TargetMaster == static_cast<uint16_t>(G_TARGET::MASTER) && gambits::support::TargetTank == static_cast<uint16_t>(G_TARGET::TANK) &&
               gambits::support::TargetMelee == static_cast<uint16_t>(G_TARGET::MELEE) && gambits::support::TargetRanged == static_cast<uint16_t>(G_TARGET::RANGED) &&
               gambits::support::TargetCaster == static_cast<uint16_t>(G_TARGET::CASTER) &&
-              gambits::support::TargetPartyLowestHpp == static_cast<uint16_t>(G_TARGET::PARTY_LOWEST_HPP));
+              gambits::support::TargetPartyLowestHpp == static_cast<uint16_t>(G_TARGET::PARTY_LOWEST_HPP) &&
+              gambits::support::TargetHealer == static_cast<uint16_t>(G_TARGET::HEALER));
 static_assert(gambits::support::ConditionStatus == static_cast<uint16_t>(G_CONDITION::STATUS) &&
               gambits::support::ConditionStatusFlag == static_cast<uint16_t>(G_CONDITION::STATUS_FLAG) &&
               gambits::support::ReactionMagic == static_cast<uint16_t>(G_REACTION::MA));
@@ -140,6 +141,23 @@ auto IsWakeGambit(const Gambit_t& gambit) -> bool
         for (const auto& predicate : group.predicates)
         {
             if (squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::WAKE))
+            {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// XI: Forever Offline (2026-12-03): a rule that says "Out of combat" itself (the default WHM Protectra / Shellra)
+auto IsOutOfCombatGambit(const Gambit_t& gambit) -> bool
+{
+    for (const auto& group : gambit.predicate_groups)
+    {
+        for (const auto& predicate : group.predicates)
+        {
+            if (squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT))
             {
                 return true;
             }
@@ -580,6 +598,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             continue;
         }
 
+        // XI: Forever Offline (2026-12-03, Discord Y'shtola; the owner: try it) an "Out of combat" rule (Protectra / Shellra after a
+        // zone) waits until the player has stood still a few seconds (MasterMoving, set by the controller): no buffs cast after
+        // a walking party, out of range by the time they land. A status cure (Sleep -> Cure) is not held back.
+        if (supportOnly && !wakeOnly && MasterMoving && IsOutOfCombatGambit(gambit))
+        {
+            continue;
+        }
+
         // (other trusts only need the reach under the retail area range; squad mates always had it)
         const auto ruleSpell = (squadMate || areaRetail) ? RuleSpellReach(POwner, gambit, areaRetail) : std::nullopt;
 
@@ -628,6 +654,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         else if (targetType == G_TARGET::TARGET || targetType == G_TARGET::TRIGGER_TARGET_ACTION_SELF)
         {
             auto* mob = POwner->GetBattleTarget();
+            // XI: Forever Offline (2026-12-03): resting in a fight (the wake pass) the mate has no target of its own: the fight's
+            if (mob == nullptr && wakeOnly && WakeTarget != nullptr && WakeTarget->isAlive())
+            {
+                mob = WakeTarget;
+            }
             potentialTargets.push_back(mob);
         }
         else if (targetType == G_TARGET::PARTY)
@@ -758,6 +789,19 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Mage))
+                    {
+                        potentialTargets.push_back(PMember);
+                    }
+                });
+            // clang-format on
+        }
+        else if (targetType == G_TARGET::HEALER)
+        {
+            // XI: Forever Offline (2026-12-03, Discord Zariyah): the party's healers (role Healer, else White Mage)
+            // clang-format off
+                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                {
+                    if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Healer))
                     {
                         potentialTargets.push_back(PMember);
                     }
@@ -1097,6 +1141,12 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     else if (action.select == G_SELECT::HIGHEST)
                     {
                         auto spell_id = POwner->SpellContainer->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
+                        // XI: Forever Offline (2026-12-03, Discord Y'shtola; the owner: try it) out of combat, Protectra / Shellra are
+                        // left to the squad mate with the highest tier: a /WHM no longer casts its lower one first
+                        if (spell_id.has_value() && squadMate && supportOnly && !wakeOnly && HigherAreaBuffElsewhere(spell_id.value()))
+                        {
+                            spell_id = std::nullopt;
+                        }
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1919,6 +1969,24 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(triggerTarget->StatusEffectContainer->HasDispelableEffect());
                 continue;
             }
+            case G_CONDITION::IMMUNE_TO:
+            case G_CONDITION::NOT_IMMUNE_TO:
+            {
+                // XI: Forever Offline (2026-12-03, Discord Jaymz / Tetsu; S4) the subject's immunity (argument: xi.immunity bits,
+                // e.g. Slow 0x80): a monster immune to it never takes it. A party member has no immunity list: never immune.
+                const bool immune = triggerTarget->objtype == TYPE_MOB && predicate.condition_arg != 0 &&
+                                    const_cast<CBattleEntity*>(triggerTarget)->hasImmunity(static_cast<xi::Immunity>(predicate.condition_arg));
+                predicateResults.push_back(predicate.condition == G_CONDITION::IMMUNE_TO ? immune : !immune);
+                continue;
+            }
+            case G_CONDITION::PHYSICAL_IMMUNE:
+            case G_CONDITION::MAGIC_IMMUNE:
+            {
+                // (S4) it takes no physical / magic damage: the uncapped damage multiplier is -100 % (UDMGPHYS / UDMGMAGIC)
+                const auto mod = predicate.condition == G_CONDITION::PHYSICAL_IMMUNE ? xi::Mod::UDMGPHYS : xi::Mod::UDMGMAGIC;
+                predicateResults.push_back(triggerTarget->objtype == TYPE_MOB && const_cast<CBattleEntity*>(triggerTarget)->getMod(mod) <= -10000);
+                continue;
+            }
             case G_CONDITION::ROLL_BELOW:
             case G_CONDITION::ROLL_BELOW_LUCKY:
             case G_CONDITION::ROLL_UNLUCKY:
@@ -1969,16 +2037,20 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::NOT_IN_ROLE_MELEE:
             case G_CONDITION::NOT_IN_ROLE_MAGE:
             case G_CONDITION::NOT_IN_ROLE_RANGED:
+            case G_CONDITION::IN_ROLE_HEALER:
+            case G_CONDITION::NOT_IN_ROLE_HEALER:
             {
                 // (2026-12-01, Discord Neet; "is not": the owner) the subject's party role. A monster has none: false either way.
+                // (2026-12-03) Healer too
                 namespace pr     = squad::partyrole;
                 const auto  c    = predicate.condition;
                 const bool  neg  = c == G_CONDITION::NOT_IN_ROLE_TANK || c == G_CONDITION::NOT_IN_ROLE_MELEE ||
-                                  c == G_CONDITION::NOT_IN_ROLE_MAGE || c == G_CONDITION::NOT_IN_ROLE_RANGED;
-                const uint8 bit  = (c == G_CONDITION::IN_ROLE_TANK || c == G_CONDITION::NOT_IN_ROLE_TANK)     ? pr::Tank
-                                   : (c == G_CONDITION::IN_ROLE_MELEE || c == G_CONDITION::NOT_IN_ROLE_MELEE) ? pr::Melee
-                                   : (c == G_CONDITION::IN_ROLE_MAGE || c == G_CONDITION::NOT_IN_ROLE_MAGE)   ? pr::Mage
-                                                                                                              : pr::Ranged;
+                                  c == G_CONDITION::NOT_IN_ROLE_MAGE || c == G_CONDITION::NOT_IN_ROLE_RANGED || c == G_CONDITION::NOT_IN_ROLE_HEALER;
+                const uint8 bit  = (c == G_CONDITION::IN_ROLE_TANK || c == G_CONDITION::NOT_IN_ROLE_TANK)       ? pr::Tank
+                                   : (c == G_CONDITION::IN_ROLE_MELEE || c == G_CONDITION::NOT_IN_ROLE_MELEE)   ? pr::Melee
+                                   : (c == G_CONDITION::IN_ROLE_MAGE || c == G_CONDITION::NOT_IN_ROLE_MAGE)     ? pr::Mage
+                                   : (c == G_CONDITION::IN_ROLE_HEALER || c == G_CONDITION::NOT_IN_ROLE_HEALER) ? pr::Healer
+                                                                                                                : pr::Ranged;
                 const bool member = triggerTarget->objtype == TYPE_PC || triggerTarget->objtype == TYPE_TRUST || triggerTarget->objtype == TYPE_PET;
                 predicateResults.push_back(member && (neg ? !InRole(triggerTarget, bit) : InRole(triggerTarget, bit)));
                 continue;
@@ -2973,6 +3045,43 @@ auto CGambitsContainer::CloserOpening(const CBattleEntity* target) const -> std:
     return std::make_pair(static_cast<int64>(since), static_cast<int64>(duration));
 }
 
+// XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone a /WHM mate and the WHM both cast Protect / Shell, the
+// sub job's lower tier first): true when another squad mate of the party, alive and within 20 yalms, can cast a higher tier of
+// spellId's area buff (Protectra or Shellra; the tiers of a family have rising spell ids) right now. Any other spell: false.
+auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> bool
+{
+    auto* PSpell  = spell::GetSpell(spellId);
+    auto* PMaster = dynamic_cast<CCharEntity*>(POwner->PMaster);
+    if (PSpell == nullptr || PMaster == nullptr)
+    {
+        return false;
+    }
+
+    const SPELLFAMILY family = PSpell->getSpellFamily();
+    if (family != SPELLFAMILY_PROTECTRA && family != SPELLFAMILY_SHELLRA)
+    {
+        return false;
+    }
+
+    for (auto* PEntity : PMaster->PTrusts)
+    {
+        auto* PMate = dynamic_cast<CMobEntity*>(PEntity);
+        if (PMate == nullptr || PMate == POwner || PMate->GetLocalVar("SQUAD_ID") == 0 || !PMate->isAlive() ||
+            PMate->SpellContainer == nullptr || distance(PMate->loc.p, POwner->loc.p) > 20.0f)
+        {
+            continue;
+        }
+
+        if (const auto best = PMate->SpellContainer->GetBestAvailable(family);
+            best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // currently only used for Uka Totlihn to determin what samba to use.
 auto CGambitsContainer::PartyHasHealer() -> bool
 {
@@ -3109,6 +3218,23 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<S
 // XI: Forever Offline (F21, 2026-11-27): the adds an ENEMY_ADD rule may act on, nearest to this mate first (squad_add_target.h)
 // (2026-11-29) allowAsleep: a slept add counts too (Provoke on the add the RDM put to sleep, hate ready when it wakes);
 // ignoreHolds: another mate's hold on an add (it just cast on it) does not stop this rule (a tank's Provoke after the Sleep)
+// XI: Forever Offline (2026-12-03, Discord Syfin; the owner: one rule for camp and roaming) true when this squad mate holds no
+// camp, or PEntity stands inside its camp's fight reach (squad.lua sets SQUAD_CAMP and SQUAD_CAMP_X/Y/Z on the mate, encoded
+// as value x 100 + 10000000; the reach is trust_controller.cpp's CampFightRadius, 20 yalms, plus the monster's hitbox)
+auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> bool
+{
+    if (PEntity == nullptr || POwner->GetLocalVar("SQUAD_ID") == 0 || POwner->GetLocalVar("SQUAD_CAMP") == 0)
+    {
+        return true;
+    }
+
+    const auto decode = [](const uint32 v) { return (static_cast<float>(v) - 10000000.0f) / 100.0f; };
+    position_t camp   = POwner->loc.p;
+    camp.x            = decode(POwner->GetLocalVar("SQUAD_CAMP_X"));
+    camp.z            = decode(POwner->GetLocalVar("SQUAD_CAMP_Z"));
+    return distance(camp, PEntity->loc.p, true) <= 20.0f + PEntity->modelHitboxSize;
+}
+
 auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds) -> std::vector<CBattleEntity*>
 {
     namespace at = squad::addtarget;
@@ -3148,6 +3274,13 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
     for (auto* PFoe : CTrustController::PartyFoes(PMaster, POwner->loc.p, reach + 10.0f))
     {
         if (PFoe == nullptr || PFoe->isDead())
+        {
+            continue;
+        }
+
+        // XI: Forever Offline (2026-12-03, Discord Syfin: an add was slept outside the camp, where the others never go): at a camp
+        // only an add inside the camp's fight reach is a target; roaming, every add as before (InCampOrRoaming)
+        if (!InCampOrRoaming(PFoe))
         {
             continue;
         }

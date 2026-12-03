@@ -22,6 +22,7 @@
 #include "mob_controller.h"
 
 #include "ai/ai_container.h"
+#include "ai/helpers/squad_wyvern.h" // XI: Forever Offline (2026-12-03): a squad mate's wyvern follows the player's rules
 #include "ai/helpers/targetfind.h"
 #include "ai/states/ability_state.h"
 #include "ai/states/attack_state.h"
@@ -36,6 +37,7 @@
 #include "entities/char_entity.h"
 #include "entities/mob_entity.h"
 #include "entities/pet_entity.h"
+#include "entities/trust_entity.h" // XI: Forever Offline (2026-12-03): ForPartyWithTrusts in the squad wyvern's breath rules
 #include "lua/luautils.h"
 #include "mob_spell_container.h"
 #include "mobskill.h"
@@ -354,6 +356,56 @@ auto CMobController::TryMobSkill(const uint16 skillId, CBattleEntity* PTarget) -
     if (petSupport)
     {
         PActionTarget = PMob->PMaster;
+    }
+
+    // XI: Forever Offline (2026-12-03, Discord Josh): a squad mate's wyvern follows the player's wyvern rules (pets/wyvern.lua):
+    // healing breaths only with a healing-type support job, of the tier the master's level gives, on a party member low enough;
+    // the Remove breaths only for a defensive wyvern. Before, it picked any breath of its list at random (Healing Breath III on a
+    // level 16 DRG/WAR).
+    if (petSupport && PMob->PMaster->objtype == TYPE_TRUST && PMob->PMaster->GetLocalVar("SQUAD_ID") != 0 &&
+        (skillName.starts_with("healing_breath") || skillName.starts_with("remove_")))
+    {
+        namespace wy = squad::wyvern;
+        auto*      PDragoon = PMob->PMaster;
+        const auto kind     = wy::KindOf(static_cast<uint8>(PDragoon->GetSJob()), PDragoon->GetSLevel());
+        if (skillName.starts_with("remove_"))
+        {
+            if (kind != wy::Kind::Defensive)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            const int divisor = wy::HealDivisor(kind);
+            if (divisor == 0 || wy::BreathTier(skillName) != wy::HealingTier(PDragoon->GetMLevel()))
+            {
+                return false;
+            }
+
+            // the first party member (the dragoon first) at or below 1 / divisor of its HP within the breath's 14 yalms
+            CBattleEntity* PLow = nullptr;
+            auto       low = [&](CBattleEntity* PMember)
+            {
+                if (PLow == nullptr && PMember != nullptr && PMember->isAlive() && PMember->loc.zone == PMob->loc.zone &&
+                    distance(PMob->loc.p, PMember->loc.p) <= 14.0f && PMember->health.hp * divisor <= PMember->GetMaxHP())
+                {
+                    PLow = PMember;
+                }
+            };
+            low(PDragoon);
+            if (auto* PPlayer = dynamic_cast<CCharEntity*>(PDragoon->PMaster); PPlayer != nullptr && kind != wy::Kind::Offensive)
+            {
+                PPlayer->ForPartyWithTrusts([&](CBattleEntity* PMember) { low(PMember); });
+            }
+
+            if (PLow == nullptr)
+            {
+                return false;
+            }
+
+            PActionTarget = PLow;
+        }
     }
     else if ((PMobSkill->getValidTargets() & xi::TargetType::Enemy) != xi::TargetType::None)
     {

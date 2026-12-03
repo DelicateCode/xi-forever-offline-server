@@ -26,6 +26,7 @@
 #include "ai/helpers/gambits_container.h"
 #include "ai/helpers/squad_cast_approach.h"
 #include "ai/helpers/squad_follow.h"
+#include "ai/helpers/squad_gear_rules.h" // (2026-12-02) a bow or gun needs ammo
 #include "ai/helpers/squad_position.h"
 #include "ai/helpers/squad_ring.h"
 #include "ai/helpers/squad_threat.h"
@@ -221,6 +222,26 @@ auto campFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
 }
 } // namespace
 
+// XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone the mates cast Protect and Shell while the party walked on,
+// out of range when they landed; the owner: try it) the player has stood within 1 yalm of one spot for MasterStillSecs.
+constexpr auto MasterStillSecs = 3s;
+auto CTrustController::MasterStill(const CBattleEntity* PMaster) -> bool
+{
+    if (PMaster == nullptr)
+    {
+        return true;
+    }
+
+    if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f || PMaster->loc.zone == nullptr)
+    {
+        m_MasterStillPos   = PMaster->loc.p;
+        m_MasterStillSince = m_Tick;
+        return false;
+    }
+
+    return m_Tick - m_MasterStillSince >= MasterStillSecs;
+}
+
 // FFXI Offline squad (B1): the nearest monster fighting the party at this camp. The one a mate is pulling in is left to the pull
 // (squad.lua holds the camp until it is close, so nobody runs out to meet it), as before. (2026-12-01) The camp's focus first.
 auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
@@ -399,7 +420,32 @@ auto CTrustController::Tick(timer::time_point tick) -> Task<void>
 
         if (!POwner->PAI->IsCurrentState<CMagicState>() && !POwner->PAI->IsCurrentState<CRangeState>())
         {
+            // (2026-12-03, Discord Kupo Nut: a resting BLM never woke for "Enemy: HP < 30% -> best nuke (wakes)") the fight's
+            // monster for its rules against the enemy: yours, else the camp's focus, else the nearest one fighting the party
+            CBattleEntity* PWake = nullptr;
+            if (auto* PMasterChar = dynamic_cast<CCharEntity*>(PTrust->PMaster); PMasterChar != nullptr)
+            {
+                if (PMasterChar->PAI->IsEngaged())
+                {
+                    PWake = PMasterChar->GetBattleTarget();
+                }
+
+                position_t restCamp{};
+                if (PWake == nullptr && campOf(PTrust, restCamp))
+                {
+                    PWake = campFocus(PMasterChar, restCamp);
+                }
+
+                if (PWake == nullptr)
+                {
+                    const auto foes = PartyFoes(PMasterChar, POwner->loc.p, squad::threat::FightOnRadius);
+                    PWake           = foes.empty() ? nullptr : foes.front();
+                }
+            }
+
+            m_GambitsContainer->WakeTarget = (PWake != nullptr && PWake->isAlive()) ? PWake : nullptr;
             co_await m_GambitsContainer->Tick(tick, false, true);
+            m_GambitsContainer->WakeTarget = nullptr;
         }
 
         co_return;
@@ -986,7 +1032,10 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
     // only while the mate stands still (a cast would stop it). Ordinary trusts: unchanged.
     if (POwner->GetLocalVar("SQUAD_ID") != 0 && !PMaster->PAI->IsEngaged() && !POwner->PAI->PathFind->IsFollowingPath())
     {
+        // (2026-12-03, Discord Y'shtola) "Out of combat" buffs only once you have stood still MasterStillSecs (MasterStill)
+        m_GambitsContainer->MasterMoving = !MasterStill(PMaster);
         co_await m_GambitsContainer->Tick(tick, true);
+        m_GambitsContainer->MasterMoving = false;
     }
     else
     {
@@ -1305,13 +1354,21 @@ auto hasRangedWeapon(const CTrustEntity* PTrust) -> bool
     // A squad mate's weapons are the trust's stand-ins (item id 0); squad.cpp copies the skill of the bow, gun or
     // boomerang it wears onto them, so the skill is what tells (2026-11-18).
     const auto* ranged = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_RANGED]);
+    const auto* ammo   = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_AMMO]);
+    // (2026-12-02, Discord Tetsu: squad mates shot a bow or gun with no ammo) a squad mate needs what a player needs
+    // (CRangeState::CanUseRangedAttack): a throwing weapon, or a bow / gun with ammo of its kind. Ammo is not used up.
+    if (PTrust->isSquadMate())
+    {
+        return squad::gear::CanShoot(ranged ? static_cast<uint8>(ranged->getSkillType()) : 0,
+                                     ammo ? static_cast<uint8>(ammo->getSkillType()) : 0);
+    }
+
     if (ranged && (ranged->getSkillType() == xi::SkillType::Archery || ranged->getSkillType() == xi::SkillType::Marksmanship ||
                    ranged->getSkillType() == xi::SkillType::Throwing))
     {
         return true;
     }
 
-    const auto* ammo = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_AMMO]);
     return ammo && ammo->getSkillType() == xi::SkillType::Throwing;
 }
 
@@ -1482,7 +1539,7 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
 auto CTrustController::UsesPosition() const -> bool
 {
     const auto mode = POwner->GetLocalVar("SQUAD_POSITION");
-    return mode == squad::position::Behind || mode == squad::position::TaPartner;
+    return mode == squad::position::Behind || mode == squad::position::TaPartner || mode == squad::position::WithYou;
 }
 
 // FFXI Offline squad: the position the player chose for this mate (!squad position, squad_position.h). Returns true
@@ -1494,6 +1551,43 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
     if (PMaster == nullptr || PTarget == nullptr || !UsesPosition())
     {
         return false;
+    }
+
+    // (2026-12-03, Discord Phenomffxi) With you: a spot next to the player, whatever the enemy does (the thief logic and an
+    // enemy on this mate are handled as for the other choices: the caller and the next lines)
+    if (POwner->GetLocalVar("SQUAD_POSITION") == sp::WithYou)
+    {
+        int index = 0;
+        for (auto* PMate : PMaster->PTrusts)
+        {
+            if (PMate == POwner)
+            {
+                break;
+            }
+            index += (PMate != nullptr && PMate->GetLocalVar("SQUAD_POSITION") == sp::WithYou) ? 1 : 0;
+        }
+
+        const auto spot = sp::WithYouSpot(PMaster->loc.p.x, PMaster->loc.p.z, rotationToRadian(PMaster->loc.p.rotation), index);
+        m_PositionPlaced = true;
+        POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateWithYou);
+
+        const auto   nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
+        const uint32 last   = POwner->GetLocalVar("SQUAD_POS_AT");
+        const float  since  = last == 0 ? 1000.0f : static_cast<float>(nowSec - last);
+        const float  away   = sp::Distance({ POwner->loc.p.x, POwner->loc.p.z }, { spot.x, spot.z });
+        if (sp::ShouldMove(away, sp::WithYouSlack, since))
+        {
+            position_t goal = PMaster->loc.p;
+            goal.x          = spot.x;
+            goal.z          = spot.z;
+            POwner->SetLocalVar("SQUAD_POS_AT", nowSec);
+            if (!POwner->PAI->PathFind->PathTo(goal, PATHFLAG_RUN))
+            {
+                POwner->PAI->PathFind->StepToOnMesh(goal, true);
+            }
+        }
+
+        return true;
     }
 
     const sp::Point enemy{ PTarget->loc.p.x, PTarget->loc.p.z };
@@ -1815,6 +1909,13 @@ auto CTrustController::WeaponSkill(const EntityId target, const uint16 wsid) -> 
 auto CTrustController::RangedAttack(const EntityId target) -> bool
 {
     TracyZoneScoped;
+
+    // (XI: Forever Offline, 2026-12-02, Discord Tetsu) a squad mate with a bow or gun and no ammo of its kind does not shoot,
+    // as a player cannot (Gambits "Ranged attack", the default Ranger / Corsair rules, the puller's shot)
+    if (auto* PSquad = dynamic_cast<CTrustEntity*>(POwner); PSquad != nullptr && PSquad->isSquadMate() && !hasRangedWeapon(PSquad))
+    {
+        return false;
+    }
 
     timer::duration rangedDelay = 10s;
     // (XI: Forever Offline, 2026-12-01) a squad mate throwing ammo (shuriken) waits by that ammo, not by its empty ranged stand-in

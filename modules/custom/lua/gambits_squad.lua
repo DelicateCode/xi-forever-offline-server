@@ -104,8 +104,9 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (version 12, F10) c = burstcap: a magic burst of at most tier NAME (a number 1-6)
 -- (2026-11-29, cap gaweak) g = gaweak: the best -ga nuke against the enemy's weakness, without a NAME
 -- (2026-11-30, cap pact1) p = pact: a Blood Pact of a squad Summoner's avatar, NAME = the pact (squad_summoner.lua S.PACTS)
-local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact' }
-local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p' }
+-- (2026-12-03, cap healer1) e = enweak: the Enspell of the enemy's weakest element, on the mate itself, without a NAME
+local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak' }
+local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e' }
 local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
@@ -187,6 +188,8 @@ function G.decodeCount(name, raw)
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { family = raw } or raw
     elseif name == 'ENEMY_ECOSYSTEM' then -- (2026-11-29) "UNDEAD" <-> { ecosystem = 'UNDEAD' }
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { ecosystem = raw } or raw
+    elseif name == 'IMMUNE_TO' or name == 'NOT_IMMUNE_TO' then -- (2026-12-03) "SLOW" <-> { immunity = 'SLOW' }
+        return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { immunity = raw } or raw
     elseif name == 'PARTY_COUNT' then
         local cmp, n, status = string.match(raw, '^([A-Z_]+)%.(%d+)%.?([A-Z0-9_]*)$')
         if cmp == nil then
@@ -238,6 +241,16 @@ function G.encodeCount(v)
         end
 
         return word(v.family) and v.family or nil
+    end
+
+    if v.immunity ~= nil then -- (2026-12-03) IMMUNE_TO / NOT_IMMUNE_TO { immunity = 'SLOW' } <-> "SLOW"
+        for key in pairs(v) do
+            if key ~= 'immunity' then
+                return nil
+            end
+        end
+
+        return word(v.immunity) and v.immunity or nil
     end
 
     if v.ecosystem ~= nil then
@@ -699,7 +712,7 @@ function G.encodeRule(rule, index)
             end
 
             return string.format('%s.%d', v.mod, v.below)
-        elseif type(v) == 'table' and (v.family ~= nil or v.ecosystem ~= nil or v.cmp ~= nil or v.count ~= nil) then
+        elseif type(v) == 'table' and (v.family ~= nil or v.ecosystem ~= nil or v.immunity ~= nil or v.cmp ~= nil or v.count ~= nil) then
             return G.encodeCount(v) -- (version 11) ENEMY_FAMILY / PARTY_COUNT / ENEMY_COUNT; nil = not carried
         elseif type(v) == 'table' and word(v.effect) and whole(v.tier) and v.tier >= 1 then
             -- (version 8) { effect = 'MARCH', tier = 2 } -> "MARCH.2" (STATUS / NOT_STATUS); any other key: not carried
@@ -1159,8 +1172,30 @@ function G.caps()
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
+-- (2026-12-03) the hello line is full (its caps reached the 140-byte limit of one chat line), so capabilities added from
+-- now on go on a line of their own sent BEFORE the hello line: GSQ|id|caps|word,word,... The editor (Gambits 0.4.13+)
+-- reads both; an older editor keeps the line among the answer's items and ignores it, and still gets every word it
+-- knows on the hello line, as before.
+--   healer1  the party role Healer (prs role 5, or the 16 bit of 16 + mask), the target HEALER, the conditions
+--            IN_ROLE_HEALER / NOT_IN_ROLE_HEALER, IMMUNE_TO / NOT_IMMUNE_TO (argument i), PHYSICAL_IMMUNE / MAGIC_IMMUNE and
+--            the action "enweak" (the Enspell for the enemy's weakness, kind e)
+function G.capsMore()
+    local R = rulesets()
+    local words = {}
+    if R ~= nil and type(R.healerReady) == 'function' and R.healerReady() then
+        words[#words + 1] = 'healer1'
+    end
+
+    return #words > 0 and table.concat(words, ',') or '-'
+end
+
 requests.hello = function(player, w)
     local R = rulesets()
+    local more = G.capsMore()
+    if more ~= '-' then
+        G.reply(player, w[2], 'caps', more)
+    end
+
     G.reply(player, w[2], 'hello', VERSION, R and R.MAX_RULES or 32, MAX_LINE, MAX_CHUNKS, G.caps())
 end
 
@@ -1267,8 +1302,11 @@ end
 -- (version 12) withV12: the addon reads the long rule form (catm "jmfs"): ERASABLE and the target ENEMY_ADD are offered, with
 -- the feedback batch's map server (R.subjectReady)
 -- (2026-11-29) withEco: the addon reads the ecosystem argument (o) of ENEMY_ECOSYSTEM (catm "jmfso")
-local function baseLists(R, withJa, withMod, withCount, withV12, withEco)
+-- (2026-12-03) withHealer: the addon knows the target HEALER, the Healer role conditions and the immunity argument (i) of
+-- IMMUNE_TO / NOT_IMMUNE_TO (catm "jmfsoh"); offered with this map server (R.healerReady)
+local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer)
     local engineOk = R.engineReady == nil or R.engineReady()
+    local healerOk = withHealer and R.healerReady ~= nil and R.healerReady()
     local engine2Ok = R.engine2Ready == nil or R.engine2Ready()
     local engine3Ok = R.engine3Ready == nil or R.engine3Ready()
     local engine4Ok = withV12 and R.subjectReady ~= nil and R.subjectReady()
@@ -1286,8 +1324,9 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco)
         targets[i] = t
     end
     targets[#targets + 1] = 'ENEMY_ADD' -- (version 12, F21: offered only with withV12 and the map server, see offered)
+    targets[#targets + 1] = 'HEALER'    -- (2026-12-03: only with withHealer and this map server)
     for _, t in ipairs(targets) do
-        if (ai == nil or ai.t == nil or ai.t[t] ~= nil) and offered(t) then
+        if (ai == nil or ai.t == nil or ai.t[t] ~= nil) and offered(t) and (t ~= 'HEALER' or healerOk) then
             lists.t[#lists.t + 1] = t
         end
     end
@@ -1302,7 +1341,8 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco)
             or (R.COR_NAMES ~= nil and R.COR_NAMES[name] and not (withV12 and R.corReady ~= nil and R.corReady()))
             or (R.ROLE_COND_NAMES ~= nil and R.ROLE_COND_NAMES[name] and not (withV12 and R.roleCondReady ~= nil and R.roleCondReady()))
             or (R.ROLE_NOT_NAMES ~= nil and R.ROLE_NOT_NAMES[name] and not (withV12 and R.roleNotReady ~= nil and R.roleNotReady()))
-            or (R.LOGIC_NAMES ~= nil and R.LOGIC_NAMES[name] and not (withV12 and R.logicReady ~= nil and R.logicReady())) then
+            or (R.LOGIC_NAMES ~= nil and R.LOGIC_NAMES[name] and not (withV12 and R.logicReady ~= nil and R.logicReady()))
+            or (R.HEALER_NAMES ~= nil and R.HEALER_NAMES[name] and not healerOk) then
             -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server; 2026-11-30: the roll conditions too;
             -- 2026-12-01: lucky / not lucky and the role conditions too)
         elseif spec == 'ja' then
@@ -1325,6 +1365,10 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco)
         elseif spec == 'ecosys' then
             if withEco and R.ecosystemReady ~= nil and R.ecosystemReady() then
                 lists.c[#lists.c + 1] = name .. ':o' -- o = an ecosystem name (xi.ecosystem)
+            end
+        elseif spec == 'immunity' then
+            if healerOk then
+                lists.c[#lists.c + 1] = name .. ':i' -- (2026-12-03) i = an immunity name (xi.immunity: SLOW, BLIND ...)
             end
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
@@ -1586,10 +1630,12 @@ requests.catm = function(player, w)
 
     -- "j" (version 5) / "jm" (version 6) / "jmf" (version 11) / "jmfs" (version 12): which argument kinds the addon reads
     -- (2026-11-29) "jmfso": as jmfs, and the addon reads the ecosystem argument (o) of ENEMY_ECOSYSTEM
+    -- (2026-12-03) "jmfsoh": as jmfso, and the addon knows the Healer role, the target HEALER and the immunity argument (i)
     local flags = w[4] or ''
-    local v12 = flags == 'jmfs' or flags == 'jmfso'
+    local v12 = flags == 'jmfs' or flags == 'jmfso' or flags == 'jmfsoh'
     local v11 = flags == 'jmf' or v12
-    local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso')
+    local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or flags == 'jmfsoh',
+        flags == 'jmfsoh')
     lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel)
     replyCatalog(player, w[2], lists, CATM_KINDS)
@@ -2377,13 +2423,13 @@ requests.prs = function(player, w)
         not string.match(roleText, '^%d+$') or
         w[5] ~= nil
     then
-        G.reply(player, w[2], 'err', 'badreq', 'prs needs who (0 = you, or a squad slot) and a role (0-4, or 17-31 for several)')
+        G.reply(player, w[2], 'err', 'badreq', 'prs needs who (0 = you, or a squad slot) and a role (0-5, or 17-47 for several)')
         return
     end
 
     local role = tonumber(roleText)
     if not (J.validRole and J.validRole(role) or J.ROLE_NAME[role] ~= nil) then -- (2026-12-01: 17-31 = several roles, cap prmulti)
-        G.reply(player, w[2], 'err', 'badreq', 'the role must be 0 auto, 1 tank, 2 melee, 3 mage, 4 ranged, or 16 + a mask (1 tank, 2 melee, 4 mage, 8 ranged)')
+        G.reply(player, w[2], 'err', 'badreq', 'the role must be 0 auto, 1 tank, 2 melee, 3 mage, 4 ranged, 5 healer, or 16 + a mask (1 tank, 2 melee, 4 mage, 8 ranged, 16 healer)')
         return
     end
 

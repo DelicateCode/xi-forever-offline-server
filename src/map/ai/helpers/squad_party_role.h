@@ -26,11 +26,15 @@ inline constexpr uint8_t Tank   = 1;
 inline constexpr uint8_t Melee  = 2;
 inline constexpr uint8_t Mage   = 4;
 inline constexpr uint8_t Ranged = 8;
-inline constexpr uint8_t All    = Tank | Melee | Mage | Ranged;
+// (2026-12-03, Discord Zariyah / Kupo Nut; the owner: "a role for the healer is reasonable") Healer: the fifth bit. It fits the
+// stored values without changing any saved one: one role 5 = Healer; several = 16 + mask, now 17 .. 47 (Healer alone: 32).
+inline constexpr uint8_t Healer = 16;
+inline constexpr uint8_t All    = Tank | Melee | Mage | Ranged | Healer;
 
 inline constexpr uint32_t MultiBase = 16; // SQUAD_ROLE = MultiBase + mask
 
-// the one role of a main job (xi::Job numbers: 1 WAR .. 22 RUN); 0 for no job
+// the role of a main job (xi::Job numbers: 1 WAR .. 22 RUN); 0 for no job. One role each, except the White Mage: Mage, as
+// before (songs and rules "for a Mage" still reach it), and Healer.
 constexpr auto ByJob(const uint8_t job) -> uint8_t
 {
     switch (job)
@@ -38,7 +42,8 @@ constexpr auto ByJob(const uint8_t job) -> uint8_t
         case 7:  // PLD
         case 22: // RUN
             return Tank;
-        case 3:  // WHM
+        case 3: // WHM
+            return Mage | Healer;
         case 4:  // BLM
         case 5:  // RDM
         case 10: // BRD
@@ -73,6 +78,8 @@ constexpr auto RolesOf(const uint32_t stored, const uint8_t job) -> uint8_t
             return Mage;
         case 4:
             return Ranged;
+        case 5:
+            return Healer; // (2026-12-03)
         default:
             return ByJob(job); // (0, 16 = nothing ticked, or a value this engine does not know)
     }

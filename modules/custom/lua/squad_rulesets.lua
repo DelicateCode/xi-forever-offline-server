@@ -52,8 +52,10 @@ R.JOB_IDS =
 -- refuses it instead of bursting with no cap
 -- (2026-11-29) gaweak = { 'gaweak' }: the best -ga nuke of the element the enemy is weakest to (needs R.ecosystemReady's map server)
 -- (2026-11-30) pact = a Blood Pact of a squad Summoner's avatar (squad_summoner.lua S.PACTS; engine G_REACTION::PACT)
+-- (2026-12-03, Discord Tetsu; S8) enweak = { 'enweak' }: the Enspell of the element the enemy is weakest to, on the mate itself
+-- (needs R.healerReady's map server)
 local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
-                       pact = true }
+                       pact = true, enweak = false }
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -222,6 +224,12 @@ R.CONDITIONS =
     -- (2026-12-01, the owner) the target has an effect Dispel / Finale can remove now (the Dispelable flag and a duration):
     -- "Its enemy: has a dispellable buff -> Dispel". R.logicReady
     DISPELLABLE = 'none',
+    -- (2026-12-03, Discord Zariyah / Kupo Nut) the party role Healer (!squad partyrole healer, else White Mage); R.healerReady
+    IN_ROLE_HEALER = 'none', NOT_IN_ROLE_HEALER = 'none',
+    -- (2026-12-03, Discord Jaymz / Tetsu; S4) the subject (a monster) is / is not immune to { immunity = NAME } (xi.immunity:
+    -- SLOW, BLIND, SILENCE, SLEEP...), or takes no physical / magic damage: "Its enemy: is not immune to Slow -> Slow".
+    -- R.healerReady
+    IMMUNE_TO = 'immunity', NOT_IMMUNE_TO = 'immunity', PHYSICAL_IMMUNE = 'none', MAGIC_IMMUNE = 'none',
     -- (F2, 2026-11-25) counts, { cmp = AT_LEAST | EXACTLY | AT_MOST | MORE_THAN | FEWER_THAN, count = n, ... }:
     --   PARTY_COUNT { status = NAME or 'ASLEEP' (Sleep, Sleep II, Lullaby) or nil (everyone) }: living party members within
     --               20 yalms of the mate, the mate included, e.g. { status = 'ASLEEP', cmp = 'AT_LEAST', count = 2 } -> Curaga
@@ -297,6 +305,25 @@ end
 R.ROLE_NOT_NAMES = { NOT_IN_ROLE_TANK = true, NOT_IN_ROLE_MELEE = true, NOT_IN_ROLE_MAGE = true, NOT_IN_ROLE_RANGED = true }
 function R.roleNotReady()
     return type(rawget(_G, 'SquadRoleNotEngine')) == 'function'
+end
+
+-- (2026-12-03) true when xi_map has the role Healer (target HEALER, IN_ROLE_HEALER), the immunity conditions and the Enspell
+-- for the enemy's weakness action (squad.cpp registers SquadHealerEngine)
+R.HEALER_NAMES = { IN_ROLE_HEALER = true, NOT_IN_ROLE_HEALER = true, IMMUNE_TO = true, NOT_IMMUNE_TO = true,
+                   PHYSICAL_IMMUNE = true, MAGIC_IMMUNE = true }
+function R.healerReady()
+    return type(rawget(_G, 'SquadHealerEngine')) == 'function'
+end
+
+-- (2026-12-03) { immunity = 'SLOW' } -> xi.immunity's bits, or nil
+function R.immunityArg(arg)
+    local imm = type(xi) == 'table' and rawget(xi, 'immunity') or nil
+    if type(arg) ~= 'table' or type(imm) ~= 'table' or type(arg.immunity) ~= 'string' then
+        return nil
+    end
+
+    local bits = imm[arg.immunity]
+    return type(bits) == 'number' and bits > 0 and bits or nil
 end
 
 -- (2026-11-30) true when xi_map runs Blood Pact rule actions (squad.cpp registers SquadPactEngine)
@@ -528,6 +555,10 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, 2026-12-01 roles)'
     end
 
+    if R.HEALER_NAMES[name] and not R.healerReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-03)'
+    end
+
     -- (F22) the subject: only the keys 1, 2, of and (2026-12-01) orPrev
     for k in pairs(cond) do
         if k ~= 1 and k ~= 2 and k ~= 'of' and k ~= 'orPrev' then
@@ -674,6 +705,14 @@ local function conditionProblem(cond)
 
         if known('ecosystem', arg.ecosystem) == false then
             return 'unknown ecosystem ' .. arg.ecosystem
+        end
+    elseif spec == 'immunity' then
+        if type(arg) ~= 'table' or not isName(arg.immunity) then
+            return name .. ' needs { immunity = NAME } like SLOW'
+        end
+
+        if known('immunity', arg.immunity) == false or (type(xi) == 'table' and type(rawget(xi, 'immunity')) == 'table' and arg.immunity == 'NONE') then
+            return 'unknown immunity ' .. arg.immunity
         end
     elseif spec == 'family' then
         if type(arg) ~= 'table' or not isName(arg.family) then
@@ -887,6 +926,8 @@ function R.ruleProblems(rule)
         out[#out + 1] = 'the target ' .. rule.target .. ' needs the updated map server (xi_map)'
     elseif R.ENGINE4_NAMES[rule.target] and not R.subjectReady() then
         out[#out + 1] = 'the target ' .. rule.target .. ' needs the updated map server (xi_map, feedback batch)'
+    elseif rule.target == 'HEALER' and not R.healerReady() then
+        out[#out + 1] = 'the target HEALER needs the updated map server (xi_map, 2026-12-03)'
     end
 
     local roleWhy = R.roleFilterProblem(rule)
@@ -958,9 +999,11 @@ function R.ruleProblems(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak|enweak }'
     elseif action[1] == 'gaweak' and not R.ecosystemReady() then
         out[#out + 1] = 'the -ga nuke against the weakness needs the updated map server (xi_map, 2026-11-29)'
+    elseif action[1] == 'enweak' and not R.healerReady() then
+        out[#out + 1] = 'the Enspell against the weakness needs the updated map server (xi_map, 2026-12-03)'
     elseif named == 'tier' then
         if not isWhole(action[2], 1, R.MAX_BURST_TIER) then
             out[#out + 1] = string.format('burstcap needs the highest tier, 1-%d', R.MAX_BURST_TIER)

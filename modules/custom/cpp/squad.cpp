@@ -68,6 +68,7 @@
 #include "map/ai/controllers/trust_controller.h"
 #include "map/ai/helpers/gambits_container.h"
 #include "map/ai/helpers/squad_cast_approach.h"
+#include "map/ai/helpers/squad_gear_rules.h" // (2026-12-02) the look of a covering piece
 #include "map/ai/helpers/squad_spell_kind.h"
 #include "map/ai/helpers/pathfind/path_builder.h" // (SquadPathLength)
 #include "map/zone.h"
@@ -125,6 +126,7 @@ bool isPassiveTemplate(std::string name)
 struct OutfitLook
 {
     uint16 head{ 0 }, body{ 0 }, hands{ 0 }, legs{ 0 }, feet{ 0 }, main{ 0 }, sub{ 0 }, ranged{ 0 };
+    uint16 covered{ 0 }; // (2026-12-02) the look slots (bits 4 .. 8) a covering piece of this set fills
 };
 
 // `equip` maps equipment slot index -> item id (0 main, 1 sub, 2 ranged, 3 ammo, 4 head, 5 body, 6 hands, 7 legs, 8 feet, ...)
@@ -178,6 +180,27 @@ auto outfitLook(const sol::table& equip) -> OutfitLook
             case 8: look.feet = withSlot(0x5000); break;
             default: break;
         }
+    }
+
+    // (2026-12-02, Discord Tetsu) a piece that covers other slots (a cloak the head, a suit the hands and feet) is drawn there
+    // too, as charutils does for a player: the covered slot shows the covering piece's model. Without it a mate in a cloak
+    // showed a bare head, and one that also had a hat saved showed the hat.
+    for (const auto& entry : equip)
+    {
+        const auto* item = xi::items::lookup<CItemEquipment>(static_cast<uint16>(entry.second.as<uint32>()));
+        if (item == nullptr || item->getModelId() == 0)
+        {
+            continue;
+        }
+
+        const uint16 covers = squad::gear::CoverLookSlots(item->getRemoveSlotLookId(), item->getRemoveSlotId());
+        const uint16 model  = item->getModelId();
+        if (covers & (1u << 4)) { look.head = static_cast<uint16>(0x1000 + model); }
+        if (covers & (1u << 5)) { look.body = static_cast<uint16>(0x2000 + model); }
+        if (covers & (1u << 6)) { look.hands = static_cast<uint16>(0x3000 + model); }
+        if (covers & (1u << 7)) { look.legs = static_cast<uint16>(0x4000 + model); }
+        if (covers & (1u << 8)) { look.feet = static_cast<uint16>(0x5000 + model); }
+        look.covered = static_cast<uint16>(look.covered | covers);
     }
 
     return look;
@@ -435,11 +458,13 @@ auto spawnSquadMate(CLuaBaseEntity* master, const sol::table& spec) -> std::opti
         outfit.main   = has[0] ? locked.main : outfit.main;
         outfit.sub    = has[1] ? locked.sub : ((has[0] && locked.sub != 0) ? locked.sub : outfit.sub); // (a locked hand-to-hand look fills both hands)
         outfit.ranged = has[2] ? locked.ranged : outfit.ranged;
-        outfit.head   = has[4] ? locked.head : outfit.head;
-        outfit.body   = has[5] ? locked.body : outfit.body;
-        outfit.hands  = has[6] ? locked.hands : outfit.hands;
-        outfit.legs   = has[7] ? locked.legs : outfit.legs;
-        outfit.feet   = has[8] ? locked.feet : outfit.feet;
+        // (2026-12-02) a slot a locked covering piece fills (a cloak's hood) counts as locked too
+        const auto lockedLook = [&](const int slot) { return has[slot] || (locked.covered & (1u << slot)) != 0; };
+        outfit.head   = lockedLook(4) ? locked.head : outfit.head;
+        outfit.body   = lockedLook(5) ? locked.body : outfit.body;
+        outfit.hands  = lockedLook(6) ? locked.hands : outfit.hands;
+        outfit.legs   = lockedLook(7) ? locked.legs : outfit.legs;
+        outfit.feet   = lockedLook(8) ? locked.feet : outfit.feet;
     }
     if (race >= 1 && race <= 8)
     {
@@ -2438,6 +2463,10 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadRoleNotEngine", []() -> int32 { return 1; });
         // (2026-12-01) marker: DISPELLABLE, and an "or" group added once by addGambit (Rule Set conditions joined by Or)
         ::lua.set_function("SquadLogicEngine", []() -> int32 { return 1; });
+        // (2026-12-03) marker: the party role Healer (G_TARGET::HEALER, IN_ROLE_HEALER / NOT_IN_ROLE_HEALER, SQUAD_ROLE 5 or the
+        // 16 bit of 16 + mask), the immunity conditions (IMMUNE_TO, NOT_IMMUNE_TO, PHYSICAL_IMMUNE, MAGIC_IMMUNE), a wake rule's
+        // enemy target, a squad wyvern's breath rules, adds only inside a camp, area buffs to the highest tier
+        ::lua.set_function("SquadHealerEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadTryAbilityRaw", squadTryAbility);
         ::lua.set_function("GetSquad", getSquad);
         ::lua.set_function("SaveSquadMate", saveSquadMate);

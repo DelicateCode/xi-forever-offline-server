@@ -67,6 +67,8 @@ enum class G_TARGET : uint16
     // XI: Forever Offline (F21, 2026-11-27): the nearest awake add: a monster fighting the party that is not the party's
     // combat target, within the rule's spell reach, not reserved by another mate (squad_add_target.h)
     ENEMY_ADD                  = 15,
+    // XI: Forever Offline (2026-12-03, Discord Zariyah): the party members with the role Healer (!squad partyrole, else White Mage)
+    HEALER                     = 16,
 };
 
 enum class G_LOGIC : uint16
@@ -174,6 +176,16 @@ enum class G_CONDITION : uint16
     // XI: Forever Offline (2026-12-01, the owner) the target has an effect Dispel / Finale can remove now (HasDispelableEffect:
     // the Dispelable flag and a duration), the counterpart of ERASABLE. No argument. "Its enemy: has a dispellable buff".
     DISPELLABLE        = 64,
+    // XI: Forever Offline (2026-12-03) the role Healer, as IN_ROLE_* / NOT_IN_ROLE_* above
+    IN_ROLE_HEALER     = 65,
+    NOT_IN_ROLE_HEALER = 66,
+    // XI: Forever Offline (2026-12-03, Discord Jaymz; S4) the subject (a monster) cannot be given this effect: argument = the
+    // effect id (xi::StatusEffect), read from its immunities (the IMMUNITY flags) and resistance-to-effect mods. "Its enemy:
+    // is immune to Slow". NOT_IMMUNE_TO is the opposite. PHYSICAL_IMMUNE / MAGIC_IMMUNE: it takes no physical / magic damage.
+    IMMUNE_TO          = 67,
+    NOT_IMMUNE_TO      = 68,
+    PHYSICAL_IMMUNE    = 69,
+    MAGIC_IMMUNE       = 70,
 };
 
 enum class G_REACTION : uint16
@@ -390,6 +402,11 @@ public:
     // supportOnly (XI: Forever Offline, B3b): out of combat, only the support rules (gambits_support.h)
     // wakeOnly (F18): resting in a fight, only the rules marked "Wake to act" (G_CONDITION::WAKE); one that acts stands the mate up for that action only
     auto Tick(timer::time_point tick, bool supportOnly = false, bool wakeOnly = false) -> Task<void>;
+    // XI: Forever Offline (2026-12-03, Discord Kupo Nut): a mate resting in a fight is disengaged, so it has no battle target and a
+    // "Wake to act" rule against the enemy (a nuke) never found one. The controller puts the fight's monster here for the wake pass.
+    CBattleEntity* WakeTarget = nullptr;
+    // XI: Forever Offline (2026-12-03): the player has not stood still long enough: "Out of combat" rules wait (set by the controller)
+    bool MasterMoving = false;
 
     // TODO: make private
     std::vector<TrustSkill_t> tp_skills;
@@ -407,6 +424,10 @@ private:
     auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     auto PartyHasHealer() -> bool;
+    // XI: Forever Offline (2026-12-03): another squad mate of the party, alive and near, knows a higher Protectra / Shellra than spellId
+    auto HigherAreaBuffElsewhere(SpellID spellId) const -> bool;
+    // XI: Forever Offline (2026-12-03): no camp, or PEntity is inside the camp's fight reach (IN_CAMP, the add targets)
+    auto InCampOrRoaming(const CBattleEntity* PEntity) const -> bool;
     auto PartyHasTank() -> bool;
     auto BestBurstSpell(CBattleEntity* target, uint32 maxTier = 0) -> Maybe<SpellID>; // XI: Forever Offline (job expansion): MB_ELEMENT; (F10) tier cap
     auto BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<SpellID>;             // XI: Forever Offline (2026-11-29): G_SELECT::BEST_AOE_WEAKNESS
