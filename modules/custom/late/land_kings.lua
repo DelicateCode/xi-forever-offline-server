@@ -38,4 +38,34 @@ for _, king in ipairs(kings) do
     end)
 end
 
+-- (2026-12-02, Phenomffxi: Behemoth and King Behemoth both up, Adamantoise and Aspidochelone too) the era module picks
+-- which king of a pair comes next and gives only that one a timer, but it never switches off the one it did not pick:
+-- a king the game had given a respawn wait came back by itself as well (both about a day later at Timed NM wait 1, both
+-- within the hour at 0.05). When a king appears, both of its pair stop respawning by themselves; when it falls, the era
+-- module's timer brings back only the one it picked.
+local pairOf =
+{
+    { zone = 'DRAGONS_AERY', path = 'Dragons_Aery', names = { 'Fafnir', 'Nidhogg' }, ids = { 'FAFNIR', 'NIDHOGG' } },
+    { zone = 'VALLEY_OF_SORROWS', path = 'Valley_of_Sorrows', names = { 'Adamantoise', 'Aspidochelone' },
+        ids = { 'ADAMANTOISE', 'ASPIDOCHELONE' } },
+    { zone = 'BEHEMOTHS_DOMINION', path = 'Behemoths_Dominion', names = { 'Behemoth', 'King_Behemoth' },
+        ids = { 'BEHEMOTH', 'KING_BEHEMOTH' } },
+}
+
+for _, pair in ipairs(pairOf) do
+    for _, name in ipairs(pair.names) do
+        m:addOverride('xi.zones.' .. pair.path .. '.mobs.' .. name .. '.onMobSpawn', function(mob)
+            super(mob)
+            pcall(function()
+                local ID = zones[xi.zone[pair.zone]]
+                for _, key in ipairs(pair.ids) do
+                    if ID and ID.mob and ID.mob[key] then
+                        DisallowRespawn(ID.mob[key], true)
+                    end
+                end
+            end)
+        end)
+    end
+end
+
 return m

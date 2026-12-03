@@ -27,7 +27,10 @@
 #include "common/settings.h"
 #include "common/utils.h"
 #include "entities/char_entity.h"
+#include "enums/chat_message_type.h"
 #include "enums/msg_std.h"
+#include "packets/char_status.h"
+#include "packets/s2c/0x017_chat_std.h"
 #include "packets/c2s/validation.h"
 #include "packets/s2c/0x053_systemmes.h"
 #include "packets/s2c/0x065_wpos2.h"
@@ -367,8 +370,25 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                 if (const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
                     PMounted != nullptr && PMounted->GetPower() != static_cast<uint16>(xi::Mount::Chocobo))
                 {
-                    denyZone(PChar, MsgStd::CannotEnterAreaWhileMounted);
-                    return;
+                    // (2026-12-02, Hasuko, Yurial, peachy_lili: "cannot enter while mounted" read as a bug) with Auto-dismount
+                    // at zone lines on, a normal dismount here, BEFORE the zone change (the game is told at once, unlike
+                    // the silent dismount on arrival that left riders invisible), and on through; off: the refusal, with
+                    // a line that says why and what to do
+                    if (settings::get<uint8>("main.ZONE_AUTO_DISMOUNT") > 0)
+                    {
+                        PChar->animation = xi::Animation::None;
+                        PChar->updatemask |= UPDATE_HP;
+                        PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);
+                        PChar->pushPacket<CCharStatusPacket>(PChar);
+                    }
+                    else
+                    {
+                        denyZone(PChar, MsgStd::CannotEnterAreaWhileMounted);
+                        PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3,
+                                                                    "Only a chocobo can carry you into the next area: get off (/dismount) and walk through. "
+                                                                    "The launcher's Rules > Travel > Auto-dismount at zone lines does it for you.");
+                        return;
+                    }
                 }
 
                 if (isMogHouseEntrance)

@@ -322,8 +322,13 @@ W.tell = function(player)
         end
     end
 
-    say(player, 'Wyvern colours: ' .. table.concat(parts, ', ') .. '.')
-    say(player, 'A colour unlocks after ' .. KILLS .. ' defeats in its weather with your wyvern or a squad mate\'s wyvern out. Fouvia in Norg names and paints wyverns (' .. PRICE .. ' gil), for every job.')
+    -- (2026-12-02, Harley: the line stopped at "purple") a chat line is cut after about 150 characters: one colour a line
+    say(player, 'Wyvern colours:')
+    for _, part in ipairs(parts) do
+        say(player, '  ' .. part)
+    end
+    say(player, 'A colour unlocks after ' .. KILLS .. ' defeats in its weather with your wyvern or a squad mate\'s wyvern out.')
+    say(player, 'Fouvia in Norg names and paints wyverns (' .. PRICE .. ' gil), for every job.')
 end
 
 local command = {}
