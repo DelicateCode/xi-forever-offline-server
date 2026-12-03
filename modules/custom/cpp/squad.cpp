@@ -481,6 +481,16 @@ auto spawnSquadMate(CLuaBaseEntity* master, const sol::table& spec) -> std::opti
         squadSpec.lookRanged = outfit.ranged;
     }
 
+    // (2026-12-03) a Cipher look (modules/custom/lua/squad_ciphers.lua): the mate is drawn as a story character, one whole
+    // model like the Trust it comes from, instead of its own race, face, gear and lockstyle. Only the look: the race
+    // tables and the gear's stats are unchanged. The Trusts' models are 3000 and up (sql/mob_pools.sql); any other
+    // number is ignored.
+    const int cipher = spec.get_or("cipher", 0);
+    if (cipher >= 3000 && cipher < 3200)
+    {
+        squadSpec.cipherModel = static_cast<uint16>(cipher);
+    }
+
     auto* PTrust = trustutils::SpawnTrust(PChar, static_cast<uint32>(templ), &squadSpec);
     if (PTrust == nullptr)
     {
@@ -493,7 +503,11 @@ auto spawnSquadMate(CLuaBaseEntity* master, const sol::table& spec) -> std::opti
     squadEntities[PTrust->id] = squadSpec.squadId;
     PTrust->SetLocalVar("SQUAD_ID", squadSpec.squadId);
 
-    if (squadSpec.hasLook)
+    if (squadSpec.cipherModel != 0)
+    {
+        ShowInfo("[SQUAD] %s wears a Cipher look: model %u", PTrust->getName(), static_cast<unsigned>(squadSpec.cipherModel));
+    }
+    else if (squadSpec.hasLook)
     {
         ShowInfo("[SQUAD] outfit for %s: head %04X body %04X hands %04X legs %04X feet %04X main %04X sub %04X ranged %04X (0000 = nothing shown)",
                  PTrust->getName(), outfit.head, outfit.body, outfit.hands, outfit.legs, outfit.feet, outfit.main, outfit.sub, outfit.ranged);
@@ -2467,6 +2481,9 @@ class SquadModule : public CPPModule
         // 16 bit of 16 + mask), the immunity conditions (IMMUNE_TO, NOT_IMMUNE_TO, PHYSICAL_IMMUNE, MAGIC_IMMUNE), a wake rule's
         // enemy target, a squad wyvern's breath rules, adds only inside a camp, area buffs to the highest tier
         ::lua.set_function("SquadHealerEngine", []() -> int32 { return 1; });
+        // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
+        // squad_ciphers.lua keeps a chosen look for later on an older one
+        ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadTryAbilityRaw", squadTryAbility);
         ::lua.set_function("GetSquad", getSquad);
         ::lua.set_function("SaveSquadMate", saveSquadMate);

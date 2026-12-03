@@ -139,6 +139,10 @@ custom/lua/squad_bard_walk.lua
 # (2026-12-03, from Levi Masterson's squad_puppet.lua) a squad Puppetmaster's own automaton: frame, head, attachments,
 # maneuvers (!squad puppet; the Squads menu's Automaton view). Needs custom/lua/squad.lua above
 custom/lua/squad_puppet.lua
+# (2026-12-03) Cipher looks: a squad mate drawn as a story character of its own race (Lion, Zeid, Shantotto, ...). The
+# Ciphers come from battlefields, NMs, quests, missions and Ventures; trade one to a mate (!squad cipher; the Squads
+# menu's Gear view, Look). Needs custom/lua/squad.lua above; the look itself needs the rebuilt map server (squad.cpp)
+custom/lua/squad_ciphers.lua
 custom/sql/squad.sql
 
 # Fast travel

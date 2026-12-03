@@ -445,8 +445,15 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
         PTrust->setSquadId(spec->squadId);
         PTrust->setSquadRace(spec->race);
 
+        // (2026-12-03) a Cipher look: one whole model, sent the way a Trust's own is (look.size 0 = MODEL_STANDARD, then
+        // the model). It is part of the first spawn message, like the player-style look below.
+        if (spec->cipherModel != 0)
+        {
+            PTrust->look         = look_t{};
+            PTrust->look.modelid = spec->cipherModel;
+        }
         // Player-style appearance (race, face and armor), set now so it is part of the first spawn message
-        if (spec->hasLook)
+        else if (spec->hasLook)
         {
             PTrust->look.size   = 1; // MODEL_EQUIPPED
             PTrust->look.race   = spec->race;
@@ -466,6 +473,11 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
         }
         PTrust->SetLocalVar("SQUAD_ID", spec->squadId);
         PTrust->SetLocalVar("SQUAD_SIZE", spec->bodySize);
+        if (spec->cipherModel != 0)
+        {
+            // a Cipher look is drawn at its own size: no body size is sent for it (entity_update.cpp reads this)
+            PTrust->SetLocalVar("SQUAD_SIZE", 0);
+        }
 
         // (XI: Forever Offline, squad audit N10) a squad mate is a player-like character: Humanoid, as CCharEntity sets
         // for players, not its template's species (Gessho, the NIN template, is a Yagudo: Beastmen). The hitbox is

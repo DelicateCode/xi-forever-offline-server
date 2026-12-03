@@ -536,7 +536,11 @@ local function rideAlong(player)
             local master = mate:getMaster()
             if master ~= nil and master:getID() == player:getID() then
                 local anim = mate:getAnimation()
-                if mounted and mate:isAlive() and not mate:isEngaged() and anim == xi.animation.NONE then
+                -- (2026-12-03) not a mate in a Cipher look (squad_ciphers.lua): that body is a Trust's own model, and nobody has
+                -- seen one on a chocobo. It keeps your pace on foot instead (battle_entity.cpp UpdateSpeed).
+                if mounted and mate:isAlive() and not mate:isEngaged() and anim == xi.animation.NONE
+                    and mate:getLocalVar('SQUAD_CIPHER') == 0
+                then
                     mate:setAnimation(xi.animation.CHOCOBO)
                 elseif anim == xi.animation.CHOCOBO and (not mounted or mate:isEngaged() or not mate:isAlive()) then
                     mate:setAnimation(xi.animation.NONE)

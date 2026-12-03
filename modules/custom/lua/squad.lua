@@ -317,6 +317,7 @@ local function usage(player)
     say(player, '!squad unlocked   - show what your squad has been given')
     say(player, '!squad equip <slot> <item name or id> [equip slot]   |   !squad unequip <slot> <equip slot or all>')
     say(player, '!squad lockstyle <slot> <item> [equip slot] | set | off [equip slot]   - how a mate looks, whatever it wears')
+    say(player, '!squad cipher [mate] [name | off]   - a mate looks like a story character of its own race; trade a Cipher to a mate to unlock one')
     say(player, '!squad gear <slot>   (gear is saved per job; equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back)')
     say(player, '!squad rename <slot> <name>   |   !squad delete <slot>')
     say(player, '!squad call [slot or all]   |   !squad dismiss [slot]   |   !squad food   (what they have eaten)')
@@ -3777,6 +3778,11 @@ local function callMate(player, mate)
     -- (Gambits weapon skill settings) per mate and main job; without a Gambits setting the !squad ws vars, as before
     local okWs, wsSettings = pcall(require, 'modules/custom/lua/squad_ws')
     wsSettings = okWs and type(wsSettings) == 'table' and wsSettings or nil
+    -- (2026-12-03) a Cipher look: the mate is drawn as a story character of its race (squad_ciphers.lua); 0 = its own look
+    local okCipher, cipherLook = pcall(function()
+        return rawget(_G, 'SQUAD_CIPHERS') ~= nil and SQUAD_CIPHERS.spawnModel(player, mate, fateLook and fateLook.race or nil) or 0
+    end)
+    cipherLook = okCipher and tonumber(cipherLook) or 0
     local trust = SpawnSquadMate(player,
     {
         id       = mate.id,
@@ -3795,6 +3801,7 @@ local function callMate(player, mate)
         bluePrefer = squadBluePrefer(),
         equip    = outfit,
         lockstyle = looks,  -- (the look shown over the real gear, if any)
+        cipher    = cipherLook, -- (a Cipher look: the whole body of a story character, instead of all of the above)
     })
 
     if trust == nil then
@@ -3804,6 +3811,7 @@ local function callMate(player, mate)
 
     trust:renameEntity(mate.name, true)
     trust:setLocalVar('SQUAD_ID', mate.id) -- make sure the tag is there after spawning
+    trust:setLocalVar('SQUAD_CIPHER', cipherLook) -- (0 = its own look; mounts.lua reads it)
     -- (2026-11-30) "Out of combat" rules (the WHM's Protectra) wait until the squad is out: every arrival pushes this a few
     -- seconds on, and mates of one call come CALL_GAP_MS apart, so it holds until the last one is there (gambits_container.cpp)
     player:setLocalVar('SQUAD_SETTLE_UNTIL', os.time() + SQUAD_SETTLE_SECS)
@@ -5515,6 +5523,11 @@ xi.squad.onTrade = function(player, trust, items)
         elseif squadLearnScroll(owner, function(text) player:printToPlayer(text, xi.msg.channel.SYSTEM_3) end, offer.itemId,
             function() return player:delItemAt(offer.itemId, 1, xi.inv.INVENTORY, offer.slot) end) then
             -- (a spell scroll: learned or told why not)
+        elseif rawget(_G, 'SQUAD_CIPHERS') ~= nil and SQUAD_CIPHERS.isCipher(offer.itemId) then
+            -- (2026-12-03) a Cipher: that story character's look is unlocked for the squad (squad_ciphers.lua)
+            SQUAD_CIPHERS.onTrade(player, owner, trust, offer, function(event, vars)
+                speak(player, who, event, vars)
+            end)
         elseif rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.isPart(offer.itemId) then
             -- (2026-12-03) an automaton attachment: the squad's Puppetmasters can attach it from now on (squad_puppet.lua)
             SQUAD_PUPPET.onTrade(player, owner, trust, offer, function(event, vars)
@@ -5661,6 +5674,18 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         SQUAD_PUPPET.command(player, squad, arg1, arg2, arg3, arg4, arg5, arg6)
+        return
+    end
+
+    -- (2026-12-03) !squad cipher ...: a mate drawn as a story character of its own race, once its Cipher was given to the
+    -- squad or the story unlocked it (squad_ciphers.lua; the Squads menu's Gear view, Look)
+    if action == 'cipher' or action == 'ciphers' then
+        if rawget(_G, 'SQUAD_CIPHERS') == nil then
+            say(player, 'Cipher looks are not available (squad_ciphers.lua did not load).')
+            return
+        end
+
+        SQUAD_CIPHERS.command(player, squad, arg1, arg2, arg3, arg4, arg5)
         return
     end
 
@@ -6071,7 +6096,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- idlerest = !squad idlerest and idlerest|; withyou = !squad position <slot> withyou (needs SquadHealerEngine)
         -- (2026-12-03) puppet = !squad puppet ui and the squadpup: lines (servermenu 1.53: a Puppetmaster's Automaton view)
         say(player, 'squadpanel:cap2|campwait,avoidlinks,idlerest' .. (rawget(_G, 'SquadHealerEngine') ~= nil and ',withyou' or '')
-            .. ((rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.engineReady()) and ',puppet' or ''))
+            .. ((rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.engineReady()) and ',puppet' or '')
+            .. (rawget(_G, 'SQUAD_CIPHERS') ~= nil and ',cipher' or '')) -- (2026-12-03) cipher = !squad cipher and the squadsheet:cipher lines (servermenu 1.54)
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -6218,6 +6244,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         for slot, itemId in pairs((squadLockstyleGet(player, mate.id))) do
             local info = GetSquadItemInfo(itemId)
             say(player, string.format('squadsheet:ls|%d|%s|%s|%d', slot, equipSlotNames[slot], clean(info.valid and info.name or itemId), itemId))
+        end
+
+        -- (2026-12-03) Cipher looks (squad_ciphers.lua; servermenu 1.54): squadsheet:cipher|<model>|<name>|<engine>, then
+        -- cipheropt|<model>|<name> for each look this mate can wear and cipherlock|<name>|<how> for the ones still to find
+        if rawget(_G, 'SQUAD_CIPHERS') ~= nil then
+            pcall(SQUAD_CIPHERS.sheet, player, mate, say)
         end
 
         -- (2026-11-23, Frost) the spells and job abilities a called mate can use now (squad.cpp SquadKnownActions):
@@ -6888,6 +6920,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
+        if rawget(_G, 'SQUAD_CIPHERS') ~= nil and SQUAD_CIPHERS.isCipher(itemId) then
+            SQUAD_CIPHERS.give(player, itemId) -- (2026-12-03) a Cipher: a story character's look (squad_ciphers.lua)
+            return
+        end
+
         local info = GetSquadItemInfo(itemId)
         if not info.valid then
             say(player, 'Your squad can only be given equipment, spell scrolls and automaton attachments.')
@@ -6929,7 +6966,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 if #names < 15 then
                     local info = GetSquadItemInfo(itemId)
                     names[#names + 1] = info.valid and info.name
-                        or (rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.tradeName(itemId)) or tostring(itemId)
+                        or (rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.tradeName(itemId))
+                        or (rawget(_G, 'SQUAD_CIPHERS') ~= nil and SQUAD_CIPHERS.tradeName(itemId)) or tostring(itemId)
                 end
             end
         end
@@ -7782,6 +7820,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_AI_' .. mate.id, 0)
         player:setCharVar('SQUAD_SW_' .. mate.id, 0)
         player:setCharVar('SQUAD_CALLED_' .. mate.id, 0)
+        player:setCharVar('SQUAD_CIPHER_' .. mate.id, 0) -- (2026-12-03) its Cipher look (squad_ciphers.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').clearJobSettings(player, mate.id) end) -- (2026-11-29) per job
         squadBlueSetPut(player, mate.id, nil)
         chatSend('DELETE', mate.name)

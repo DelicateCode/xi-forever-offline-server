@@ -58,6 +58,11 @@ struct SquadSpec
     uint16 lookSub{ 0 };
     uint16 lookRanged{ 0 };
 
+    // (2026-12-03) a Cipher look (modules/custom/lua/squad_ciphers.lua): the whole mate is drawn as this model, a story
+    // character's Trust model, instead of the race, face and armor above. 0 = none. Only the look: the race tables above
+    // and the gear's stats are unchanged.
+    uint16 cipherModel{ 0 };
+
     // (squad option "spells from scrolls", 2026-11-17) spells a mate's jobs learn at level 18 or above are known only
     // when the squad learned them: a scroll given to the squad, or blue magic learned from a monster
     bool                spellScrolls{ false };
