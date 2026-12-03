@@ -86,5 +86,16 @@ check(longest <= 118, 'every line fits the chat (longest ' .. longest .. ')')
 check(text:find('Battlefield Elegy,') ~= nil and text:find('Learned Etude') ~= nil, 'whole names, first and last')
 check(text:find('more of their') == nil, 'Holy II (95) is above the cap: not counted')
 
+-- (2026-12-02, Hasuko) the Squads menu's window: one mate's locked spells as sheet lines
+said = {}
+fresh.sheet(nil, { mjob = 3 }, 40, 10, 20, { [60021] = true }, { say = ctx.say, jobNames = { [3] = 'WHM', [10] = 'BRD' }, spellKey = 60000 })
+text = table.concat(said, '\n')
+check(text:find('squadsheet:lockedspell|battlefield_elegy', 1, true) == nil, 'support job BRD 20: an elegy at 21 is later, not now: ' .. text)
+check(said[#said]:match('^squadsheet:lockedlater|%d+$') ~= nil, 'ends with the later count')
+said = {}
+fresh.sheet(nil, { mjob = 10 }, 30, 0, 0, {}, { say = ctx.say, jobNames = { [10] = 'BRD' }, spellKey = 60000 })
+check(table.concat(said, '\n'):find('squadsheet:lockedspell|battlefield_elegy|21|BRD', 1, true) ~= nil, 'BRD 30: the elegy at 21 is listed')
+check(table.concat(said, '\n'):find('boost', 1, true) == nil, 'no Abyssea spell in the sheet')
+
 io.write(('squad_spells_locked: %d passed, %d failed\n'):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

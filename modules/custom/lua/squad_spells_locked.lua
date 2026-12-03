@@ -109,6 +109,36 @@ local function jobsInSquad(player, squad, levelsFor)
     return jobs
 end
 
+-- the spells `jobs` ([job id] = level) could cast now but still need the scroll for: now[job] = { { at, name, key } },
+-- and how many more of those jobs' spells come at higher levels (up to the cap)
+local function scan(D, jobs, unlocks, spellKey, pretty)
+    local now, later = {}, 0
+    for name, s in pairs(D.SPELL) do
+        local id = s.id
+        if id and id > 0 and id < 1024 and type(s.lv) == 'table' and not unlocks[spellKey + id] then
+            local anyNow, anyLater = false, false
+            for job, level in pairs(jobs) do
+                local at = s.lv[job]
+                if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) then
+                    if at <= level then
+                        now[job] = now[job] or {}
+                        table.insert(now[job], { at = at, name = pretty(string.lower(name)), key = string.lower(name) })
+                        anyNow = true
+                    else
+                        anyLater = true
+                    end
+                end
+            end
+
+            if anyLater and not anyNow then
+                later = later + 1
+            end
+        end
+    end
+
+    return now, later
+end
+
 local function locked(player, squad, unlocks, ctx)
     local okData, D = pcall(require, 'modules/custom/lua/core_spell_data')
     if not okData or type(D) ~= 'table' or type(D.SPELL) ~= 'table' then
@@ -127,29 +157,7 @@ local function locked(player, squad, unlocks, ctx)
         return
     end
 
-    local now, later = {}, 0 -- now[job] = { names }
-    for name, s in pairs(D.SPELL) do
-        local id = s.id
-        if id and id > 0 and id < 1024 and type(s.lv) == 'table' and not unlocks[ctx.spellKey + id] then
-            local anyNow, anyLater = false, false
-            for job, level in pairs(jobs) do
-                local at = s.lv[job]
-                if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) then
-                    if at <= level then
-                        now[job] = now[job] or {}
-                        table.insert(now[job], { at = at, name = ctx.pretty(string.lower(name)) })
-                        anyNow = true
-                    else
-                        anyLater = true
-                    end
-                end
-            end
-
-            if anyLater and not anyNow then
-                later = later + 1
-            end
-        end
-    end
+    local now, later = scan(D, jobs, unlocks, ctx.spellKey, ctx.pretty)
 
     local order = {}
     for job in pairs(now) do
@@ -213,9 +221,50 @@ local function levelUpShown(mate, names, scrollsOn, unlocks, spellKey)
     return ok and type(result) == 'table' and result or names
 end
 
+-- (2026-12-02, Hasuko: "Can we get a GUI version") the Squads menu's Spells and abilities window shows one mate's
+-- locked spells: !squad sheet adds, after the mate's spells,
+--   squadsheet:lockedspell|<spell, lower case with _>|<level>|<job>   squadsheet:lockedlater|<how many at higher levels>
+-- for its main and support job at their levels now. ctx = { say, jobNames, spellKey }. Nothing when scrolls are off.
+local function sheet(player, mate, main, sub, subLevel, unlocks, ctx)
+    local okData, D = pcall(require, 'modules/custom/lua/core_spell_data')
+    if not okData or type(D) ~= 'table' or type(D.SPELL) ~= 'table' or type(SquadScrollSpell) ~= 'function' then
+        return
+    end
+
+    local jobs = {}
+    if mate.mjob and mate.mjob > 0 then
+        jobs[mate.mjob] = main or 0
+    end
+
+    if sub and sub > 0 and (jobs[sub] or 0) < (subLevel or 0) then
+        jobs[sub] = subLevel
+    end
+
+    local now, later = scan(D, jobs, unlocks or {}, ctx.spellKey or 60000, function(n) return n end)
+    local rows = {}
+    for job, list in pairs(now) do
+        for _, entry in ipairs(list) do
+            rows[#rows + 1] = { at = entry.at, key = entry.key, job = (ctx.jobNames or {})[job] or tostring(job) }
+        end
+    end
+
+    table.sort(rows, function(a, b)
+        if a.at ~= b.at then
+            return a.at < b.at
+        end
+
+        return a.key < b.key
+    end)
+    for _, row in ipairs(rows) do
+        ctx.say(player, string.format('squadsheet:lockedspell|%s|%d|%s', row.key, row.at, row.job))
+    end
+
+    ctx.say(player, string.format('squadsheet:lockedlater|%d', later))
+end
+
 -- require('modules/custom/lua/squad_spells_locked')(player, squad, unlocks, ctx) lists the locked spells;
 -- .levelUpShown(mate, names, scrollsOn, unlocks, spellKey) filters the level-up line
-return setmetatable({ levelUpShown = levelUpShown }, {
+return setmetatable({ levelUpShown = levelUpShown, sheet = sheet }, {
     __call = function(_, ...)
         return locked(...)
     end,

@@ -6062,6 +6062,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
 
+        -- (2026-12-02, Hasuko) the spells this mate could cast now but still needs a scroll for (spells from scrolls on):
+        --   squadsheet:lockedspell|<spell>|<level>|<job>   squadsheet:lockedlater|<n>   (squad_spells_locked.lua)
+        if squadScrollsOn(player) then
+            pcall(function()
+                require('modules/custom/lua/squad_spells_locked').sheet(player, mate, main, sub, subLevel,
+                    GetSquadUnlocks(player:getID()) or {}, { say = say, jobNames = jobNames, spellKey = SQUAD_SPELL_KEY })
+            end)
+        end
+
         say(player, 'squadsheet:end')
         return
     end
