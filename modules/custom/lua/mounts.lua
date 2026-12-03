@@ -362,6 +362,12 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         end)
     end
 
+    if zoning and not isBot(player) then                 -- (riding into a new area: the mates join you mounted)
+        player:timer(2000, function(p)
+            pcall(M.rideLoop, p)
+        end)
+    end
+
     player:timer(4000, function(p)
         local ok, err = pcall(M.checkMilestones, p)
         if not ok then
@@ -516,10 +522,61 @@ m:addOverride('xi.player.onPlayerLevelUp', function(player)
 end)
 
 -----------------------------------
+-- (2026-12-02, Dallan's tip) squad mates ride along: while you ride, every mate of yours that is not fighting, resting or
+-- busy sits on a chocobo (xi.animation.CHOCOBO), and gets off when you do or when it goes into a fight. They keep your
+-- pace through battle_entity.cpp UpdateSpeed: a mounted trust uses its master's speed, not the players' mount speed.
+-- One check a second while you ride; it stops by itself when you are off.
+-----------------------------------
+local RIDE_CHECK_MS = 1000
+
+local function rideAlong(player)
+    local mounted = player:hasStatusEffect(xi.effect.MOUNTED)
+    for _, mate in ipairs(player:getPartyWithTrusts() or {}) do
+        if mate:getObjType() == xi.objType.TRUST then
+            local master = mate:getMaster()
+            if master ~= nil and master:getID() == player:getID() then
+                local anim = mate:getAnimation()
+                if mounted and mate:isAlive() and not mate:isEngaged() and anim == xi.animation.NONE then
+                    mate:setAnimation(xi.animation.CHOCOBO)
+                elseif anim == xi.animation.CHOCOBO and (not mounted or mate:isEngaged() or not mate:isAlive()) then
+                    mate:setAnimation(xi.animation.NONE)
+                end
+            end
+        end
+    end
+    return mounted
+end
+
+function M.rideLoop(player)
+    if player == nil or player:getLocalVar('[Mounts]RideLoop') == 1 then
+        return
+    end
+    player:setLocalVar('[Mounts]RideLoop', 1)
+    local function step(p)
+        local ok, still = pcall(rideAlong, p)
+        if ok and still then
+            p:timer(RIDE_CHECK_MS, step)
+        else
+            if not ok then
+                print('[mounts] ride along: ' .. tostring(still))
+            end
+            p:setLocalVar('[Mounts]RideLoop', 0)
+        end
+    end
+    step(player)
+end
+
+-----------------------------------
 -- switched off: only chocobos can be ridden (the mounts you have stay, for when it's on again)
 -----------------------------------
 m:addOverride('xi.player.onPlayerMount', function(player)
     super(player)
+
+    if not isBot(player) then
+        player:timer(500, function(p)
+            pcall(M.rideLoop, p)
+        end)
+    end
 
     if M.enabled() then
         return

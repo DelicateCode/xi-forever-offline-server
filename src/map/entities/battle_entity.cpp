@@ -340,7 +340,9 @@ auto CBattleEntity::UpdateSpeed(bool run) -> uint8
     int16 outputSpeed = 0;
 
     // Mount speed. Independent from regular speed and unaffected by most things.
-    if (isMounted())
+    // (2026-12-02, Dallan) players only: a squad mate riding along (mounts.lua rideLoop) takes its master's pace below,
+    // otherwise a mounted trust was stuck at the walking pace
+    if (isMounted() && dynamic_cast<const CCharEntity*>(this) != nullptr)
     {
         outputSpeed = settings::get<uint8>("map.MOUNT_SPEED") / 2;
 
