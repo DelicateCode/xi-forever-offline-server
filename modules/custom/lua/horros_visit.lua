@@ -30,7 +30,7 @@ local m = Module:new('horros_visit')
 -- yyyymmdd, inclusive, the PC's local date. Add a line for each year's visit.
 local DATES =
 {
-    { start = 20261119, finish = 20261203 },
+    { start = 20261119, finish = 20261205 },   -- (2026-12-02, the user: two more days)
 }
 
 local SLIMES_PER_CAMP     = 6
