@@ -351,6 +351,17 @@ auto CBattleEntity::UpdateSpeed(bool run) -> uint8
             outputSpeed = mountutils::personalChocoboSpeed(PChar) / 2;
         }
 
+        // (XI: Forever Offline skateboard, 2026-12-03, the user: "almost perfect speed, just slow it down a tad") the
+        // skateboard has its own pace, main.SKATEBOARD_SPEED, in map.MOUNT_SPEED's units (80 = every other mount)
+        if (const auto* PMounted = StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
+            PMounted != nullptr && PMounted->GetPower() == static_cast<uint16>(xi::Mount::Skateboard))
+        {
+            if (const auto pace = settings::get<uint8>("main.SKATEBOARD_SPEED"); pace > 0)
+            {
+                outputSpeed = pace / 2;
+            }
+        }
+
         outputSpeed *= 1.0f + static_cast<float>(getMod(xi::Mod::MOUNT_MOVE)) / 100.0f;
     }
     else if (objtype == TYPE_TRUST && baseSpeed > 0 && PMaster != nullptr && PMaster->objtype == TYPE_PC &&

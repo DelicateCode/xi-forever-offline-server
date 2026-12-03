@@ -80,6 +80,7 @@ using RegionsDataset      = xi::data::datasets::zones::regions::Dataset;
 #include "utils/battleutils.h"
 #include "utils/charutils.h"
 #include "utils/moduleutils.h"
+#include "utils/mountutils.h"
 
 #include <map/navmesh/detour_navmesh.h>
 #include <map/navmesh/navmesh.h>
@@ -1153,7 +1154,9 @@ void CZone::CharZoneIn(CCharEntity* PChar)
     if (PChar->isMounted())
     {
         const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
-        if (!CanUseMisc(xi::ZoneMisc::Mount))
+        // (XI: Forever Offline skateboard, 2026-12-03) the skateboard stays on in towns and dungeons too
+        // (mountutils::canRide; every other mount as before)
+        if (!mountutils::canRide(PMounted != nullptr ? PMounted->GetPower() : static_cast<uint16>(0), CanUseMisc(xi::ZoneMisc::Mount), GetTypeMask()))
         {
             PChar->animation = xi::Animation::None;
             PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);

@@ -80,6 +80,27 @@ auto packetDefinition(const CCharEntity* PChar) -> MountPacketDefinition
     }
 }
 
+auto canRide(const uint16_t mount, const bool zoneAllowsRiding, const xi::ZoneType zoneType) -> bool
+{
+    if (zoneAllowsRiding || mount != static_cast<uint16_t>(xi::Mount::Skateboard))
+    {
+        return zoneAllowsRiding;
+    }
+
+    if ((zoneType & (xi::ZoneType::Instanced | xi::ZoneType::Dynamis)) != xi::ZoneType::Unknown)
+    {
+        return false;
+    }
+
+    const auto where = settings::get<uint8>("main.SKATEBOARD_ZONES");
+    if (where >= 1 && (zoneType & xi::ZoneType::City) != xi::ZoneType::Unknown)
+    {
+        return true;
+    }
+
+    return where >= 2 && (zoneType & xi::ZoneType::Dungeon) != xi::ZoneType::Unknown;
+}
+
 auto isPersonalChocobo(const CCharEntity* PChar) -> bool
 {
     if (!PChar->m_chocoboUserData.fieldChocobo)

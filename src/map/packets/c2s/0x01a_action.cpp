@@ -579,7 +579,9 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Mount:
         {
-            if (this->Mount.MountId > static_cast<uint16_t>(xi::KeyItem::BubbleCrabCompanion) - static_cast<uint16_t>(xi::KeyItem::ChocoboCompanion))
+            // (XI: Forever Offline skateboard, 2026-12-03) the skateboard is the game's mount 50, past the game's own mounts
+            if (this->Mount.MountId > static_cast<uint16_t>(xi::KeyItem::BubbleCrabCompanion) - static_cast<uint16_t>(xi::KeyItem::ChocoboCompanion) &&
+                this->Mount.MountId != static_cast<uint32_t>(xi::KeyItem::SkateboardCompanion) - static_cast<uint32_t>(xi::KeyItem::ChocoboCompanion))
             {
                 return;
             }
@@ -595,7 +597,12 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                 // JP wiki: a gladiator holding the writ cannot ride.
                 PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotMount);
             }
-            else if (!PChar->loc.zone->CanUseMisc(xi::ZoneMisc::Mount))
+            // (XI: Forever Offline skateboard, 2026-12-03) the skateboard can also be called in towns and dungeons
+            // (mountutils::canRide; the power is the mount's number + 1, as stored below), never inside a Mog House
+            else if (PChar->m_moghouseID != 0 ||
+                     !mountutils::canRide(this->Mount.MountId ? static_cast<uint16_t>(this->Mount.MountId + 1) : static_cast<uint16_t>(0),
+                                          PChar->loc.zone->CanUseMisc(xi::ZoneMisc::Mount),
+                                          PChar->loc.zone->GetTypeMask()))
             {
                 PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
             }

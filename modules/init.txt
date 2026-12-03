@@ -136,6 +136,9 @@ custom/lua/squad_mount.lua
 custom/lua/squad_idle.lua
 custom/lua/squad_actions.lua
 custom/lua/squad_bard_walk.lua
+# (2026-12-03, from Levi Masterson's squad_puppet.lua) a squad Puppetmaster's own automaton: frame, head, attachments,
+# maneuvers (!squad puppet; the Squads menu's Automaton view). Needs custom/lua/squad.lua above
+custom/lua/squad_puppet.lua
 custom/sql/squad.sql
 
 # Fast travel

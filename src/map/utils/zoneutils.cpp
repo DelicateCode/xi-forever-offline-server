@@ -46,6 +46,7 @@
 #include "map_networking.h"
 #include "mob_spell_list.h"
 #include "mobutils.h"
+#include "mountutils.h"
 #include "roam_region.h"
 #include "spawn_handler.h"
 #include "spawn_slot.h"
@@ -1565,6 +1566,14 @@ auto CanZoneUseMisc(xi::ZoneId zoneId, xi::ZoneMisc misc) -> bool
     const auto settings = xi::data::loadZoneFile<ZoneSettingsDataset>(zoneId);
 
     return settings && (settings->Misc & misc) == misc;
+}
+
+// (XI: Forever Offline skateboard, 2026-12-03) may this mount (the MOUNTED effect's power) be ridden in that zone
+auto CanZoneRide(xi::ZoneId zoneId, uint16 mount) -> bool
+{
+    const auto settings = xi::data::loadZoneFile<ZoneSettingsDataset>(zoneId);
+
+    return settings && mountutils::canRide(mount, (settings->Misc & xi::ZoneMisc::Mount) == xi::ZoneMisc::Mount, settings->Type);
 }
 
 auto IsZoneAtPlayerCap(xi::ZoneId zoneId, bool isGM) -> bool

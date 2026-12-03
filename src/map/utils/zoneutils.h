@@ -87,6 +87,7 @@ void ForEachZone(FnRef<void(CZone*)> func);
 void ForEachZone(const std::vector<xi::ZoneId>& zoneIds, FnRef<void(CZone*)> func);
 auto GetZoneIPP(xi::ZoneId zoneId) -> uint64;                      // returns IPP for zone ID
 auto CanZoneUseMisc(xi::ZoneId zoneId, xi::ZoneMisc misc) -> bool; // DB-backed misc check; works for zones on other processes
+auto CanZoneRide(xi::ZoneId zoneId, uint16 mount) -> bool;         // (XI: Forever Offline skateboard) CanZoneUseMisc(Mount), plus where the skateboard alone may go (mountutils::canRide)
 auto IsZoneAtPlayerCap(xi::ZoneId zoneId, bool isGM) -> bool;      // returns true if the zone is at capacity and the entry should be denied
 auto IsResidentialArea(const CCharEntity* PChar) -> bool;          // returns whether or not the area is a residential zone
 auto IsAlwaysOutOfNationControl(xi::Region region) -> bool;        // returns true if a region should never trigger "in areas outside own nation's control" latent effect; false otherwise.

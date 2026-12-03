@@ -20,7 +20,8 @@ commandObj.onTrigger = function(player, mount, target)
 
     -- validate mount
     mount = tonumber(mount) or xi.mount[string.upper(mount)]
-    if mount == nil or mount < 0 or mount > xi.mount.BUBBLE_CRAB then
+    -- (XI: Forever Offline skateboard) 51 is past the game's own mounts
+    if mount == nil or mount < 0 or (mount > xi.mount.BUBBLE_CRAB and mount ~= xi.mount.SKATEBOARD) then
         error(player, 'Invalid mount ID.')
         return
     end

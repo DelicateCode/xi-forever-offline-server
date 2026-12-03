@@ -372,7 +372,10 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                 // anywhere riding isn't allowed) does it stop, as below
                 if (const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
                     PMounted != nullptr && PMounted->GetPower() != static_cast<uint16>(xi::Mount::Chocobo) &&
-                    !zoneutils::CanZoneUseMisc(PZoneLine->destinationZoneId, xi::ZoneMisc::Mount))
+                    // (XI: Forever Offline skateboard, 2026-12-03) the skateboard rides on into towns and dungeons too
+                    // (zoneutils::CanZoneRide; every other mount as before), but never into a Mog House
+                    (!zoneutils::CanZoneRide(PZoneLine->destinationZoneId, PMounted->GetPower()) ||
+                     (isMogHouseEntrance && PMounted->GetPower() == static_cast<uint16>(xi::Mount::Skateboard))))
                 {
                     // (2026-12-02, Hasuko, Yurial, peachy_lili: "cannot enter while mounted" read as a bug) with Auto-dismount
                     // at zone lines on, a normal dismount here, BEFORE the zone change (the game is told at once, unlike

@@ -21,6 +21,8 @@
 
 #pragma once
 
+#include "data/enums/zone_type.h"
+
 #include <cstdint>
 
 class CCharEntity;
@@ -63,6 +65,12 @@ namespace mountutils
 
 // MOUNTED effect subPower set by the whistle and /mount; rental chocobos leave it clear.
 constexpr auto kPersonalChocoboFlag = uint16_t{ 0x40 };
+
+// (XI: Forever Offline skateboard, 2026-12-03) The skateboard (xi::Mount::Skateboard, key item 3122) is the one mount
+// that can also be ridden where riding is otherwise not allowed: in towns (main.SKATEBOARD_ZONES 1) and in dungeons
+// too (2); 0 = only where every mount can go. Never in instanced areas or Dynamis. `mount` is the MOUNTED effect's
+// power. Every other mount gets zoneAllowsRiding back unchanged.
+[[nodiscard]] auto canRide(uint16_t mount, bool zoneAllowsRiding, xi::ZoneType zoneType) -> bool;
 
 auto packetDefinition(const CCharEntity* PChar) -> MountPacketDefinition;
 

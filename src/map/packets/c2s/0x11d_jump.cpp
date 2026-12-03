@@ -25,7 +25,10 @@
 #include "entities/char_entity.h"
 #include "packets/c2s/validation.h"
 #include "packets/s2c/0x029_battle_message.h"
+#include "packets/s2c/0x038_schedulor.h"
 #include "packets/s2c/0x11e_jump.h"
+#include "status_effect.h"
+#include "status_effect_container.h"
 #include "utils/jailutils.h"
 #include "zone.h"
 
@@ -46,4 +49,12 @@ void GP_CLI_COMMAND_JUMP::process(MapSession* PSession, CCharEntity* PChar) cons
     }
 
     PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_JUMP>(PChar, this->ActIndex));
+
+    // (XI: Forever Offline skateboard, 2026-12-03) /jump on the skateboard is an ollie: the board's own 'olie' routine
+    // (in the mount's model, FFXISOLO\forever_skateboard.py), shown to the rider and everyone near.
+    if (const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
+        PMounted != nullptr && PMounted->GetPower() == static_cast<uint16>(xi::Mount::Skateboard))
+    {
+        PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_SCHEDULOR>(PChar, PChar, "olie"));
+    }
 }
