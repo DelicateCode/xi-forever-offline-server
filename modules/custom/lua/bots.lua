@@ -41,6 +41,13 @@ xi.bots = xi.bots or {}
 
 -- an attack (or stand-up) packet while casting cancels the spell, so a casting bot is left alone until it is out
 xi.bots.isCasting = function(bot)
+    -- a synthesis (bots_craft.lua) is a state getCurrentAction does not know: asked then, it logs
+    -- "getCurrentAction: Unhandled State". A bot that is synthesizing is not casting.
+    local synthUntil = xi.bots.synthUntil and xi.bots.synthUntil[bot:getID()]
+    if synthUntil and os.time() < synthUntil then
+        return false
+    end
+
     local ok, action = pcall(function()
         return bot:getCurrentAction()
     end)

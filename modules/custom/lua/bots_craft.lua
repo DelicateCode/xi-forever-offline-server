@@ -742,7 +742,12 @@ local function thinkCraft(bot, st)
         return
     end
 
-    BotSynth(bot:getID(), r[3], r[4])
+    if BotSynth(bot:getID(), r[3], r[4]) then
+        xi.bots = xi.bots or {}
+        xi.bots.synthUntil = xi.bots.synthUntil or {}
+        xi.bots.synthUntil[bot:getID()] = os.time() + 20 -- (a synthesis takes about 15 s: bots.lua isCasting)
+    end
+
     task.left = task.left - 1
     task.at = t + rnd(SYNTH_EVERY[1], SYNTH_EVERY[2])
 end
