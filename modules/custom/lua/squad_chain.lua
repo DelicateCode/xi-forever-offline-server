@@ -5,7 +5,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('squad_chain')
+local m = {} -- (a plain table: this file overrides nothing, and a Module:new with no overrides logs "No overrides declared" as an error at every server start)
 
 SQUAD_CHAIN = SQUAD_CHAIN or {}
 local C = SQUAD_CHAIN

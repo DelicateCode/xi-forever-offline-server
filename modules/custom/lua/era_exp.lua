@@ -11,7 +11,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('era_exp')
+local m = {} -- (the Module is made only when an override is needed: one with none logs an error at every start)
 
 local ERA_BASE =
 {
@@ -122,6 +122,7 @@ if not enabled then
     print('[era_exp] switched off in the launcher - the game\'s normal experience tables are in use')
 elseif not applyEraExperience() then
     -- the tables were not loaded yet when this file ran: try again when the first player logs in
+    m = Module:new('era_exp')
     m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         super(player, firstLogin, zoning)
 
