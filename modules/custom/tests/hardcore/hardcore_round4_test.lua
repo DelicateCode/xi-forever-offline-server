@@ -149,7 +149,7 @@ check(inOrder and allRolled, 'randomSquadJobs: the four rolled jobs, in job orde
 check(H.randomSquadJobs(p, nil) == nil, 'randomSquadJobs: no mate, nothing')
 H.randomSquadPrepare(p, mates[2])
 check(p:getCharVar('[HC]RSJobs502') ~= 0 and p:getCharVar('[HC]RSJobs502') ~= nil, 'every mate rolls for itself')
--- (2026-11-29 evening) squad mates never roll PUP; a mate that already has it rolls again
+-- (2026-12-04) squad mates roll PUP like any job again (it was blocked 2026-11-29); a PUP roll is kept
 local PUPBIT = bit.lshift(1, 18)
 local anyPup = false
 for id = 601, 700 do
@@ -159,14 +159,11 @@ for id = 601, 700 do
     H.randomSquadLevel(p, id, 75, 'T')
     if bit.band(p:getCharVar('[HC]RSJobs' .. id), PUPBIT) ~= 0 then anyPup = true end
 end
-check(not anyPup, 'squad mates never roll PUP (first job or later grants, 100 mates)')
+check(anyPup, 'squad mates can roll PUP again (100 mates rolled to 75)')
 local pupMask = bit.bor(PUPBIT, bit.lshift(1, 1))
 p:setCharVar('[HC]RSJobs502', pupMask); p:setCharVar('[HC]RSFirst502', 18)
 H.randomSquadJobs(p, mates[2])
-local fixed = p:getCharVar('[HC]RSJobs502')
-local count = 0; for j = 1, 18 do if bit.band(fixed, bit.lshift(1, j)) ~= 0 then count = count + 1 end end
-check(bit.band(fixed, PUPBIT) == 0 and count == 2 and bit.band(fixed, 2) ~= 0, 'a mate that rolled PUP gets another job in its place, the rest kept')
-check(p:getCharVar('[HC]RSFirst502') ~= 18 and p:getCharVar('[HC]RSFirst502') ~= 0, 'and its first job is no longer PUP')
+check(p:getCharVar('[HC]RSJobs502') == pupMask and p:getCharVar('[HC]RSFirst502') == 18, 'a mate that rolled PUP keeps it')
 local kept = p:getCharVar('[HC]RSJobs501')
 H.randomSquadCommand(p, 'off')
 check(H.randomSquadOn(p) and H.randomSquadJobs(p, mates[1]) ~= nil and p:getCharVar('[HC]RSJobs501') == kept, 'off is refused: still on, the rolls kept')

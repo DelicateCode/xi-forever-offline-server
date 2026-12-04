@@ -1071,7 +1071,9 @@ end
 
 -- (2026-11-29 evening, the user: "squaddies can get PUP but squads are not ready for PUP yet") jobs a Randomized squad
 -- mate never rolls (the player's own rolls are not changed)
-local MATE_NO_JOB = { [xi.job.PUP] = true }
+-- (2026-12-04, Hurami: "yes unblock it") squad Puppetmasters now call a real automaton (squad_puppet.lua), so PUP is
+-- rolled like any job again. Put a job back in this list to block it.
+local MATE_NO_JOB = {}
 
 local function rollMateJob(mask)
     local choices = {}
@@ -1112,7 +1114,7 @@ end
 -- (2026-12-02, Hasuko, Ricc: squads rolled new level 1 jobs and "lost all their levels") the jobs a mate has really
 -- leveled (squad_job: above level 1, or any exp), as a mask. A mate whose rolls went missing (it got a new id: a squad
 -- backup restore, a hub trip on an older launcher) keeps these instead of rolling a new level 1 job, and
--- !squad random repair rebuilds the rolls from them. PUP is left out as for any roll.
+-- !squad random repair rebuilds the rolls from them. A job in MATE_NO_JOB is left out as for any roll.
 local function mateWithJobs(player, mate)
     if type(mate.jobs) == 'table' or type(GetSquad) ~= 'function' then
         return mate
