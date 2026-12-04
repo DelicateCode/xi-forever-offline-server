@@ -837,6 +837,12 @@ local function marketStep(bot, task)
 
         local price = shopPrice(r.id) * r.qty
         local ok, removed = pcall(function()
+            -- (2026-12-03, DelicateCode) from the bag place it chose: delItem takes the first place holding the item,
+            -- which can be the rod in its hand (the server refuses a worn item: the spares were never sold)
+            if r.slot and bot.delItemAt then
+                return bot:delItemAt(r.id, r.qty, xi.inv.INVENTORY, r.slot)
+            end
+
             return bot:delItem(r.id, r.qty)
         end)
         if ok and removed ~= false then -- (delItem says false when the item was not there: no gil for nothing)
