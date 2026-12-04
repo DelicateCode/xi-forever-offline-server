@@ -6,6 +6,7 @@
 --   * Chocobo's Wounds: era = one Vana'diel day between feedings (about 58 minutes, six times); short = 1 minute.
 --   * The Fanged One (RNG): era = the old tiger wanders for about 3.5 minutes before it dies; short = about 1 minute.
 --   * Forge Your Destiny (SAM, Mumeito): era = three Vana'diel days at the forge (about 2.9 hours); short = 1 hour.
+--   * Yomi Okuri (SAM AF2, 2026-12-04): era = the next Japanese midnight after The Sacred Katana; short = a zone.
 --   * Relic weapons (Switchstix, 2026-12-04): era = Japanese midnight / 7 days / 84 hours; short = under an hour / 2 h / 1 h.
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
 -----------------------------------
@@ -122,6 +123,29 @@ m:addOverride('xi.server.onServerStart', function()
     end)
     if not okF then
         print('[quest_waits] Forge Your Destiny not changed: ' .. tostring(errF))
+    end
+
+    -- (2026-12-04, Zenshin: SAM AF2 would not start) Yomi Okuri: after The Sacred Katana the era module makes Jaucribaix
+    -- wait for the next Japanese midnight (and a zone). With short waits only the zone is left.
+    if short then
+        local ourYomi = nil
+        local okY, errY = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/outlands/SAM_AF2_Yomi_Okuri', function(quest)
+            ourYomi = quest
+            local norg = quest.sections[1][xi.zone.NORG]
+            local base = norg['Jaucribaix'].onTrigger
+            norg['Jaucribaix'].onTrigger = function(player, npc)
+                if quest:getVar(player, 'Timer') > GetSystemTime() then
+                    quest:setVar(player, 'Timer', 0)
+                end
+
+                return base(player, npc)
+            end
+        end)
+        if not okY then
+            print('[quest_waits] Yomi Okuri not changed: ' .. tostring(errY))
+        elseif ourYomi then
+            dropOtherCopies(ourYomi) -- (the copy loaded before would still answer with its wait: see Chocobo's Wounds)
+        end
     end
 
     -- (2026-11-28, arioch) The Road to Aht Urhgan: after paying for or trading for the Boarding Permit the game waits

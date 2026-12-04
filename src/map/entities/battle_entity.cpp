@@ -358,7 +358,10 @@ auto CBattleEntity::UpdateSpeed(bool run) -> uint8
         {
             if (const auto pace = settings::get<uint8>("main.SKATEBOARD_SPEED"); pace > 0)
             {
-                outputSpeed = pace / 2;
+                // (2026-12-04, shandi235: slower than the other mounts with a raised mount speed) it follows the
+                // "Mount speed" rate the way the other mounts do: 70 at the retail 80, 105 at 120
+                const int32 mount = std::max<int32>(1, settings::get<uint8>("map.MOUNT_SPEED"));
+                outputSpeed       = static_cast<int16>(std::min<int32>(255, pace * mount / 80) / 2);
             }
         }
 
