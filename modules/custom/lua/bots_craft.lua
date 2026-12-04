@@ -273,6 +273,24 @@ local function equippedIds(bot)
     return out
 end
 
+-- (2026-12-03, DelicateCode) the bag places its worn gear is in: a spare copy of something it wears (13 more fishing
+-- rods next to the one in its hand) is not worn and can be sold. nil when the server can't tell (then: by item id)
+local function wornPlaces(bot)
+    local ok, out = pcall(function()
+        local worn = {}
+        for slot = 0, 15 do
+            local item = bot:getStorageItem(0, 0, slot)
+            if item and item:getLocationID() == xi.inv.INVENTORY then
+                worn[item:getSlotID()] = true
+            end
+        end
+
+        return worn
+    end)
+
+    return ok and out or nil
+end
+
 -- (2026-11-21, Tasou) the launcher's "Auction house prices" rate (main.AH_PRICE_RATE): bots price and bid with it too
 local function priceRate()
     local r = tonumber(xi.settings and xi.settings.main and xi.settings.main.AH_PRICE_RATE) or 1
@@ -456,7 +474,8 @@ end
 -- mode 'any': it stops at the first thing it could do (C.hasSellables)
 local function sellPlan(bot, keep, mode)
     local count, rows = inventory(bot)
-    local equipped = equippedIds(bot)
+    local worn = wornPlaces(bot)
+    local equipped = not worn and equippedIds(bot) or nil
     local free = bot:getFreeSlotsCount()
     local tight, roomy = free <= TIGHT, free > PART_ROOM
     local scrollUse = xi.bots and xi.bots.scrollUse
@@ -476,7 +495,8 @@ local function sellPlan(bot, keep, mode)
             end
         end
 
-        if not use and r.ah and not equipped[id] and not TOOL_PRICE[id] and id ~= BAIT_ID and not KEEP_FOR_ORBS[id] then
+        local wearing = (worn and worn[r.slot]) or (equipped and equipped[id])
+        if not use and r.ah and not wearing and not TOOL_PRICE[id] and id ~= BAIT_ID and not KEEP_FOR_ORBS[id] then
             local single, stackPrice, size, ahOk = priceOf(id)
             local stays = (left[id] or count[id]) - r.qty
             if not keeps(bot, id, single) and stays >= reserveOf(bot, id, size, keep) then
