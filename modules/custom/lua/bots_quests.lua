@@ -424,6 +424,17 @@ function Q.start(bot, st, preferMission)
     st.life, st.task = nil, nil
     st.quest = { kind = job.kind, item = job.item, errand = job.errand, phase = 'talk', at = now() + rnd(TALK_TIME[1], TALK_TIME[2]) + 6 }
     pcall(function()
+        -- a mission it accepted before (and gave up) is still its current one: accepting it again only logs
+        -- "Lua::addMission: player has a current mission"
+        local o = job.item.obj
+        -- (logs 0-2, the nations, mark none with 65535; the others with 0, so a mission 0 there is never current)
+        if job.kind == 'mission' and o.areaId and o.missionId and (o.areaId <= 2 or o.missionId ~= 0) then
+            local ok, current = pcall(function() return bot:getCurrentMission(o.areaId) end)
+            if ok and current == o.missionId then
+                return
+            end
+        end
+
         job.item.obj:begin(bot) -- (addQuest / addMission, as accepting it from the questgiver does)
     end)
     note(string.format('%s starts the %s "%s" (Lv%d)', bot:getName(), job.kind, (job.item.label and (job.item.label .. ' ') or '') .. job.item.name, bot:getMainLvl()))
@@ -521,6 +532,17 @@ function Q.completeNow(bot, preferMission)
     end
 
     pcall(function()
+        -- a mission it accepted before (and gave up) is still its current one: accepting it again only logs
+        -- "Lua::addMission: player has a current mission"
+        local o = item.obj
+        -- (logs 0-2, the nations, mark none with 65535; the others with 0, so a mission 0 there is never current)
+        if kind == 'mission' and o.areaId and o.missionId and (o.areaId <= 2 or o.missionId ~= 0) then
+            local ok, current = pcall(function() return bot:getCurrentMission(o.areaId) end)
+            if ok and current == o.missionId then
+                return
+            end
+        end
+
         item.obj:begin(bot)
     end)
     local st = { quest = { kind = kind, item = item } }
