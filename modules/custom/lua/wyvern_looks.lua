@@ -46,6 +46,26 @@ end
 local W = {}
 xi.xifoWyverns = W
 
+-- (2026-12-04, Birkin07: his gold wyvern came out as another monster) the colours this PC's game really has. The
+-- launcher writes wyvern_colours_config.lua at every PLAY after putting them in; the map server (petutils.cpp
+-- applyWyvernLook) shows a colour only when W.ready[colour] is true, else the game's own blue. No file (an older
+-- launcher, or a server started by hand): every colour counts as there, as before.
+W.ready = nil
+do
+    local chunk = loadfile('modules/custom/lua/wyvern_colours_config.lua')
+    local ok, cfg = false, nil
+    if chunk then
+        ok, cfg = pcall(chunk)
+    end
+
+    if ok and type(cfg) == 'table' and type(cfg.ready) == 'table' then
+        W.ready = {}
+        for index = 1, 7 do
+            W.ready[index] = cfg.ready[index] == true
+        end
+    end
+end
+
 local function say(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
 end

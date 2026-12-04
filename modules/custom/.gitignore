@@ -21,6 +21,7 @@ lua/crowds_config.lua
 lua/squad_config.lua
 lua/storage_config.lua
 lua/quest_waits_config.lua
+lua/wyvern_colours_config.lua
 lua/era_exp_config.lua
 # FFXIPort travel prices a server owner sets (fpxport.lua reads it; never shipped)
 lua/fpxport_config.lua

@@ -74,6 +74,32 @@ std::vector<Pet_t*> g_PPetList;
 // puts them in the game at PLAY, and its SLOTS must match this list.
 constexpr std::array<uint16, 8> WyvernColourModels = { 0, 2516, 2517, 2521, 2526, 2546, 2547, 2556 };
 
+// (2026-12-04, Birkin07: his gold wyvern showed the slot's own monster) a colour is used only when the launcher found
+// it in this PC's game (xi.xifoWyverns.ready, from wyvern_colours_config.lua); no list = every colour, as before.
+auto wyvernColourInGame(int32 colour) -> bool
+{
+    const sol::optional<sol::table> xiTable = ::lua["xi"].get<sol::optional<sol::table>>();
+    if (!xiTable)
+    {
+        return true;
+    }
+
+    const sol::optional<sol::table> wyverns = (*xiTable)["xifoWyverns"].get<sol::optional<sol::table>>();
+    if (!wyverns)
+    {
+        return true;
+    }
+
+    const sol::optional<sol::table> ready = (*wyverns)["ready"].get<sol::optional<sol::table>>();
+    if (!ready)
+    {
+        return true;
+    }
+
+    const sol::optional<bool> there = (*ready)[colour].get<sol::optional<bool>>();
+    return there.value_or(false);
+}
+
 void applyWyvernLook(CBattleEntity* PMaster, CPetEntity* PPet)
 {
     auto*  POwner = dynamic_cast<CCharEntity*>(PMaster);
@@ -90,7 +116,7 @@ void applyWyvernLook(CBattleEntity* PMaster, CPetEntity* PPet)
     }
 
     const int32 colour = charutils::GetCharVar(POwner, fmt::format("[Wyv]C{}", mate));
-    if (colour >= 1 && colour < static_cast<int32>(WyvernColourModels.size()))
+    if (colour >= 1 && colour < static_cast<int32>(WyvernColourModels.size()) && wyvernColourInGame(colour))
     {
         PPet->SetModelId(WyvernColourModels[colour]);
     }
