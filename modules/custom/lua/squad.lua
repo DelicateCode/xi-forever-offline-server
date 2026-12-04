@@ -3294,6 +3294,14 @@ function squadGearEraFits(itemId)
     end
 
     local tag = era[itemId]
+    if tag == nil and itemId < 23000 and type(isRareItem) == 'function' and isRareItem(itemId) then
+        -- (2026-12-04, krazy: Warlock's Chapeau missing with "Squad gets all gear") the era table's generator misses
+        -- quest rewards a script names by number: Warlock's Chapeau, Hunter's Beret and Socks, Drachen Armet, Beast
+        -- Trousers, Temple Earring. The one-of-a-kind list (squad_copy_items.lua) is base-game quest gear; its
+        -- XIFO gifts (23867 and up: Forever Patch, Track Pants, Gloves, Beta Shirt) stay given-only.
+        return true
+    end
+
     return tag ~= nil and squadContentOn(tag)
 end
 
