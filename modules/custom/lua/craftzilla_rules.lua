@@ -54,22 +54,30 @@ function R.mainOf(recipe)
     return craft, level;
 end
 
+-- (2026-12-04) gear: s.bonus[c] whole skill points the game adds to the skill a recipe is measured against (not to
+-- skill-ups); s.ring[c] a guild craft ring in that craft: +1% success, no HQ. Both optional (the app's engine.ts skillFor).
+function R.skillFor(s, c) return s.skill[c] + 10 * ((s.bonus and s.bonus[c]) or 0); end
+local function ringed(s, c) return s.ring ~= nil and s.ring[c] == true; end
+local function successWith(s, c, d) return min(99, R.successRate(d) + (ringed(s, c) and 1 or 0)); end
+
 -- the server refuses a recipe more than 15 levels above any of its crafts
 function R.skillOk(recipe, s)
     for _, e in ipairs(recipe[3]) do
-        if s.skill[e[1]] < e[2] * 10 - 150 then return false; end
+        if R.skillFor(s, e[1]) < e[2] * 10 - 150 then return false; end
     end
     return true;
 end
 
 -- success and HQ chance for showing (percent), and the HQ tier
 function R.odds(recipe, s, world)
-    local success, tier = 100, 4;
+    local success, tier, ring = 100, 4, false;
     for _, e in ipairs(recipe[3]) do
-        local d = R.difficulty(e[2], s.skill[e[1]]);
-        success = success * R.successRate(d) / 100;
+        local d = R.difficulty(e[2], R.skillFor(s, e[1]));
+        success = success * successWith(s, e[1], d) / 100;
         tier = min(tier, R.hqTier(d));
+        if ringed(s, e[1]) then ring = true; end
     end
+    if ring then return success, 0, 0; end
     return success, R.hqChance(tier, world), tier;
 end
 
@@ -78,10 +86,10 @@ function R.rollSynth(recipe, s, world, rng)
     rng = rng or math.random;
     local tier, canHq = 4, true;
     for _, e in ipairs(ordered(recipe)) do
-        local d = R.difficulty(e[2], s.skill[e[1]]);
-        if d >= 1 then canHq = false; end
+        local d = R.difficulty(e[2], R.skillFor(s, e[1]));
+        if d >= 1 or ringed(s, e[1]) then canHq = false; end
         tier = min(tier, R.hqTier(d));
-        if rng() * 100 > R.successRate(d) then return 'fail', e[1]; end
+        if rng() * 100 > successWith(s, e[1], d) then return 'fail', e[1]; end
     end
     if not canHq then return 'nq', -1; end
     if rng() * 100 > R.hqChance(tier, world) then return 'nq', -1; end

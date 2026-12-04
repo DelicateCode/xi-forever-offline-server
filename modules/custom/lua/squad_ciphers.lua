@@ -6,7 +6,8 @@
 -- Only the look changes: the mate's name, jobs, stats, gear and weapon skills stay its own.
 --
 -- The user's rules:
---  - a mate can only wear the look of a character of its own race and gender (a Galka mate: Zeid, Iron Eater, ...);
+--  - (2026-12-04, Jaymz; Hurami: drop the race rule) any mate can wear any unlocked look, whatever its own race and
+--    gender (C.ANY_RACE; it was: only a character of its own race and gender);
 --  - only characters of this world's era (the base game to Treasures of Aht Urhgan). The later Trusts, the two
 --    automatons (Ovjang, Mnejing) and Gessho (a Yagudo: no mate is one) are left out. So is Rainemard for now: the
 --    Red Mage quests of the era know him, but his Trust is the living man of the Crystal War (the user decides);
@@ -352,6 +353,9 @@ C.has = function(player, look, unlocks)
     return hasBit(player:getCharVar(C.VAR_STORY), look.bit)
 end
 
+-- (2026-12-04) any mate can wear any look; false brings back the old rule (only a look of the mate's own race and gender)
+C.ANY_RACE = true
+
 local function raceWord(race)
     return C.RACES[race] or 'such'
 end
@@ -379,8 +383,7 @@ end
 C.sync = function(player)
     local fresh = C.refreshStory(player)
     if #fresh == 1 then
-        note(player, string.format('New squad look: %s, for %s mates (%s). See !squad cipher.',
-            fresh[1].name, raceWord(fresh[1].race), fresh[1].how))
+        note(player, string.format('New squad look: %s (%s). See !squad cipher.', fresh[1].name, fresh[1].how))
     elseif #fresh > 1 then
         local names = {}
         for _, look in ipairs(fresh) do
@@ -388,7 +391,7 @@ C.sync = function(player)
         end
 
         note(player, string.format('New squad looks (%d): %s.', #fresh, table.concat(names, ', ')))
-        note(player, 'A mate can wear the look of a character of its own race and gender. See !squad cipher.')
+        note(player, 'Any squad mate can wear them. See !squad cipher.')
     end
 
     return fresh
@@ -429,8 +432,8 @@ C.award = function(player, look, why, tell, unlocks)
                 local ID = zones[player:getZoneID()]
                 player:messageSpecial(ID.text.ITEM_OBTAINED, look.item)
             end)
-            tell(player, string.format('%s!%s Trade it to any squad mate: %s mates can then look like %s.',
-                itemName(look), reason, raceWord(look.race), look.name))
+            tell(player, string.format('%s!%s Trade it to any squad mate: your mates can then look like %s.',
+                itemName(look), reason, look.name))
             return 'item'
         end
     end
@@ -441,8 +444,8 @@ C.award = function(player, look, why, tell, unlocks)
     end
 
     unlock(player:getID(), look.item)
-    tell(player, string.format('%s!%s Your bags are full, so it went straight to your squad: %s mates can look like %s now (!squad cipher).',
-        itemName(look), reason, raceWord(look.race), look.name))
+    tell(player, string.format('%s!%s Your bags are full, so it went straight to your squad: your mates can look like %s now (!squad cipher).',
+        itemName(look), reason, look.name))
     return 'squad'
 end
 
@@ -623,8 +626,8 @@ C.unlock = function(owner, itemId, take)
 end
 
 local function unlockedLine(look)
-    return string.format('%s mates of the squad can look like %s now: Squads menu, Profile, Gear, Look, or !squad cipher <mate> %s.',
-        raceWord(look.race), look.name, look.key)
+    return string.format('Your squad mates can look like %s now: Squads menu, Profile, Gear, Look, or !squad cipher <mate> %s.',
+        look.name, look.key)
 end
 
 -- squad.lua's xi.squad.onTrade: a Cipher traded to a squad mate. speak(event, vars): the mate's own line.
@@ -683,7 +686,7 @@ end
 -- the look this mate wears now, or nil: one that is set, fits its race and is unlocked
 C.current = function(player, mate, race, have)
     local look = C.byModel[player:getCharVar(C.VAR_MATE .. mate.id)]
-    if look == nil or look.race ~= (race or C.mateRace(player, mate)) then
+    if look == nil or (not C.ANY_RACE and look.race ~= (race or C.mateRace(player, mate))) then
         return nil
     end
 
@@ -736,7 +739,7 @@ C.sheet = function(player, mate, send)
     send(player, string.format('squadsheet:cipher|%d|%s|%d', current and current.model or 0, current and clean(current.name) or '-',
         C.engineReady() and 1 or 0))
     for _, look in ipairs(C.sorted) do
-        if look.race == race then
+        if C.ANY_RACE or look.race == race then
             if have[look.key] then
                 send(player, string.format('squadsheet:cipheropt|%d|%s', look.model, clean(look.name)))
             else
@@ -829,7 +832,7 @@ local function overview(player, all)
         end
     end
 
-    say(player, string.format('Cipher looks: %d of %d. A squad mate can wear the look of a character of its own race and gender.', count, #C.LOOKS))
+    say(player, string.format('Cipher looks: %d of %d. Any squad mate can wear any of them.', count, #C.LOOKS))
     for race = 1, 8 do
         if byRace[race] ~= nil then
             say(player, string.format('%s: %s', raceWord(race), namesOf(byRace[race])))
@@ -856,7 +859,7 @@ local function mateView(player, mate)
     local current = C.current(player, mate, race, have)
     local can, missing = {}, {}
     for _, look in ipairs(C.sorted) do
-        if look.race == race then
+        if C.ANY_RACE or look.race == race then
             if have[look.key] then
                 can[#can + 1] = look
             else
@@ -866,7 +869,7 @@ local function mateView(player, mate)
     end
 
     say(player, string.format('%s (%s): %s.', mate.name, raceWord(race), current and ('looks like ' .. current.name) or 'its own look'))
-    say(player, #can > 0 and ('Can wear: ' .. namesOf(can) .. '.') or string.format('No look for a %s mate is unlocked yet.', raceWord(race)))
+    say(player, #can > 0 and ('Can wear: ' .. namesOf(can) .. '.') or 'No look is unlocked yet.')
     for _, look in ipairs(missing) do
         say(player, string.format('To find: %s: %s.', look.name, look.how))
     end
@@ -893,14 +896,14 @@ C.command = function(player, squad, arg1, arg2, arg3, arg4, arg5)
             say(player, '!squad cipher unlock <look> (GM): no such look, or more than one fits.')
         elseif look.item > 0 then
             UnlockSquadItem(player:getID(), look.item)
-            say(player, string.format('(GM) %s\'s look is unlocked for your squad (%s mates).', look.name, raceWord(look.race)))
+            say(player, string.format('(GM) %s\'s look is unlocked for your squad.', look.name))
         else
             local story = player:getCharVar(C.VAR_STORY)
             if not hasBit(story, look.bit) then
                 player:setCharVar(C.VAR_STORY, story + 2 ^ look.bit)
             end
 
-            say(player, string.format('(GM) %s\'s look is unlocked for your squad (%s mates).', look.name, raceWord(look.race)))
+            say(player, string.format('(GM) %s\'s look is unlocked for your squad.', look.name))
         end
 
         return
@@ -934,7 +937,7 @@ C.command = function(player, squad, arg1, arg2, arg3, arg4, arg5)
     end
 
     local race = C.mateRace(player, mate)
-    if look.race ~= race then
+    if not C.ANY_RACE and look.race ~= race then
         say(player, string.format('%s cannot look like %s: that look is for %s mates, and %s is a %s.',
             mate.name, look.name, raceWord(look.race), mate.name, raceWord(race)))
         return

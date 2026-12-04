@@ -40,6 +40,8 @@ UnlockSquadItem = function(charId, itemId) rows[charId] = rows[charId] or {} row
 local chunk = assert(loadfile(SERVER .. '/modules/custom/lua/squad_ciphers.lua'))
 local module = chunk()
 local C = SQUAD_CIPHERS
+-- (2026-12-04) the old one-race rule is checked below as it was (C.ANY_RACE = false); 'any race' at the end checks the new
+C.ANY_RACE = false
 local V = require('modules/custom/lua/squad_ventures')                          -- the same table squad.lua gets
 
 -- a stand-in player. Every chat line is kept, and none may be longer than the game shows (150 bytes).
@@ -295,7 +297,7 @@ check(#fresh == 8 and C.has(p, C.byKey.trion) and C.has(p, C.byKey.shantotto) an
 p = newPlayer()
 mission(p, 'COP', 'cop', 'THE_MOTHERCRYSTALS')
 fresh = C.sync(p)
-check(#fresh == 1 and fresh[1].key == 'prishe' and said(p, 'New squad look: Prishe, for Elvaan F mates') ~= nil, 'The Mothercrystals unlocks Prishe, and says for whom')
+check(#fresh == 1 and fresh[1].key == 'prishe' and said(p, 'New squad look: Prishe %(') ~= nil, 'The Mothercrystals unlocks Prishe, and says so')
 p = newPlayer()
 p.current[xi.mission.log_id.TOAU] = xi.mission.id.toau.ETERNAL_MERCENARY
 C.sync(p)
@@ -317,7 +319,7 @@ quest(p, 'BASTOK', 'bastok', 'BLADE_OF_DARKNESS')
 mission(p, 'COP', 'cop', 'DAWN')
 C.checkMilestones(p)
 check(p.items[10112] == 1 and p.items[10173] == 1 and not C.has(p, C.byKey.zeid), 'a finished quest and mission hand over their Ciphers (Zeid, Selh\'teus): in the bags, not unlocked yet')
-check(said(p, '^Cipher: Zeid! %(for the quest Blade of Darkness%) Trade it to any squad mate: Galka mates can then look like Zeid%.$') ~= nil, 'the line says why and what to do with it')
+check(said(p, '^Cipher: Zeid! %(for the quest Blade of Darkness%) Trade it to any squad mate: your mates can then look like Zeid%.$') ~= nil, 'the line says why and what to do with it')
 check(#p.special == 2 and p.special[1][1] == 6390, 'the game\'s own "obtained" line is shown')
 clear(p)
 C.checkMilestones(p)
@@ -430,7 +432,7 @@ local function speak(event, vars) spoken[#spoken + 1] = { event, vars } end
 C.onTrade(trader, owner, {}, { itemId = 10113, slot = 3 }, speak)
 check(C.has(owner, C.byKey.lion) and trader.items[10113] == 0 and spoken[1][1] == 'thanks' and spoken[1][2].item == 'Cipher of Lion',
     'a Cipher traded to a mate: used up, the look is its master\'s squad\'s, the mate says thanks')
-check(said(trader, 'Hume F mates of the squad can look like Lion now') ~= nil, 'and the trader is told who can wear it')
+check(said(trader, 'Your squad mates can look like Lion now') ~= nil, 'and the trader is told')
 trader.items[10113] = 1
 C.onTrade(trader, owner, {}, { itemId = 10113, slot = 3 }, speak)
 check(spoken[2][1] == 'alreadyhave' and trader.items[10113] == 1, 'a second one is not taken')
@@ -582,6 +584,32 @@ local init = read(SERVER .. '/modules/init.txt') or ''
 local atSquad, atCiphers = init:find('\ncustom/lua/squad.lua', 1, true), init:find('\ncustom/lua/squad_ciphers.lua', 1, true)
 check(atSquad ~= nil and atCiphers ~= nil and atCiphers > atSquad, 'init.txt loads it, after squad.lua')
 check(longLine == nil, 'no chat line is longer than the game shows (150 bytes)' .. (longLine and (': ' .. longLine) or ''))
+
+-----------------------------------
+section('any race (2026-12-04, Jaymz; Hurami: drop the race rule)')
+-----------------------------------
+C.ANY_RACE = true
+check(C.spawnModel(p, humeF) ~= nil, 'with the rule dropped the checks still run')
+C.setMate(p, 8, 3021)                      -- Iron Eater (a Galka look, unlocked by rank 7) on Elsa, a Hume F
+check(C.spawnModel(p, humeF) == 3021, 'a look of another race is drawn')
+sent = {}
+C.sheet(p, humeF, send)
+local anyOpts = {}
+for _, line in ipairs(sent) do
+    local name = line:match('^squadsheet:cipheropt|%d+|(.+)$')
+    if name then anyOpts[#anyOpts + 1] = name end
+end
+local unlockedNow = 0
+for _ in pairs(C.unlocked(p)) do unlockedNow = unlockedNow + 1 end
+check(#anyOpts == unlockedNow and unlockedNow > 2, 'the menu offers every unlocked look to any mate (' .. #anyOpts .. ' of ' .. unlockedNow .. ')')
+clear(p)
+C.command(p, squad, 'Elsa', 'iron', 'eater')
+check(p.vars[C.VAR_MATE .. 8] == 3021 and said(p, '^Elsa now looks like Iron Eater') ~= nil, 'a look of another race is accepted')
+clear(p)
+local lockedKey
+for _, look in ipairs(C.sorted) do if not C.unlocked(p)[look.key] then lockedKey = look.key break end end
+C.command(p, squad, 'Gregor', lockedKey)
+check(lockedKey ~= nil and said(p, 'not unlocked yet') ~= nil, 'a locked look is still refused')
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
 if failed > 0 then os.exit(1) end

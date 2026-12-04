@@ -102,11 +102,21 @@ CZ.worldOf = function(player)
     }
 end
 
+-- (2026-12-04) and the crafting gear worn in the game, as the game counts it: WOOD..COOK (mods 128-135) on the skill a
+-- recipe is measured against, the guild rings (SYNTH_ANTI_HQ_*, mods 144-151): +1% success and no HQ
+local MOD_CRAFT, MOD_RING = 128, 144
+local function modOf(player, id)
+    local ok, v = pcall(function() return player:getMod(id) end)
+    return ok and tonumber(v) or 0
+end
+
 CZ.skillsOf = function(player)
-    local s = { skill = {}, rank = {} }
+    local s = { skill = {}, rank = {}, bonus = {}, ring = {} }
     for c = 0, 7 do
         s.skill[c] = player:getCharSkillLevel(SKILL0 + c)
         s.rank[c] = player:getSkillRank(SKILL0 + c)
+        s.bonus[c] = modOf(player, MOD_CRAFT + c)
+        s.ring[c] = modOf(player, MOD_RING + c) ~= 0
     end
 
     return s
