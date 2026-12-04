@@ -12,8 +12,9 @@ entity.onTrade = function(player, npc, trade)
     if
         player:getQuestStatus(xi.questLog.WINDURST, xi.quest.id.windurst.CHOCOBILIOUS) == xi.questStatus.QUEST_ACCEPTED and
         player:getCharVar('ChocobiliousQuest') == 1 and
-        npcUtil.tradeHas(trade, xi.item.PAPAKA_GRASS)
+        npcUtil.tradeMatches(trade, { { xi.item.PAPAKA_GRASS, 1 } })
     then
+        player:tradeComplete()
         player:startEvent(229, 0, xi.item.PAPAKA_GRASS)
 
     -- PAYING LIP SERVICE
