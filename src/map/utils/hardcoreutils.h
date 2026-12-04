@@ -81,7 +81,8 @@ namespace hardcoreutils
     inline const std::string HubRatePrefix = "[HR]";
 
     // The rate for this character, first match wins:
-    //   1. Steel / Silver: the mode's own profile (xi.hardcore.rates[mode], which only has those two modes)
+    //   1. Iron / Steel / Silver / Randomized: the mode's own profile (xi.hardcore.rates[mode]; since 2026-12-04 every
+    //      mode is locked to it in every world, and a Randomized character made with permadeath reads row 5)
     //   2. on The Hub (xi.hardcore.visitorRates, hardcore_world.lua visitor_rates): the rates the visitor brought from home ("[HR]" vars)
     //   3. the world's own setting
     inline auto rate(const CCharEntity* PChar, const std::string& key) -> double
@@ -110,7 +111,15 @@ namespace hardcoreutils
             const sol::optional<sol::table> rates = (*hcTable)["rates"].get<sol::optional<sol::table>>();
             if (rates)
             {
-                const sol::optional<sol::table> row = (*rates)[m].get<sol::optional<sol::table>>();
+                sol::optional<sol::table> row = sol::nullopt;
+                if (m == 4 && PChar->getCharVar(PermaVar) == 1)
+                {
+                    row = (*rates)[5].get<sol::optional<sol::table>>();
+                }
+                if (!row)
+                {
+                    row = (*rates)[m].get<sol::optional<sol::table>>();
+                }
                 if (row)
                 {
                     const sol::optional<double> value = (*row)[key].get<sol::optional<double>>();

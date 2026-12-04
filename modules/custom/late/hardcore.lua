@@ -70,40 +70,50 @@ local WORLD_CFG   = 'modules/custom/lua/hardcore_world.lua'
 -----------------------------------
 -- the profiles (character rates of each mode)
 -----------------------------------
--- The user's three profiles (2026-11-23). The launcher writes hardcore_profiles.lua from its own copy at every PLAY;
+-- The user's profiles (2026-11-23; updated builds 2026-12-04; [5] = Randomized with permadeath). The launcher
+-- writes hardcore_profiles.lua from its own copy at every PLAY;
 -- these are only used when that file is missing.
 local DEFAULT_RATES =
 {
     [1] =
     {
-        ['map.EXP_RATE'] = 1.0, ['map.DROP_RATE_MULTIPLIER'] = 1.2, ['map.MOB_GIL_MULTIPLIER'] = 1.2,
-        ['map.ALL_MOBS_GIL_BONUS'] = 0, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 1.2, ['map.BLUE_LEARN_MULTIPLIER'] = 1.2,
-        ['map.CRAFT_CHANCE_MULTIPLIER'] = 1.2, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1.2, ['map.FISHING_SKILL_MULTIPLIER'] = 1.2,
-        ['main.GIL_RATE'] = 1.2, ['main.TABS_RATE'] = 1.0, ['main.BOOK_EXP_RATE'] = 0.125, ['main.CASKET_DROP_RATE'] = 0.1,
-        ['main.HOMEPOINT_TELEPORT'] = 1, ['main.ENABLE_SURVIVAL_GUIDE'] = 1,
+        ['map.EXP_RATE'] = 1, ['map.DROP_RATE_MULTIPLIER'] = 1.2, ['map.MOB_GIL_MULTIPLIER'] = 1.2,
+        ['map.ALL_MOBS_GIL_BONUS'] = 0, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 1.5, ['map.BLUE_LEARN_MULTIPLIER'] = 1.5,
+        ['map.CRAFT_CHANCE_MULTIPLIER'] = 1.5, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1.5,
+        ['map.FISHING_SKILL_MULTIPLIER'] = 1.5, ['main.GIL_RATE'] = 1.2, ['main.TABS_RATE'] = 1,
+        ['main.BOOK_EXP_RATE'] = 0.375, ['main.CASKET_DROP_RATE'] = 0.2, ['main.HOMEPOINT_TELEPORT'] = 1,
+        ['main.ENABLE_SURVIVAL_GUIDE'] = 1,
     },
     [2] =
     {
-        ['map.EXP_RATE'] = 2.0, ['map.DROP_RATE_MULTIPLIER'] = 2.0, ['map.MOB_GIL_MULTIPLIER'] = 2.0,
-        ['map.ALL_MOBS_GIL_BONUS'] = 2, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 2.0, ['map.BLUE_LEARN_MULTIPLIER'] = 2.0,
-        ['map.CRAFT_CHANCE_MULTIPLIER'] = 2.0, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 2.0, ['map.FISHING_SKILL_MULTIPLIER'] = 2.0,
-        ['main.GIL_RATE'] = 2.0, ['main.TABS_RATE'] = 2.0, ['main.BOOK_EXP_RATE'] = 2.0, ['main.CASKET_DROP_RATE'] = 0.2,
+        ['map.EXP_RATE'] = 2, ['map.DROP_RATE_MULTIPLIER'] = 2, ['map.MOB_GIL_MULTIPLIER'] = 2,
+        ['map.ALL_MOBS_GIL_BONUS'] = 2, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 2, ['map.BLUE_LEARN_MULTIPLIER'] = 2,
+        ['map.CRAFT_CHANCE_MULTIPLIER'] = 2, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 2, ['map.FISHING_SKILL_MULTIPLIER'] = 2,
+        ['main.GIL_RATE'] = 2, ['main.TABS_RATE'] = 2, ['main.BOOK_EXP_RATE'] = 2, ['main.CASKET_DROP_RATE'] = 0.2,
         ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0,
     },
     [3] =
     {
-        ['map.EXP_RATE'] = 3.5, ['map.DROP_RATE_MULTIPLIER'] = 3.0, ['map.MOB_GIL_MULTIPLIER'] = 3.0,
-        ['map.ALL_MOBS_GIL_BONUS'] = 3, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 3.0, ['map.BLUE_LEARN_MULTIPLIER'] = 3.0,
-        ['map.CRAFT_CHANCE_MULTIPLIER'] = 3.0, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 3.0, ['map.FISHING_SKILL_MULTIPLIER'] = 3.0,
-        ['main.GIL_RATE'] = 3.0, ['main.TABS_RATE'] = 3.0, ['main.BOOK_EXP_RATE'] = 3.5, ['main.CASKET_DROP_RATE'] = 0.27,
+        ['map.EXP_RATE'] = 3, ['map.DROP_RATE_MULTIPLIER'] = 3, ['map.MOB_GIL_MULTIPLIER'] = 3,
+        ['map.ALL_MOBS_GIL_BONUS'] = 3, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 3, ['map.BLUE_LEARN_MULTIPLIER'] = 3,
+        ['map.CRAFT_CHANCE_MULTIPLIER'] = 3, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 3, ['map.FISHING_SKILL_MULTIPLIER'] = 3,
+        ['main.GIL_RATE'] = 3, ['main.TABS_RATE'] = 3, ['main.BOOK_EXP_RATE'] = 3, ['main.CASKET_DROP_RATE'] = 0.35,
         ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0,
     },
     [4] = -- Randomized (not hardcore): the user's "random mode" profile
     {
-        ['map.EXP_RATE'] = 2.0, ['map.DROP_RATE_MULTIPLIER'] = 2.2, ['map.MOB_GIL_MULTIPLIER'] = 2.3,
-        ['map.ALL_MOBS_GIL_BONUS'] = 1, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 2.2, ['map.BLUE_LEARN_MULTIPLIER'] = 3.0,
-        ['map.CRAFT_CHANCE_MULTIPLIER'] = 2.2, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 5.0, ['map.FISHING_SKILL_MULTIPLIER'] = 2.0,
-        ['main.GIL_RATE'] = 3.3, ['main.TABS_RATE'] = 3.0, ['main.BOOK_EXP_RATE'] = 0.5, ['main.CASKET_DROP_RATE'] = 0.28,
+        ['map.EXP_RATE'] = 2.5, ['map.DROP_RATE_MULTIPLIER'] = 3, ['map.MOB_GIL_MULTIPLIER'] = 3,
+        ['map.ALL_MOBS_GIL_BONUS'] = 2, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 2.2, ['map.BLUE_LEARN_MULTIPLIER'] = 3,
+        ['map.CRAFT_CHANCE_MULTIPLIER'] = 2.2, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 5,
+        ['map.FISHING_SKILL_MULTIPLIER'] = 2, ['main.GIL_RATE'] = 3, ['main.TABS_RATE'] = 3, ['main.BOOK_EXP_RATE'] = 2,
+        ['main.CASKET_DROP_RATE'] = 0.28, ['main.HOMEPOINT_TELEPORT'] = 1, ['main.ENABLE_SURVIVAL_GUIDE'] = 1,
+    },
+    [5] = -- a Randomized character made with permadeath ("random mode permadeath")
+    {
+        ['map.EXP_RATE'] = 3, ['map.DROP_RATE_MULTIPLIER'] = 3.5, ['map.MOB_GIL_MULTIPLIER'] = 4,
+        ['map.ALL_MOBS_GIL_BONUS'] = 2, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 3, ['map.BLUE_LEARN_MULTIPLIER'] = 3,
+        ['map.CRAFT_CHANCE_MULTIPLIER'] = 3, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 5, ['map.FISHING_SKILL_MULTIPLIER'] = 3,
+        ['main.GIL_RATE'] = 4, ['main.TABS_RATE'] = 3, ['main.BOOK_EXP_RATE'] = 2, ['main.CASKET_DROP_RATE'] = 0.35,
         ['main.HOMEPOINT_TELEPORT'] = 1, ['main.ENABLE_SURVIVAL_GUIDE'] = 1,
     },
 }
@@ -132,7 +142,7 @@ end
 local function loadRates()
     local rates = {}
     local file = readLuaFile(PROFILES) or {}
-    for mode = 1, 4 do
+    for mode = 1, 5 do
         local row = {}
         for key, value in pairs(DEFAULT_RATES[mode]) do
             row[key] = value
@@ -179,7 +189,9 @@ end
 -- (2026-11-25, the user) Only Steel and Silver carry their own rates everywhere. Iron and Randomized characters play at
 -- the rates of whatever world they're in (their own world's rules at home, the host's rules when visiting): with no
 -- row here, hardcoreutils::rate, H.withRates, H.noFastTravel and the squad's exp all fall back to the world's settings.
-H.OWN_RATES = { [2] = true, [3] = true }
+-- (2026-12-04, Hurami: hardcore and randomized characters "should be unable to change rates, they're locked in") every
+-- mode now carries its own profile everywhere, at home and visiting; [5] is the row of a Randomized permadeath character.
+H.OWN_RATES = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true }
 for mode in pairs(H.rates) do
     if not H.OWN_RATES[mode] then
         H.rates[mode] = nil
@@ -277,11 +289,24 @@ H.HUB_KEYS =
     'main.TM_CARD_DROP_RATE', 'main.TM_CASKET_CARD_RATE', 'main.TM_GIL_RATE', 'main.TM_PRICE_RATE',
 }
 
+-- the profile row of this character (a Randomized permadeath character has its own: [5]), or nil
+H.rowOf = function(player)
+    local mode = H.mode(player)
+    if mode <= 0 then
+        return nil
+    end
+
+    if mode == 4 and H.rates[5] ~= nil and player ~= nil and player:getCharVar(VAR_PERMA) == 1 then
+        return H.rates[5]
+    end
+
+    return H.rates[mode]
+end
+
 -- This character's own value for a rate key, or nil when the world's own setting applies. First match wins:
 -- Steel / Silver's profile, then (on the hub) the rates the visitor brought from home.
 H.rateFor = function(player, key)
-    local mode = H.mode(player)
-    local row = mode > 0 and H.rates[mode] or nil
+    local row = H.rowOf(player)
     if row ~= nil and row[key] ~= nil then
         return row[key]
     end
@@ -302,8 +327,7 @@ H.withRates = function(player, fn, ...)
     end
 
     local keys = {}
-    local mode = H.mode(player)
-    for key in pairs(mode > 0 and H.rates[mode] or {}) do
+    for key in pairs(H.rowOf(player) or {}) do
         keys[key] = true
     end
 
@@ -341,8 +365,8 @@ end
 
 -- no Home Point / Survival Guide teleports for this character? (used by fpxport.lua too)
 H.noFastTravel = function(player)
-    local mode = H.mode(player)
-    return mode > 0 and H.rates[mode] ~= nil and H.rates[mode]['main.HOMEPOINT_TELEPORT'] == 0
+    local row = H.rowOf(player)
+    return row ~= nil and row['main.HOMEPOINT_TELEPORT'] == 0
 end
 
 local function wrap(path)
