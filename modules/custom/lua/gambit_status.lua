@@ -7,7 +7,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('gambit_status')
+local m = {} -- (a plain table: this file overrides nothing, and a Module:new with no overrides logs "No overrides declared" as an error at every server start)
 
 local function channel()
     return (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 0

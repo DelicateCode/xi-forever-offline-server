@@ -15,7 +15,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('xifo_squad_gear_score')
+local m = {} -- (a plain table: this file overrides nothing, and a Module:new with no overrides logs "No overrides declared" as an error at every server start)
 
 SQUAD_GEAR_SCORE = SQUAD_GEAR_SCORE or {}
 local G = SQUAD_GEAR_SCORE
