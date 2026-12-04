@@ -937,6 +937,59 @@ function P.learn(bot)
     end
 end
 
+-- (2026-12-03, DelicateCode) a spell scroll in its bag (looted or bought): 'learn' = a spell of its main or sub job at
+-- its level that it does not know yet, 'later' = one its job learns within SCROLL_LATER levels (kept), nil = of no
+-- use to it: bots_craft.lua sells those like any loot. A bot learns its spells by itself (P.learn): all of them
+-- with "Spells from scrolls" off, those below SCROLL_LEVEL with it on, so only a SCROLL_LEVEL+ spell with the switch
+-- on is worth a scroll; any other scroll is of no use (it would know the spell anyway when it gets there)
+local SCROLL_LATER = 10
+function P.scrollUse(bot, itemId)
+    local id = itemId - SCROLL_ITEM
+    if id < 1 or id >= 512 or not P.scrollsOn() then
+        return nil
+    end
+
+    local ok, use = pcall(function()
+        local sp = GetSpell(id)
+        if not sp or bot:hasSpell(id) then
+            return nil
+        end
+
+        local a, b = learnLevel(sp, bot:getMainJob()), learnLevel(sp, bot:getSubJob())
+        a = (a and a >= SCROLL_LEVEL) and a or nil -- (below that it learns the spell by itself)
+        b = (b and b >= SCROLL_LEVEL) and b or nil
+        local mlvl, slvl = bot:getMainLvl(), bot:getSubLvl()
+        if (a and a <= mlvl) or (b and b <= slvl) then
+            return 'learn'
+        elseif (a and a <= mlvl + SCROLL_LATER) or (b and b <= slvl + SCROLL_LATER) then
+            return 'later'
+        end
+
+        return nil
+    end)
+    return ok and use or nil
+end
+
+-- learns the spell of a scroll in its bag (the scroll is used up, as when a player uses it); true when it did
+function P.learnScroll(bot, itemId)
+    if P.scrollUse(bot, itemId) ~= 'learn' then
+        return false
+    end
+
+    local ok, used = pcall(function()
+        if bot:delItem(itemId, 1) == false then
+            return false -- (the scroll was not there after all)
+        end
+
+        bot:addSpell(itemId - SCROLL_ITEM, { silentLog = true })
+        return true
+    end)
+    return ok and used
+end
+
+xi.bots.scrollUse = P.scrollUse
+xi.bots.learnScroll = P.learnScroll
+
 -- (spells from scrolls) in town now and then: buys up to two scrolls it is missing (18+ for its jobs and levels,
 -- lowest first) when it can spare the gil. Returns how many it learned.
 function P.buyScrolls(bot)

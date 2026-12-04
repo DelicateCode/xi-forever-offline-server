@@ -115,6 +115,74 @@ function H.setup(brainState)
     state = brainState
 end
 
+-----------------------------------
+-- (2026-12-03, DelicateCode) a market errand: a bag full in the middle of a hunt
+-- Its hunt is not over: it goes to the auction house (bots_craft.lua sells until it has room again), then back.
+--   alone:            back to the same camp, with the time it had left when it went (the timer waits for it)
+--   a party member:   it leaves the party (the party keeps hunting), comes back and is invited again; the party's
+--                     own timer goes on meanwhile, so it hunts until the party's original end
+--   the party leader: it hands the lead to a member first (camp and timer stay with the party), then as a member
+-- Once per hunt (no back and forth), only with something to sell, never in a fight or on a quest hunt, never for
+-- the leader of a Level Sync party (the sync goes with the leader), never while a real player is in its party (a bot
+-- in your party, or in a bot party that asked you along, stays with you, full bag or not).
+-----------------------------------
+local ERRAND_CHECK = 5 * 60 -- seconds between two looks at its bag while hunting (a full bag waits at most this long)
+local craftMod          -- bots_craft.lua (the market)
+
+function H.setCraft(c)
+    craftMod = c
+end
+
+local function wantsErrand(bot, st, h, t)
+    if h.errandDone or st.quest or not craftMod or not craftMod.start or not craftMod.hasSellables then
+        return false
+    end
+
+    -- its bag is looked at once every ERRAND_CHECK (in between: only this time comparison); a look that falls in a fight
+    -- waits for the end of that fight, not for the next ERRAND_CHECK
+    if t < (h.bagCheckAt or 0) or h.phase == 'fight' or bot:isEngaged() then
+        return false
+    end
+
+    h.bagCheckAt = t + ERRAND_CHECK
+    if bot:getFreeSlotsCount() > 0 then
+        return false
+    end
+    -- a real player in its party (a bot party that asked you along): it stays, full bag or not - nobody walks out on you
+    for _, m in pairs(bot:getParty() or {}) do
+        if m:getObjType() == xi.objType.PC and not BotIsBot(m:getID()) then
+            return false
+        end
+    end
+
+    local ok, has = pcall(craftMod.hasSellables, bot)
+    return ok and has == true
+end
+
+-- forward: H.resume (below) is used here when no market can be reached
+local function startErrand(bot, st, h, role, leaderId)
+    local t = now()
+    if h.target and claimed then
+        claimed[h.target] = nil
+    end
+
+    h.target, h.attacking, h.phase, h.errandDone = nil, nil, 'find', true
+    st.errand = { role = role, leaderId = leaderId, remaining = math.max(0, h.untilT - t), h = h }
+    st.hunt = nil
+    BotStop(bot:getID())
+    BotHeal(bot:getID(), false)
+    print(string.format('[bots] %s has a full bag: off to the auction house, then back to its hunt (%s, %d min left)', bot:getName(),
+        role == 'solo' and 'alone' or 'its party', math.floor(st.errand.remaining / 60)))
+    local ok, r = pcall(craftMod.start, bot, st, 'market')
+    if ok and r == 'zoning' then
+        return 'zoning'
+    elseif ok and r then
+        return nil
+    end
+
+    return H.resume(bot, st) -- (no auction house it can reach: straight back)
+end
+
 local function jobOf(bot)
     return JOB_NAMES[bot:getMainJob()] or 'WAR'
 end
@@ -424,6 +492,53 @@ function H.active(st)
     return st.hunt ~= nil
 end
 
+-- (2026-12-03) back from its market errand (bots.lua calls this once the market is done): back to its hunt
+function H.resume(bot, st)
+    local e = st.errand
+    st.errand = nil
+    if not e or bot:isDead() then
+        return nil
+    end
+
+    local t = now()
+    if e.role == 'solo' then
+        if e.remaining < 60 then
+            return nil -- (its time was up anyway: it stays in town)
+        end
+
+        local h = e.h
+        h.untilT, h.phase, h.scanAt, h.lastHP, h.errandDone = t + e.remaining, 'find', t + 5, 0, true
+        st.hunt = h
+        print(string.format('[bots] %s goes back to its hunt (%d min left)', bot:getName(), math.floor(e.remaining / 60)))
+        if bot:getZoneID() ~= h.zone then
+            bot:setPos(h.camp.x, h.camp.y, h.camp.z, 0, h.zone)
+            return 'zoning'
+        end
+
+        BotMoveTo(bot:getID(), h.camp.x, h.camp.y, h.camp.z)
+        return nil
+    end
+
+    -- it was in a party: back only if that party still hunts, has room, and has time left
+    local leader = GetPlayerByID(e.leaderId)
+    local ls = state[e.leaderId]
+    local lh = ls and ls.hunt or nil
+    if not (leader and lh and lh.leaderOf and lh.untilT - t >= 60 and leader:getPartySize() < 6 and not leader:isDead()) then
+        print(string.format('[bots] %s stays in town: its party has finished', bot:getName()))
+        return nil
+    end
+
+    st.hunt = { zone = lh.zone, camp = lh.camp, phase = 'member', untilT = lh.untilT, errandDone = true, rejoin = e.leaderId, waitUntil = t + 90 }
+    print(string.format('[bots] %s goes back to its party (%d min left on the party\'s timer)', bot:getName(), math.floor((lh.untilT - t) / 60)))
+    if bot:getZoneID() ~= lh.zone then
+        bot:setPos(lh.camp.x + 1, lh.camp.y, lh.camp.z + 1, 0, lh.zone)
+        return 'zoning'
+    end
+
+    BotMoveTo(bot:getID(), lh.camp.x + 1, lh.camp.y, lh.camp.z + 1)
+    return nil
+end
+
 local function stopHunt(bot, st, goHome)
     local h = st.hunt
     st.hunt = nil
@@ -719,6 +834,12 @@ function H.think(bot, st)
             return
         end
 
+        -- (2026-12-03) its bag is full, no fight going on: it leaves the party for the auction house, comes back after
+        if not leader:isEngaged() and wantsErrand(bot, st, h, t) then
+            BotLeaveParty(id)
+            return startErrand(bot, st, h, 'member', leader:getID())
+        end
+
         -- resting when the leader rests
         if leader:getAnimation() == 33 then
             if pets then
@@ -737,6 +858,15 @@ function H.think(bot, st)
     -- asked to join a bot party: wait (in town) for the invite, a minute at most
     if h.phase == 'member' then
         h.waitUntil = h.waitUntil or (t + 60)
+        -- (2026-12-03) back from its market errand: its leader invites it again once it is in the party's area
+        if h.rejoin and not h.invited and bot:getZoneID() == h.zone then
+            local leader = GetPlayerByID(h.rejoin)
+            if leader and leader:getZoneID() == h.zone then
+                h.invited = true
+                BotInvite(h.rejoin, bot)
+            end
+        end
+
         if t >= h.waitUntil then
             st.hunt = nil
         end
@@ -796,6 +926,29 @@ function H.think(bot, st)
         end
 
         return stopHunt(bot, st, true)
+    end
+
+    -- (2026-12-03) its bag is full, no fight going on: a market errand. A party leader hands the lead (camp, timer)
+    -- to a member first and comes back as a member; the leader of a Level Sync party stays (the sync is its own)
+    if not h.sync and wantsErrand(bot, st, h, t) then
+        local heir
+        for _, m in ipairs(party) do
+            if m:getID() ~= id and state[m:getID()] and m:isAlive() and m:getZoneID() == bot:getZoneID() then
+                heir = m
+                break
+            end
+        end
+
+        if heir then
+            state[heir:getID()].hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, scanAt = t + 5, lastHP = 0,
+                                         leaderOf = true, huntLvl = h.huntLvl, errandDone = state[heir:getID()].hunt and state[heir:getID()].hunt.errandDone or nil }
+            BotMakeLeader(id, heir:getName())
+            BotLeaveParty(id)
+            print(string.format('[bots] %s hands the party lead to %s', bot:getName(), heir:getName()))
+            return startErrand(bot, st, h, 'member', heir:getID())
+        elseif #party <= 1 then
+            return startErrand(bot, st, h, 'solo')
+        end
     end
 
     -- someone attacks it: fight back
@@ -977,7 +1130,7 @@ local function freeForParty(id)
     -- a party being formed, its leader, a bot at the auction house or on a quest was picked again by the next
     -- party 20 seconds later, so the same bots were pulled from party to party and from job to job.)
     local st = state[id]
-    if not st or st.hunt or st.task or st.quest or st.bf or bot:isEngaged() then
+    if not st or st.hunt or st.task or st.quest or st.bf or st.errand or bot:isEngaged() then
         return nil
     end
 

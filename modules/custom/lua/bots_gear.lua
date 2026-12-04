@@ -18,6 +18,7 @@ local PAIR        = { [12] = 11, [14] = 13 } -- the second earring / ring: a dif
 local SPEND_SHARE = 0.45      -- of its gil, at most, on one shopping trip
 local KEEP_GIL    = 500       -- never below this
 local STEP_UP     = 1.15      -- a new piece must be this much better (and at least +1 score) to be worth buying
+local KEEP_AHEAD  = 15        -- (2026-12-03, DelicateCode) gear it keeps for later: up to this many levels above its own
 local EVERY       = 3600      -- seconds between two looks at the auction house (sooner after a level up / job change)
 
 local data -- false when the file is missing
@@ -320,7 +321,8 @@ function GR.catchUp(bot)
     return select(1, carryOut(bot, GR.plan(bot, budget), true))
 end
 
--- gear worth keeping: a piece of its job's list it can wear within a few levels and that beats what it has there now
+-- gear worth keeping: a piece of its job's list it can wear within KEEP_AHEAD levels and that beats what it has there
+-- now (a level 15 bot keeps the level 30 drop it will wear in 15 levels; it sells what its job never wears)
 function GR.useful(bot, id)
     if not gearData() then
         return false
@@ -330,7 +332,7 @@ function GR.useful(bot, id)
     for _, slot in ipairs(SLOT_ORDER) do
         local list = listFor(bot, slot)
         local e = entryOf(list, id)
-        if e and e[2] <= lvl + 5 then
+        if e and e[2] <= lvl + KEEP_AHEAD then
             local cur = entryOf(list, equipped(bot, slot))
             if not cur or e[3] > cur[3] then
                 return true
