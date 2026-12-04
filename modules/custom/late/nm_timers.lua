@@ -17,6 +17,17 @@
 -- Saved in server variables "[NMT]<mob id>": > 0 = when it is due (os.time), -1 = defeated and waiting for something
 -- else (its partner, as Argus and Leech King take turns), -2 = up. "[NMT]beat" = when they were last saved (once a
 -- minute), so paused mode knows how long the server was off. Only changes are written.
+-- "[NMT]rate" = Timed NM wait (main.NM_TIMED_RESPAWN) times 1000 when they were last saved.
+--
+-- (2026-12-03, Phenomffxi: "Xolotl ... doesn't look like he is spawning at all", Timed NM wait 0.05) Two things kept
+-- an NM like Xolotl away for good:
+--   * A timer that runs out while the NM cannot come yet (Xolotl and Citipati wait for night, others for their weather)
+--     has no time left and is not up, which was saved as -1, "waiting for its partner". At the next start any other NM
+--     with a running timer in the same area (Tiamat, in Attohwa Chasm) then switched it off like a partner. Now only an
+--     NM its area itself switches on and off (DisallowRespawn) is held back; any other -1 is a timer that ran out: due.
+--   * A timer keeps the length it was made with. One made at Timed NM wait 1 stayed 21 to 24 hours of play after the
+--     setting went to 0.05. The setting is saved with the timers now, and a restore under another setting scales the
+--     time left to match (a save from before this had no setting with it: taken as 1).
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -24,6 +35,7 @@ local m = Module:new('nm_timers')
 
 local PREFIX       = '[NMT]'
 local BEAT         = '[NMT]beat'
+local RATE         = '[NMT]rate' -- Timed NM wait x 1000 at the last save (0 = a save from before 2026-12-03: taken as 1)
 local SAVE_EVERY   = 60  -- seconds between saves
 local MIN_TIMER    = 300 -- an NM is followed once it has had a timer at least this long
 local SOON         = 10  -- seconds: "due now" (or up when the server stopped) comes back this soon after the start
@@ -120,12 +132,29 @@ local function saved(id)
     return GetServerVariable(PREFIX .. id)
 end
 
+-- Timed NM wait (main.NM_TIMED_RESPAWN) as the map server reads it: above 0, else 1
+local function timedRate()
+    local rate = tonumber(xi.settings and xi.settings.main and xi.settings.main.NM_TIMED_RESPAWN) or 1
+    return rate > 0 and rate or 1
+end
+
+-- the time left of a timer saved under `savedRate` (x 1000; 0 = unknown, taken as 1), under today's Timed NM wait
+m.rescale = function(left, savedRate, rate)
+    local was = (tonumber(savedRate) or 0) > 0 and (savedRate / 1000) or 1
+    if left <= 0 or math.abs(was - rate) < 0.0005 then
+        return left
+    end
+
+    return math.floor(left * rate / was)
+end
+
 -- the NMs' timers back as they were at the last save
 local function restore()
     local now = os.time()
     local beat = GetServerVariable(BEAT)
     local offFor = (beat > 0 and now > beat) and (now - beat) or 0
-    local back, up, waiting = 0, 0, 0
+    local back, up, waiting, due = 0, 0, 0, 0
+    local savedRate, rateNow = GetServerVariable(RATE), timedRate()
     local switchedOn, zoneWaiting = {}, {} -- [zone] = true: an NM the area had switched off is back on; [zone] = { id }
     for id in pairs(candidates) do
         local value = saved(id)
@@ -142,6 +171,8 @@ local function restore()
                 if beat <= 0 then
                     left = value - now
                 end
+
+                left = m.rescale(left, savedRate, rateNow) -- (made under another Timed NM wait: see the top)
 
                 if not mob:isSpawned() then
                     if disallowed[id] ~= false then -- (switched off, or not seen: allowing an allowed NM changes nothing)
@@ -171,7 +202,19 @@ local function restore()
 
                 written[id] = nil
             elseif value == -1 then
-                if not mob:isSpawned() then
+                if not mob:isSpawned() and disallowed[id] == nil then
+                    -- (2026-12-03) not an NM its area switches on and off: its timer had run out while it could not come
+                    -- (night, weather). When the area gave it a timer of its own at this start, it is due instead.
+                    local okFresh, fresh = pcall(function()
+                        return mob:getRespawnTime()
+                    end)
+                    if okFresh and type(fresh) == 'number' and fresh > SOON then
+                        mob:setRespawnTime(SOON)
+                        due = due + 1
+                    end
+
+                    written[id] = nil
+                elseif not mob:isSpawned() then
                     -- waiting for its partner: only held back when the partner is the one back on (below); otherwise
                     -- the area's own choice at the start stands, so a pair can never end up with both waiting
                     local z = mob:getZoneID()
@@ -195,8 +238,14 @@ local function restore()
         end
     end
 
-    print(string.format('[nm_timers] %s: %d timers back, %d NMs that were up, %d waiting their turn (the server was off %d minutes)',
-        mode() == 1 and 'paused timers' or 'real-time timers', back, up, waiting, math.floor(offFor / 60)))
+    print(string.format('[nm_timers] %s: %d timers back, %d NMs that were up, %d waiting their turn, %d due that waited for their hour or weather (the server was off %d minutes)',
+        mode() == 1 and 'paused timers' or 'real-time timers', back, up, waiting, due, math.floor(offFor / 60)))
+    if (savedRate > 0 and math.abs(savedRate / 1000 - rateNow) >= 0.0005) or (savedRate <= 0 and math.abs(1 - rateNow) >= 0.0005 and back > 0) then
+        print(string.format('[nm_timers] Timed NM wait is %.3f now (the timers were saved at %.3f): the time left was scaled to match',
+            rateNow, savedRate > 0 and savedRate / 1000 or 1))
+    end
+
+    SetServerVariable(RATE, math.floor(rateNow * 1000 + 0.5))
 end
 
 local function save()
@@ -234,6 +283,11 @@ local function save()
     end
 
     SetServerVariable(BEAT, now)
+    local rate = math.floor(timedRate() * 1000 + 0.5)
+    if m.rateWritten ~= rate then
+        SetServerVariable(RATE, rate)
+        m.rateWritten = rate
+    end
 end
 
 m:addOverride('xi.server.onServerStart', function(...)

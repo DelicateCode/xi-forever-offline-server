@@ -670,6 +670,26 @@ function BF.think(bot, st)
     end
 end
 
+-- (2026-12-03, Capt. Destro: "I did the Black Dragon fight and bots were inside my instance chilling ... They were
+-- strangers ... I did a call for help and they didnt even engage") A bot standing in a battlefield area with no run of
+-- its own. That happens when the world is stopped while a bot party is inside (the bots come back where they stood,
+-- without their run) and when a bot drops its run (BF.drop): nothing took it out of the arena, so it sat there and was
+-- in the way of the next fight in that arena, yours included. True for such a bot; bots.lua then sends it home.
+function BF.stray(bot, st)
+    if st.bf or bot:getBattlefield() then
+        return false
+    end
+
+    local zoneId = bot:getZoneID()
+    for _, b in ipairs(BF.catalog()) do
+        if b.zone == zoneId then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- it joined your party (or something else took over): leave the run
 function BF.drop(bot, st)
     if st.bf then

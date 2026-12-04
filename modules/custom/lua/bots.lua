@@ -1354,6 +1354,20 @@ think = function(bot, token)
             return
         end
     elseif not leader and life then
+        -- (2026-12-03, Capt. Destro) left in a battlefield area without a run of its own (bots_bcnm.lua BF.stray):
+        -- home it goes, instead of sitting in the arena of the next fight there
+        if not st.goHome and bcnm and bcnm.stray then
+            local okStray, stray = pcall(bcnm.stray, bot, st)
+            if okStray and stray == true then
+                if not st.strayNoted then -- (once: a bot with no way home would say it at every turn)
+                    st.strayNoted = true
+                    print(string.format('[bots] %s stood in a battlefield area without a run: going home', bot:getName()))
+                end
+
+                st.goHome = true
+            end
+        end
+
         if st.goHome then
             st.goHome = nil
             if life.goHome(bot) then
