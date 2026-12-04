@@ -8406,7 +8406,7 @@ R{14560,0,{{1,96},{2,255}},4096,{654,655,655,745,914},{17064,17459,17459,17459},
 R{43534,0,{{4,77},{6,255}},4103,{635,859,2126,2126,4509},{2125,2125,2125,2125},{1,1,1,1},2}
 R{43535,0,{{4,77},{6,255}},4103,{695,859,2126,2126,4509},{2125,2125,2125,2125},{1,1,1,1},2}
 return {
-    v = 1, built = "2026-12-04", hqCrystalStep = 142,
+    v = 1, built = "2026-12-03", hqCrystalStep = 142,
     crafts = {"Woodworking","Smithing","Goldsmithing","Clothcraft","Leathercraft","Bonecraft","Alchemy","Cooking"},
     tags = {"","ROTZ","COP","TOAU","WOTG"},
     keyItems = {[1986]="Lumberjack",[1984]="Wood Purification",[1987]="Boltmaker",[1985]="Wood Ensorcellment",[1995]="Sheeting",[1992]="Metal Purification",[1993]="Metal Ensorcellment",[1994]="Chainwork",[2001]="Gold Ensorcellment",[2000]="Gold Purification",[2002]="Clockmaking",[2011]="Fletching",[2010]="Spinning",[2009]="Cloth Ensorcellment",[2008]="Cloth Purification",[2018]="Tanning",[2016]="Leather Purification",[2017]="Leather Ensorcellment",[2025]="Bone Ensorcellment",[2026]="Filing",[2024]="Bone Purification",[2035]="Trituration",[2034]="Alchemic Ensorcellment",[2037]="Iatrochemistry",[2036]="Concoction",[2033]="Alchemic Purification",[2032]="Anima Synthesis",[2041]="Noodle Kneading",[2042]="Patissier",[2040]="Raw Fish Handling",[2043]="Stewpot Mastery"},
