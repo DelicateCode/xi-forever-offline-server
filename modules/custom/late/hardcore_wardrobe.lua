@@ -25,6 +25,14 @@ local EXTRA =
     25725, -- Forever Beta Shirt
     23869, -- Forever Gloves (2026-11-28, Saru: they would not go in on Steel)
     25723, -- FOXI Polo (2026-12-01)
+    -- (2026-12-03, Penta: "Dream trousers wont go in Wardrobe 8") the Starlight Celebration pieces our event gives
+    -- (starlight_smilebringers.lua) that came after the era, so Phoenix's list does not have them
+    10382, -- Dream Mittens
+    10383, -- Dream Mittens +1
+    11965, -- Dream Trousers
+    11966, -- Dream Trousers +1
+    11967, -- Dream Pants
+    11968, -- Dream Pants +1
 }
 
 local function classicBags()

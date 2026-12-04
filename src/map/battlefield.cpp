@@ -584,6 +584,22 @@ auto CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode) -> bool
                 {
                     PTrust->StatusEffectContainer->DelStatusEffectsByFlag(xi::StatusEffectFlag::Confrontation, EffectNotice::Silent);
                 }
+
+                // (XI: Forever Offline, 2026-12-03, krazy: the map server stopped 10 seconds into the cutscene after
+                // the rank 2-3 dragon, every time, on Linux) A squad mate called inside a battlefield points at it
+                // (trustutils::SpawnTrust), and so does its wyvern, avatar or automaton (petutils). Nothing took that
+                // back: when the win cutscene outlasts the 10 seconds before the battlefield is cleaned up and freed,
+                // the mates were left pointing at freed memory, and ~CBaseEntity calls PBattlefield->RemoveEntity the
+                // moment a mate is put away (the level cap coming off calls the squad again at once). The mates leave
+                // the battlefield with their player.
+                if (PTrust && PTrust->PBattlefield == this)
+                {
+                    PTrust->PBattlefield = nullptr;
+                    if (PTrust->PPet && PTrust->PPet->PBattlefield == this)
+                    {
+                        PTrust->PPet->PBattlefield = nullptr;
+                    }
+                }
             }
         }
 

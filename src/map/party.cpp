@@ -129,9 +129,14 @@ void CParty::DisbandParty(bool playerInitiated)
             PChar->PLatentEffectContainer->CheckLatentsPartyAvatar();
             PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PChar, 0, 0, PChar->getZone());
 
-            // TODO: TreasurePool should stay with the last character, but now it is not critical
+            // (XI: Forever Offline, 2026-12-03, sirkooze: "empress hairpin dropped ... it just disappeared"; Bukk: "when you
+            // level up and your minions release and come back, the loot pool goes away") The treasure pool stays with
+            // the last character in it. A party made by calling the squad disbands whenever the squad is away for a
+            // moment (called again after a level up, dismissed), and the pool was thrown away with everything that
+            // waited in it for a free inventory slot. Now only a character who shares the pool gets a new one.
 
-            if (PChar->PTreasurePool != nullptr && PChar->PTreasurePool->getPoolType() != TreasurePoolType::Zone)
+            if (PChar->PTreasurePool != nullptr && PChar->PTreasurePool->getPoolType() != TreasurePoolType::Zone &&
+                PChar->PTreasurePool->memberCount() > 1)
             {
                 PChar->PTreasurePool->delMember(PChar);
                 PChar->PTreasurePool = new CTreasurePool(TreasurePoolType::Solo);
