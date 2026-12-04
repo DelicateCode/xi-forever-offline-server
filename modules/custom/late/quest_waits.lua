@@ -6,6 +6,7 @@
 --   * Chocobo's Wounds: era = one Vana'diel day between feedings (about 58 minutes, six times); short = 1 minute.
 --   * The Fanged One (RNG): era = the old tiger wanders for about 3.5 minutes before it dies; short = about 1 minute.
 --   * Forge Your Destiny (SAM, Mumeito): era = three Vana'diel days at the forge (about 2.9 hours); short = 1 hour.
+--   * Relic weapons (Switchstix, 2026-12-04): era = Japanese midnight / 7 days / 84 hours; short = under an hour / 2 h / 1 h.
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
 -----------------------------------
 require('modules/module_utils')
@@ -222,6 +223,55 @@ m:addOverride('xi.zones.Aht_Urhgan_Whitegate.npcs.Ghatsad.onEventFinish', functi
     local result = super(player, csid, option, npc)
     pcall(pupReadyNow, player)
     return result
+end)
+
+-- (2026-12-04, Hurami: "use the short quest wait and throw the relics into that one"; Bukk, Pochy, Migrain, Redacted)
+-- Relic weapons at Switchstix. Era (modules/era/lua/.../switchstix.lua): the first upgrade is ready at the next
+-- Japanese midnight, the second after 7 days, the third after 84 hours. With short waits they are today's retail
+-- waits instead: the next Vana'diel midnight (under an hour), 2 hours, 1 hour (settings RELIC_2ND/3RD_UPGRADE_WAIT_TIME).
+-- custom/late loads after era/lua, so this wraps the era module's trade and sets the wait again after it.
+local RELIC_SHORT_MAX = 7200 -- the longest short wait (the second upgrade)
+
+local function relicShortWait(eraSeconds)
+    local main = xi.settings and xi.settings.main or {}
+    if eraSeconds > 400000 then                                      -- the era's 7 days: the second upgrade
+        return tonumber(main.RELIC_2ND_UPGRADE_WAIT_TIME) or 7200
+    elseif eraSeconds > 200000 then                                  -- the era's 84 hours: the third upgrade
+        return tonumber(main.RELIC_3RD_UPGRADE_WAIT_TIME) or 3600
+    end
+
+    local ok, midnight = pcall(getVanaMidnight)                      -- the first upgrade: the next Vana'diel midnight
+    return ok and tonumber(midnight) and math.max(0, midnight - GetSystemTime()) or 3456
+end
+
+m:addOverride('xi.zones.Castle_Zvahl_Baileys.npcs.Switchstix.onTrade', function(player, npc, trade)
+    local before = player:getCharVar('RELIC_DUE_AT')
+    local result = super(player, npc, trade)
+
+    if shortWaits() then
+        pcall(function()
+            local due = player:getCharVar('RELIC_DUE_AT')
+            if due ~= before and due > GetSystemTime() then
+                player:setCharVar('RELIC_DUE_AT', GetSystemTime() + relicShortWait(due - GetSystemTime()))
+            end
+        end)
+    end
+
+    return result
+end)
+
+-- a weapon already waiting on the era clock when short waits are on: anything more than the longest short wait
+-- away is ready now (it has already waited longer than a short wait would have asked)
+m:addOverride('xi.zones.Castle_Zvahl_Baileys.npcs.Switchstix.onTrigger', function(player, npc)
+    if shortWaits() then
+        pcall(function()
+            if player:getCharVar('RELIC_DUE_AT') > GetSystemTime() + RELIC_SHORT_MAX then
+                player:setCharVar('RELIC_DUE_AT', GetSystemTime())
+            end
+        end)
+    end
+
+    return super(player, npc)
 end)
 
 m:addOverride('xi.zones.Sauromugue_Champaign.mobs.Old_Sabertooth.onMobSpawn', function(mob)
