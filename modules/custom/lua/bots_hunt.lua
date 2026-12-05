@@ -341,10 +341,13 @@ local function nationOf(bot)
 end
 
 -- monster levels a bot hunts: alone "easy prey" to "decent challenge"; a party of 3+ "even match" to "tough";
--- (2026-12-04, Meli) a party of 5-6 (a number: its size) up to "very tough", the monsters full parties chained in the era
+-- (2026-12-04, Meli) a party of 5-6 (a number: its size) from level 30 up to "very tough", the monsters full parties
+-- chained in the era. (Below 30 too, at first: in one evening the level 10-14 parties of 5-6 in Valkurm Dunes met
+-- monsters 5 levels up, and 133 bots fell 209 times in 35 minutes. Low parties stay at "tough".)
+local VERY_TOUGH_FROM = 30
 local function levelRange(lvl, party)
     if party then
-        return math.max(1, lvl - 1), lvl + ((type(party) == 'number' and party >= 5) and 5 or 4)
+        return math.max(1, lvl - 1), lvl + ((type(party) == 'number' and party >= 5 and lvl >= VERY_TOUGH_FROM) and 5 or 4)
     end
 
     return math.max(1, lvl - (lvl <= 10 and 3 or 5)), lvl + (lvl <= 5 and 1 or 0)
