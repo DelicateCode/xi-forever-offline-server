@@ -1344,7 +1344,9 @@ void HandleEnspell(CBattleEntity* PAttacker, CBattleEntity* PDefender, action_re
 
     auto checkWeaponAdditionalEffect = [&]() -> bool
     {
-        if (dynamic_cast<const CCharEntity*>(PAttacker) != nullptr)
+        // (XI: Forever Offline, 2026-12-04, Rysan: Boreas Cesti's wind damage never came from a squad Monk) a squad mate's
+        // own weapon counts too, as its bolts and arrows already do (luautils::additionalEffectAttack lets squad mates in)
+        if (weapon != nullptr && (dynamic_cast<const CCharEntity*>(PAttacker) != nullptr || PAttacker->isSquadMate()))
         {
             bool hasGlobalAdditionalEffect     = battleutils::GetScaledItemModifier(PAttacker, weapon, xi::Mod::ITEM_ADDEFFECT_TYPE) > 0;     // additional_effect.lua
             bool hasItemScriptAdditionalEffect = battleutils::GetScaledItemModifier(PAttacker, weapon, xi::Mod::ITEM_ADDEFFECT_SCRIPTED) > 0; // scripts/items/{}.lua
