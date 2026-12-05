@@ -41,9 +41,10 @@ local PARTY_CHECK   = 20    -- seconds between two "does anyone form a party?" c
 local SYNC_SHARE    = 0.3
 local SYNC_SPAN     = 10
 -- (2026-12-04, Meli) a fallen bot in a party: how long it waits for a Raise when someone alive there can cast one, and
--- how long its run back from its Home Point to the party takes when nobody raised it
+-- how long its run back from its Home Point to the party takes when nobody raised it (2026-12-04: 1-2 minutes at
+-- first, but that kept the fallen standing in town, idle, far too long: half a minute to a minute now)
 local RAISE_WAIT    = 180
-local BACK_RUN      = { 60, 120 }
+local BACK_RUN      = { 30, 60 }
 local TANK_JOBS     = { PLD = 1, NIN = 1, WAR = 2 } -- who tanks (lower first)
 local HEAL_JOBS     = { WHM = 1, RDM = 2 }          -- who heals
 
