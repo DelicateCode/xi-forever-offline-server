@@ -9,6 +9,7 @@
 --     (2026-12-04) A bot that falls in a party waits for a Raise when someone there knows one, else it goes to its
 --     Home Point and runs back to the party. A fallen leader lends the lead to a stand-in and gets it back once it
 --     is up again at camp. While someone is down, the party pulls on only with a healer and a tank standing.
+--     (2026-12-04) A White Mage or Red Mage in the party raises a fallen member between fights (Raise from 25 / 35).
 -- Real fights through the same packets a game client sends: real exp, level ups, real deaths (then Home Point).
 -- They learn their job's spells as they level (as if they bought the scrolls) and use weapon skills at 100% TP.
 -- Same rules as the field parties: never a monster within 40 yalms of you or Kurami (unless you stand at its
@@ -45,6 +46,7 @@ local SYNC_SPAN     = 10
 -- first, but that kept the fallen standing in town, idle, far too long: half a minute to a minute now)
 local RAISE_WAIT    = 180
 local BACK_RUN      = { 30, 60 }
+local RAISE_AGAIN   = 30     -- seconds before a healer tries again a Raise that was not taken
 local TANK_JOBS     = { PLD = 1, NIN = 1, WAR = 2 } -- who tanks (lower first)
 local HEAL_JOBS     = { WHM = 1, RDM = 2 }          -- who heals
 
@@ -116,6 +118,10 @@ local function gameData()
         local ok, d = pcall(require, DATA_PATH)
         data = (ok and type(d) == 'table') and d or {}
         data.spells, data.ws = data.spells or {}, data.ws or {}
+        -- (2026-12-04, Meli) Raise, which crowds_data.lua does not list: learnt like the other spells (prepare)
+        data.spells.raise = data.spells.raise or { 12, { WHM = 25, RDM = 35 } }
+        data.spells.raise_ii = data.spells.raise_ii or { 13, { WHM = 56 } }
+        data.spells.raise_iii = data.spells.raise_iii or { 140, { WHM = 70 } }
     end
 
     return data
@@ -602,6 +608,79 @@ local function partyCanRaise(bot)
 end
 H.partyCanRaise = partyCanRaise
 
+-- (2026-12-04, Meli) Raise: the best one it knows and has the MP for (nil: none)
+local RAISES = { 'raise_iii', 'raise_ii', 'raise' }
+local function raiseSpell(bot)
+    for _, name in ipairs(RAISES) do
+        local sid = bestSpell(bot, { name })
+        local okC, cost = pcall(function()
+            return GetSpell(sid):getMPCost()
+        end)
+        if sid and okC and cost and cost <= bot:getMP() then
+            return sid
+        end
+    end
+
+    return nil
+end
+H.raiseSpell = raiseSpell
+
+-- (2026-12-04, Meli: "when the bot dies, and a whitemage is present, the whitemage will raise the bot") a healer with
+-- nobody to cure raises a fallen party member in its area: it walks up to the body and casts. Between fights only
+-- (healTurn runs when nothing is being fought), once every RAISE_AGAIN per member while the Raise is not taken.
+local function raiseTurn(bot, h, sitting)
+    local fallen
+    for _, m in ipairs(partyBots(bot)) do
+        if m:getID() ~= bot:getID() and m:isDead() and m:getZoneID() == bot:getZoneID()
+                and now() >= ((h.raiseAt or {})[m:getID()] or 0) then
+            local okR, offered = pcall(function() return m:hasRaiseTractorMenu() end)
+            if not (okR and offered) then
+                fallen = m
+                break
+            end
+        end
+    end
+
+    local spell = fallen and raiseSpell(bot)
+    if not spell then
+        return false
+    end
+
+    local id = bot:getID()
+    if d2(fallen:getPos(), bot:getPos()) > 15 * 15 then
+        if sitting then
+            BotHeal(id, false)
+        end
+
+        if not BotIsMoving(id) then
+            local fp = fallen:getPos()
+            BotMoveTo(id, fp.x, fp.y, fp.z)
+        end
+
+        return true
+    end
+
+    if sitting then
+        BotHeal(id, false)
+        h.healBusy = now() + 2
+        return true
+    end
+
+    if BotIsMoving(id) then
+        BotStop(id)
+    end
+
+    h.raiseAt = h.raiseAt or {}
+    h.raiseAt[fallen:getID()] = now() + RAISE_AGAIN
+    BotCast(id, spell, fallen)
+    h.castWait = now() + 6
+    h.healBusy = now() + 2
+    h.castSent = true
+    print(string.format('[bots] %s raises %s', bot:getName(), fallen:getName()))
+    return true
+end
+H.raiseTurn = raiseTurn
+
 local function healTurn(bot, h)
     -- a bot that is casting (or has just started a cure) is busy: returning false here let the rest step sit it down,
     -- which interrupted the cure, so a hurt healer stood up, cast, sat, cast... forever (wildthing, 2026-11-16)
@@ -644,7 +723,7 @@ local function healTurn(bot, h)
     end
 
     if not worst then
-        return false
+        return raiseTurn(bot, h, sitting) -- (nobody to cure: a fallen member to raise?)
     end
 
     -- the best cure it has the MP for: with too little MP for its best one it stood up, the cast was refused, it sat
@@ -972,8 +1051,8 @@ function H.think(bot, st)
     local leader = bot:getPartyLeader()
     if leader and leader:getID() ~= id and isBot(leader) then
         -- (2026-12-04, Meli: "if a leader dies, they won't follow them forever") the leader is down, or on its run back
-        -- from its Home Point: the party does not follow it. It holds the camp, fights what comes at it, cures and
-        -- rests, until the leader is back (or the party's time is up).
+        -- from its Home Point: the party does not follow it. It holds the camp, fights what comes at it, raises the
+        -- fallen and rests, until the leader is back (or the party's time is up).
         local lst = state[leader:getID()]
         local lhunt = lst and lst.hunt or nil
         if leader:isDead() or (lhunt and lhunt.backAt) then
