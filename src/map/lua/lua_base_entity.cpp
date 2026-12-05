@@ -16311,6 +16311,14 @@ auto CLuaBaseEntity::addDamageFromMultipliers(uint32 damage, PHYSICAL_ATTACK_TYP
 
 void CLuaBaseEntity::removeAmmo(const sol::object& ammoUsed) const
 {
+    // (XI: Forever Offline, 2026-12-03, squad bags level 3, D4) a squad mate's ranged weapon skill or ability spends its
+    // ammo out of its bag (weaponskills.lua, xi.combat.ranged.shouldUseAmmo); levels 1-2: nothing, as before (no warning)
+    if (m_PBaseEntity->objtype == TYPE_TRUST && static_cast<CBattleEntity*>(m_PBaseEntity)->isSquadMate())
+    {
+        battleutils::SquadSpendAmmo(static_cast<CBattleEntity*>(m_PBaseEntity), ammoUsed.is<uint8>() ? ammoUsed.as<uint8>() : 1);
+        return;
+    }
+
     if (m_PBaseEntity->objtype != TYPE_PC)
     {
         ShowWarning("Invalid entity type calling function (%s).", m_PBaseEntity->getName());

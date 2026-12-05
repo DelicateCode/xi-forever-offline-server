@@ -149,6 +149,7 @@ ai.reaction =
     MS          = 5,
     ANIM_STRING = 6,
     PACT        = 7, -- (XI: Forever Offline, 2026-11-30) a Blood Pact of a squad Summoner's avatar (squad_pact_rule.h)
+    ITEM        = 8, -- (XI: Forever Offline, 2026-12-03) "Use item": a squad mate uses an item on itself (squad_item_rule.lua)
 }
 ai.r = ai.reaction
 

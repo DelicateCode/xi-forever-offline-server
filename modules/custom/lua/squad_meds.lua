@@ -30,6 +30,16 @@ meds.items =
     [4150] = { name = 'Eye Drops',   script = 'flask_of_eye_drops',  cures = { 'BLINDNESS' } },
     [4154] = { name = 'Holy Water',  script = 'flask_of_holy_water', cures = { 'DOOM', 'CURSE_I', 'CURSE_II', 'BANE' } },
     [4155] = { name = 'Remedy',      script = 'remedy',              cures = { 'SILENCE', 'BLINDNESS', 'POISON', 'PARALYSIS', 'DISEASE' } },
+    -- (2026-12-04, D25) HP/MP items: never used by the automatic routine below (they cure no status, and meds.order
+    -- leaves them out), only by a Gambit rule "Use item" (squad_item_rule.lua), and only while the mate misses HP / MP
+    [4112] = { name = 'Potion',      script = 'potion',              cures = {}, restores = 'HP' },
+    [4116] = { name = 'Hi-Potion',   script = 'hi-potion',           cures = {}, restores = 'HP' },
+    [4120] = { name = 'X-Potion',    script = 'x-potion',            cures = {}, restores = 'HP' },
+    [4128] = { name = 'Ether',       script = 'ether',               cures = {}, restores = 'MP' },
+    [4132] = { name = 'Hi-Ether',    script = 'hi-ether',            cures = {}, restores = 'MP' },
+    [4136] = { name = 'Super Ether', script = 'super_ether',         cures = {}, restores = 'MP' },
+    [4145] = { name = 'Elixir',      script = 'elixir',              cures = {}, restores = 'HPMP' },
+    [4144] = { name = 'Hi-Elixir',   script = 'hi-elixir',           cures = {}, restores = 'HPMP' },
 }
 
 -- what is used for a status, best first: the medicine made for it, then Remedy
@@ -48,6 +58,13 @@ meds.blocksItems   = { 'SLEEP_I', 'SLEEP_II', 'LULLABY', 'PETRIFICATION', 'STUN'
 
 local function varName(mateId, itemId)
     return string.format('[SqM]%d:%d', mateId, itemId)
+end
+
+meds.varName = varName
+-- (2026-12-03) squad bags: a character in bag mode has mates that take everything out of their own bags (squad_bags.lua)
+local okBags, bags = pcall(require, 'modules/custom/lua/squad_bags')
+if not okBags or type(bags) ~= 'table' then
+    bags = nil
 end
 
 local function effect(name)
@@ -72,6 +89,18 @@ end
 -- the medicines a mate carries: { [itemId] = count }
 function meds.stock(owner, mateId)
     local out = {}
+    if bags and bags.mode(owner) then
+        -- bag mode: only what lies in the mate's own bag (nothing when the bag cannot be read)
+        local have = bags.stock(owner, mateId) or {}
+        for itemId in pairs(meds.items) do
+            if (have[itemId] or 0) > 0 then
+                out[itemId] = have[itemId]
+            end
+        end
+
+        return out
+    end
+
     for itemId in pairs(meds.items) do
         local n = owner:getCharVar(varName(mateId, itemId))
         if n > 0 then
@@ -89,6 +118,10 @@ function meds.onTrade(player, owner, trust, offer, say)
         return false
     end
 
+    if bags and bags.mode(owner) then
+        return bags.onTrade(player, owner, trust, offer, info.name, say) -- into the mate's bag
+    end
+
     local mateId = trust:getLocalVar('SQUAD_ID')
     local count = math.max(1, tonumber(offer.quantity) or 1)
     if mateId == 0 or not player:delItemAt(offer.itemId, count, xi.inv.INVENTORY, offer.slot) then
@@ -99,8 +132,9 @@ function meds.onTrade(player, owner, trust, offer, say)
     local name = varName(mateId, offer.itemId)
     owner:setCharVar(name, owner:getCharVar(name) + count)
     say('thanks', { item = info.name })
-    player:printToPlayer(string.format('%s now carries %d %s. It uses one when the healers cannot cure it in time.',
-        trust:getPacketName(), owner:getCharVar(name), info.name), xi.msg.channel.SYSTEM_3)
+    player:printToPlayer(string.format('%s now carries %d %s. %s', trust:getPacketName(), owner:getCharVar(name), info.name,
+        info.restores and 'It uses one when a Gambit rule says "Use item" (Gambits).' or 'It uses one when the healers cannot cure it in time.'),
+        xi.msg.channel.SYSTEM_3)
     return true
 end
 
@@ -241,14 +275,28 @@ function meds.tick(mob)
         return
     end
 
+    -- bag mode: the medicine leaves the bag first; if the bag refuses, the mate has not used anything
+    local bagged, left = bags ~= nil and bags.mode(owner), nil
+    if bagged then
+        local took, n = bags.use(owner, mateId, itemId)
+        if not took then
+            bags.complain(owner, mob, n)
+            return
+        end
+
+        left = n
+    end
+
     local okUse = pcall(obj.onItemUse, mob)
     if not okUse then
         return
     end
 
-    local name = varName(mateId, itemId)
-    local left = math.max(0, owner:getCharVar(name) - 1)
-    owner:setCharVar(name, left)
+    if not bagged then
+        local name = varName(mateId, itemId)
+        left = math.max(0, owner:getCharVar(name) - 1)
+        owner:setCharVar(name, left)
+    end
     mob:setLocalVar('SQUAD_MEDS_SEEN_' .. statusName, 0)
 
     local text

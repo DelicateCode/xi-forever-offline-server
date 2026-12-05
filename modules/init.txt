@@ -241,6 +241,13 @@ custom/lua/crowds.lua
 # AFK bazaars by the Auction House (1-4 per town, new every day), the collector and the crafter in Lower Jeuno
 custom/lua/bazaar_sellers.lua
 
+# XITrove: account-wide item storage (M1 server backend). Off unless main.XITROVE_ENABLED = true; the tables are
+# kept (never dropped) when it is off. xitrove.cpp needs a rebuild.
+custom/cpp/xitrove.cpp
+custom/sql/xitrove.sql
+# XITrove M2: the !trove chat command the XITrove addon talks to (Lua only; it calls the C++ module above)
+custom/lua/xitrove.lua
+
 # Bot players (step 4): real characters with no game window (bots.cpp needs a rebuild)
 custom/cpp/bots.cpp
 

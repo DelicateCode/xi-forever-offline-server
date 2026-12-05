@@ -72,7 +72,24 @@ function W.count(set)
     return n
 end
 
-local function unlocked(player, itemId)
+-- (2026-12-03, squad bags step 2, D13) level 3: a set piece must lie in the mate's own bag, one more than the rest of
+-- the effective outfit already uses (squad_bag_gear.lua). nil below level 3.
+local function bagGear(player)
+    local ok, G = pcall(require, 'modules/custom/lua/squad_bag_gear')
+    if ok and type(G) == 'table' and G.on(player) then
+        return G
+    end
+
+    return nil
+end
+
+local function unlocked(player, itemId, mateId, outfit)
+    local G = bagGear(player)
+    if G then
+        local have = mateId and (G.stock(player, mateId)[itemId] or 0) or 0
+        return have > G.countIn(outfit, itemId, nil)
+    end
+
     local need = not (xi.squad and xi.squad.requireUnlock == false)
     if not need or (type(rawget(_G, 'squadAllGear')) == 'function' and squadAllGear()) then
         return true
@@ -84,7 +101,8 @@ end
 
 -- why this piece cannot go in the set (nil = fine). outfit = the effective outfit {slot = itemId} it goes with
 -- (the ordinary outfit with the set's other pieces on); level = the mate's main level to check against.
-function W.pieceProblem(player, job, slot, itemId, outfit, level, race)
+-- mateId (optional, 2026-12-03): the mate whose bag counts at level 3
+function W.pieceProblem(player, job, slot, itemId, outfit, level, race, mateId)
     if not W.isSetSlot(slot) then
         return 'only armor and accessories (head to back) go in a WS set'
     end
@@ -94,7 +112,11 @@ function W.pieceProblem(player, job, slot, itemId, outfit, level, race)
         return 'that is not an equippable item'
     elseif not hasBit(info.slot, slot) then
         return string.format('%s does not fit the %s slot', info.name or 'that item', W.SLOT_NAMES[slot])
-    elseif not unlocked(player, itemId) then
+    elseif not unlocked(player, itemId, mateId, outfit) then
+        if bagGear(player) then
+            return string.format('%s is not in this mate\'s bag (or every one there is worn already)', info.name or 'that item')
+        end
+
         return string.format('%s has not been given to your squad yet (!squad give)', info.name or 'that item')
     elseif not hasBit(info.jobs, job - 1) then
         return string.format('%s cannot be worn by that job', info.name or 'that item')
@@ -127,14 +149,14 @@ local function withSet(outfit, set)
 end
 
 -- the pieces of `set` that pass for this outfit and level, and the problems { slot = why }
-function W.check(player, job, set, outfit, level, race)
+function W.check(player, job, set, outfit, level, race, mateId)
     local keep, problems = {}, {}
     for slot = W.FIRST_SLOT, W.LAST_SLOT do
         local id = set[slot]
         if id then
             local others = withSet(outfit, keep)
             others[slot] = nil -- (the set piece replaces this slot's outfit piece)
-            local why = W.pieceProblem(player, job, slot, id, others, level, race)
+            local why = W.pieceProblem(player, job, slot, id, others, level, race, mateId)
             if why then
                 problems[slot] = why
             else
@@ -152,7 +174,7 @@ local function push(player, trust, mateId, job, outfit, level, quiet, race)
         return nil, {}
     end
 
-    local keep, problems = W.check(player, job, W.get(player, mateId, job), outfit, level, race)
+    local keep, problems = W.check(player, job, W.get(player, mateId, job), outfit, level, race, mateId)
     SquadSetWsSet(trust, keep)
     if not quiet and next(problems) ~= nil then
         local parts = {}
@@ -209,7 +231,7 @@ function W.setPiece(player, mate, job, slot, itemId, level)
     local set = W.get(player, mate.id, job)
     set[slot] = nil
     local outfit = withSet(mate.equip and mate.equip[job] or {}, set)
-    local why = W.pieceProblem(player, job, slot, itemId, outfit, level, mate.race)
+    local why = W.pieceProblem(player, job, slot, itemId, outfit, level, mate.race, mate.id)
     if why then
         return false, why
     end
@@ -226,8 +248,23 @@ end
 
 -- the items a WS set slot could take for this mate (the !squad equip picker's list: given gear, then with "Squad gets
 -- all gear" everything the job can wear), best first: { { id, level, name } ... }, at most `limit`
-function W.choices(player, job, slot, level, limit)
+-- mateId (optional, 2026-12-03): at level 3 only that mate's bag is listed
+function W.choices(player, job, slot, level, limit, mateId)
     limit = limit or 40
+    local G = bagGear(player)
+    if G then
+        local found = {}
+        if mateId then
+            for _, c in ipairs(G.listFor(player, { id = mateId }, job, slot, level)) do
+                if #found < limit then
+                    found[#found + 1] = c
+                end
+            end
+        end
+
+        return found
+    end
+
     local found, listed = {}, {}
     local ok, unlocks = pcall(function() return GetSquadUnlocks(player:getID()) end)
     for itemId in pairs(ok and type(unlocks) == 'table' and unlocks or {}) do

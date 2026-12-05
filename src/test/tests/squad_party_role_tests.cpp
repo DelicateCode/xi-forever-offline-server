@@ -23,7 +23,7 @@ TEST_CASE("One role per main job (the owner's choice)")
     CHECK(ByJob(PLD) == Tank);
     CHECK(ByJob(RUN) == Tank); // (before: Tank + Melee + Mage)
     CHECK(ByJob(BLU) == Mage); // (before: Melee + Mage)
-    CHECK(ByJob(WHM) == Mage);
+    CHECK(ByJob(WHM) == (Mage | Healer)); // (2026-12-03: WHM is also the Healer, squad_party_role.h ByJob)
     CHECK(ByJob(BRD) == Mage);
     CHECK(ByJob(RNG) == Ranged);
     CHECK(ByJob(COR) == Ranged);

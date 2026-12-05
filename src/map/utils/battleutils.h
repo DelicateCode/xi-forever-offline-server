@@ -265,6 +265,15 @@ auto CalculateSpellRecastTime(CBattleEntity*, CSpell*) -> timer::duration;
 auto CanAffordSpell(CBattleEntity* PEntity, CSpell* PSpell, uint8 flags = 0) -> bool;
 auto CalculateWeaponSkillTP(CBattleEntity*, CWeaponSkill*, int16) -> int16;
 auto RemoveAmmo(CCharEntity*, int quantity = 1) -> bool;
+// (XI: Forever Offline, 2026-12-03, squad bags level 3, D4) a squad mate's ammo out of its own bag
+auto SquadAmmoCounted(CBattleEntity* PEntity) -> bool;            // is this a squad mate whose shots use up bag ammo now?
+auto SquadAmmoLeft(CBattleEntity* PEntity) -> uint32;             // how many it has left (only when counted)
+auto SquadSpendAmmo(CBattleEntity* PEntity, int quantity) -> int; // spends up to `quantity` (never more than left); how many
+// (step 4, D9) other items a level-3 squad mate uses up from its bag (ninja tools here; jugs, pet food, cards in Lua)
+auto SquadBagCounted(CBattleEntity* PEntity) -> bool;                                  // a squad mate whose bag items count now?
+auto SquadBagCount(CBattleEntity* PEntity, uint16 itemId) -> uint32;                   // how many of an item it has
+void SquadBagSpend(CBattleEntity* PEntity, uint16 itemId, uint32 quantity);            // spends (never more than it has)
+auto SquadHasNinjaTool(CBattleEntity* PEntity, CSpell* PSpell, bool ConsumeTool) -> bool; // HasNinjaTool for such a mate
 auto GetMeritValue(CBattleEntity*, xi::Merit) -> int32;
 
 auto GetScaledItemModifier(CBattleEntity*, CItemEquipment*, xi::Mod, bool isDelevel = false) -> int32;

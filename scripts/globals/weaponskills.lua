@@ -341,6 +341,9 @@ xi.weaponskills.calculateRawWSDmg = function(attacker, target, wsID, tp, action,
         else
             ammoCount = 0
         end
+    elseif isRanged and attacker:getObjType() == xi.objType.TRUST and attacker:getLocalVar('SQUAD_AMMO_BAG') == 1 then
+        -- XI: Forever Offline (squad bags level 3): a squad mate's shots come out of its bag, one per hit like a player's
+        ammoCount = attacker:getLocalVar('SQUAD_AMMO_LEFT')
     end
 
     -- Calculate the damage from the first hit

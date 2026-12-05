@@ -1175,14 +1175,16 @@ auto getSquadItemInfo(const uint32 itemId) -> sol::table
 
     // (for the squad's auto-equip: two-handed weapons, grips and shields, ammo that fits the ranged weapon;
     //  2026-11-22, lilibun: damage and delay too, so a weapon can be rated for a job)
-    info["dmg"]   = 0;
-    info["delay"] = 0;
-    const auto rsetW = db::preparedStmt("SELECT skill, dmg, delay FROM item_weapon WHERE itemId = ?", itemId);
+    info["dmg"]      = 0;
+    info["delay"]    = 0;
+    info["subskill"] = 0; // (2026-12-03, squad bags step 4) a jug's subskill is the pet it calls (beastmaster.lua getValidJugPetID)
+    const auto rsetW = db::preparedStmt("SELECT skill, subskill, dmg, delay FROM item_weapon WHERE itemId = ?", itemId);
     FOR_DB_SINGLE_RESULT(rsetW)
     {
-        info["skill"] = rsetW->get<uint8>("skill");
-        info["dmg"]   = rsetW->get<uint32>("dmg");
-        info["delay"] = rsetW->get<int32>("delay");
+        info["skill"]    = rsetW->get<uint8>("skill");
+        info["subskill"] = rsetW->get<uint8>("subskill");
+        info["dmg"]      = rsetW->get<uint32>("dmg");
+        info["delay"]    = rsetW->get<int32>("delay");
     }
 
     // (2026-11-22, lilibun: "a Warrior equips a Silver Hairpin") what the piece adds: mods[modId] = value, for
@@ -2465,6 +2467,9 @@ class SquadModule : public CPPModule
         // (2026-11-30) marker: this xi_map runs Blood Pact rule actions (G_REACTION::PACT, squad_pact_rule.h); squad_rulesets.lua
         // refuses pact rules on an older one
         ::lua.set_function("SquadPactEngine", []() -> int32 { return 1; });
+        // (2026-12-03, squad bags step 5) marker: this xi_map runs "Use item" rule actions (G_REACTION::ITEM); squad_rulesets.lua
+        // refuses item rules on an older one
+        ::lua.set_function("SquadItemEngine", []() -> int32 { return 1; });
         // (2026-11-30, squad Corsair Gambits) marker: this xi_map has the roll conditions (ROLL_BELOW, ROLL_BELOW_LUCKY,
         // ROLL_UNLUCKY: squad_roll_pick.h), a player's checks for a squad Corsair's abilities, rolls for party roles
         // (SQUAD_ROLL_ROLES, xi.squad.rollRecipient) and Wild Card / Random Deal for squad mates

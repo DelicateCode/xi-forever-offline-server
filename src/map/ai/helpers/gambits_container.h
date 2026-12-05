@@ -200,6 +200,10 @@ enum class G_REACTION : uint16
     // XI: Forever Offline (2026-11-30, Rule Set pact rules): a Blood Pact. The squad Summoner's avatar uses it, not the mate: the
     // engine asks squad_summoner.lua (listener SQUAD_PACT_REQUEST), which summons / switches / waits as needed (squad_pact_rule.h)
     PACT = 7,
+    // XI: Forever Offline (2026-12-03, squad bags step 5, D14): "Use item" - a squad mate uses an item on itself (a medicine,
+    // a juice). argument = the item id. The engine asks squad_item_rule.lua (listener SQUAD_ITEM_REQUEST), which takes it out
+    // of the mate's bag (level 3) or what was traded to it (levels 1-2) and answers in SQUAD_ITEM_USED.
+    ITEM = 8,
 };
 
 enum class G_SELECT : uint16

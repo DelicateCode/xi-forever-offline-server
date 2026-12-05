@@ -105,9 +105,10 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (2026-11-29, cap gaweak) g = gaweak: the best -ga nuke against the enemy's weakness, without a NAME
 -- (2026-11-30, cap pact1) p = pact: a Blood Pact of a squad Summoner's avatar, NAME = the pact (squad_summoner.lua S.PACTS)
 -- (2026-12-03, cap healer1) e = enweak: the Enspell of the enemy's weakest element, on the mate itself, without a NAME
-local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak' }
-local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+-- (2026-12-03, cap item1) i = item: "Use item" on the mate itself, NAME = the item (squad_item_rule.lua: ECHO_DROPS, ORANGE_JUICE ...)
+local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item' }
+local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -525,7 +526,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g or p'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e or i'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -1184,6 +1185,11 @@ function G.capsMore()
     local words = {}
     if R ~= nil and type(R.healerReady) == 'function' and R.healerReady() then
         words[#words + 1] = 'healer1'
+    end
+
+    -- (2026-12-03, squad bags step 5) item1: the action "Use item" (kind i, NAME = the item; target SELF)
+    if R ~= nil and type(R.itemReady) == 'function' and R.itemReady() then
+        words[#words + 1] = 'item1'
     end
 
     return #words > 0 and table.concat(words, ',') or '-'
@@ -2208,7 +2214,7 @@ local function replyWx(player, id, Wx, mate)
     local okL, level = G.levels(mate, player)
     local outfit = mate.equip and mate.equip[job] or {}
     local liveLevel = trust and trust:getMainLvl() or (okL and level or 1)
-    local _, problems = Wx.check(player, job, set, outfit, liveLevel)
+    local _, problems = Wx.check(player, job, set, outfit, liveLevel, nil, mate.id) -- (mate.id: its bag at level 3)
     local active = false
     if trust and type(rawget(_G, 'SquadWsSetInfo')) == 'function' then
         local okI, info = pcall(SquadWsSetInfo, trust)
@@ -2293,7 +2299,7 @@ requests.wxl = function(player, w)
 
     local trust = mateOut(player, mate.id)
     local okL, level = G.levels(mate, player)
-    local list = Wx.choices(player, trust and trust:getMainJob() or mate.mjob, slot, okL and level or 1, 40)
+    local list = Wx.choices(player, trust and trust:getMainJob() or mate.mjob, slot, okL and level or 1, 40, mate.id) -- (its bag at level 3)
     local lines, line, size = 0, {}, 0
     local budget = REPLY_MAX - #string.format('GSQ|%s|wxl|', w[2])
     for _, e in ipairs(list) do
