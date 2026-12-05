@@ -201,16 +201,19 @@ end
 
 -- (2026-12-04, jamiehavok: squad mates can't be made to stand on the three circles) Inner Horutoto Ruins' Sealed Portal
 -- wants a White, a Black and a Red Mage on its three circles at once. Alone with a squad: touch the portal from the
--- tunnel side and it opens when you and your squad mates out with you are those three jobs between you (main jobs,
--- as for the circles). The circles themselves and the Portal Charm work as before.
+-- tunnel side and it opens when you, your squad mates out with you and the bot players in your party are those three
+-- jobs between you (main jobs, as for the circles). The circles themselves and the Portal Charm work as before.
 local PORTAL_MATE_RANGE = 40 -- yalms: mates this close to you count
 local PORTAL_JOBS = { { xi.job.WHM, 'White Mage' }, { xi.job.BLM, 'Black Mage' }, { xi.job.RDM, 'Red Mage' } }
 
 local function mageJobs(player)
     local have = { [player:getMainJob()] = true }
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:isAlive() and member:getMaster() ~= nil and
-            member:getMaster():getID() == player:getID() and player:checkDistance(member) <= PORTAL_MATE_RANGE then
+        -- (2026-12-04, the user) your squad mates, and the bot players (or friends) in your party
+        local mine = member:getObjType() == xi.objType.TRUST and member:getMaster() ~= nil and
+            member:getMaster():getID() == player:getID()
+        local partyPc = member:getObjType() == xi.objType.PC and member:getID() ~= player:getID()
+        if (mine or partyPc) and member:isAlive() and player:checkDistance(member) <= PORTAL_MATE_RANGE then
             have[member:getMainJob()] = true
         end
     end
@@ -264,7 +267,7 @@ m:addOverride('xi.zones.Inner_Horutoto_Ruins.npcs._5c8.onTrigger', function(play
 
     super(player, npc)
     player:printToPlayer(string.format('(It opens for a White, a Black and a Red Mage. Still missing: %s. ' ..
-        'Squad mates of those jobs out with you count.)', table.concat(missing, ', ')), xi.msg.channel.SYSTEM_3)
+        'Squad mates and party members of those jobs near you count.)', table.concat(missing, ', ')), xi.msg.channel.SYSTEM_3)
 end)
 
 return m
