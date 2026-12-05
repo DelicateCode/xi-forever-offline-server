@@ -6,6 +6,9 @@
 --     then the next areas out (La Theine / Konschtat / Tahrongi, Valkurm, Jugner, Buburimu, Qufim ...).
 --   in a bot party (level 10+): 3-6 bots of about the same level team up (a real party: one invites the others),
 --     meet at a camp, the leader pulls, everyone attacks its target, the healer cures, they rest together.
+--     (2026-12-04) A bot that falls in a party waits for a Raise when someone there knows one, else it goes to its
+--     Home Point and runs back to the party. A fallen leader lends the lead to a stand-in and gets it back once it
+--     is up again at camp. While someone is down, the party pulls on only with a healer and a tank standing.
 -- Real fights through the same packets a game client sends: real exp, level ups, real deaths (then Home Point).
 -- They learn their job's spells as they level (as if they bought the scrolls) and use weapon skills at 100% TP.
 -- Same rules as the field parties: never a monster within 40 yalms of you or Kurami (unless you stand at its
@@ -37,6 +40,12 @@ local PARTY_CHECK   = 20    -- seconds between two "does anyone form a party?" c
 -- about this share of bot parties are formed that way, synced to their lowest member, as players did
 local SYNC_SHARE    = 0.3
 local SYNC_SPAN     = 10
+-- (2026-12-04, Meli) a fallen bot in a party: how long it waits for a Raise when someone alive there can cast one, and
+-- how long its run back from its Home Point to the party takes when nobody raised it
+local RAISE_WAIT    = 180
+local BACK_RUN      = { 60, 120 }
+local TANK_JOBS     = { PLD = 1, NIN = 1, WAR = 2 } -- who tanks (lower first)
+local HEAL_JOBS     = { WHM = 1, RDM = 2 }          -- who heals
 
 -- where to hunt, by level and nation (0 San d'Oria, 1 Bastok, 2 Windurst)
 local AREAS = {
@@ -574,6 +583,24 @@ local function partyBots(bot)
     return list
 end
 
+-- (2026-12-04, Meli) someone alive in this bot's party, in its area, who knows a Raise (Raise, Raise II, Raise III; the MP
+-- comes back with a rest)
+local RAISE_IDS = { 12, 13, 140 }
+local function partyCanRaise(bot)
+    for _, m in ipairs(partyBots(bot)) do
+        if m:getID() ~= bot:getID() and m:isAlive() and m:getZoneID() == bot:getZoneID() then
+            for _, sid in ipairs(RAISE_IDS) do
+                if m:hasSpell(sid) then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
+end
+H.partyCanRaise = partyCanRaise
+
 local function healTurn(bot, h)
     -- a bot that is casting (or has just started a cure) is busy: returning false here let the rest step sit it down,
     -- which interrupted the cure, so a hurt healer stood up, cast, sat, cast... forever (wildthing, 2026-11-16)
@@ -762,6 +789,72 @@ local function rested(list)
     return true
 end
 
+-- (2026-12-04) the party lead (camp, timer, level) goes to heir; this bot stays on as a member
+local function handOff(bot, st, h, heir, why)
+    local id, t = bot:getID(), now()
+    local hst = state[heir:getID()]
+    if not hst or not BotMakeLeader or not BotMakeLeader(id, heir:getName()) then
+        return false
+    end
+
+    local nl = bot:getPartyLeader()
+    if not nl or nl:getID() ~= heir:getID() then
+        return false
+    end
+
+    if h.target then
+        claimed[h.target] = nil
+    end
+
+    hst.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, scanAt = t + 5, lastHP = 0, leaderOf = true,
+                 huntLvl = h.huntLvl, errandDone = hst.hunt and hst.hunt.errandDone or nil,
+                 -- (a lent lead stays lent when it passes on: the fallen leader still gets it back)
+                 tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil }
+    st.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, errandDone = h.errandDone }
+    print(string.format('[bots] %s hands the pull to %s (%s)', bot:getName(), heir:getName(), why))
+    return true
+end
+
+-----------------------------------
+-- (2026-12-04, Meli) a bot falls in a party
+-----------------------------------
+-- who leads while the leader is down: the best puller standing (bots-smart-pullranged), else anyone but a healer
+local function standIn(list)
+    if H.bestPuller then
+        return H.bestPuller(list[1], list)
+    end
+
+    for _, m in ipairs(list) do
+        if not HEALERS[jobOf(m)] then
+            return m
+        end
+    end
+
+    return list[1]
+end
+
+-- a member is down or away (on its run back from its Home Point): the party pulls on only while those standing here
+-- still have a puller (the leader itself), a healer and a tank - each one the party set out with. Else it holds the
+-- camp (it rests, and fights what comes at it) until the missing ones are back.
+local function canCarryOn(bot, party)
+    local had, have, short = {}, {}, false
+    for _, m in ipairs(party) do
+        local j = jobOf(m)
+        local role = TANK_JOBS[j] and 'tank' or (HEAL_JOBS[j] and 'healer') or nil
+        local ms = state[m:getID()]
+        local here = m:isAlive() and m:getZoneID() == bot:getZoneID() and not (ms and ms.hunt and ms.hunt.backAt)
+        if role then
+            had[role] = true
+            have[role] = have[role] or here
+        end
+
+        short = short or not here
+    end
+
+    return not short or ((not had.tank or have.tank) and (not had.healer or have.healer))
+end
+H.canCarryOn = canCarryOn
+
 -- returns 'zoning' when the bot changes area, 'home' when it stopped hunting and should go home
 function H.think(bot, st)
     local h = st.hunt
@@ -770,18 +863,102 @@ function H.think(bot, st)
 
     if bot:isDead() then
         h.deadAt = h.deadAt or t
-        if t - h.deadAt >= (h.deadWait or rnd(HOME_AFTER_DEATH[1], HOME_AFTER_DEATH[2])) then
-            h.deadWait = h.deadWait or 0
-            st.hunt = nil
-            if h.target then
-                claimed[h.target] = nil
+        if h.target then
+            claimed[h.target] = nil
+            h.target = nil
+        end
+
+        local others = {}
+        for _, m in ipairs(partyBots(bot)) do
+            if m:getID() ~= id and m:isAlive() and state[m:getID()] and state[m:getID()].hunt then
+                others[#others + 1] = m
+            end
+        end
+
+        -- (2026-12-04, Meli: "if leader dies, another bot takes the lead temporary and the leader comes back") a fallen
+        -- leader hands the lead (camp, timer) to the best puller still standing; it gets it back once it is up again at
+        -- camp. (The party used to stand at its body, then follow it to its Home Point.) Not in a Level Sync party:
+        -- the sync is its leader's own, so the party holds the camp until it is back.
+        if h.leaderOf and not h.sync and #others > 0 then
+            local here = {}
+            for _, m in ipairs(others) do
+                if m:getZoneID() == bot:getZoneID() then
+                    here[#here + 1] = m
+                end
+            end
+
+            local heir = #here > 0 and standIn(here) or nil
+            local deadAt = h.deadAt
+            if heir and handOff(bot, st, h, heir, 'it fell: the lead is theirs until it is back') then
+                -- (a stand-in leader that falls in turn: the lead stays owed to the first one)
+                state[heir:getID()].hunt.tempFor = state[heir:getID()].hunt.tempFor or id
+                st.hunt.deadAt = deadAt
+                h = st.hunt
+            end
+        end
+
+        -- (2026-12-04, Meli) a Raise offered: taken after a short pause, as a player does
+        local okR, offered = pcall(function() return bot:hasRaiseTractorMenu() end)
+        if okR and offered and BotAcceptRaise then
+            h.raiseSeen = h.raiseSeen or (t + rnd(3, 8))
+            if t >= h.raiseSeen then
+                h.raiseSeen = nil
+                if BotAcceptRaise(id) then
+                    h.deadAt, h.deadWait = nil, nil
+                    print(string.format('[bots] %s is raised', bot:getName()))
+                end
+            end
+
+            return
+        end
+
+        h.raiseSeen = nil
+
+        -- it waits for a Raise when someone in the party can cast one; else (or after RAISE_WAIT) to its Home Point
+        h.deadWait = h.deadWait or ((#others > 0 and partyCanRaise(bot)) and RAISE_WAIT or rnd(HOME_AFTER_DEATH[1], HOME_AFTER_DEATH[2]))
+        if t - h.deadAt >= h.deadWait then
+            h.deadAt, h.deadWait = nil, nil
+            if #others > 0 and bot:getPartySize() > 1 then
+                -- the party still hunts: it runs back to it from its Home Point (bots.lua keeps its hunt)
+                h.backAt = t + rnd(BACK_RUN[1], BACK_RUN[2])
+                print(string.format('[bots] %s goes to its Home Point and runs back to its party', bot:getName()))
+            else
+                st.hunt = nil
             end
 
             BotHomepoint(id)
             return 'zoning'
         end
 
-        h.deadWait = h.deadWait or rnd(HOME_AFTER_DEATH[1], HOME_AFTER_DEATH[2])
+        return
+    end
+
+    -- (2026-12-04) back from its Home Point: the run to its party's camp (it comes back as a member)
+    if h.backAt then
+        if t < h.backAt then
+            return
+        end
+
+        h.backAt = nil
+        local lead = bot:getPartyLeader()
+        local lh = lead and lead:getID() ~= id and state[lead:getID()] and state[lead:getID()].hunt or nil
+        local zoneId, camp = (lh and lh.zone) or h.zone, (lh and lh.camp) or h.camp
+        if bot:getPartySize() <= 1 or not camp or t >= (h.untilT or 0) then
+            st.hunt = nil -- (its party has finished meanwhile: it stays in town)
+            if bot:getPartySize() > 1 then
+                BotLeaveParty(id)
+            end
+
+            return
+        end
+
+        print(string.format('[bots] %s is back with its party', bot:getName()))
+        if bot:getZoneID() ~= zoneId then
+            if xi.navguard then xi.navguard.setPos(bot, camp.x + 1, camp.y, camp.z + 1, 0, zoneId, camp) else bot:setPos(camp.x + 1, camp.y, camp.z + 1, 0, zoneId) end
+            return 'zoning'
+        end
+
+        BotMoveTo(id, camp.x + 1, camp.y, camp.z + 1)
         return
     end
 
@@ -793,6 +970,44 @@ function H.think(bot, st)
     -- in a bot party, not the leader: go where the leader is, help it
     local leader = bot:getPartyLeader()
     if leader and leader:getID() ~= id and isBot(leader) then
+        -- (2026-12-04, Meli: "if a leader dies, they won't follow them forever") the leader is down, or on its run back
+        -- from its Home Point: the party does not follow it. It holds the camp, fights what comes at it, cures and
+        -- rests, until the leader is back (or the party's time is up).
+        local lst = state[leader:getID()]
+        local lhunt = lst and lst.hunt or nil
+        if leader:isDead() or (lhunt and lhunt.backAt) then
+            h.awaySince = nil
+            if t >= (h.untilT or 0) then
+                BotLeaveParty(id)
+                return stopHunt(bot, st, true)
+            end
+
+            local mob = attacker(bot, zone)
+            if mob and mob:isAlive() then
+                BotHeal(id, false)
+                fightTurn(bot, h, mob)
+                return
+            end
+
+            h.attacking = nil
+            if healTurn(bot, h) then
+                return
+            end
+
+            local campZone, camp = (lhunt and lhunt.zone) or h.zone, (lhunt and lhunt.camp) or h.camp
+            if camp and bot:getZoneID() == campZone and d2(bot:getPos(), camp) > 6 * 6 then
+                BotHeal(id, false)
+                if not BotIsMoving(id) then
+                    local a = (id % 8) * math.pi / 4
+                    BotMoveTo(id, camp.x + 2.5 * math.cos(a), camp.y, camp.z + 2.5 * math.sin(a))
+                end
+            elseif not BotIsMoving(id) then
+                BotHeal(id, true)
+            end
+
+            return
+        end
+
         if leader:getZoneID() ~= bot:getZoneID() then
             h.awaySince = h.awaySince or t
             if t - h.awaySince >= 5 then
@@ -1050,6 +1265,46 @@ function H.think(bot, st)
         return
     end
 
+    -- (2026-12-04, Meli) the lead was only lent while its leader was down: it goes back once that one is up again,
+    -- here at camp and not too hurt (between two fights)
+    if h.tempFor then
+        local back = GetPlayerByID(h.tempFor)
+        local bs = back and state[h.tempFor]
+        local bl = back and back:getPartyLeader()
+        if not (back and bs and bs.hunt and bl and bl:getID() == id) then
+            h.tempFor = nil -- (it left the party, or the party is no longer the same)
+        elseif back:isAlive() and not bs.hunt.backAt and back:getZoneID() == bot:getZoneID()
+                and d2(back:getPos(), h.camp) <= 15 * 15 and back:getHPP() >= 50 then
+            local keep = h.pulls
+            if handOff(bot, st, h, back, 'it is back: the lead goes back to it') then
+                state[back:getID()].hunt.pulls = keep
+                return
+            end
+
+            h.tempFor = nil
+        end
+    end
+
+    -- (2026-12-04, Meli) someone is down: no new pull without a healer and a tank standing (it holds the camp)
+    if #party > 1 and not canCarryOn(bot, party) then
+        if not h.holding then
+            h.holding = true
+            print(string.format('[bots] %s\'s party holds its camp: its healer or tank is down', bot:getName()))
+        end
+
+        if d2(bot:getPos(), h.camp) > 3 * 3 then
+            BotHeal(id, false)
+            if not BotIsMoving(id) then
+                BotMoveTo(id, h.camp.x, h.camp.y, h.camp.z)
+            end
+        elseif not BotIsMoving(id) then
+            BotHeal(id, true)
+        end
+
+        return
+    end
+
+    h.holding = nil
     if #party > 1 then
         local missing = false
         for _, m in ipairs(party) do
