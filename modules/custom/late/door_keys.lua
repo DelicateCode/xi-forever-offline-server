@@ -198,4 +198,73 @@ for _, gateName in ipairs({ '_5k0', '_5k9', '_5ki' }) do
     end)
 end
 
+
+-- (2026-12-04, jamiehavok: squad mates can't be made to stand on the three circles) Inner Horutoto Ruins' Sealed Portal
+-- wants a White, a Black and a Red Mage on its three circles at once. Alone with a squad: touch the portal from the
+-- tunnel side and it opens when you and your squad mates out with you are those three jobs between you (main jobs,
+-- as for the circles). The circles themselves and the Portal Charm work as before.
+local PORTAL_MATE_RANGE = 40 -- yalms: mates this close to you count
+local PORTAL_JOBS = { { xi.job.WHM, 'White Mage' }, { xi.job.BLM, 'Black Mage' }, { xi.job.RDM, 'Red Mage' } }
+
+local function mageJobs(player)
+    local have = { [player:getMainJob()] = true }
+    for _, member in pairs(player:getPartyWithTrusts()) do
+        if member:getObjType() == xi.objType.TRUST and member:isAlive() and member:getMaster() ~= nil and
+            member:getMaster():getID() == player:getID() and player:checkDistance(member) <= PORTAL_MATE_RANGE then
+            have[member:getMainJob()] = true
+        end
+    end
+
+    local missing = {}
+    for _, job in ipairs(PORTAL_JOBS) do
+        if not have[job[1]] then
+            table.insert(missing, job[2])
+        end
+    end
+
+    return missing
+end
+
+local function openSealedPortal(npc)
+    local ID = zones[xi.zone.INNER_HORUTOTO_RUINS]
+    local base = ID.npc.PORTAL_CIRCLE_BASE
+    GetNPCByID(base):openDoor(30)
+    GetNPCByID(base + 1):openDoor(30)
+    GetNPCByID(base + 2):openDoor(30)
+    npc:timer(100, function(npcArg)
+        GetNPCByID(base + 3):entityAnimationPacket('slrg')
+    end)
+
+    npc:timer(500, function(npcArg)
+        GetNPCByID(base + 3):openDoor(30)
+    end)
+
+    npc:timer(2500, function(npcArg)
+        npcArg:openDoor(30)
+        GetNPCByID(base + 3):entityAnimationPacket('klrg')
+        npcArg:setLocalVar('doorCoolDown', GetSystemTime() + 38)
+    end)
+end
+
+m:addOverride('xi.zones.Inner_Horutoto_Ruins.npcs._5c8.onTrigger', function(player, npc)
+    if
+        player:hasKeyItem(xi.keyItem.PORTAL_CHARM) or
+        npc:getLocalVar('doorCoolDown') > GetSystemTime() or
+        player:getZPos() >= -15
+    then
+        return super(player, npc)
+    end
+
+    local missing = mageJobs(player)
+    if #missing == 0 then
+        player:printToPlayer('Your party\'s white, black and red magic answer the three seals. The Sealed Portal opens.', xi.msg.channel.SYSTEM_3)
+        openSealedPortal(npc)
+        return
+    end
+
+    super(player, npc)
+    player:printToPlayer(string.format('(It opens for a White, a Black and a Red Mage. Still missing: %s. ' ..
+        'Squad mates of those jobs out with you count.)', table.concat(missing, ', ')), xi.msg.channel.SYSTEM_3)
+end)
+
 return m
