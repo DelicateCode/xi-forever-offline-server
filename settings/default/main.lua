@@ -230,6 +230,9 @@ xi.settings.main =
     GARRISON_NATION_BYPASS = false, -- Set to true to bypass the nation requirement.
     GARRISON_RANK          = 2,     -- Set to minumum Nation Rank to start Garrison (default: 2).
 
+    -- BALLISTA SETTINGS
+    ENABLE_BALLISTA = false, -- If true, enables Conflict (Ballista) matches
+
     -- DYNAMIS SETTINGS
     BETWEEN_2DYNA_WAIT_TIME     = 24,       -- Hours before player can re-enter Dynamis. Default is 1 Earthday (24 hours).
     DYNAMIS_LOCKOUT             = 1,        -- (XI: Forever Offline) 1 = the 72-hour wait between Dynamis runs (as Phoenix). 0 = no wait (modules/custom/late/dynamis_lockout_toggle.lua).
