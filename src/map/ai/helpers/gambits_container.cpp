@@ -30,6 +30,7 @@
 #include "squad_party_role.h"
 #include "squad_roll_pick.h"
 #include "squad_threat.h"
+#include "squad_tp_rule.h"
 #include "trust_enmity_target.h"
 
 #include "ability.h"
@@ -567,8 +568,24 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
     // Deal with TP skills before any gambits
     // TODO: Should this be its own special gambit?
+    // XI: Forever Offline (2026-12-04, Discord Jaymz, squad_tp_rule.h) a squad mate's rule that reads its own TP (Self: TP >= 1000
+    // -> Berserk) and could act now holds the weapon skill for this pass, so the rules run first; at most MaxHoldSeconds in a row
+    bool tpRuleHold = false;
+    if (!supportOnly && POwner->health.tp >= 1000 && POwner->GetLocalVar("SQUAD_ID") != 0)
+    {
+        const uint32 now   = nowSeconds();
+        const uint32 since = POwner->GetLocalVar("SQUAD_TPRULE_HOLD");
+        const bool   ready = TpRuleReady(tick);
+        tpRuleHold         = squad::tprule::HoldsWeaponSkill(ready, since, now);
+        POwner->SetLocalVar("SQUAD_TPRULE_HOLD", ready ? (since == 0 ? now : since) : 0);
+    }
+    else if (POwner->GetLocalVar("SQUAD_TPRULE_HOLD") != 0)
+    {
+        POwner->SetLocalVar("SQUAD_TPRULE_HOLD", 0);
+    }
+
     // XI: Forever Offline: a script can hold the stock weapon skills (trust_hold.h); the gambits below still run
-    if (!supportOnly && POwner->health.tp >= 1000 && !controller->ScriptHolds(trust_hold::HoldWeaponSkill) && TryTrustSkill())
+    if (!supportOnly && !tpRuleHold && POwner->health.tp >= 1000 && !controller->ScriptHolds(trust_hold::HoldWeaponSkill) && TryTrustSkill())
     {
         WithdrawSataAfterWeaponSkill(POwner->GetBattleTarget()); // (2026-11-23, final batch R)
         co_return;
@@ -2005,6 +2022,15 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(triggerTarget->objtype == TYPE_MOB && const_cast<CBattleEntity*>(triggerTarget)->getMod(mod) <= -10000);
                 continue;
             }
+            case G_CONDITION::PHYSICAL_TAKES:
+            case G_CONDITION::MAGIC_TAKES:
+            {
+                // (2026-12-05, Discord Jaymz) the opposite of PHYSICAL_IMMUNE / MAGIC_IMMUNE: it takes that damage (a monster
+                // whose multiplier is above -100 %; partly resistant counts as taking it). Not a monster: always true.
+                const auto mod = predicate.condition == G_CONDITION::PHYSICAL_TAKES ? xi::Mod::UDMGPHYS : xi::Mod::UDMGMAGIC;
+                predicateResults.push_back(triggerTarget->objtype != TYPE_MOB || const_cast<CBattleEntity*>(triggerTarget)->getMod(mod) > -10000);
+                continue;
+            }
             case G_CONDITION::ROLL_BELOW:
             case G_CONDITION::ROLL_BELOW_LUCKY:
             case G_CONDITION::ROLL_UNLUCKY:
@@ -3019,6 +3045,80 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
 auto CGambitsContainer::WeaponSkillWouldFire() -> bool
 {
     return POwner->health.tp >= 1000 && TryTrustSkill(true);
+}
+
+// XI: Forever Offline (2026-12-04, Discord Jaymz, squad_tp_rule.h): could a rule that reads the mate's own TP act now?
+// Its conditions hold for its target, it is not resting after its last use, and its first action is a job ability the
+// mate has and that is off recast (Berserk, Boost, Sneak Attack ...). Then Tick holds the weapon skill for this pass.
+auto CGambitsContainer::TpRuleReady(const timer::time_point tick) -> bool
+{
+    namespace cs = squad::condsubject;
+    namespace tr = squad::tprule;
+
+    for (auto& gambit : gambits)
+    {
+        if (gambit.actions.empty() || tick < gambit.last_used + std::chrono::seconds(gambit.retry_delay))
+        {
+            continue;
+        }
+
+        const bool ruleOnSelf = gambit.target_selector == G_TARGET::SELF || gambit.target_selector == G_TARGET::TRIGGER_SELF_ACTION_TARGET;
+        bool       readsTp    = false;
+        for (const auto& group : gambit.predicate_groups)
+        {
+            for (const auto& predicate : group.predicates)
+            {
+                const auto raw        = static_cast<uint16_t>(predicate.condition);
+                const bool hasSubject = raw >= cs::SubjectStep;
+                const auto base       = hasSubject ? static_cast<G_CONDITION>(cs::BaseOf(raw)) : predicate.condition;
+                const bool tpCond     = base == G_CONDITION::TP_GTE || base == G_CONDITION::TP_LT;
+                readsTp               = readsTp || tr::ReadsOwnTp(tpCond, hasSubject, hasSubject && !cs::UnknownSubject(raw) && cs::SubjectOf(raw) == cs::Subject::Self, ruleOnSelf);
+            }
+        }
+        if (!readsTp)
+        {
+            continue;
+        }
+
+        // the trigger target: the mate itself, or its enemy (other targets: not checked here, the weapon skill goes first)
+        CBattleEntity* PTrigger = nullptr;
+        if (ruleOnSelf)
+        {
+            PTrigger = POwner;
+        }
+        else if (gambit.target_selector == G_TARGET::TARGET)
+        {
+            PTrigger = POwner->GetBattleTarget();
+        }
+        if (PTrigger == nullptr || PTrigger->isDead())
+        {
+            continue;
+        }
+
+        const auto& action = gambit.actions.front();
+        if (action.reaction != G_REACTION::JA || action.select != G_SELECT::SPECIFIC)
+        {
+            continue;
+        }
+        const auto id = static_cast<ABILITY>(action.select_arg);
+        if (ability::GetAbility(id) == nullptr || !ability::CanLearnAbility(POwner, id) ||
+            POwner->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(id), 0s))
+        {
+            continue;
+        }
+
+        bool all = true;
+        for (size_t groupIndex = 0; groupIndex < gambit.predicate_groups.size() && all; ++groupIndex)
+        {
+            all = CheckTrigger(PTrigger, gambit, groupIndex, gambit.predicate_groups[groupIndex]);
+        }
+        if (all)
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // XI: Forever Offline (2026-11-23, option B, gambits_sata.h): an opening on the target that this mate is set to close -

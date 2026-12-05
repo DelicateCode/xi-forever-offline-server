@@ -1105,6 +1105,8 @@ local function campApply(player, trust)
         trust:setLocalVar('SQUAD_CAMP', 1)
         -- (2026-12-01) this mate's pull opener (SQUAD_CAMPX.OPENERS; trust_controller.cpp DoCampPullTick)
         trust:setLocalVar('SQUAD_PULL_OPENER', player:getCharVar('SQUAD_PULLOPEN_' .. trust:getLocalVar('SQUAD_ID')))
+        -- (2026-12-04) and the spell it opens with, when one was chosen (SQUAD_CAMPX.setOpenerSpell; campPullSpell)
+        trust:setLocalVar('SQUAD_PULL_SPELL', player:getCharVar('SQUAD_PULLSPELL_' .. trust:getLocalVar('SQUAD_ID')))
     else
         trust:setLocalVar('SQUAD_CAMP', 0)
         trust:setLocalVar('SQUAD_PULL_PHASE', 0)
@@ -1142,20 +1144,58 @@ function squadCampWaitsFor(player, member)
     local hp = percentOf(member, 'getHP', 'getMaxHP')
     local mp = member:getMaxMP() > 0 and percentOf(member, 'getMP', 'getMaxMP') or 100
     local resting = member:getAnimation() == xi.animation.HEALING
+    local needHp = SQUAD_CAMPX.readyHp(player)
     if BotIsBot and BotIsBot(member:getID()) then
-        return hp < CAMP_READY_HP or mp < CAMP_READY_MP or (resting and (hp < 100 or mp < 100))
+        return hp < needHp or mp < CAMP_READY_MP or (resting and (hp < 100 or mp < 100))
     end
 
     if player:getCharVar('SQUAD_CAMP_WAIT') == 1 then
-        return resting or hp < CAMP_READY_HP or mp < CAMP_READY_MP
+        return resting or hp < needHp or mp < CAMP_READY_MP
     end
 
-    return not resting and hp < CAMP_READY_HP
+    return not resting and hp < needHp
 end
 
 -- (2026-11-25, community feedback milestone) camp helpers. Globals in one table: this file is at Lua's limit for locals.
 SQUAD_CAMPX = SQUAD_CAMPX or {}
 SQUAD_CAMPX.READY_MP = CAMP_READY_MP -- (for the !squad command: its function is at Lua's limit of 60 upvalues)
+SQUAD_CAMPX.READY_HP = CAMP_READY_HP
+
+-- (2026-12-04, Discord Jaymz: "the camp waits for HP 59% (needs 60%) for minutes") the HP (%) everyone needs before a pull:
+-- !squad camp readyhp <0-100>, kept as the value + 1 in SQUAD_CAMP_READY_HP (unset: CAMP_READY_HP). 0 = do not wait for HP.
+function SQUAD_CAMPX.readyHp(player)
+    local stored = player:getCharVar('SQUAD_CAMP_READY_HP')
+    if stored <= 0 then
+        return CAMP_READY_HP
+    end
+
+    return math.max(0, math.min(100, stored - 1))
+end
+
+-- (2026-12-04) while the camp waits for someone's HP, a healer mate cures them: the same request as "cure me" / "cure <name>"
+-- in party chat (squad_requests.lua; the mate that fits, its own answer). At most once per TOP_UP_EVERY seconds a person, never
+-- for someone who rests. True when the request was taken.
+SQUAD_CAMPX.TOP_UP_EVERY = 12
+
+function SQUAD_CAMPX.topUp(player, c, member)
+    local req = rawget(_G, 'SQUAD_REQ')
+    if req == nil or type(req.pre) ~= 'function' or c == nil or member == nil or not member:isAlive() or
+        member:getAnimation() == xi.animation.HEALING then
+        return false
+    end
+
+    c.topUpAt = c.topUpAt or {}
+    local id, now = member:getID(), os.time()
+    if (c.topUpAt[id] or 0) > now then
+        return false
+    end
+
+    c.topUpAt[id] = now + SQUAD_CAMPX.TOP_UP_EVERY
+    local name = member:getObjType() == xi.objType.PC and member:getName() or member:getPacketName()
+    local text = id == player:getID() and 'cure me' or ('cure ' .. tostring(name))
+    local ok, taken = pcall(req.pre, player, text, false)
+    return ok and taken == true
+end
 SQUAD_CAMPX.GEAR_LIST_MAX = 150 -- (2026-12-01) the most pieces !squad gearlist sends for one slot (it was 40)
 
 -- B1: the monsters fighting the party within the camp's reach (links, a monster's pet, the one being fought). Returns count,
@@ -1259,10 +1299,11 @@ function SQUAD_CAMPX.notReady(player, trusts)
     local healers = SQUAD_CAMPX.healerSet(player, trusts)
     for _, trust in ipairs(trusts) do
         local need = SQUAD_CAMPX.mpNeed(player, trust, healers)
-        if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < CAMP_READY_HP or
+        local needHp = SQUAD_CAMPX.readyHp(player)
+        if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
             (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < need) then
             return string.format('%s HP %d%% MP %d%% (needs %d%% HP, %d%% MP)', trust:getPacketName(), percentOf(trust, 'getHP', 'getMaxHP'),
-                percentOf(trust, 'getMP', 'getMaxMP'), CAMP_READY_HP, need)
+                percentOf(trust, 'getMP', 'getMaxMP'), needHp, need)
         end
     end
 
@@ -1324,6 +1365,8 @@ function SQUAD_CAMPX.push(player, force)
                 say(player, extra)
             end
         end
+
+        SQUAD_CAMPX.pushReadySpell(player, force) -- (2026-12-05, servermenu 1.58) Ready HP and Opener spell
 
         local line = SQUAD_CAMPX.line(player)
         SQUAD_CAMPX.last = SQUAD_CAMPX.last or {}
@@ -1409,6 +1452,160 @@ function SQUAD_CAMPX.openerLine(player)
     return string.format('squadpanel:pullopen|%d', who ~= 0 and player:getCharVar('SQUAD_PULLOPEN_' .. who) or 0)
 end
 
+-- (2026-12-04, Discord Jaymz: "my BRD pulls with Foe Requiem") which spell a puller opens with: !squad camp opener spell <name>
+-- [slot] (words, or one word with underscores: foe_lullaby, dia). Char var SQUAD_PULLSPELL_<mate id> = the spell id, 0 = the
+-- usual list. trust_controller.cpp campPullSpell tries it first, when the mate knows it and it is ready; else the list.
+function SQUAD_CAMPX.spellIdOf(words)
+    local parts = {}
+    for _, w in ipairs(words) do
+        if w ~= nil and w ~= '' then
+            parts[#parts + 1] = string.lower(tostring(w))
+        end
+    end
+
+    if #parts == 0 then
+        return nil
+    end
+
+    local joined = table.concat(parts, '_'):gsub('%s+', '_')
+    local spaced = joined:gsub('_', ' ')
+    local byName = rawget(_G, 'SquadSpellIdByName')
+    for _, name in ipairs({ joined, spaced }) do
+        if type(byName) == 'function' then
+            local ok, id = pcall(byName, name)
+            if ok and type(id) == 'number' and id > 0 then
+                return id
+            end
+        end
+    end
+
+    local key = string.upper(joined):gsub("'", '')
+    local id = xi.magic and xi.magic.spell and xi.magic.spell[key] or nil
+    return type(id) == 'number' and id > 0 and id or nil
+end
+
+-- the mate (slot) and the spell words from "!squad camp opener spell <words...> [slot]"; who defaults to the puller
+function SQUAD_CAMPX.openerSpellArgs(args, puller)
+    local words, who = {}, nil
+    for i = 1, 4 do
+        local w = args[i]
+        local n = tonumber(w or '')
+        if n ~= nil then
+            who = math.floor(n) -- (a number is the slot: spell names have none)
+        elseif w ~= nil and w ~= '' then
+            words[#words + 1] = w
+        end
+    end
+
+    return words, who or puller or 0
+end
+
+-- set (id) or clear (0) the pull spell of mate `who`, kept for it and put on it now if it is out
+function SQUAD_CAMPX.setOpenerSpell(player, who, id)
+    player:setCharVar('SQUAD_PULLSPELL_' .. who, id)
+    for _, trust in ipairs(squadTrusts(player)) do
+        if trust:getLocalVar('SQUAD_ID') == who then
+            trust:setLocalVar('SQUAD_PULL_SPELL', id)
+        end
+    end
+end
+
+-- (2026-12-05, servermenu 1.58) the menu's Ready HP and Opener spell. A game chat line holds at most 150 bytes, so the spell
+-- list goes in parts. Lines (an older menu ignores them):
+--   squadpanel:campreadyhp|<HP % needed, 0 = no wait>|<1 = set by you, 0 = the default>
+--   squadpanel:pullspell|<the current puller's chosen spell id, 0 = the usual list>
+--   squadpanel:pullspells|<part>/<parts>|<id>=<name>;<id>=<name>...   (0/0 = no puller out, or it knows none)
+SQUAD_CAMPX.LINE_MAX = 150
+
+function SQUAD_CAMPX.readyLine(player)
+    return string.format('squadpanel:campreadyhp|%d|%d', SQUAD_CAMPX.readyHp(player), player:getCharVar('SQUAD_CAMP_READY_HP') ~= 0 and 1 or 0)
+end
+
+function SQUAD_CAMPX.pullSpellLine(player)
+    local c = camps[player:getID()]
+    local who = c and c.puller or 0
+    return string.format('squadpanel:pullspell|%d', who ~= 0 and player:getCharVar('SQUAD_PULLSPELL_' .. who) or 0)
+end
+
+-- the spells the current puller (a mate that is out) can open with, from SquadPullSpellChoices (xi_map 2026-12-05)
+function SQUAD_CAMPX.pullSpellChoices(player)
+    local c = camps[player:getID()]
+    local who = c and c.puller or 0
+    local choices = rawget(_G, 'SquadPullSpellChoices')
+    if who == 0 or type(choices) ~= 'function' then
+        return {}
+    end
+
+    for _, trust in ipairs(squadTrusts(player)) do
+        if trust:getLocalVar('SQUAD_ID') == who then
+            local ok, list = pcall(choices, trust)
+            return ok and type(list) == 'table' and list or {}
+        end
+    end
+
+    return {}
+end
+
+-- the pullspells lines for a list of { id, name }
+function SQUAD_CAMPX.pullSpellsLines(list)
+    local entries = {}
+    for _, row in ipairs(list) do
+        local name = tostring(row.name or ''):gsub('[|;=]', ' ')
+        if tonumber(row.id) and name ~= '' then
+            entries[#entries + 1] = string.format('%d=%s', row.id, name)
+        end
+    end
+
+    local parts, cur = {}, {}
+    local room = SQUAD_CAMPX.LINE_MAX - #'squadpanel:pullspells|99/99|'
+    local used = 0
+    for _, e in ipairs(entries) do
+        if #cur > 0 and used + 1 + #e > room then
+            parts[#parts + 1] = table.concat(cur, ';')
+            cur, used = {}, 0
+        end
+
+        cur[#cur + 1] = e
+        used = used + (#cur > 1 and 1 or 0) + #e
+    end
+
+    if #cur > 0 then
+        parts[#parts + 1] = table.concat(cur, ';')
+    end
+
+    if #parts == 0 then
+        return { 'squadpanel:pullspells|0/0|' }
+    end
+
+    local lines = {}
+    for i, p in ipairs(parts) do
+        lines[i] = string.format('squadpanel:pullspells|%d/%d|%s', i, #parts, p)
+    end
+
+    return lines
+end
+
+-- say the Ready HP / Opener spell lines (all when force, else only what changed)
+function SQUAD_CAMPX.pushReadySpell(player, force)
+    SQUAD_CAMPX.lastExtra = SQUAD_CAMPX.lastExtra or {}
+    for _, extra in ipairs({ SQUAD_CAMPX.readyLine(player), SQUAD_CAMPX.pullSpellLine(player) }) do
+        local key = player:getID() .. extra:match('^squadpanel:(%a+)')
+        if force or SQUAD_CAMPX.lastExtra[key] ~= extra then
+            SQUAD_CAMPX.lastExtra[key] = extra
+            say(player, extra)
+        end
+    end
+
+    local lines = SQUAD_CAMPX.pullSpellsLines(SQUAD_CAMPX.pullSpellChoices(player))
+    local joined = table.concat(lines, '\n')
+    local key = player:getID() .. 'pullspells'
+    if force or SQUAD_CAMPX.lastExtra[key] ~= joined then
+        SQUAD_CAMPX.lastExtra[key] = joined
+        for _, l in ipairs(lines) do
+            say(player, l)
+        end
+    end
+end
 -- (F23, 2026-11-27) squadpanel:camprange|<yalms>|<1 = set with !squad camp range or the menu, 0 = the default>: the pull search
 -- radius from the camp (flat, CAMP_MAX_DY up or down). Not the camp's fight leash (30) or fight reach (20).
 function SQUAD_CAMPX.rangeLine(player)
@@ -2182,10 +2379,15 @@ local function campTick(mob)
     for _, member in ipairs(everyone) do
         if member:getObjType() == xi.objType.PC and squadCampWaitsFor(player, member) then
             local who = member:getID() == player:getID() and 'you' or member:getName()
+            local needHp = SQUAD_CAMPX.readyHp(player)
             SQUAD_CAMPX.wait(player, c, puller, 'pc' .. member:getID(), string.format('waiting for %s: HP %d%%%s', who,
                 percentOf(member, 'getHP', 'getMaxHP'), player:getCharVar('SQUAD_CAMP_WAIT') == 1
                     and string.format(', MP %d%% (camp wait is on: full HP/MP, not resting)', percentOf(member, 'getMP', 'getMaxMP'))
-                    or string.format(' (needs %d%%)', CAMP_READY_HP)))
+                    or string.format(' (needs %d%%, !squad camp readyhp)', needHp)))
+            if percentOf(member, 'getHP', 'getMaxHP') < needHp then
+                SQUAD_CAMPX.topUp(player, c, member) -- (2026-12-04) a healer mate cures them
+            end
+
             c.nextPull = now + 5
             return
         end
@@ -2205,7 +2407,8 @@ local function campTick(mob)
     local healerSet = SQUAD_CAMPX.healerSet(player, trusts)
     for _, trust in ipairs(trusts) do
         local needMp = SQUAD_CAMPX.mpNeed(player, trust, healerSet)
-        if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < CAMP_READY_HP or
+        local needHp = SQUAD_CAMPX.readyHp(player)
+        if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
             (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < needMp) then
             local name = trust:getPacketName()
             local text
@@ -2213,7 +2416,10 @@ local function campTick(mob)
                 text = string.format('waiting for %s: knocked out (raise, or dismiss and call it)', name)
             else
                 text = string.format('waiting for %s: HP %d%% MP %d%% (needs %d%% HP, %d%% MP%s)', name, percentOf(trust, 'getHP', 'getMaxHP'),
-                    percentOf(trust, 'getMP', 'getMaxMP'), CAMP_READY_HP, needMp, healerSet and healerSet[trust:getID()] and ', Healer MP' or '')
+                    percentOf(trust, 'getMP', 'getMaxMP'), needHp, needMp, healerSet and healerSet[trust:getID()] and ', Healer MP' or '')
+                if percentOf(trust, 'getHP', 'getMaxHP') < needHp then
+                    SQUAD_CAMPX.topUp(player, c, trust) -- (2026-12-04) a healer mate cures it
+                end
             end
 
             SQUAD_CAMPX.wait(player, c, puller, 'mate' .. trust:getID(), text)
@@ -6278,6 +6484,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-03) what the puller waits for and Avoid links, before campst
         say(player, SQUAD_CAMPX.waitLine(player))
         say(player, SQUAD_CAMPX.linksLine(player))
+        SQUAD_CAMPX.pushReadySpell(player, true) -- (2026-12-05, servermenu 1.58) Ready HP and Opener spell
         say(player, SQUAD_CAMPX.line(player))
         SQUAD_CAMPX.last = SQUAD_CAMPX.last or {}
         SQUAD_CAMPX.last[player:getID()] = SQUAD_CAMPX.line(player)
@@ -6388,6 +6595,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- idlerest = !squad idlerest and idlerest|; withyou = !squad position <slot> withyou (needs SquadHealerEngine)
         -- (2026-12-03) puppet = !squad puppet ui and the squadpup: lines (servermenu 1.53: a Puppetmaster's Automaton view)
         say(player, 'squadpanel:cap2|campwait,avoidlinks,idlerest' .. (rawget(_G, 'SquadHealerEngine') ~= nil and ',withyou' or '')
+            .. ',readyhp' .. (rawget(_G, 'SquadPullSpellChoices') ~= nil and ',pullspell' or '')
             .. ((rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.engineReady()) and ',puppet' or '')
             .. (rawget(_G, 'SQUAD_CIPHERS') ~= nil and ',cipher' or '') -- (2026-12-03) cipher = !squad cipher and the squadsheet:cipher lines (servermenu 1.54)
             -- (2026-12-04, squad bags step 6) food1 = !squad food ui and the squadfood: lines (servermenu 1.55: the profile's
@@ -6716,7 +6924,36 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local c = camps[charId]
             local who = tonumber(arg3 or '') or (c and c.puller or 0)
             local pick = SQUAD_CAMPX.OPENERS[string.lower(arg2 or '')]
-            if who == 0 then
+            -- (2026-12-04) !squad camp opener spell <name> [slot]: which spell (also sets the opener to Spell); "spell auto" clears it
+            local spellWords, spellWho = SQUAD_CAMPX.openerSpellArgs({ arg3, arg4, arg5, arg6 }, c and c.puller or 0)
+            if pick == 2 and #spellWords > 0 then
+                who = spellWho
+                local word = string.lower(spellWords[1])
+                local id = (word == 'auto' or word == 'list' or word == 'default') and 0 or SQUAD_CAMPX.spellIdOf(spellWords)
+                if who == 0 then
+                    say(player, 'Choose a mate as the puller first (!squad camp puller <slot>), or name one: !squad camp opener spell <name> <slot>.')
+                elseif id == nil then
+                    say(player, string.format('No spell called "%s". Write it as in game, e.g. !squad camp opener spell foe_lullaby (or "auto" for the usual list).',
+                        table.concat(spellWords, ' ')))
+                else
+                    player:setCharVar('SQUAD_PULLOPEN_' .. who, 2)
+                    for _, trust in ipairs(squadTrusts(player)) do
+                        if trust:getLocalVar('SQUAD_ID') == who then
+                            trust:setLocalVar('SQUAD_PULL_OPENER', 2)
+                        end
+                    end
+                    SQUAD_CAMPX.setOpenerSpell(player, who, id)
+                    say(player, id == 0 and 'The puller opens with a spell from the usual list (Elegy / Requiem for a Bard, then Dia, Bio, Poison, a tier one nuke).'
+                        or string.format('The puller opens with %s when it knows it and it is ready; else a spell from the usual list, else as on Auto.',
+                            table.concat(spellWords, ' ')))
+                end
+                pick = nil
+                who = -1 -- (said)
+            end
+
+            if who == -1 then
+                SQUAD_CAMPX.push(player, true)
+            elseif who == 0 then
                 say(player, 'Choose a mate as the puller first (!squad camp puller <slot>), or name one: !squad camp opener <auto|ranged|spell|provoke> <slot>.')
             elseif pick ~= nil then
                 player:setCharVar('SQUAD_PULLOPEN_' .. who, pick)
@@ -6852,6 +7089,25 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             else
                 say(player, string.format('Before a pull every mate with MP needs %d%% MP. !squad camp healermp <0-100> sets the healers\' own need.', SQUAD_CAMPX.READY_MP))
             end
+        elseif what == 'readyhp' then
+            -- (2026-12-04, Discord Jaymz) the HP (%) everyone needs before a pull (char var SQUAD_CAMP_READY_HP = value + 1; unset:
+            -- SQUAD_CAMPX.READY_HP). 0 = never wait for HP. While the camp waits for someone's HP, a healer mate cures them.
+            local word = string.lower(arg2 or '')
+            local n = tonumber(word)
+            if word == 'default' then
+                player:setCharVar('SQUAD_CAMP_READY_HP', 0)
+            elseif n and n >= 0 and n <= 100 then
+                player:setCharVar('SQUAD_CAMP_READY_HP', math.floor(n) + 1)
+            elseif word ~= '' then
+                say(player, 'Ready HP: !squad camp readyhp <0-100 | default>')
+                return
+            end
+
+            local need = SQUAD_CAMPX.readyHp(player)
+            SQUAD_CAMPX.push(player, true) -- (servermenu 1.58: the menu's Ready HP follows the command)
+            say(player, need > 0
+                and string.format('Before a pull everyone needs %d%% HP (a player who rests is not waited for). While the camp waits, a healer mate cures who is short. (!squad camp readyhp <0-100>, 0 = do not wait, default = %d)', need, SQUAD_CAMPX.READY_HP)
+                or 'The puller does not wait for anyone\'s HP before a pull (!squad camp readyhp <1-100> or default to wait again).')
         elseif what == 'move' then -- (not 'here': "!squad camp here" sets a new camp, as it always did)
             -- (F7, 2026-11-25) the camp moves to where you stand; the puller, the picks and Start / Pause stay as they were
             local c = camps[charId]
@@ -6874,7 +7130,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             if type(xi.squad.pack) == 'table' then
                 pcall(xi.squad.pack.onCommand, player, 'hold')
             end
-            say(player, 'Who pulls: !squad pull <slot>  (a mate)  or  !squad pull <bot name>  or  !squad pull me  |  !squad camp off  |  !squad camp pause|resume|status|move|range <yalms>|want <Monster_Name or any>|pullat <HP %>|healermp <MP %>')
+            say(player, 'Who pulls: !squad pull <slot>  (a mate)  or  !squad pull <bot name>  or  !squad pull me  |  !squad camp off  |  !squad camp pause|resume|status|move|range <yalms>|want <Monster_Name or any>|pullat <HP %>|healermp <MP %>|readyhp <HP %>|opener spell <name>')
         end
 
         SQUAD_CAMPX.push(player, true) -- (F7) the menu's compact controls follow the command

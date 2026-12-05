@@ -1991,6 +1991,40 @@ auto squadKnownActions(CLuaBaseEntity* mate) -> sol::table
     return out;
 }
 
+// (2026-12-05, servermenu 1.58 "Opener spell") the spells a squad mate can open a camp pull with: what trust_controller.cpp
+// campPullSpell accepts as a chosen spell (in its debuff, damage or -ga list, and it can go on a monster). { { id, name }, ... }
+auto squadPullSpellChoices(CLuaBaseEntity* mate) -> sol::table
+{
+    auto  out    = ::lua.create_table();
+    auto* PTrust = toSquadMate(mate);
+    if (PTrust == nullptr || PTrust->SpellContainer == nullptr)
+    {
+        return out;
+    }
+
+    std::set<uint16> seen;
+    int              n    = 0;
+    auto*            cont = PTrust->SpellContainer;
+    for (const auto* list : { &cont->m_debuffList, &cont->m_damageList, &cont->m_gaList })
+    {
+        for (const auto spellId : *list)
+        {
+            auto* PSpell = spell::GetSpell(spellId);
+            if (PSpell == nullptr || !PSpell->canTargetEnemy() || !seen.insert(static_cast<uint16>(spellId)).second)
+            {
+                continue;
+            }
+
+            auto row    = ::lua.create_table();
+            row["id"]   = static_cast<uint16>(spellId);
+            row["name"] = PSpell->getName();
+            out[++n]    = row;
+        }
+    }
+
+    return out;
+}
+
 // ---- Thin C++ step 1: the engine calls squad_logic.lua needs (stable signatures, no decisions) ----
 
 // Lua: SquadSpellIdByName(name) -> spell id | nil (the server's spell name table)
@@ -2486,6 +2520,8 @@ class SquadModule : public CPPModule
         // 16 bit of 16 + mask), the immunity conditions (IMMUNE_TO, NOT_IMMUNE_TO, PHYSICAL_IMMUNE, MAGIC_IMMUNE), a wake rule's
         // enemy target, a squad wyvern's breath rules, adds only inside a camp, area buffs to the highest tier
         ::lua.set_function("SquadHealerEngine", []() -> int32 { return 1; });
+        // (2026-12-05) marker: the conditions PHYSICAL_TAKES / MAGIC_TAKES (the subject takes physical / magic damage)
+        ::lua.set_function("SquadDmgTakeEngine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
         // squad_ciphers.lua keeps a chosen look for later on an older one
         ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });
@@ -2527,6 +2563,7 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadHasPet", squadHasPet);
         ::lua.set_function("SquadDismissMate", squadDismissMate);
         ::lua.set_function("SquadKnownActions", squadKnownActions); // the profile window's spells and abilities
+        ::lua.set_function("SquadPullSpellChoices", squadPullSpellChoices); // (2026-12-05) the menu's Opener spell list
         ::lua.set_function("SquadRefreshLook", squadRefreshLook); // re-send a mate's look after zoning (see above)
         ::lua.set_function("SquadLevelSync", squadLevelSync);
         ::lua.set_function("SquadSyncLevelled", squadSyncLevelled);

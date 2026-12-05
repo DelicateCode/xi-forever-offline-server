@@ -13,8 +13,17 @@ m:addOverrideByEra('xi.job_utils.paladin.useRampart', {
         local defense  = math.floor((player:getMainLvl() - 1) / 4 + 5)
 
         -- Barrier is VIT * (1 + 0.5 * (members buffed - 1))
+        -- XI: Forever Offline (2026-12-04, Discord Art-Machine: a squad Paladin's Rampart gave "KO" and no effect):
+        -- getPartyWithTrusts works on a player only; a trust (a squad mate) got nil, the script stopped here, nobody got
+        -- Rampart and the message fell back to effect 0 (KO). A trust counts its master's party, which it is part of.
+        local partyOf = player
+        if not player:isPC() and player:getMaster() ~= nil and player:getMaster():isPC() then
+            partyOf = player:getMaster()
+        end
+
+        local party   = partyOf:isPC() and partyOf:getPartyWithTrusts() or nil
         local members = 0
-        for _, member in pairs(player:getPartyWithTrusts()) do
+        for _, member in pairs(party or { player }) do
             if
                 member:isAlive() and
                 player:checkDistance(member) <= ability:getRadius()

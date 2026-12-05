@@ -232,6 +232,8 @@ R.CONDITIONS =
     -- SLOW, BLIND, SILENCE, SLEEP...), or takes no physical / magic damage: "Its enemy: is not immune to Slow -> Slow".
     -- R.healerReady
     IMMUNE_TO = 'immunity', NOT_IMMUNE_TO = 'immunity', PHYSICAL_IMMUNE = 'none', MAGIC_IMMUNE = 'none',
+    -- (2026-12-05, Discord Jaymz) the opposites: it takes physical / magic damage (not fully immune). R.dmgTakeReady
+    PHYSICAL_TAKES = 'none', MAGIC_TAKES = 'none',
     -- (F2, 2026-11-25) counts, { cmp = AT_LEAST | EXACTLY | AT_MOST | MORE_THAN | FEWER_THAN, count = n, ... }:
     --   PARTY_COUNT { status = NAME or 'ASLEEP' (Sleep, Sleep II, Lullaby) or nil (everyone) }: living party members within
     --               20 yalms of the mate, the mate included, e.g. { status = 'ASLEEP', cmp = 'AT_LEAST', count = 2 } -> Curaga
@@ -342,6 +344,12 @@ function R.itemProblem(name, target)
     end
 
     return nil
+end
+
+-- (2026-12-05) the conditions "takes physical / magic damage" need the xi_map that registers SquadDmgTakeEngine
+R.DMGTAKE_NAMES = { PHYSICAL_TAKES = true, MAGIC_TAKES = true }
+function R.dmgTakeReady()
+    return type(rawget(_G, 'SquadDmgTakeEngine')) == 'function'
 end
 
 -- (2026-12-03) { immunity = 'SLOW' } -> xi.immunity's bits, or nil
@@ -586,6 +594,10 @@ local function conditionProblem(cond)
 
     if R.HEALER_NAMES[name] and not R.healerReady() then
         return name .. ' needs the updated map server (xi_map, 2026-12-03)'
+    end
+
+    if R.DMGTAKE_NAMES[name] and not R.dmgTakeReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-05)'
     end
 
     -- (F22) the subject: only the keys 1, 2, of and (2026-12-01) orPrev

@@ -51,6 +51,7 @@ public:
     auto         Ability(EntityId target, uint16 abilityid) -> bool override;
     auto         MobSkill(int listId = 0) -> bool;
     auto         TryMobSkill(uint16 skillId, CBattleEntity* PTarget) -> bool;
+    auto         TrySquadHealingBreath() -> bool; // XI: Forever Offline (2026-12-04): a squad dragoon finished a spell
     auto         TryCastSpell() -> bool;
     auto         TrySpecialSkill() -> bool;
     auto         CanFollowTarget(CBattleEntity*) const -> bool;

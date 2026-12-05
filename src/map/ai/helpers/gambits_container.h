@@ -186,6 +186,10 @@ enum class G_CONDITION : uint16
     NOT_IMMUNE_TO      = 68,
     PHYSICAL_IMMUNE    = 69,
     MAGIC_IMMUNE       = 70,
+    // XI: Forever Offline (2026-12-05, Discord Jaymz: "I expected takes magic dmg / is magic immune") the opposites: the subject
+    // (a monster) takes physical / magic damage (it is not fully immune to it; a party member: always)
+    PHYSICAL_TAKES     = 71,
+    MAGIC_TAKES        = 72,
 };
 
 enum class G_REACTION : uint16
@@ -423,6 +427,7 @@ private:
     auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool;
     auto TryTrustSkill(bool dryRun = false) -> bool;                            // (dryRun: XI: Forever Offline, gambits_sata.h)
     auto TrySettingsTrustSkill(CBattleEntity* target, bool dryRun = false) -> bool; // the OPEN_AT_TP .. AT_TP triggers
+    auto TpRuleReady(timer::time_point tick) -> bool;                           // XI: Forever Offline (2026-12-04, squad_tp_rule.h)
     auto WeaponSkillWouldFire() -> bool;                                        // XI: Forever Offline: squad SA/TA pairing
     auto CloserOpening(const CBattleEntity* target) const -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto PotentialCloserReady(const CBattleEntity* target) const -> bool;

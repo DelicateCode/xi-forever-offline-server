@@ -299,4 +299,13 @@ enum State : int32_t
     StateWithYou    = 7, // (2026-12-03) on its spot next to the player (With you)
 };
 
+// (2026-12-04, Discord Jaymz: "a Behind mate with hate runs back and forth") while the enemy attacks a mate with a chosen
+// spot (Behind, TA partner), the mate stands where it is: the enemy turns to it anyway, and running to the front and back
+// again on every hate flip only costs swings. It still closes in when it is out of reach (distance > reach).
+// mode: SQUAD_POSITION; enemyOnIt: the enemy's target is this mate; distance: to the enemy; reach: how close it must be.
+constexpr auto HoldsWhileHated(const int32_t mode, const bool enemyOnIt, const float distance, const float reach) -> bool
+{
+    return enemyOnIt && (mode == Behind || mode == TaPartner) && distance <= reach;
+}
+
 } // namespace squad::position

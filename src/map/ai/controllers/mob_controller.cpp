@@ -446,6 +446,36 @@ auto CMobController::TryMobSkill(const uint16 skillId, CBattleEntity* PTarget) -
     return MobSkill(PActionTarget->entityId(), PMobSkill->getID(), mobSkillReadyTime);
 }
 
+// XI: Forever Offline (2026-12-04, Discord Cove: "my DRG/WHM's wyvern never uses Healing Breath"): a player's wyvern breathes
+// when its dragoon finishes a spell while a party member is low (pets/wyvern.lua, the MAGIC_USE listener). A squad mate's
+// wyvern only had its random moves. CTrustEntity::OnCastFinished calls this for a squad dragoon's wyvern: each healing
+// breath of its list goes through TryMobSkill, which keeps the player's rules (squad_wyvern.h: the support job's kind, the
+// tier for the level, the first member at or under 1/3 or 1/4 HP within 14 yalms). True when a breath started.
+auto CMobController::TrySquadHealingBreath() -> bool
+{
+    if (PMob->objtype != TYPE_PET || PMob->PMaster == nullptr || !PMob->isAlive() || !PMob->PAI->CanChangeState())
+    {
+        return false;
+    }
+
+    auto* PTarget = target().resolve<CBattleEntity>();
+    if (PTarget == nullptr)
+    {
+        PTarget = PMob->PMaster;
+    }
+
+    for (const auto skillId : battleutils::GetMobSkillList(PMob->getMobMod(xi::MobMod::SkillList)))
+    {
+        auto* PSkill = battleutils::GetMobSkill(skillId);
+        if (PSkill != nullptr && PSkill->getName().starts_with("healing_breath") && TryMobSkill(skillId, PTarget))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 auto CMobController::TryCastSpell() -> bool
 {
     TracyZoneScoped;
