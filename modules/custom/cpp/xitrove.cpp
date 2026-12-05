@@ -111,6 +111,19 @@ constexpr int32  MaxEpochPart    = 2147483646; // each of the two world-epoch nu
 
 const std::string GenVar = "[WH]gen";
 
+// Hardcore characters (late/hardcore.lua: [HC]Mode 1 Iron, 2 Steel, 3 Silver, 4 Randomized) do not share the account's
+// trove: "no trades or deliveries from other characters". Each one has its own trove instead: the warehouse_item rows
+// whose `owner` is that character ("<charid>:<creation time as a unix time>", so a later character that gets the same
+// id does not inherit them). '' = the account's shared trove. Everything else - the account row, its lock, revision,
+// request log, the restore fence and the generation tokens - stays per account, so the safety rules are unchanged.
+const std::string HardcoreVar = "[HC]Mode";
+// the same owner text in SQL, for a character `c` (squad bag rescue): '' unless that character is hardcore
+// (a macro: the database layer checks its queries at compile time, so they must stay string literals)
+#define XITROVE_OWNER_OF_W                                                                                                 \
+    "COALESCE((SELECT CONCAT(c.charid, ':', CAST(UNIX_TIMESTAMP(c.timecreated) AS UNSIGNED)) FROM chars c "                \
+    "JOIN char_vars hv ON hv.charid = c.charid AND hv.varname = '[HC]Mode' AND hv.value BETWEEN 1 AND 4 "                  \
+    "WHERE c.charid = w.owner_charid), '')"
+
 // The world epoch: two numbers in server_variables. Made by this module when missing (ensureEpoch), replaced only by
 // the launcher as part of a verified whole-world restore (launcher_trove.py writes the same two names).
 const std::string EpochVarA = "[XITrove]WorldA";
@@ -594,6 +607,7 @@ struct AccountView
     uint64      rev       = 0;
     std::string lockState;
     std::string lockDetail;
+    std::string owner; // '' = the account's shared trove; a hardcore character's own trove otherwise (see HardcoreVar)
 };
 
 auto configuredCapacity() -> uint32
@@ -705,12 +719,58 @@ void persistLock(uint32 accid, const std::string& state, const std::string& deta
                      accid);
 }
 
+auto isHardcore(CCharEntity* PChar) -> bool
+{
+    const auto mode = PChar->getCharVar(HardcoreVar);
+    return mode >= 1 && mode <= 4;
+}
+
+// '' for a normal character; a hardcore character's own owner text (the same text XITROVE_OWNER_OF_W makes); nullopt: unreadable
+auto ownerOf(CCharEntity* PChar) -> std::optional<std::string>
+{
+    if (!isHardcore(PChar))
+    {
+        return std::string();
+    }
+    const auto rset = db::preparedStmt("SELECT CONCAT(charid, ':', CAST(UNIX_TIMESTAMP(timecreated) AS UNSIGNED)) AS owner FROM chars WHERE charid = ?", PChar->id);
+    if (!rset || !rset->next())
+    {
+        return std::nullopt;
+    }
+    return rset->get<std::string>("owner");
+}
+
+// warehouse_item.owner (2026-12-04): added by the server itself when a database from before it is used, so a world
+// never runs XITrove without it (every trove query reads it).
+auto ensureOwnerColumn(std::string& problem) -> bool
+{
+    db::preparedStmt("ALTER TABLE warehouse_item ADD COLUMN IF NOT EXISTS `owner` varchar(24) NOT NULL DEFAULT '' AFTER `accid`");
+    db::preparedStmt("ALTER TABLE warehouse_item ADD INDEX IF NOT EXISTS `accid_owner_id` (`accid`, `owner`, `id`)");
+    const auto rset = db::preparedStmt("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
+                                       "AND TABLE_NAME = 'warehouse_item' AND COLUMN_NAME = 'owner'");
+    if (!rset || !rset->next() || rset->get<uint32>("n") != 1)
+    {
+        problem = "warehouse_item has no owner column and it could not be added (hardcore characters' own troves)";
+        return false;
+    }
+    return true;
+}
+
 // Reads (and on first use makes) the account's row, and checks that the row belongs to this account and not to an
 // earlier account that had the same id (account ids are handed out as MAX(id) + 1, and co-op visitor accounts are
 // deleted). Call only after eligibility(). Returns "" or a refusal code.
+// (2026-12-04) view.owner: which trove of the account this character uses (see HardcoreVar).
 auto loadAccount(CCharEntity* PChar, AccountView& view) -> std::string
 {
     view.accid = PChar->accid;
+    if (const auto owner = ownerOf(PChar))
+    {
+        view.owner = *owner;
+    }
+    else
+    {
+        return "busy";
+    }
 
     for (int attempt = 0; attempt < 2; ++attempt)
     {
@@ -1480,7 +1540,7 @@ auto apiInfo(CLuaBaseEntity* player) -> sol::table
         }
     }
 
-    const auto used = db::preparedStmt("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ?", view.accid);
+    const auto used = db::preparedStmt("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND owner = ?", view.accid, view.owner);
     if (!used || !used->next())
     {
         return refuse("busy");
@@ -1497,6 +1557,7 @@ auto apiInfo(CLuaBaseEntity* player) -> sol::table
     out["locked"]     = view.lockState;
     out["lockDetail"] = view.lockDetail;
     out["canTransfer"] = block.empty();
+    out["own"]        = !view.owner.empty(); // a hardcore character's own trove
     out["block"]      = block;
     return out;
 }
@@ -1531,11 +1592,12 @@ auto apiPage(CLuaBaseEntity* player, sol::object afterIdArg, sol::object countAr
     // (a squad bag: only that mate's rows; "? = 0" takes the trove's mate number, 0, so both forms bind the same values)
     const auto rset = db::preparedStmt(db::selected(store.mate != 0
                                                         ? db::Query("SELECT id, itemid, quantity, signature, extra FROM warehouse_squad_item "
-                                                                    "WHERE accid = ? AND mate_id = ? AND id > ? ORDER BY id LIMIT ?")
+                                                                    "WHERE accid = ? AND mate_id = ? AND ? IS NOT NULL AND id > ? ORDER BY id LIMIT ?")
                                                         : db::Query("SELECT id, itemid, quantity, signature, extra FROM warehouse_item "
-                                                                    "WHERE accid = ? AND ? = 0 AND id > ? ORDER BY id LIMIT ?")),
+                                                                    "WHERE accid = ? AND ? = 0 AND owner = ? AND id > ? ORDER BY id LIMIT ?")),
                                        view.accid,
                                        store.mate,
+                                       view.owner,
                                        *afterId,
                                        *count + 1);
     if (!rset)
@@ -1612,11 +1674,12 @@ auto apiItem(CLuaBaseEntity* player, sol::object rowIdArg, sol::object mateArg =
     }
 
     const auto rset = db::preparedStmt(db::selected(store.mate != 0
-                                                        ? db::Query("SELECT id, itemid, quantity, signature, extra, from_charid, stored_at FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ?")
-                                                        : db::Query("SELECT id, itemid, quantity, signature, extra, from_charid, stored_at FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0")),
+                                                        ? db::Query("SELECT id, itemid, quantity, signature, extra, from_charid, stored_at FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL")
+                                                        : db::Query("SELECT id, itemid, quantity, signature, extra, from_charid, stored_at FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ?")),
                                        *rowId,
                                        view.accid,
-                                       store.mate);
+                                       store.mate,
+                                       view.owner);
     if (!rset)
     {
         return refuse("busy");
@@ -2169,10 +2232,11 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
 
                 XITROVE_FAULT(2, "capacity");
                 const auto used = must(db::preparedStmt(db::selected(store.mate != 0
-                                                                         ? db::Query("SELECT COUNT(*) AS n FROM warehouse_squad_item WHERE accid = ? AND mate_id = ?")
-                                                                         : db::Query("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND ? = 0")),
+                                                                         ? db::Query("SELECT COUNT(*) AS n FROM warehouse_squad_item WHERE accid = ? AND mate_id = ? AND ? IS NOT NULL")
+                                                                         : db::Query("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND ? = 0 AND owner = ?")),
                                                         view.accid,
-                                                        store.mate),
+                                                        store.mate,
+                                                        view.owner),
                                        "capacity");
                 if (!used->next() || used->get<uint32>("n") >= store.capacity)
                 {
@@ -2229,8 +2293,9 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
                 }
                 else
                 {
-                    mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, ?, ?, ?)",
+                    mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, ?, ?, ?, ?)",
                                                 view.accid,
+                                                view.owner,
                                                 static_cast<uint16>(*itemId),
                                                 *qty,
                                                 signature,
@@ -2465,11 +2530,12 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
 
     // the stored stack, owned by this account (another account's row id answers like a missing one)
     const auto stored = db::preparedStmt(db::selected(store.mate != 0
-                                                          ? db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ?")
-                                                          : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0")),
+                                                          ? db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL")
+                                                          : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ?")),
                                          *rowId,
                                          view.accid,
-                                         store.mate);
+                                         store.mate,
+                                         view.owner);
     if (!stored)
     {
         return refuse("busy");
@@ -2550,11 +2616,12 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
                 // the row again, locked: it must still be what the item was built from
                 XITROVE_FAULT(2, "item row lock");
                 const auto row = must(db::preparedStmt(db::selected(store.mate != 0
-                                                                        ? db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? FOR UPDATE")
-                                                                        : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 FOR UPDATE")),
+                                                                        ? db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL FOR UPDATE")
+                                                                        : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? FOR UPDATE")),
                                                        *rowId,
                                                        view.accid,
-                                                       store.mate),
+                                                       store.mate,
+                                                       view.owner),
                                       "item row lock");
                 if (!row->next())
                 {
@@ -2570,11 +2637,12 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
                 if (!partial)
                 {
                     mustAffect(db::preparedStmt(db::selected(store.mate != 0
-                                                                 ? db::Query("DELETE FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND quantity = ?")
-                                                                 : db::Query("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND quantity = ?")),
+                                                                 ? db::Query("DELETE FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL AND quantity = ?")
+                                                                 : db::Query("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? AND quantity = ?")),
                                                 *rowId,
                                                 view.accid,
                                                 store.mate,
+                                                view.owner,
                                                 storedQty),
                                1,
                                "item delete");
@@ -2582,12 +2650,13 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
                 else
                 {
                     mustAffect(db::preparedStmt(db::selected(store.mate != 0
-                                                                 ? db::Query("UPDATE warehouse_squad_item SET quantity = ? WHERE id = ? AND accid = ? AND mate_id = ? AND quantity = ?")
-                                                                 : db::Query("UPDATE warehouse_item SET quantity = ? WHERE id = ? AND accid = ? AND ? = 0 AND quantity = ?")),
+                                                                 ? db::Query("UPDATE warehouse_squad_item SET quantity = ? WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL AND quantity = ?")
+                                                                 : db::Query("UPDATE warehouse_item SET quantity = ? WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? AND quantity = ?")),
                                                 left,
                                                 *rowId,
                                                 view.accid,
                                                 store.mate,
+                                                view.owner,
                                                 storedQty),
                                1,
                                "item update");
@@ -2864,8 +2933,9 @@ auto apiMerge(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg
                 std::map<uint16, uint64> sumBefore;
                 {
                     const auto all = must(db::preparedStmt("SELECT id, itemid, quantity, signature, extra, from_charid, CAST(stored_at AS CHAR) AS stored_text "
-                                                           "FROM warehouse_item WHERE accid = ? ORDER BY itemid, id FOR UPDATE",
-                                                           view.accid),
+                                                           "FROM warehouse_item WHERE accid = ? AND owner = ? ORDER BY itemid, id FOR UPDATE",
+                                                           view.accid,
+                                                           view.owner),
                                           "rows lock");
                     while (all->next())
                     {
@@ -2955,11 +3025,11 @@ auto apiMerge(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg
 
                     if (row.after == 0)
                     {
-                        mustAffect(db::preparedStmt("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND quantity = ?", row.id, view.accid, row.qty), 1, "merge delete");
+                        mustAffect(db::preparedStmt("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ? AND quantity = ?", row.id, view.accid, view.owner, row.qty), 1, "merge delete");
                     }
                     else
                     {
-                        mustAffect(db::preparedStmt("UPDATE warehouse_item SET quantity = ? WHERE id = ? AND accid = ? AND quantity = ?", row.after, row.id, view.accid, row.qty),
+                        mustAffect(db::preparedStmt("UPDATE warehouse_item SET quantity = ? WHERE id = ? AND accid = ? AND owner = ? AND quantity = ?", row.after, row.id, view.accid, view.owner, row.qty),
                                    1,
                                    "merge update");
                     }
@@ -2990,8 +3060,9 @@ auto apiMerge(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg
                 // the proof, from the database itself: every item still has its sum, and exactly `freed` rows are gone
                 XITROVE_FAULT(5, "merge check");
                 {
-                    const auto sums = must(db::preparedStmt("SELECT itemid, CAST(SUM(quantity) AS UNSIGNED) AS q, COUNT(*) AS n FROM warehouse_item WHERE accid = ? GROUP BY itemid",
-                                                            view.accid),
+                    const auto sums = must(db::preparedStmt("SELECT itemid, CAST(SUM(quantity) AS UNSIGNED) AS q, COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND owner = ? GROUP BY itemid",
+                                                            view.accid,
+                                                            view.owner),
                                            "merge check");
                     uint64      rowsNow  = 0;
                     std::size_t itemsNow = 0;
@@ -3239,11 +3310,12 @@ auto apiBagMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidA
 
     // the stored stack, in the place it is said to be
     const auto stored = db::preparedStmt(db::selected(from.mate != 0
-                                                          ? db::Query("SELECT itemid, quantity, signature, extra, from_charid FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ?")
-                                                          : db::Query("SELECT itemid, quantity, signature, extra, from_charid FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0")),
+                                                          ? db::Query("SELECT itemid, quantity, signature, extra, from_charid FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL")
+                                                          : db::Query("SELECT itemid, quantity, signature, extra, from_charid FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ?")),
                                          *rowId,
                                          view.accid,
-                                         from.mate);
+                                         from.mate,
+                                         view.owner);
     if (!stored)
     {
         return refuse("busy");
@@ -3300,11 +3372,12 @@ auto apiBagMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidA
 
                 XITROVE_FAULT(2, "item row lock");
                 const auto row = must(db::preparedStmt(db::selected(from.mate != 0
-                                                                        ? db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? FOR UPDATE")
-                                                                        : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 FOR UPDATE")),
+                                                                        ? db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL FOR UPDATE")
+                                                                        : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? FOR UPDATE")),
                                                        *rowId,
                                                        view.accid,
-                                                       from.mate),
+                                                       from.mate,
+                                                       view.owner),
                                       "item row lock");
                 if (!row->next())
                 {
@@ -3318,10 +3391,11 @@ auto apiBagMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidA
 
                 XITROVE_FAULT(3, "capacity");
                 const auto used = must(db::preparedStmt(db::selected(to.mate != 0
-                                                                         ? db::Query("SELECT COUNT(*) AS n FROM warehouse_squad_item WHERE accid = ? AND mate_id = ?")
-                                                                         : db::Query("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND ? = 0")),
+                                                                         ? db::Query("SELECT COUNT(*) AS n FROM warehouse_squad_item WHERE accid = ? AND mate_id = ? AND ? IS NOT NULL")
+                                                                         : db::Query("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND ? = 0 AND owner = ?")),
                                                         view.accid,
-                                                        to.mate),
+                                                        to.mate,
+                                                        view.owner),
                                        "capacity");
                 if (!used->next() || used->get<uint32>("n") >= to.capacity)
                 {
@@ -3332,11 +3406,12 @@ auto apiBagMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidA
                 if (!partial)
                 {
                     mustAffect(db::preparedStmt(db::selected(from.mate != 0
-                                                                 ? db::Query("DELETE FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND quantity = ?")
-                                                                 : db::Query("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND quantity = ?")),
+                                                                 ? db::Query("DELETE FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL AND quantity = ?")
+                                                                 : db::Query("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? AND quantity = ?")),
                                                 *rowId,
                                                 view.accid,
                                                 from.mate,
+                                                view.owner,
                                                 storedQty),
                                1,
                                "item delete");
@@ -3344,12 +3419,13 @@ auto apiBagMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidA
                 else
                 {
                     mustAffect(db::preparedStmt(db::selected(from.mate != 0
-                                                                 ? db::Query("UPDATE warehouse_squad_item SET quantity = ? WHERE id = ? AND accid = ? AND mate_id = ? AND quantity = ?")
-                                                                 : db::Query("UPDATE warehouse_item SET quantity = ? WHERE id = ? AND accid = ? AND ? = 0 AND quantity = ?")),
+                                                                 ? db::Query("UPDATE warehouse_squad_item SET quantity = ? WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL AND quantity = ?")
+                                                                 : db::Query("UPDATE warehouse_item SET quantity = ? WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? AND quantity = ?")),
                                                 left,
                                                 *rowId,
                                                 view.accid,
                                                 from.mate,
+                                                view.owner,
                                                 storedQty),
                                1,
                                "item update");
@@ -3373,8 +3449,9 @@ auto apiBagMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidA
                 }
                 else
                 {
-                    mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, ?, ?, ?)",
+                    mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, ?, ?, ?, ?)",
                                                 view.accid,
+                                                view.owner,
                                                 storedItem,
                                                 *qty,
                                                 signature,
@@ -3973,8 +4050,8 @@ auto apiBagRescue(CLuaBaseEntity* player) -> sol::table
                 }
 
                 XITROVE_FAULT(3, "item insert");
-                mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, itemid, quantity, signature, extra, from_charid) "
-                                            "SELECT w.accid, w.itemid, w.quantity, w.signature, w.extra, w.from_charid FROM warehouse_squad_item w WHERE w.accid = ? "
+                mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) "
+                                            "SELECT w.accid, " XITROVE_OWNER_OF_W ", w.itemid, w.quantity, w.signature, w.extra, w.from_charid FROM warehouse_squad_item w WHERE w.accid = ? "
                                             "AND NOT EXISTS (SELECT 1 FROM squad_mate m WHERE m.id = w.mate_id AND m.charid = w.owner_charid) ORDER BY w.id",
                                             view.accid),
                            stacks,
@@ -4179,8 +4256,8 @@ void registerTestApi()
     t["setEnabled"] = [](bool enabled)
     {
         // as OnInit does when the setting is on: a world that is switched on has an epoch
-        moduleEnabled = enabled && ensureEpoch();
         std::string problem;
+        moduleEnabled = enabled && ensureEpoch() && ensureOwnerColumn(problem);
         mergeAvailable = moduleEnabled && checkEngines({ "warehouse_merge" }, problem);
         bagsAvailable  = moduleEnabled && checkEngines({ "warehouse_squad_item" }, problem);
         stockCache.clear();
@@ -4935,6 +5012,10 @@ class XiTroveModule : public CPPModule
             if (checkEngines(TransferTables, problem) && !ensureEpoch())
             {
                 problem = "the world epoch could not be made or read (server_variables)";
+            }
+            if (problem.empty())
+            {
+                ensureOwnerColumn(problem);
             }
             if (problem.empty())
             {

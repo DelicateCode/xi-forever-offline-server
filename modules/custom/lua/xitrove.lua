@@ -810,7 +810,9 @@ local function plain(player, out)
         local ok, r = pcall(fn, player)
         if ok and type(r) == 'table' then
             if r.ok == true then
-                text = string.format('XITrove: %d of %d slots used. Open the XITrove addon with /trove to move items.',
+                -- (2026-12-04) a hardcore character has its own trove, not the account's (xitrove.cpp HardcoreVar)
+                text = string.format('%s: %d of %d slots used. Open the XITrove addon with /trove to move items.',
+                    r.own and 'Your own trove (hardcore: not shared with your other characters)' or 'XITrove',
                     tonumber(r.used) or 0, tonumber(r.capacity) or 0)
             elseif r.code == 'visitor' then
                 text = 'Your trove stays in your home world while you are visiting.'

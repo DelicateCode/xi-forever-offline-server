@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS `warehouse_account` (
 CREATE TABLE IF NOT EXISTS `warehouse_item` (
   `id`          int(10) unsigned     NOT NULL AUTO_INCREMENT,
   `accid`       int(10) unsigned     NOT NULL,
+  `owner`       varchar(24)          NOT NULL DEFAULT '',             -- '' = the account's trove; '<charid>:<created>' = a hardcore character's own
   `itemid`      smallint(5) unsigned NOT NULL,
   `quantity`    int(10) unsigned     NOT NULL,
   `signature`   varchar(20)          NOT NULL DEFAULT '',
@@ -34,8 +35,13 @@ CREATE TABLE IF NOT EXISTS `warehouse_item` (
   `from_charid` int(10) unsigned     NOT NULL DEFAULT 0,              -- who deposited it (not `charid`, see above)
   `stored_at`   datetime             NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `accid_id` (`accid`, `id`)
+  KEY `accid_id` (`accid`, `id`),
+  KEY `accid_owner_id` (`accid`, `owner`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- (2026-12-04) hardcore characters' own troves: a table from before gets the column (the map server also adds it at start)
+ALTER TABLE `warehouse_item` ADD COLUMN IF NOT EXISTS `owner` varchar(24) NOT NULL DEFAULT '' AFTER `accid`;
+ALTER TABLE `warehouse_item` ADD INDEX IF NOT EXISTS `accid_owner_id` (`accid`, `owner`, `id`);
 
 -- Restore fence: the generation of each character that has transferred. The same number is kept in the character's
 -- own char_vars row '[WH]gen' (which travels with every character backup, carry file and passport). Both change in
