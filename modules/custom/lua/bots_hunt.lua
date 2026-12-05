@@ -6,6 +6,10 @@
 --     then the next areas out (La Theine / Konschtat / Tahrongi, Valkurm, Jugner, Buburimu, Qufim ...).
 --   in a bot party (level 10+): 3-6 bots of about the same level team up (a real party: one invites the others),
 --     meet at a camp, the leader pulls, everyone attacks its target, the healer cures, they rest together.
+--     From level 10 a bot that wants exp looks for a party, more often with its level (always from 25). It does not
+--     wait for one: it hunts alone (or crafts, fishes ...) meanwhile and is invited when a party forms. Every party has
+--     a tank, a healer and a damage dealer, and the fewest that set out grows with the level: 3, then 4 at 30, 5 at
+--     35, 6 at 40 (one less after 15 minutes of looking; after 30 it stops looking until it next wants exp).
 -- Real fights through the same packets a game client sends: real exp, level ups, real deaths (then Home Point).
 -- They learn their job's spells as they level (as if they bought the scrolls) and use weapon skills at 100% TP.
 -- Same rules as the field parties: never a monster within 40 yalms of you or Kurami (unless you stand at its
@@ -32,11 +36,25 @@ local MELEE_STOP    = 1.5   -- yalms: a melee bot stops this far from the mob's 
 local HOME_AFTER_DEATH = { 15, 40 } -- seconds dead before "return to Home Point"
 local PULL_IN       = 12    -- yalms: a monster this close to the camp is "at camp" (the party takes it)
 local PARTY_MIN_LVL = 10
+local PARTY_SPAN    = 3     -- levels: a bot party (no Level Sync) takes bots this close to the first one picked
 local PARTY_CHECK   = 20    -- seconds between two "does anyone form a party?" checks
 -- Level Sync (Phoenix rules: the levels in the party within 10 of each other, the target 10+, gear is not synced):
 -- about this share of bot parties are formed that way, synced to their lowest member, as players did
 local SYNC_SHARE    = 0.3
 local SYNC_SPAN     = 10
+-- (2026-12-04, Meli) parties as in the era (2004-2007): past level 10 soloing grew slow, past 20 it was hardly worth it,
+-- and from the 30s a full party was the way to level. A bot that wants exp looks for a party ("seeking"), this share of
+-- the time from these levels; a Beastmaster (it soloed with its pets) much less. (2026-12-04, Meli: "I don't want them
+-- to be idle for no reason") it never waits in town for one: it hunts alone or does its own things, and the party that
+-- forms invites it from there, as players soloed with their seek flag up.
+local PARTY_WANT    = { { 25, 1.0 }, { 20, 0.9 }, { 15, 0.65 }, { PARTY_MIN_LVL, 0.35 } }
+local SOLO_JOBS     = { BST = 0.25 }
+-- the fewest bots a party sets out with, by the first one's level (always a tank, a healer and a damage dealer)
+local PARTY_NEED    = { { 40, 6 }, { 35, 5 }, { 30, 4 }, { 0, 3 } }
+local SEEK_SHORT    = 15 * 60  -- seconds seeking: after this, one less will do (never under 3), as players settled
+local SEEK_GIVE_UP  = 30 * 60  -- ... after this it stops looking, until the next time it wants exp
+local TANK_JOBS     = { PLD = 1, NIN = 1, WAR = 2 } -- who tanks (lower first)
+local HEAL_JOBS     = { WHM = 1, RDM = 2 }          -- who heals
 
 -- where to hunt, by level and nation (0 San d'Oria, 1 Bastok, 2 Windurst)
 local AREAS = {
@@ -322,10 +340,11 @@ local function nationOf(bot)
     return (ok and n) or HOME_NATION[bot:getZoneID()] or 0
 end
 
--- monster levels a bot hunts: alone "easy prey" to "decent challenge"; a party of 3+ "even match" to "tough"
+-- monster levels a bot hunts: alone "easy prey" to "decent challenge"; a party of 3+ "even match" to "tough";
+-- (2026-12-04, Meli) a party of 5-6 (a number: its size) up to "very tough", the monsters full parties chained in the era
 local function levelRange(lvl, party)
     if party then
-        return math.max(1, lvl - 1), lvl + 4
+        return math.max(1, lvl - 1), lvl + ((type(party) == 'number' and party >= 5) and 5 or 4)
     end
 
     return math.max(1, lvl - (lvl <= 10 and 3 or 5)), lvl + (lvl <= 5 and 1 or 0)
@@ -487,6 +506,58 @@ function H.wantsToHunt(bot)
     local chance = lvl < 10 and 0.6 or (lvl < 30 and 0.45 or 0.3)
     return math.random() < chance
 end
+
+-- (2026-12-04, Meli) the bot wants exp: does it look for a party? true: it is seeking (H.tick invites it into a party
+-- that forms). Either way it goes on with its day (bots.lua sends it hunting alone meanwhile): nobody waits in town.
+-- After SEEK_GIVE_UP of looking it stops, until the next time it wants exp.
+function H.lookForParty(bot, st)
+    local t = now()
+    if st.seek then
+        if t - st.seek.since < SEEK_GIVE_UP then
+            return true
+        end
+
+        st.seek = nil
+        print(string.format('[bots] %s found no party in %d min: it stops looking for now', bot:getName(), math.floor(SEEK_GIVE_UP / 60)))
+        return false
+    end
+
+    local lvl, want = bot:getMainLvl(), 0
+    for _, w in ipairs(PARTY_WANT) do
+        if lvl >= w[1] then
+            want = w[2]
+            break
+        end
+    end
+
+    want = want * (SOLO_JOBS[jobOf(bot)] or 1)
+    if want <= 0 or math.random() >= want then
+        return false
+    end
+
+    st.seek = { since = t }
+    print(string.format('[bots] %s (Lv%d %s) looks for a party', bot:getName(), lvl, jobOf(bot)))
+    return true
+end
+
+-- the fewest bots a party of this level sets out with; waited: seconds its first one has been seeking
+local function partyNeed(lvl, waited)
+    local need = 3
+    for _, n in ipairs(PARTY_NEED) do
+        if lvl >= n[1] then
+            need = n[2]
+            break
+        end
+    end
+
+    if (waited or 0) >= SEEK_SHORT then
+        need = need - 1
+    end
+
+    return math.max(3, need)
+end
+
+H.partyNeed = partyNeed
 
 function H.active(st)
     return st.hunt ~= nil
@@ -855,7 +926,7 @@ function H.think(bot, st)
         return
     end
 
-    -- asked to join a bot party: wait (in town) for the invite, a minute at most
+    -- asked to join a bot party: wait (where it is: in town, or out where it hunted alone) for the invite, a minute at most
     if h.phase == 'member' then
         h.waitUntil = h.waitUntil or (t + 60)
         -- (2026-12-03) back from its market errand: its leader invites it again once it is in the party's area
@@ -1075,7 +1146,7 @@ function H.think(bot, st)
 
     h.scanAt = t + SCAN_EVERY
     local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99) -- (a sync party hunts at its lowest member's level)
-    local lo, hi = levelRange(lvl, #party >= 3)
+    local lo, hi = levelRange(lvl, #party >= 3 and #party)
 
     local players = realPlayersIn(zone)
     local best, bestD
@@ -1106,7 +1177,7 @@ function H.think(bot, st)
     h.empty = (h.empty or 0) + 1
     if h.empty >= 6 then
         h.empty = 0
-        local camp = findCamp(bot:getZoneID(), lvl, #party >= 3)
+        local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party)
         if camp then
             h.camp = camp
         end
@@ -1130,12 +1201,100 @@ local function freeForParty(id)
     -- a party being formed, its leader, a bot at the auction house or on a quest was picked again by the next
     -- party 20 seconds later, so the same bots were pulled from party to party and from job to job.)
     local st = state[id]
-    if not st or st.hunt or st.task or st.quest or st.bf or st.errand or bot:isEngaged() then
+    if not st or st.quest or st.bf or st.errand or bot:isEngaged() then
+        return nil
+    end
+
+    -- (2026-12-04, Meli) a bot seeking a party hunts alone or does its own things meanwhile (it does not wait in town):
+    -- a party may take it from its solo hunt or its craft, gathering or fishing, between two fights
+    local busy = st.hunt or st.task
+    if busy and not (st.seek and (not st.hunt or (not st.hunt.leaderOf and st.hunt.phase ~= 'member'))
+                     and (not st.task or (craftMod and craftMod.drop))) then
         return nil
     end
 
     return bot
 end
+
+-- (2026-12-04) a seeking bot picked for a party: its solo hunt or its task ends here
+local function freeUp(bot, st)
+    if st.hunt then
+        if st.hunt.target then
+            claimed[st.hunt.target] = nil
+        end
+
+        st.hunt, st.trip = nil, nil
+        BotStop(bot:getID())
+    end
+
+    if st.task and craftMod and craftMod.drop then
+        pcall(craftMod.drop, bot, st)
+    end
+end
+H.freeUp = freeUp
+
+-- (2026-12-04, Meli) the members for a party around its first bot: a tank, a healer and a damage dealer at least (the
+-- first bot fills its own role), then anyone up to target. pool: the others in its level window, best first.
+-- Returns the members (without the first bot), or nil when a role cannot be filled or fewer than need would go.
+local function roleOf(b)
+    local j = jobOf(b)
+    return TANK_JOBS[j] and 'tank' or (HEAL_JOBS[j] and 'healer' or 'damage')
+end
+
+local function chooseMembers(first, pool, need, target)
+    local members, used = {}, { [first:getID()] = true }
+    local function bestFor(role)
+        local found, rank
+        for _, b in ipairs(pool) do
+            if not used[b:getID()] then
+                local j = jobOf(b)
+                local r = (role == 'tank' and TANK_JOBS[j]) or (role == 'healer' and HEAL_JOBS[j]) or (role == 'damage' and roleOf(b) == 'damage' and 1)
+                if r and (not rank or r < rank) then
+                    found, rank = b, r
+                end
+            end
+        end
+
+        if not found and role == 'damage' then
+            -- (no pure damage job around: a second Warrior, Ninja or Red Mage deals the damage)
+            for _, b in ipairs(pool) do
+                if not used[b:getID()] then
+                    return b
+                end
+            end
+        end
+
+        return found
+    end
+
+    local mine = roleOf(first)
+    for _, role in ipairs({ 'tank', 'healer', 'damage' }) do
+        if role ~= mine then
+            local b = bestFor(role)
+            if not b then
+                return nil
+            end
+
+            members[#members + 1], used[b:getID()] = b, true
+        end
+    end
+
+    for _, b in ipairs(pool) do
+        if #members + 1 >= target then
+            break
+        end
+
+        if not used[b:getID()] then
+            members[#members + 1], used[b:getID()] = b, true
+        end
+    end
+
+    return #members + 1 >= need and members or nil
+end
+
+H.chooseMembers = chooseMembers
+
+local formParty
 
 function H.tick(onlineIds)
     local t = now()
@@ -1144,51 +1303,92 @@ function H.tick(onlineIds)
     end
 
     nextPartyCheck = t + PARTY_CHECK
-    local free = {}
+    local free, seekers = {}, {}
     for _, id in ipairs(onlineIds) do
         local bot = freeForParty(id)
         if bot then
             free[#free + 1] = bot
+            if state[id].seek then
+                seekers[#seekers + 1] = bot
+            end
         end
     end
 
-    if #free < 3 or math.random() > 0.5 then
+    if #free < 3 then
         return
     end
 
-    local leader = pick(free)
-    local lvl = leader:getMainLvl()
-    local members = {}
-    -- linkshell mates first (an exp shell parties together), then anyone
-    local lsOf = leader:getCharVar('[Bot]LS')
-    if lsOf > 0 then
-        table.sort(free, function(x, y)
-            return (x:getCharVar('[Bot]LS') == lsOf and 1 or 0) > (y:getCharVar('[Bot]LS') == lsOf and 1 or 0)
+    -- (2026-12-04, Meli) the bots seeking a party go first, the longest waiting first (a few tries: the first one may
+    -- have no healer around). With nobody seeking, a party still forms now and then around anyone free, as before.
+    if #seekers == 0 then
+        if math.random() > 0.5 then
+            return
+        end
+
+        seekers = { pick(free) }
+    else
+        table.sort(seekers, function(x, y)
+            return state[x:getID()].seek.since < state[y:getID()].seek.since
         end)
     end
 
-    -- most parties: about the same level (within 3). Some use Level Sync: anyone in a window of 10 levels (all 10+),
-    -- synced to the lowest
+    for i = 1, math.min(#seekers, 3) do
+        if formParty(seekers[i], free, t) then
+            return
+        end
+    end
+end
+
+formParty = function(leader, free, t)
+    local lvl = leader:getMainLvl()
+    local lst0 = state[leader:getID()]
+    local waited = lst0.seek and (t - lst0.seek.since) or 0
+
+    -- most parties: about the same level (within PARTY_SPAN, so they all fight the same monsters). Some use Level Sync:
+    -- anyone in a window of 10 levels (all 10+), synced to the lowest
     local sync = BotLevelSync ~= nil and lvl >= PARTY_MIN_LVL and math.random() < SYNC_SHARE
-    local lo, hi = lvl - 3, lvl + 3
+    local lo, hi = lvl - PARTY_SPAN, lvl + PARTY_SPAN
     if sync then
         lo = math.max(PARTY_MIN_LVL, lvl - rnd(0, SYNC_SPAN))
         hi = lo + SYNC_SPAN
     end
 
-    local size = rnd(2, 5)
+    -- the others in that window: bots seeking a party first (longest waiting), linkshell mates next (an exp shell parties
+    -- together), then anyone free
+    local lsOf = leader:getCharVar('[Bot]LS')
+    local pool, score = {}, {}
     for _, b in ipairs(free) do
         local bl = b:getMainLvl()
-        if b:getID() ~= leader:getID() and bl >= lo and bl <= hi and #members < size then
-            members[#members + 1] = b
+        if b:getID() ~= leader:getID() and bl >= lo and bl <= hi then
+            local bs = state[b:getID()]
+            pool[#pool + 1] = b
+            score[b:getID()] = { (bs.seek and 1 or 0) * 2 + ((lsOf > 0 and b:getCharVar('[Bot]LS') == lsOf) and 1 or 0), bs.seek and bs.seek.since or t }
         end
     end
 
-    if #members < 2 then
-        return
+    table.sort(pool, function(x, y)
+        local a, b = score[x:getID()], score[y:getID()]
+        if a[1] ~= b[1] then
+            return a[1] > b[1]
+        end
+
+        if a[2] ~= b[2] then
+            return a[2] < b[2]
+        end
+
+        return x:getID() < y:getID()
+    end)
+
+    -- how many: at least partyNeed (one less after a long wait); in the 30s and up they fill all six when they can
+    local need = partyNeed(lvl, waited)
+    local target = lvl >= 30 and 6 or rnd(need, 6)
+    local members = chooseMembers(leader, pool, need, target)
+    if not members then
+        return false
     end
 
-    -- the level they hunt at: the lowest member's, when synced
+    -- the level they hunt at: always the lowest member's (it used to be the leader's without Level Sync, so a member
+    -- 3 levels under the leader met monsters up to 7 levels above it)
     local lowest = leader
     for _, m in ipairs(members) do
         if m:getMainLvl() < lowest:getMainLvl() then
@@ -1204,19 +1404,24 @@ function H.tick(onlineIds)
         sync = spread -- (all the same level after all: no need for it)
     end
 
-    local huntLvl = sync and lowest:getMainLvl() or lvl
+    local huntLvl = lowest:getMainLvl()
     local zoneId = partyArea(huntLvl)
-    local camp = findCamp(zoneId, huntLvl, true)
+    local camp = findCamp(zoneId, huntLvl, #members + 1)
     if not camp then
-        return
+        return false
     end
 
     local lst = state[leader:getID()]
+    freeUp(leader, lst)
+    for _, m in ipairs(members) do
+        freeUp(m, state[m:getID()])
+    end
+
     prepare(leader)
     BotHeal(leader:getID(), false)
     lst.life = nil
     lst.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = t + rnd(45, 120) * 60, scanAt = t + 30, leaderOf = true, invite = {},
-                 syncTo = sync and lowest:getID() or nil, sync = sync or nil, huntLvl = sync and huntLvl or nil }
+                 syncTo = sync and lowest:getID() or nil, sync = sync or nil, huntLvl = huntLvl }
     for _, m in ipairs(members) do
         prepare(m)
         BotHeal(m:getID(), false)
@@ -1226,9 +1431,25 @@ function H.tick(onlineIds)
         lst.hunt.invite[#lst.hunt.invite + 1] = m:getID()
     end
 
+    -- (they found their party: nobody of them is seeking any more)
+    lst.seek = nil
+    lst0.seek = nil
+    for _, m in ipairs(members) do
+        state[m:getID()].seek = nil
+    end
+
+    local roles = { jobOf(leader) .. leader:getMainLvl() }
+    for _, b in ipairs(members) do
+        roles[#roles + 1] = jobOf(b) .. b:getMainLvl()
+    end
+
+    print(string.format('[bots] party of %d forms (Lv%d, at least %d%s): %s', #members + 1, huntLvl, need,
+        waited >= SEEK_SHORT and ', one short after a long wait' or '', table.concat(roles, ' ')))
     if leader:getZoneID() ~= zoneId then
         leader:setPos(camp.x, camp.y, camp.z, 0, zoneId)
     end
+
+    return true
 end
 
 -- a party member that joined later is lower than the synced level: the leader syncs to it instead (bots_invite.lua)
