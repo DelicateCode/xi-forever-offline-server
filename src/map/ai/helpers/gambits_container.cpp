@@ -189,7 +189,8 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
     {
         magic += action.reaction == G_REACTION::MA ? 1 : 0;
         // (2026-11-30) a Blood Pact counts as an ability: an "Out of combat" pact rule (a Ward between fights) runs there too
-        abilities += (action.reaction == G_REACTION::JA || action.reaction == G_REACTION::PACT) ? 1 : 0;
+        // (2026-12-03) so does "Use item" (a juice before the next pull)
+        abilities += (action.reaction == G_REACTION::JA || action.reaction == G_REACTION::PACT || action.reaction == G_REACTION::ITEM) ? 1 : 0;
     }
 
     const auto target  = static_cast<uint16_t>(gambit.target_selector);
@@ -1075,6 +1076,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     canExecute[i] = false;
                 }
             }
+            else if (action.reaction == G_REACTION::ITEM)
+            {
+                // (2026-12-03, D14) "Use item": only a squad mate, and only on itself
+                if (!squadMate || target != POwner)
+                {
+                    canExecute[i] = false;
+                }
+            }
             else if (action.reaction == G_REACTION::MS)
             {
                 if (action.select == G_SELECT::SPECIFIC)
@@ -1589,6 +1598,15 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     executedAnyAction  = outcome.executed || executedAnyAction;
                     pactOnly           = pactOnly && !outcome.usesTurn;
                 }
+            }
+            else if (action.reaction == G_REACTION::ITEM)
+            {
+                // (2026-12-03, D14) ask squad_item_rule.lua to use the item on the mate; it answers in SQUAD_ITEM_USED at once
+                // (1 = used: the item is gone and the mate's turn with it; 0 = it has none, or nothing to use it for)
+                const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
+                POwner->SetLocalVar("SQUAD_ITEM_USED", 0);
+                POwner->PAI->EventHandler.triggerListener("SQUAD_ITEM_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex);
+                executedAnyAction = POwner->GetLocalVar("SQUAD_ITEM_USED") != 0 || executedAnyAction;
             }
             else if (action.reaction == G_REACTION::MS)
             {

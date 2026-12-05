@@ -83,6 +83,8 @@
 #include "utils/dataset_loader.h"
 #include "utils/petutils.h"
 #include "utils/squad_position_free.h"
+#include "ai/helpers/squad_gear_rules.h" // (squad bags level 3: a mate's ammo out of its bag)
+#include "lua/lua_base_entity.h"
 #include "weapon_skill.h"
 #include "ximesh/ximesh.h"
 #include "zoneutils.h"
@@ -3790,6 +3792,11 @@ auto HasNinjaTool(CBattleEntity* PEntity, CSpell* PSpell, bool ConsumeTool) -> b
             }
         }
     }
+    else if (SquadBagCounted(PEntity))
+    {
+        // XI: Forever Offline (squad bags level 3): a squad mate's tools come out of its bag; below level 3 they stay free
+        return SquadHasNinjaTool(PEntity, PSpell, ConsumeTool);
+    }
     return true;
 }
 
@@ -6179,6 +6186,185 @@ auto RemoveAmmo(CCharEntity* PChar, int quantity) -> bool
         }
     }
     return false;
+}
+
+// (XI: Forever Offline, 2026-12-03, squad bags level 3, D4: "every shot takes one from the bag, as for a player") A squad
+// mate's ammo is not an item in a container: it lies in the mate's own bag (XITrove warehouse_squad_item). When the mate is
+// called at level 3, squad_bag_gear.lua sets the trust's local vars SQUAD_AMMO_BAG = 1 and SQUAD_AMMO_LEFT = how many lie
+// in the bag. A shot (OnRangedAttack) and a ranged weapon skill or ability (removeAmmo) spend from that count here, and Lua
+// (xi.squad.onAmmoUsed) takes them out of the bag at once. At 0 the mate stops shooting (trust_controller hasRangedWeapon).
+// Levels 1-2: the vars are not set and nothing changes (a mate's ammo is free there).
+auto SquadAmmoCounted(CBattleEntity* PEntity) -> bool
+{
+    auto* PTrust = dynamic_cast<CTrustEntity*>(PEntity);
+    if (PTrust == nullptr || !PTrust->isSquadMate() || PTrust->GetLocalVar(squad::gear::AmmoCountedVar) != 1)
+    {
+        return false;
+    }
+
+    // (the stand-in weapons carry the skill of the bow, gun or throwing item the mate wears: squad.cpp)
+    const auto* ranged = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_RANGED]);
+    const auto* ammo   = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_AMMO]);
+    return squad::gear::UsesAmmo(ranged ? static_cast<uint8>(ranged->getSkillType()) : 0,
+                                 ammo ? static_cast<uint8>(ammo->getSkillType()) : 0);
+}
+
+auto SquadAmmoLeft(CBattleEntity* PEntity) -> uint32
+{
+    return SquadAmmoCounted(PEntity) ? PEntity->GetLocalVar(squad::gear::AmmoLeftVar) : 0;
+}
+
+auto SquadSpendAmmo(CBattleEntity* PEntity, int quantity) -> int
+{
+    if (quantity <= 0 || !SquadAmmoCounted(PEntity))
+    {
+        return 0;
+    }
+
+    auto*        PTrust = static_cast<CTrustEntity*>(PEntity);
+    const uint32 left   = PTrust->GetLocalVar(squad::gear::AmmoLeftVar);
+    const uint32 spent  = squad::gear::AmmoToSpend(static_cast<uint32>(quantity), left);
+    if (spent == 0)
+    {
+        return 0;
+    }
+
+    PTrust->SetLocalVar(squad::gear::AmmoLeftVar, left - spent);
+
+    // out of the bag now (squad_bag_gear.lua G.onAmmoUsed); a missing handler or a Lua error only logs: the count above
+    // already stops the mate when it reaches 0
+    const auto xiTable = ::lua["xi"].get<sol::optional<sol::table>>();
+    const auto squad   = xiTable ? (*xiTable)["squad"].get<sol::optional<sol::table>>() : sol::nullopt;
+    if (squad)
+    {
+        sol::protected_function handler = (*squad)["onAmmoUsed"];
+        if (handler.valid())
+        {
+            const auto outcome = handler(CLuaBaseEntity(PTrust), PTrust->squadEquip(SLOT_AMMO), spent, left - spent);
+            if (!outcome.valid())
+            {
+                const sol::error err = outcome;
+                ShowErrorFmt("battleutils: squad ammo of {} not taken out of its bag: {}", PTrust->getName(), err.what());
+            }
+        }
+    }
+
+    return static_cast<int>(spent);
+}
+
+// (XI: Forever Offline, 2026-12-03, squad bags level 3, step 4, D9) a squad mate's ninja tools lie in its bag.
+// squad_bag_items.lua copies the bag's counts onto the trust at the call: SQUAD_BAG_ON = 1, SQUAD_BAG_<item id> = count.
+auto SquadBagCounted(CBattleEntity* PEntity) -> bool
+{
+    const auto* PTrust = dynamic_cast<CTrustEntity*>(PEntity);
+    return PTrust != nullptr && PTrust->isSquadMate() && PTrust->GetLocalVar(squad::gear::BagCountedVar) == 1;
+}
+
+auto SquadBagCount(CBattleEntity* PEntity, const uint16 itemId) -> uint32
+{
+    return itemId == 0 ? 0 : PEntity->GetLocalVar(squad::gear::BagItemVar(itemId));
+}
+
+void SquadBagSpend(CBattleEntity* PEntity, const uint16 itemId, const uint32 quantity)
+{
+    const uint32 have  = SquadBagCount(PEntity, itemId);
+    const uint32 spent = squad::gear::AmmoToSpend(quantity, have);
+    if (spent == 0)
+    {
+        return;
+    }
+
+    PEntity->SetLocalVar(squad::gear::BagItemVar(itemId), have - spent);
+
+    // out of the bag now (squad_bag_items.lua I.spent); a missing handler or a Lua error only logs
+    const auto xiTable = ::lua["xi"].get<sol::optional<sol::table>>();
+    const auto squad   = xiTable ? (*xiTable)["squad"].get<sol::optional<sol::table>>() : sol::nullopt;
+    if (squad)
+    {
+        sol::protected_function handler = (*squad)["onBagItemUsed"];
+        if (handler.valid())
+        {
+            const auto outcome = handler(CLuaBaseEntity(PEntity), itemId, spent);
+            if (!outcome.valid())
+            {
+                const sol::error err = outcome;
+                ShowErrorFmt("battleutils: squad bag item {} of {} not taken out of its bag: {}", itemId, PEntity->getName(), err.what());
+            }
+        }
+    }
+}
+
+namespace
+{
+// a Ninja's fuda for a tool (as for a player in HasNinjaTool), 0 = none
+auto NinjaFudaFor(const uint16 toolID) -> uint16
+{
+    switch (toolID)
+    {
+        case ITEMID::UCHITAKE:
+        case ITEMID::TSURARA:
+        case ITEMID::KAWAHORI_OGI:
+        case ITEMID::MAKIBISHI:
+        case ITEMID::HIRAISHIN:
+        case ITEMID::MIZU_DEPPO:
+            return ITEMID::INOSHISHINOFUDA;
+
+        case ITEMID::RYUNO:
+        case ITEMID::MOKUJIN:
+        case ITEMID::SANJAKU_TENUGUI:
+        case ITEMID::KABENRO:
+        case ITEMID::SHINOBI_TABI:
+        case ITEMID::SHIHEI:
+        case ITEMID::RANKA:
+        case ITEMID::FURUSUMI:
+            return ITEMID::SHIKANOFUDA;
+
+        case ITEMID::SOSHI:
+        case ITEMID::KODOKU:
+        case ITEMID::KAGINAWA:
+        case ITEMID::JUSATSU:
+        case ITEMID::SAIRUI_RAN:
+        case ITEMID::JINKO:
+            return ITEMID::CHONOFUDA;
+
+        default:
+            return 0;
+    }
+}
+} // namespace
+
+// A squad mate at level 3: the tool (or a Ninja's fuda) from its bag copy, spent like a player's (Futae takes two,
+// Ninja Tool Expertise: its NINJA_TOOL mod may save one).
+auto SquadHasNinjaTool(CBattleEntity* PEntity, CSpell* PSpell, const bool ConsumeTool) -> bool
+{
+    uint16 toolID = PSpell->getMPCost();
+    if (SquadBagCount(PEntity, toolID) == 0)
+    {
+        toolID = PEntity->GetMJob() == xi::Job::NIN ? NinjaFudaFor(toolID) : 0;
+        if (SquadBagCount(PEntity, toolID) == 0)
+        {
+            return false;
+        }
+    }
+
+    if (!ConsumeTool)
+    {
+        return true;
+    }
+
+    const bool useFutae = PEntity->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Futae) &&
+                          (toolID == ITEMID::UCHITAKE || toolID == ITEMID::TSURARA || toolID == ITEMID::KAWAHORI_OGI ||
+                           toolID == ITEMID::MAKIBISHI || toolID == ITEMID::HIRAISHIN || toolID == ITEMID::MIZU_DEPPO);
+    if (useFutae)
+    {
+        SquadBagSpend(PEntity, toolID, 2);
+    }
+    else if (xirand::GetRandomNumber(100) >= PEntity->getMod(xi::Mod::NINJA_TOOL))
+    {
+        SquadBagSpend(PEntity, toolID, 1);
+    }
+
+    return true;
 }
 
 auto GetMeritValue(CBattleEntity* PEntity, xi::Merit merit) -> int32

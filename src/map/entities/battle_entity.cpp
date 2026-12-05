@@ -3414,6 +3414,12 @@ void CBattleEntity::OnRangedAttack(CRangeState& state, action_t& action)
         hitCount = 2;
     }
 
+    // (XI: Forever Offline, 2026-12-03, squad bags level 3, D4) a squad mate whose ammo comes out of its bag spends it as a
+    // player does: one per shot fired (Barrage, Double / Triple Shot included), Recycle and Unlimited Shot spare one, and
+    // the last one in the bag is the last shot (battleutils::SquadSpendAmmo, after the loop)
+    const bool   squadAmmo     = !isChar && battleutils::SquadAmmoCounted(this);
+    const uint32 squadAmmoLeft = squadAmmo ? battleutils::SquadAmmoLeft(this) : 0;
+
     // Loop for barrage hits. Once there is a miss the loop ends
     for (uint8 i = 1; i <= hitCount; ++i)
     {
@@ -3498,6 +3504,23 @@ void CBattleEntity::OnRangedAttack(CRangeState& state, action_t& action)
                     {
                         hitCount = i;
                     }
+                }
+            }
+        }
+        else if (squadAmmo)
+        {
+            uint16 recycleChance = static_cast<uint16>(std::clamp<int32>(getMod(xi::Mod::RECYCLE), 0, 100));
+            if (StatusEffectContainer->HasStatusEffect(xi::StatusEffect::UnlimitedShot))
+            {
+                recycleChance = 100;
+            }
+
+            if (xirand::GetRandomNumber(100) >= recycleChance && static_cast<uint32>(ammoConsumed) < squadAmmoLeft)
+            {
+                ++ammoConsumed;
+                if (static_cast<uint32>(ammoConsumed) == squadAmmoLeft)
+                {
+                    hitCount = i; // (the last one in the bag)
                 }
             }
         }
@@ -3682,6 +3705,11 @@ void CBattleEntity::OnRangedAttack(CRangeState& state, action_t& action)
     if (isChar || isTrust)
     {
         battleutils::ClaimMob(PTarget, this);
+    }
+
+    if (squadAmmo && ammoConsumed > 0)
+    {
+        battleutils::SquadSpendAmmo(this, ammoConsumed); // (squad bags level 3: out of the mate's bag)
     }
 
     if (isChar)

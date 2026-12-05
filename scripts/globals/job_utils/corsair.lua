@@ -922,6 +922,12 @@ xi.job_utils.corsair.checkQuickDraw = function(player, ability)
         return xi.msg.basic.CANNOT_PERFORM, 0
     end
 
+    -- XI: Forever Offline (squad bags level 3): a squad Corsair's cards come out of its bag (squad_bag_items.lua)
+    local bagItems = isSquadMate(player) and xi.squad and xi.squad.bagItems
+    if bagItems and bagItems.on(player) and bagItems.cardFor(player, data.cardAmmo) == nil then
+        return xi.msg.basic.CANNOT_PERFORM, 0
+    end
+
     return 0, 0
 end
 
@@ -1027,6 +1033,15 @@ xi.job_utils.corsair.useElementalShot = function(actor, target, ability, action)
     -- Handle card consumption. (XI: Forever Offline: a squad Corsair's cards are free)
     if not isSquadMate(actor) and not actor:delItem(data.cardAmmo, 1) then
         actor:delItem(xi.item.TRUMP_CARD, 1)
+    end
+
+    -- (squad bags level 3: the card, else a Trump Card, out of the mate's bag)
+    local bagItems = isSquadMate(actor) and xi.squad and xi.squad.bagItems
+    if bagItems and bagItems.on(actor) then
+        local card = bagItems.cardFor(actor, data.cardAmmo)
+        if card then
+            bagItems.take(actor, card, 1)
+        end
     end
 
     -- Handle recast.

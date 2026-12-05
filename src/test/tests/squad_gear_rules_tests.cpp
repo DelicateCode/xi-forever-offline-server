@@ -47,6 +47,32 @@ TEST_CASE("Squad: throwing needs no ammo")
     CHECK_FALSE(CanShoot(1, 0));           // not a ranged skill (an instrument has none: 0 anyway)
 }
 
+TEST_CASE("Squad bags level 3: which shots use up bag ammo")
+{
+    CHECK(UsesAmmo(SkillArchery, SkillArchery));               // bow + arrows
+    CHECK(UsesAmmo(SkillMarksmanship, SkillMarksmanship));     // gun + bullets, crossbow + bolts
+    CHECK(UsesAmmo(0, SkillThrowing));                         // shuriken / darts thrown from the ammo slot
+    CHECK_FALSE(UsesAmmo(SkillThrowing, 0));                   // a boomerang in the ranged slot uses nothing
+    CHECK_FALSE(UsesAmmo(SkillArchery, 0));                    // nothing to use
+    CHECK_FALSE(UsesAmmo(SkillArchery, SkillMarksmanship));    // wrong kind: it does not shoot at all
+    CHECK_FALSE(UsesAmmo(0, 0));                               // a jug, pet food or stats ammo: not counted
+}
+
+TEST_CASE("Squad bags level 3: never more shots than the bag holds")
+{
+    CHECK(AmmoToSpend(1, 12) == 1);
+    CHECK(AmmoToSpend(3, 2) == 2); // Triple Shot with two arrows left
+    CHECK(AmmoToSpend(2, 0) == 0);
+    CHECK(AmmoToSpend(0, 5) == 0);
+}
+
+TEST_CASE("Squad bags level 3: the names of the bag copy vars (squad_bag_items.lua)")
+{
+    CHECK(std::string(BagCountedVar) == "SQUAD_BAG_ON");
+    CHECK(BagItemVar(1179) == "SQUAD_BAG_1179"); // Shihei
+    CHECK(BagItemVar(2974) == "SQUAD_BAG_2974"); // Trump Card
+}
+
 TEST_CASE("Squad: the look slots a covering piece takes")
 {
     CHECK(CoverLookSlots(0, 1u << 4) == (1u << 4));                                   // a cloak: rslot head

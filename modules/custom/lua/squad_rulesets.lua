@@ -54,8 +54,10 @@ R.JOB_IDS =
 -- (2026-11-30) pact = a Blood Pact of a squad Summoner's avatar (squad_summoner.lua S.PACTS; engine G_REACTION::PACT)
 -- (2026-12-03, Discord Tetsu; S8) enweak = { 'enweak' }: the Enspell of the element the enemy is weakest to, on the mate itself
 -- (needs R.healerReady's map server)
+-- (2026-12-03, squad bags step 5, D14) item = { 'item', NAME }: "Use item" on the mate itself (squad_item_rule.lua; target SELF;
+-- needs R.itemReady's map server)
 local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
-                       pact = true, enweak = false }
+                       pact = true, enweak = false, item = true }
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -313,6 +315,33 @@ R.HEALER_NAMES = { IN_ROLE_HEALER = true, NOT_IN_ROLE_HEALER = true, IMMUNE_TO =
                    PHYSICAL_IMMUNE = true, MAGIC_IMMUNE = true }
 function R.healerReady()
     return type(rawget(_G, 'SquadHealerEngine')) == 'function'
+end
+
+-- (2026-12-03, squad bags step 5, D14) "Use item": the map server runs G_REACTION::ITEM
+function R.itemReady()
+    return type(rawget(_G, 'SquadItemEngine')) == 'function'
+end
+
+-- what is wrong with a "Use item" action, or nil
+function R.itemProblem(name, target)
+    local okU, itemRule = pcall(require, 'modules/custom/lua/squad_item_rule')
+    if not okU or type(itemRule) ~= 'table' then
+        return 'Use item is not available on this server (squad_item_rule.lua)'
+    end
+
+    if type(name) ~= 'string' or itemRule.itemId(name) == nil then
+        return 'item must be one of ' .. table.concat(itemRule.names(), ', ')
+    end
+
+    if target ~= 'SELF' then
+        return 'Use item works on the mate itself only: use the target SELF'
+    end
+
+    if not R.itemReady() then
+        return 'Use item needs the updated map server (xi_map, squad bags step 5)'
+    end
+
+    return nil
 end
 
 -- (2026-12-03) { immunity = 'SLOW' } -> xi.immunity's bits, or nil
@@ -999,7 +1028,12 @@ function R.ruleProblems(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak|enweak }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact|item, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak|enweak }'
+    elseif action[1] == 'item' then
+        problem = R.itemProblem(action[2], rule.target)
+        if problem then
+            out[#out + 1] = problem
+        end
     elseif action[1] == 'gaweak' and not R.ecosystemReady() then
         out[#out + 1] = 'the -ga nuke against the weakness needs the updated map server (xi_map, 2026-11-29)'
     elseif action[1] == 'enweak' and not R.healerReady() then

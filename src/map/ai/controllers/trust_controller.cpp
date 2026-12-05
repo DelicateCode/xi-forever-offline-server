@@ -42,6 +42,7 @@
 #include "lua/luautils.h"
 #include "player_controller.h"
 #include "recast_container.h"
+#include "utils/battleutils.h" // (squad bags level 3: ninja tools from the bag)
 #include "utils/charutils.h"
 #include "entities/mob_entity.h"
 #include "mob_spell_container.h"
@@ -1359,8 +1360,17 @@ auto hasRangedWeapon(const CTrustEntity* PTrust) -> bool
     // (CRangeState::CanUseRangedAttack): a throwing weapon, or a bow / gun with ammo of its kind. Ammo is not used up.
     if (PTrust->isSquadMate())
     {
-        return squad::gear::CanShoot(ranged ? static_cast<uint8>(ranged->getSkillType()) : 0,
-                                     ammo ? static_cast<uint8>(ammo->getSkillType()) : 0);
+        const uint8 rangedSkill = ranged ? static_cast<uint8>(ranged->getSkillType()) : 0;
+        const uint8 ammoSkill   = ammo ? static_cast<uint8>(ammo->getSkillType()) : 0;
+        if (!squad::gear::CanShoot(rangedSkill, ammoSkill))
+        {
+            return false;
+        }
+
+        // (2026-12-03, squad bags level 3, D4) its ammo comes out of its own bag: none left there, no shot
+        // (battleutils::SquadSpendAmmo counts them down; throwing weapons in the ranged slot use none)
+        return !(PTrust->GetLocalVar(squad::gear::AmmoCountedVar) == 1 && squad::gear::UsesAmmo(rangedSkill, ammoSkill) &&
+                 PTrust->GetLocalVar(squad::gear::AmmoLeftVar) == 0);
     }
 
     if (ranged && (ranged->getSkillType() == xi::SkillType::Archery || ranged->getSkillType() == xi::SkillType::Marksmanship ||
@@ -1958,6 +1968,14 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
     // XI: Forever Offline: a spell id that is not in spell_list (e.g. castSpell(60000) from a script) has no CSpell: stop here instead
     // of dereferencing a null PSpell below (access violation about two seconds later).
     if (PSpell == nullptr)
+    {
+        return false;
+    }
+
+    // XI: Forever Offline (squad bags level 3, step 4): no ninjutsu without a tool in the mate's bag (refused here, before
+    // the cast starts, so a rule simply goes on to the next one)
+    if (PSpell->getSpellGroup() == SPELLGROUP_NINJUTSU && battleutils::SquadBagCounted(POwner) &&
+        !battleutils::SquadHasNinjaTool(POwner, PSpell, false))
     {
         return false;
     }

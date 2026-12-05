@@ -376,6 +376,12 @@ xi.settings.main =
     GUILD_ALL_CONTRACTS          = 0,     -- 1 = every guild's Union Representative takes its daily items, each guild with its own daily most (launcher RULES). 0 = the game's own rule: one guild contract. modules/custom/late/guild_all_contracts.lua
     NM_TIMER_MODE                = 1,     -- Timed NMs between play sessions: 0 = fresh timers at every server start (the game's own), 1 = paused while your server is off (default), 2 = real time (they keep running while it's off). modules/custom/late/nm_timers.lua
 
+    -- XITROVE (account-wide item storage; modules/custom/cpp/xitrove.cpp). Off by default: the launcher turns it on.
+    XITROVE_ENABLED              = false, -- true/false. Turning it off keeps every stored item (the tables are never dropped).
+    XITROVE_CAPACITY             = 1000,  -- Stored stacks per account (1-65535). An account's own warehouse_account.capacity (not 0) wins.
+    XITROVE_SQUAD_BAGS           = false, -- true/false. Level 3 of the launcher's choice: every squad mate uses only what is in its own bag (nothing free). Counts only with XITROVE_ENABLED; written by the launcher. modules/custom/lua/squad_bags.lua
+    XITROVE_SQUAD_BAG_CAPACITY   = 150,   -- Stacks in ONE squad mate's bag (1-65535).
+
     -- SYSTEM
     DISABLE_INACTIVITY_WATCHDOG = false, -- true/false. If this is enabled, the watchdog which detects if the main loop isn't being ticked will no longer be able to kill the process.
     INACTIVITY_WATCHDOG_PERIOD  = 2000,  -- Time in milliseconds which the inactivity watchdog will wait between ticks of the main loop before potentially killing the target process.

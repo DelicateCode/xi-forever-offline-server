@@ -134,5 +134,17 @@ xi.combat.ranged.shouldUseAmmo = function(attacker)
         return true
     end
 
+    -- XI: Forever Offline (squad bags level 3): a squad mate's ammunition is counted per shot like a player's; the
+    -- caller's removeAmmo takes it out of the mate's bag (lua_base_entity removeAmmo -> battleutils::SquadSpendAmmo)
+    if attacker:getObjType() == xi.objType.TRUST and attacker:getLocalVar('SQUAD_AMMO_BAG') == 1 then
+        local recycleChance = attacker:getMod(xi.mod.RECYCLE)
+        if attacker:hasStatusEffect(xi.effect.UNLIMITED_SHOT) then
+            attacker:delStatusEffect(xi.effect.UNLIMITED_SHOT)
+            recycleChance = 100
+        end
+
+        return math.randomInt(1, 100) > recycleChance
+    end
+
     return false
 end

@@ -392,6 +392,73 @@ do -- (2026-11-23, Frost, Syfin) squad mates drink the juices you trade them (sq
     if not xi.squad.meds then
         print('[squad] could not load squad_meds.lua: ' .. tostring(medsModule))
     end
+
+    -- (2026-12-03) squad bags, level 3 of the launcher's choice for the whole world: mates use only what is in their own
+    -- bags (squad_bags.lua).
+    -- Reached as xi.squad.bags everywhere (a global path: this file is at Lua's limits for locals and outside names).
+    -- A module that does not load is stored as false, not left nil (a table with a default __index, as the test
+    -- stand-ins use, would otherwise hand back its default for the missing field).
+    xi.squad.bagGear = false
+    local okBags, bagsModule = pcall(require, 'modules/custom/lua/squad_bags')
+    xi.squad.bags = okBags and type(bagsModule) == 'table' and bagsModule or false
+    if not xi.squad.bags then
+        print('[squad] could not load squad_bags.lua: ' .. tostring(bagsModule))
+    end
+
+    -- (2026-12-03, step 2) level 3: gear only out of the mate's own bag (squad_bag_gear.lua). Reached as xi.squad.bagGear.
+    -- Its install wraps GetSquad / SetSquadEquip, which hand out and save the level-3 outfit at level 3 only.
+    if xi.squad.bags then
+        local okGear, gearModule = pcall(require, 'modules/custom/lua/squad_bag_gear')
+        xi.squad.bagGear = okGear and type(gearModule) == 'table' and gearModule or false
+        if xi.squad.bagGear then
+            pcall(xi.squad.bagGear.install)
+        else
+            print('[squad] could not load squad_bag_gear.lua: ' .. tostring(gearModule))
+        end
+    end
+end
+
+-- (2026-12-03, step 4) jugs, pet food, ninja tools and Quick Draw cards out of the mates' bags at level 3
+do
+    local okItems, itemsModule = pcall(require, 'modules/custom/lua/squad_bag_items')
+    xi.squad.bagItems = okItems and type(itemsModule) == 'table' and itemsModule or false
+    if not okItems then
+        print('[squad] could not load squad_bag_items.lua: ' .. tostring(itemsModule))
+    end
+
+    -- (2026-12-05, the owner) mates keep their effects, meal and pet through a zone change and a re-call (squad_buffs.lua)
+    local okBuffs, buffsModule = pcall(require, 'modules/custom/lua/squad_buffs')
+    xi.squad.buffs = okBuffs and type(buffsModule) == 'table' and buffsModule or false
+    if not okBuffs then
+        print('[squad] could not load squad_buffs.lua: ' .. tostring(buffsModule))
+    end
+
+    -- (2026-12-04, step 6b, D23) level 3: copies of one-time quest rewards bought into a mate's bag (squad_rewards.lua)
+    local okRewards, rewardsModule = pcall(require, 'modules/custom/lua/squad_rewards')
+    xi.squad.rewards = okRewards and type(rewardsModule) == 'table' and rewardsModule or false
+    if not okRewards then
+        print('[squad] could not load squad_rewards.lua: ' .. tostring(rewardsModule))
+    end
+end
+
+-- the map server (battleutils::HasNinjaTool) after a level-3 mate used `n` of an item it had copied from its bag
+xi.squad.onBagItemUsed = function(trust, itemId, n)
+    if xi.squad.bagItems then
+        local ok, err = pcall(xi.squad.bagItems.spent, trust, itemId, n)
+        if not ok then
+            print('[squad] squad bags: item not taken from the bag: ' .. tostring(err))
+        end
+    end
+end
+
+-- (2026-12-03, step 3) the map server (battleutils::SquadSpendAmmo) after a level-3 mate fired `spent` shots
+xi.squad.onAmmoUsed = function(trust, ammoId, spent, left)
+    if xi.squad.bagGear then
+        local ok, err = pcall(xi.squad.bagGear.onAmmoUsed, trust, ammoId, spent, left)
+        if not ok then
+            print('[squad] squad bags: ammunition not taken from the bag: ' .. tostring(err))
+        end
+    end
 end
 
 local function chooseFood(job, level)
@@ -549,7 +616,32 @@ do
         local now = GetSystemTime()
         if not SquadHasPet(mob) and now >= mob:getLocalVar('SQUAD_PET_NEXT') then
             mob:setLocalVar('SQUAD_PET_NEXT', now + PET_RESUMMON_SECONDS)
-            SquadSpawnPet(mob, petId)
+            -- (2026-12-03, step 4) level 3: a Beastmaster's pet comes out of a jug in its bag (the best its level
+            -- allows), one jug per pet; without one it has no pet (squad_bag_items.lua)
+            local spawnId = petId
+            local bagItems = xi.squad.bagItems
+            if bagItems and bagItems.on(mob) and mob:getMainJob() == jobIds.BST then
+                local jug, jugPet = bagItems.jugFor(mob, mob:getMainLvl())
+                local freePet = mob:getLocalVar('SQUAD_PET_FREE')
+                if freePet ~= 0 then
+                    -- (2026-12-05) the pet it had out before a zone change or re-call comes back with it, without a new
+                    -- jug, as a player's jug pet follows through a zone (squad_buffs.lua); only once
+                    mob:setLocalVar('SQUAD_PET_FREE', 0)
+                    spawnId = freePet
+                elseif jug and bagItems.take(mob, jug, 1) then
+                    spawnId = jugPet
+                else
+                    spawnId = nil
+                    bagItems.tellOnce(mob, 'jug', string.format('%s has no jug pet for its level in its bag, so it fights without a pet. Trade it a jug.',
+                        mob:getPacketName()))
+                end
+
+                mob:setLocalVar('SQUAD_PET_JUG', spawnId or 0) -- (2026-12-05) which pet it paid a jug for: squad_buffs.lua carries it
+            end
+
+            if spawnId then
+                SquadSpawnPet(mob, spawnId)
+            end
         end
 
         local target = mob:getTarget()
@@ -601,7 +693,21 @@ do
                 local hpp = pet:getHPP()
                 if hpp > 0 and hpp < 50 and now >= mob:getLocalVar('SQUAD_TEND_NEXT') then
                     mob:setLocalVar('SQUAD_TEND_NEXT', now + TEND_SECONDS)
-                    pet:addHP(math.floor(pet:getMaxHP() * 0.3))
+                    -- (2026-12-03, step 4) level 3: tending feeds the pet a biscuit from the bag (the best its level allows)
+                    local fed = true
+                    local bagItems = xi.squad.bagItems
+                    if bagItems and bagItems.on(mob) then
+                        local biscuit = bagItems.biscuitFor(mob, lvl)
+                        fed = biscuit ~= nil and bagItems.take(mob, biscuit, 1)
+                        if not fed then
+                            bagItems.tellOnce(mob, 'petfood', string.format('%s has no pet food for its level in its bag and cannot tend its pet. Trade it pet food.',
+                                mob:getPacketName()))
+                        end
+                    end
+
+                    if fed then
+                        pet:addHP(math.floor(pet:getMaxHP() * 0.3))
+                    end
                 end
             end
 
@@ -658,7 +764,35 @@ local function eatIfNeeded(mob)
         return
     end
 
-    local meal = (meals and meals.chosen(mob, food)) or chooseFood(mob:getMainJob(), level)
+    local meal = nil
+    local bagOwner = mob:getMaster()
+    if xi.squad.bags and bagOwner ~= nil and xi.squad.bags.mode(bagOwner) then
+        -- (2026-12-03) bag mode: only food that lies in the mate's own bag, and eating uses one up. Looked at every few
+        -- seconds, not every tick; a mate with no food in its bag goes without.
+        if now < mob:getLocalVar('SQUAD_BAG_FOOD_AT') then
+            return
+        end
+
+        mob:setLocalVar('SQUAD_BAG_FOOD_AT', now + 5)
+        local why
+        meal, why = xi.squad.bags.pickFood(bagOwner, mob, food, meals)
+        if meal == nil then
+            if why then
+                xi.squad.bags.complain(bagOwner, mob, why)
+            end
+
+            return
+        end
+
+        local took, code = xi.squad.bags.use(bagOwner, mob:getLocalVar('SQUAD_ID'), meal.id)
+        if not took then
+            xi.squad.bags.complain(bagOwner, mob, code)
+            return
+        end
+    else
+        meal = (meals and meals.chosen(mob, food)) or chooseFood(mob:getMainJob(), level)
+    end
+
     if meal == nil then
         return
     end
@@ -680,6 +814,10 @@ local function eatIfNeeded(mob)
     mob:setLocalVar('SQUAD_FOOD_ID', meal.id)
     mob:setLocalVar('SQUAD_FOOD_UNTIL', now + meal.duration)
     print(string.format('[squad] %s eats %s (%d min%s)', mob:getPacketName(), meal.name, math.floor(meal.duration / 60), ate and '' or ', stats added directly'))
+    if meals and meals.ate then
+        pcall(meals.ate, mob, meal) -- (2026-12-04) the food it ate last, for the Squads menu's Food tab
+    end
+
     showEating(mob, meal)
 
     if food.speakOnEat ~= false and dialogue.speakOnEat ~= false then
@@ -2253,6 +2391,16 @@ local function ensureStarterGear(player, mate)
     local worn = mate.equip[mate.mjob] or {}
     mate.equip[mate.mjob] = worn
 
+    -- (2026-12-03, D21) level 3: the starter gear once per mate, as real items in its bag (nothing is unlocked)
+    if xi.squad.bagGear and xi.squad.bagGear.on(player) then
+        if xi.squad.bagGear.starter(player, mate, starterGearFor(mate.mjob, jobLevel(mate, mate.mjob))) > 0 then
+            mate.equip = xi.squad.bagGear.outfits(player, mate.id)
+            say(player, string.format('%s got its starter gear, in its own bag.', mate.name))
+        end
+
+        return
+    end
+
     if worn[STARTER_MARK] ~= nil then
         return
     end
@@ -3405,6 +3553,13 @@ function squadAutoEquip(player, mate)
     SQUAD_ITEM_INFO = SQUAD_ITEM_INFO or {} -- (what an item is does not change while the server runs)
     local cand, scored = {}, rate ~= nil
     local given = GetSquadUnlocks(player:getID()) or {}
+    -- (2026-12-03, step 2) level 3: only the pieces in this mate's own bag (squadAllGear() is false there)
+    local bagCount = nil
+    if xi.squad.bagGear and xi.squad.bagGear.on(player) then
+        given = xi.squad.bagGear.candidates(player, mate.id)
+        bagCount = xi.squad.bagGear.stock(player, mate.id)
+    end
+
     for itemId in pairs(given) do
         local info = not SQUAD_SHELVED_GEAR[itemId] and SQUAD_ITEM_INFO[itemId] or nil
         if info == nil and not SQUAD_SHELVED_GEAR[itemId] then
@@ -3485,9 +3640,14 @@ function squadAutoEquip(player, mate)
         if SQUAD_RARE[itemId] == nil then SQUAD_RARE[itemId] = squadGearIsRare(itemId) == true end
         return SQUAD_RARE[itemId]
     end
-    local used, pick = {}, {}
+    -- (2026-12-03, step 2) level 3: the pieces are real, so each is put on only as often as the bag holds it (bagCount)
+    local used, pick, usedN = {}, {}, {}
     local function use(itemId)
         if itemId and itemId ~= 0 and rare(itemId) then used[itemId] = true end
+        if bagCount and itemId and itemId ~= 0 then
+            usedN[itemId] = (usedN[itemId] or 0) + 1
+            if usedN[itemId] >= (bagCount[itemId] or 0) then used[itemId] = true end
+        end
     end
     for slot = 0, 15 do
         if locked(slot) and mate.equip[job][slot] then
@@ -3758,8 +3918,29 @@ local function callMate(player, mate)
     -- (2026-11-19, Meli, lilibun: synced mates came out naked and unarmed) under a Level Sync a piece above the synced
     -- level used to be left off entirely. Now: weapons and ammo (slots 0-3) stay on, so the mate can fight and use
     -- weapon skills; armour above the level gives no stats but still shows (as a look), unless a lockstyle is set there.
+    -- (2026-12-03, step 2) level 3: only what lies in the mate's own bag is worn or shown; the saved outfit stays as it is
+    local savedLooks = squadLockstyleGet(player, mate.id)
+    if xi.squad.bagGear and xi.squad.bagGear.on(player) then
+        local okB, kept, shown, dropped = pcall(xi.squad.bagGear.fit, player, mate, mate.equip[mate.mjob], savedLooks)
+        if okB then
+            mate.equip[mate.mjob], savedLooks = kept, shown
+            if #dropped > 0 then
+                local names = {}
+                for _, id in ipairs(dropped) do
+                    local okI, info = pcall(GetSquadItemInfo, id)
+                    names[#names + 1] = okI and type(info) == 'table' and info.name or tostring(id)
+                end
+
+                say(player, string.format('%s does not have %s in its bag and goes without.', mate.name, table.concat(names, ', ')))
+            end
+        else
+            mate.equip[mate.mjob], savedLooks = {}, {}
+            print('[squad] squad bags: the bag gear of ' .. tostring(mate.name) .. ' could not be read: ' .. tostring(kept))
+        end
+    end
+
     local outfit, looks = require('modules/custom/lua/squad_equipment').projectSpawnGear(
-        mate.equip[mate.mjob], squadLookFitsSub(squadLockstyleGet(player, mate.id), mate.equip[mate.mjob]), main, synced,
+        mate.equip[mate.mjob], squadLookFitsSub(savedLooks, mate.equip[mate.mjob]), main, synced,
         itemLevel, SQUAD_LS_SLOTS, STARTER_MARK)
 
     local okFix, _, fixed, raceGone = pcall(function() return squadOutfitFix(outfit, squadCanDualWield(mate.mjob, main, sub, subLevel), mate.race, looks) end)
@@ -3827,6 +4008,30 @@ local function callMate(player, mate)
         pcall(meals.onSpawn, player, trust, mate) -- the food it was told to eat (!squad food <slot>)
     end
 
+    -- (2026-12-05, the owner) what it had on before a zone change or re-call comes back: effects, meal, pet (squad_buffs.lua)
+    if xi.squad.buffs then
+        local okR, errR = pcall(xi.squad.buffs.restore, player, trust, mate)
+        if not okR then print('[squad] squad_buffs restore failed for ' .. tostring(mate.name) .. ': ' .. tostring(errR)) end
+    end
+
+    -- (2026-12-03, D16) level 3: medicines and juices this mate carries in the old counters (traded at levels 1-2 or on
+    -- the co-op Hub) go into its bag, every time it is called (squad_bags.lua B.convert; nothing happens below level 3)
+    if xi.squad.bags then
+        local counters = {}
+        if xi.squad.meds then
+            counters[#counters + 1] = { var = xi.squad.meds.varName, items = xi.squad.meds.items }
+        end
+
+        if xi.squad.juice then
+            counters[#counters + 1] = { var = xi.squad.juice.varName, items = xi.squad.juice.items }
+        end
+
+        local okConvert, convertErr = pcall(xi.squad.bags.convert, player, mate, counters, say)
+        if not okConvert then
+            print('[squad] squad bags: the counters of ' .. tostring(mate.name) .. ' were not moved: ' .. tostring(convertErr))
+        end
+    end
+
     -- (2026-11-22) the "damage you and your squad take" rule (modules/custom/late/comforts.lua)
     if type(xi.comforts) == 'table' and type(xi.comforts.damageTaken) == 'function' then
         pcall(xi.comforts.damageTaken, trust)
@@ -3847,6 +4052,20 @@ local function callMate(player, mate)
             if not okSet then
                 print('[squad] WS gear set: ' .. tostring(setErr))
             end
+        end
+    end
+    -- (2026-12-03, step 3) level 3: its ammunition is counted per shot and taken out of its bag (squad_bag_gear.lua)
+    if xi.squad.bagGear then
+        local okAm, amErr = pcall(xi.squad.bagGear.armAmmo, player, trust, mate, outfit)
+        if not okAm then
+            print('[squad] squad bags: the ammunition of ' .. tostring(mate.name) .. ' was not counted: ' .. tostring(amErr))
+        end
+    end
+    -- (2026-12-03, step 4) level 3: jugs, pet food, ninja tools and cards are counted from its bag (squad_bag_items.lua)
+    if xi.squad.bagItems then
+        local okIt, itErr = pcall(xi.squad.bagItems.arm, player, trust, mate.id)
+        if not okIt then
+            print('[squad] squad bags: the bag items of ' .. tostring(mate.name) .. ' were not counted: ' .. tostring(itErr))
         end
     end
     -- The party list was sent while the mate still had its template's name (the last one called kept showing "Shantotto"):
@@ -3915,6 +4134,10 @@ local function callMate(player, mate)
             local seen = zoneOut[owner:getID()] or {}
             zoneOut[owner:getID()] = seen
             seen[mobArg:getLocalVar('SQUAD_ID')] = os.time()
+        end
+
+        if xi.squad.buffs then
+            pcall(xi.squad.buffs.tick, mobArg) -- (2026-12-05) what it has on, every few seconds, for after a re-call (squad_buffs.lua)
         end
 
         pcall(squadCutsceneTick, mobArg, owner)
@@ -5417,6 +5640,11 @@ end
 -- (2026-11-21, Yache) the launcher's "Squad gets all gear" switch (squad_config.lua all_gear, off by default): every
 -- piece of gear counts as given to the squad, so mates can wear anything their job and level allow without a trade.
 function squadAllGear()
+    -- (2026-12-03, D10) level 3 (squad bags): no free gear at all; the launcher switch keeps its value for level 2
+    if xi.squad and xi.squad.bags and xi.squad.bags.worldOn() then
+        return false
+    end
+
     local ok, c = pcall(function()
         package.loaded['modules/custom/lua/squad_config'] = nil
         return require('modules/custom/lua/squad_config')
@@ -5524,6 +5752,11 @@ xi.squad.onTrade = function(player, trust, items)
             xi.squad.meds.onTrade(player, owner, trust, offer, function(event, vars)
                 speak(player, who, event, vars)
             end)
+        elseif xi.squad.bags and xi.squad.bags.mode(owner) and xi.squad.bags.mealOf(food, food.meals, offer.itemId) then
+            -- (2026-12-03) bag mode: a food goes into that mate's bag and is eaten from there (nothing is unlocked)
+            xi.squad.bags.onTrade(player, owner, trust, offer, xi.squad.bags.mealOf(food, food.meals, offer.itemId).name, function(event, vars)
+                speak(player, who, event, vars)
+            end)
         elseif food.meals and food.meals.giveFood and food.meals.giveFood(player, owner, offer, food, function(event, vars)
             speak(player, who, event, vars)
         end) then
@@ -5539,6 +5772,17 @@ xi.squad.onTrade = function(player, trust, items)
         elseif rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.isPart(offer.itemId) then
             -- (2026-12-03) an automaton attachment: the squad's Puppetmasters can attach it from now on (squad_puppet.lua)
             SQUAD_PUPPET.onTrade(player, owner, trust, offer, function(event, vars)
+                speak(player, who, event, vars)
+            end)
+        elseif xi.squad.bagItems and xi.squad.bags and xi.squad.bags.mode(owner) and xi.squad.bagItems.isTool(offer.itemId) then
+            -- (2026-12-03, step 4) level 3: ninja tools and Quick Draw cards go into this mate's bag (counted at once)
+            xi.squad.bags.onTrade(player, owner, trust, offer, xi.squad.bagItems.itemName(offer.itemId), function(event, vars)
+                speak(player, who, event, vars)
+            end)
+            pcall(xi.squad.bagItems.refill, owner, trust, offer.itemId)
+        elseif info.valid and xi.squad.bagGear and xi.squad.bagGear.on(owner) then
+            -- (2026-12-03, step 2, D18) level 3: gear goes into this mate's own bag (no squad-wide unlock)
+            xi.squad.bagGear.onTrade(player, owner, trust, offer, prettyItem(info.name), function(event, vars)
                 speak(player, who, event, vars)
             end)
         elseif not info.valid then
@@ -5604,6 +5848,17 @@ function squadFindItem(player, typed, mode, withSlot, wearable)
                     ids[#ids + 1] = id
                 end
             end
+
+            -- (2026-12-03, step 2) level 3: what lies in the mates' own bags counts as owned too
+            if xi.squad.bagGear and xi.squad.bagGear.on(player) then
+                pcall(function()
+                    for _, m in ipairs(GetSquad(player:getID()) or {}) do
+                        for bid in pairs(xi.squad.bagGear.candidates(player, m.id)) do
+                            ids[#ids + 1] = bid
+                        end
+                    end
+                end)
+            end
         end
 
         for container = 0, 16 do -- (inventory, Mog Safe, storage, satchel, sack, case, the wardrobes; getItems treats an unknown one as the inventory)
@@ -5667,7 +5922,7 @@ end
 
 commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9)
     local charId = player:getID()
-    if action ~= 'panel' and action ~= 'sheet' and not (action == 'puppet' and arg1 == 'ui') then
+    if action ~= 'panel' and action ~= 'sheet' and not ((action == 'puppet' or action == 'food' or action == 'reward') and arg1 == 'ui') then
         print(string.format('[squad] %s: !squad %s %s %s', player:getName(), tostring(action or ''), tostring(arg1 or ''), tostring(arg2 or '')))
     end
     local squad = GetSquad(charId)
@@ -5795,6 +6050,27 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
+    -- (2026-12-03) !squad bags: how full the mates' bags are (squad_bags.lua). Only at level 3 (the world's choice in the
+    -- launcher); below it the word is not known here at all, so nothing about bags shows (D15).
+    if (action == 'bags' or action == 'bag') and xi.squad.bags and xi.squad.bags.worldOn() then
+        xi.squad.bags.command(player, GetSquad(player:getID()) or {}, arg1, { say = say })
+        return
+    end
+
+    -- (2026-12-04, step 6b, D23) !squad reward <slot> [buy <id>] and the menu's Rewards tab (!squad reward ui <slot> ...).
+    -- Chat words only at level 3 (D15); the tab answers "not in this world" itself.
+    if (action == 'reward' or action == 'rewards') and xi.squad.rewards then
+        if arg1 == 'ui' then
+            xi.squad.rewards.ui(player, GetSquad(player:getID()) or {}, arg2, arg3, arg4, say)
+            return
+        end
+
+        if xi.squad.rewards.level3() then
+            xi.squad.rewards.command(player, GetSquad(player:getID()) or {}, arg1, arg2, arg3, say)
+            return
+        end
+    end
+
     -- (2026-11-23) !squad juice: the juices each mate carries (squad_juice.lua)
     if action == 'juice' or action == 'juices' then
         if xi.squad.juice then
@@ -5808,6 +6084,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     -- what each mate out with you has eaten, and how long it lasts
     if action == 'food' then
+        -- (2026-12-04, squad bags step 6) !squad food ui <slot> [change]: the Squads menu's Food tab (squad_meals.lua M.ui;
+        -- it answers "switched off" itself)
+        if arg1 == 'ui' and food.meals and food.meals.ui then
+            food.meals.ui(player, GetSquad(player:getID()) or {}, arg2, arg3, arg4,
+                { food = food, say = say, trusts = squadTrusts(player), chooseFood = chooseFood })
+            return
+        end
+
         if not food.enabled then
             say(player, 'Squad food is switched off (squad_food.lua).')
             return
@@ -6105,7 +6389,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-03) puppet = !squad puppet ui and the squadpup: lines (servermenu 1.53: a Puppetmaster's Automaton view)
         say(player, 'squadpanel:cap2|campwait,avoidlinks,idlerest' .. (rawget(_G, 'SquadHealerEngine') ~= nil and ',withyou' or '')
             .. ((rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.engineReady()) and ',puppet' or '')
-            .. (rawget(_G, 'SQUAD_CIPHERS') ~= nil and ',cipher' or '')) -- (2026-12-03) cipher = !squad cipher and the squadsheet:cipher lines (servermenu 1.54)
+            .. (rawget(_G, 'SQUAD_CIPHERS') ~= nil and ',cipher' or '') -- (2026-12-03) cipher = !squad cipher and the squadsheet:cipher lines (servermenu 1.54)
+            -- (2026-12-04, squad bags step 6) food1 = !squad food ui and the squadfood: lines (servermenu 1.55: the profile's
+            -- Food tab); bags3 = this world is at level 3 (squad bags): the menu shows each mate's Bag only then (D15)
+            .. ((food.meals and food.meals.ui) and ',food1' or '')
+            .. ((xi.squad.bags and xi.squad.bags.worldOn()) and ',bags3' or '')
+            -- (step 6b) reward1 = !squad reward ui and the squadreward: lines (the profile's Rewards tab, level 3 only)
+            .. ((xi.squad.rewards and xi.squad.rewards.level3()) and ',reward1' or ''))
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -6939,6 +7229,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
+        if xi.squad.bagGear and xi.squad.bagGear.on(player) then
+            -- (2026-12-03, step 2, D18) level 3: gear belongs to one mate's bag, never to the whole squad
+            say(player, string.format('At this level gear is not given to the whole squad. Trade %s to the mate who should wear it, or put it in its bag with the Bag window (Squads menu -> Bag).', info.name))
+            return
+        end
+
         if GetSquadUnlocks(charId)[itemId] then
             say(player, string.format('Your squad already has %s. Every mate can wear it.', info.name))
             return
@@ -7436,11 +7732,17 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local mainLevel = levelsFor(mate)
         local found = {}
-        for itemId in pairs(GetSquadUnlocks(charId) or {}) do
+        -- (2026-12-03, step 2) level 3: only what lies in this mate's own bag (squadAllGear() is false there)
+        local bagList = xi.squad.bagGear and xi.squad.bagGear.on(player) and xi.squad.bagGear.listFor(player, mate, mate.mjob, eq, mainLevel) or nil
+        for itemId in pairs(bagList and {} or GetSquadUnlocks(charId) or {}) do
             local info = GetSquadItemInfo(itemId)
             if info and info.valid and hasBit(info.slot, eq) and info.level <= mainLevel and hasBit(info.jobs, mate.mjob - 1) then
                 found[#found + 1] = { id = itemId, level = info.level, name = info.name }
             end
+        end
+
+        for _, f in ipairs(bagList or {}) do
+            found[#found + 1] = f
         end
 
         table.sort(found, function(x, y)
@@ -7521,7 +7823,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        if REQUIRE_UNLOCK and not GetSquadUnlocks(charId)[itemId] and not squadAllGearAllows(player, itemId) then
+        -- (2026-12-03, step 2) level 3: no unlocks; the piece must be in this mate's bag (checked once the slot is known)
+        local bagGear = xi.squad.bagGear and xi.squad.bagGear.on(player) and xi.squad.bagGear or nil
+        if bagGear == nil and REQUIRE_UNLOCK and not GetSquadUnlocks(charId)[itemId] and not squadAllGearAllows(player, itemId) then
             say(player, squadNotGivenWhy(info, itemText))
             return
         end
@@ -7561,6 +7865,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if slotIndex == nil then
             say(player, 'Could not find a slot for that item.')
             return
+        end
+
+        if bagGear then
+            local okW, whyW = bagGear.canWear(player, mate, mate.mjob, itemId, slotIndex, info.name)
+            if not okW then
+                say(player, whyW)
+                return
+            end
         end
 
         -- (2026-11-22) checked against the rest of the outfit: a Rare item once, Sub that fits Main
@@ -7731,7 +8043,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        if REQUIRE_UNLOCK and not GetSquadUnlocks(charId)[itemId] and not squadAllGearAllows(player, itemId) then
+        if xi.squad.bagGear and xi.squad.bagGear.on(player) then
+            -- (2026-12-03, step 2, D19) level 3: a look must lie in the mate's own bag too
+            local okS, whyS = xi.squad.bagGear.canShow(player, mate, itemId, info.name)
+            if not okS then
+                say(player, whyS)
+                return
+            end
+        elseif REQUIRE_UNLOCK and not GetSquadUnlocks(charId)[itemId] and not squadAllGearAllows(player, itemId) then
             say(player, squadNotGivenWhy(info, itemText))
             return
         end
@@ -7809,6 +8128,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         return
     elseif action == 'delete' then
+        -- (2026-12-03) squad bags: a mate with anything in its bag is not deleted (the items would be left with no owner)
+        local bagBlock = xi.squad.bags and xi.squad.bags.deleteBlock(player, mate)
+        if bagBlock then
+            say(player, bagBlock)
+            return
+        end
+
         player:setCharVar('SQUAD_LOOK_' .. mate.id, 0)
         squadLockstyleClear(player, mate.id)
         for job = 1, 22 do
@@ -8341,6 +8667,12 @@ local function starterGearForSquad(player)
     local squad = GetSquad(player:getID())
     if #squad == 0 then
         say(player, 'You have no squad mates yet. Try: !squad new Bob WAR')
+        return
+    end
+
+    -- (2026-12-03, D21) level 3: nothing is free; each mate got its starter gear once, into its bag, at its first call
+    if xi.squad.bagGear and xi.squad.bagGear.on(player) then
+        say(player, 'Your mates wear only what is in their own bags. Each one got its starter gear once, in its bag, the first time it was called.')
         return
     end
 
@@ -9379,6 +9711,16 @@ local function ruleAction(spec)
         end
 
         return { ai.r.MA, ai.s.EN_MOB_WEAKNESS, 0 }
+    elseif kind == 'item' then
+        -- (2026-12-03, squad bags step 5, D14) "Use item" on the mate itself: the engine asks squad_item_rule.lua
+        local okU, itemRule = pcall(require, 'modules/custom/lua/squad_item_rule')
+        local id = okU and type(itemRule) == 'table' and itemRule.itemId(spec[2]) or nil
+        if id == nil or ai.r.ITEM == nil or type(rawget(_G, 'SquadItemEngine')) ~= 'function' then
+            print(string.format('[squad] Use item %s needs a known item and the updated map server - rule skipped', tostring(spec[2])))
+            return nil
+        end
+
+        return { ai.r.ITEM, ai.s.SPECIFIC, id }
     end
 
     print(string.format('[squad] unknown action %s - rule skipped', tostring(kind)))
@@ -9594,6 +9936,15 @@ local function squadSpawn(mob)
             m:setLocalVar('SQUAD_PACT_ACCEPTED', (okR and took) and 1 or 0)
         end)
     end
+    -- (2026-12-03, squad bags step 5, D14) every squad mate answers the engine's "Use item" rules (squad_item_rule.lua)
+    mob:addListener('SQUAD_ITEM_REQUEST', 'SQUAD_ITEM_REQUEST', function(m, itemId)
+        local okU, itemRule = pcall(require, 'modules/custom/lua/squad_item_rule')
+        if okU and type(itemRule) == 'table' then
+            itemRule.onRequest(m, itemId)
+        else
+            m:setLocalVar('SQUAD_ITEM_USED', 0)
+        end
+    end)
     if customSet ~= nil then
         activeBehavior = nil
         profileLevel = mob:getMainLvl()
@@ -10014,6 +10365,9 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     -- were out come back by themselves a few seconds later, without the call timer.
     player:addListener('DEATH', 'SQUAD_DEATH_RETURN', function(dead)
         local diedAt = os.time()
+        if xi.squad.buffs then
+            pcall(xi.squad.buffs.forgetAll, dead:getID()) -- (2026-12-05) after you die your mates come back with nothing on, as you do
+        end
         dead:setLocalVar('SQUAD_DEATH_TOKEN', diedAt)
         local function poll(entity)
             if entity:getLocalVar('SQUAD_DEATH_TOKEN') ~= diedAt or os.time() - diedAt > 1800 then

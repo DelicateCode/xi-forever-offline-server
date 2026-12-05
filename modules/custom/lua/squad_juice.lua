@@ -43,6 +43,13 @@ local function varName(mateId, itemId)
     return string.format('[SqJ]%d:%d', mateId, itemId)
 end
 
+juice.varName = varName
+-- (2026-12-03) squad bags: a character in bag mode has mates that take everything out of their own bags (squad_bags.lua)
+local okBags, bags = pcall(require, 'modules/custom/lua/squad_bags')
+if not okBags or type(bags) ~= 'table' then
+    bags = nil
+end
+
 function juice.isJuice(itemId)
     return juice.items[itemId] ~= nil
 end
@@ -56,6 +63,18 @@ end
 -- the juices a mate carries: { [itemId] = count }
 function juice.stock(owner, mateId)
     local out = {}
+    if bags and bags.mode(owner) then
+        -- bag mode: only what lies in the mate's own bag (nothing when the bag cannot be read)
+        local have = bags.stock(owner, mateId) or {}
+        for itemId in pairs(juice.items) do
+            if (have[itemId] or 0) > 0 then
+                out[itemId] = have[itemId]
+            end
+        end
+
+        return out
+    end
+
     for itemId in pairs(juice.items) do
         local n = owner:getCharVar(varName(mateId, itemId))
         if n > 0 then
@@ -72,6 +91,10 @@ function juice.onTrade(player, owner, trust, offer, say)
     local info = juice.items[offer.itemId]
     if info == nil then
         return false
+    end
+
+    if bags and bags.mode(owner) then
+        return bags.onTrade(player, owner, trust, offer, info.name, say) -- into the mate's bag
     end
 
     local mateId = trust:getLocalVar('SQUAD_ID')
@@ -105,7 +128,7 @@ local function pick(owner, mob)
         return bestId, false
     end
 
-    if freeOn() then
+    if freeOn() and not (bags and bags.mode(owner)) then -- (bag mode: nothing is free)
         local level, freeId = mob:getMainLvl(), nil
         for _, tier in ipairs(juice.freeTiers) do
             if level >= tier.from then
@@ -117,6 +140,14 @@ local function pick(owner, mob)
     end
 
     return nil
+end
+
+-- a bottle's effect on the mate (also the Gambit action "Use item", squad_item_rule.lua)
+function juice.applyEffect(mob, info)
+    mob:addStatusEffect(xi.effect.REFRESH, { power = info.power, duration = info.duration, origin = mob, tick = 3 })
+    if info.regen then
+        mob:addStatusEffect(xi.effect.REGEN, { power = info.regen, duration = info.duration, origin = mob, tick = 3 })
+    end
 end
 
 -- every AI tick of a squad mate (squad.lua's TICK listener)
@@ -143,13 +174,21 @@ function juice.tick(mob)
         return
     end
 
-    mob:addStatusEffect(xi.effect.REFRESH, { power = info.power, duration = info.duration, origin = mob, tick = 3 })
-    if info.regen then
-        mob:addStatusEffect(xi.effect.REGEN, { power = info.regen, duration = info.duration, origin = mob, tick = 3 })
+    -- bag mode: the bottle leaves the bag first; if the bag refuses, the mate has not drunk anything
+    local bagged, left = bags ~= nil and bags.mode(owner), nil
+    if bagged then
+        local took, n = bags.use(owner, mob:getLocalVar('SQUAD_ID'), itemId)
+        if not took then
+            bags.complain(owner, mob, n)
+            return
+        end
+
+        left = n
     end
 
-    local left = nil
-    if not free then
+    juice.applyEffect(mob, info)
+
+    if not free and not bagged then
         local name = varName(mob:getLocalVar('SQUAD_ID'), itemId)
         left = math.max(0, owner:getCharVar(name) - 1)
         owner:setCharVar(name, left)
@@ -188,7 +227,7 @@ function juice.command(player, mates)
         player:printToPlayer('No mate carries any juice. Trade juices to a mate: it drinks one when its MP runs low.', xi.msg.channel.SYSTEM_3)
     end
 
-    if freeOn() then
+    if freeOn() and not (bags and bags.mode(player)) then
         player:printToPlayer('Unlimited juice is on: a mate with none of yours drinks a juice for its level, free.', xi.msg.channel.SYSTEM_3)
     end
 end

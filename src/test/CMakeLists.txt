@@ -121,6 +121,8 @@ target_link_libraries(xi_test PRIVATE xi_test_lib Catch2::Catch2)
 xi_collect_modules(module_sources module_include_dirs module_cmakelists)
 target_sources(xi_test PRIVATE ${module_sources})
 target_include_directories(xi_test PRIVATE ${module_include_dirs})
+# XITrove: its fault-injection and fixture functions exist only in this test binary, never in xi_map
+target_compile_definitions(xi_test PRIVATE XITROVE_TEST_HOOKS)
 # Phoenix end
 
 xi_precompile_headers(xi_test)
