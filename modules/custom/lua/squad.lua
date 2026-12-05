@@ -6659,6 +6659,22 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
 
+        -- (2026-12-04, Dexee, P2: the squadexp box asked for a whole sheet every 6 seconds, and with the Cipher lines a
+        -- sheet is 100+ hidden chat lines: the game lagged) `!squad sheet <slot> exp` answers in one line instead:
+        --   squadexp:<slot>|<main job>|<main level>|<sub job or ->|<sub level>|<own level>|<exp>|<exp needed, 0 at the cap>
+        if arg2 ~= nil and tostring(arg2):lower() == 'exp' then
+            local info  = mate.jobs[mate.mjob] or {}
+            local own   = tonumber(info.level) or 0
+            local need  = 0
+            if own < MAX_LEVEL then
+                local okN, value = pcall(GetSquadExpNeeded, own)
+                need = okN and (tonumber(value) or 0) or 0
+            end
+            say(player, string.format('squadexp:%d|%s|%d|%s|%d|%d|%d|%d', tonumber(mate.slot) or 0, jobNames[mate.mjob] or '???', main,
+                sub ~= 0 and jobNames[sub] or '-', subLevel, own, tonumber(info.exp) or 0, need))
+            return
+        end
+
         -- squadsheet:slot|<slot> first (UI milestone): the menu's Profile window can go to another mate while this
         -- answer is on its way, and must know whose it is. A menu that does not know the line skips it.
         say(player, string.format('squadsheet:slot|%d', tonumber(mate.slot) or 0))

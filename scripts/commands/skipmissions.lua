@@ -105,12 +105,26 @@ commandObj.skip = function(targ, logId, missionId)
         end
     end
 
+    -- (2026-12-04, Kusa7: "!skip ... resets the missions back to before the first cutscene") a character already on
+    -- or past the mission to skip to was put back on it, with its progress at 0. Now a character never goes back: its
+    -- current mission and its progress in it are kept, and missions it has done are left alone.
+    local current = targ:getCurrentMission(logId)
+    local status  = targ:getMissionStatus(logId)
+    local ahead   = current ~= nil and current ~= 65535 and current >= missionId
+
     for _, id in ipairs(skipped) do
-        targ:addMission(logId, id)
-        targ:completeMission(logId, id)
+        if not targ:hasCompletedMission(logId, id) then
+            targ:addMission(logId, id)
+            targ:completeMission(logId, id)
+        end
     end
 
-    targ:addMission(logId, missionId)
+    if ahead then
+        targ:addMission(logId, current)
+        targ:setMissionStatus(logId, status)
+    else
+        targ:addMission(logId, missionId)
+    end
 
     -- key items: everything handed out, minus what a skipped mission takes back
     local takenSet, order, seen = {}, {}, {}
