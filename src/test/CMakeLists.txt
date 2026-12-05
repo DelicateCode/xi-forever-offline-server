@@ -90,6 +90,7 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_position_free_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_gear_rules_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_batch_1203_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_batch_1204_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_spell_kind_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_threat_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_wsset_tests.cpp

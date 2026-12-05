@@ -131,6 +131,8 @@ ai.condition =
     NOT_IMMUNE_TO      = 68, -- (XI: Forever Offline, 2026-12-03) ... is not immune to it
     PHYSICAL_IMMUNE    = 69, -- (XI: Forever Offline, 2026-12-03) the target takes no physical damage
     MAGIC_IMMUNE       = 70, -- (XI: Forever Offline, 2026-12-03) the target takes no magic damage
+    PHYSICAL_TAKES     = 71, -- (XI: Forever Offline, 2026-12-05) the target takes physical damage (not fully immune)
+    MAGIC_TAKES        = 72, -- (XI: Forever Offline, 2026-12-05) the target takes magic damage (not fully immune)
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)

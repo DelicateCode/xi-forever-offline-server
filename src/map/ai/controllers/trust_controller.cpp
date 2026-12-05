@@ -29,6 +29,7 @@
 #include "ai/helpers/squad_gear_rules.h" // (2026-12-02) a bow or gun needs ammo
 #include "ai/helpers/squad_position.h"
 #include "ai/helpers/squad_ring.h"
+#include "ai/helpers/squad_spell_target.h" // (2026-12-04) an enemy-only spell goes to the enemy
 #include "ai/helpers/squad_threat.h"
 #include "ai/helpers/trust_cast_gate.h"
 #include "ai/helpers/trust_enmity_target.h"
@@ -119,18 +120,28 @@ auto CTrustController::PartyFoes(CCharEntity* PMaster, const position_t& anchor,
     }
 
     std::vector<uint32> members;
-    members.push_back(PMaster->id);
+    // (2026-12-04, Discord Quaiton: "fights on does not work when pets are fighting links") the party's pets count too: yours,
+    // a party member's, and the squad's wyverns, avatars and beasts. A link that only fought a pet was nobody's fight.
+    const auto addWithPet = [&](const CBattleEntity* PMember)
+    {
+        members.push_back(PMember->id);
+        if (PMember->PPet != nullptr)
+        {
+            members.push_back(PMember->PPet->id);
+        }
+    };
+    addWithPet(PMaster);
     // clang-format off
     PMaster->ForPartyWithTrusts([&](const CBattleEntity* PMember)
     {
-        members.push_back(PMember->id);
+        addWithPet(PMember);
     });
     // clang-format on
     for (const auto* PTrust : PMaster->PTrusts)
     {
         if (PTrust != nullptr)
         {
-            members.push_back(PTrust->id);
+            addWithPet(PTrust);
         }
     }
 
@@ -1324,6 +1335,21 @@ auto campPullSpell(CTrustEntity* PTrust) -> Maybe<SpellID>
         return std::nullopt;
     }
 
+    // (2026-12-04, Discord Jaymz: "my BRD pulls with Requiem") the spell the player chose for this puller (!squad camp opener spell
+    // <name>, SQUAD_PULL_SPELL set by squad.lua): first, when the mate knows it, it can go on a monster and it is ready now;
+    // else the list below, as before
+    if (const auto chosen = static_cast<uint16>(PTrust->GetLocalVar("SQUAD_PULL_SPELL")); chosen != 0)
+    {
+        const auto  id     = static_cast<SpellID>(chosen);
+        auto*       sc     = PTrust->SpellContainer;
+        const auto* PSpell = spell::GetSpell(id);
+        if (PSpell != nullptr && PSpell->canTargetEnemy() &&
+            (knows(sc->m_debuffList, id) || knows(sc->m_damageList, id) || knows(sc->m_gaList, id)) && sc->GetAvailable(id))
+        {
+            return id;
+        }
+    }
+
     // (2026-11-18, sparkiie) a Bard pulls with a song first: Carnage / Battlefield Elegy, then Foe Requiem VI..I
     std::vector<uint16> order;
     if (PTrust->GetMJob() == xi::Job::BRD)
@@ -1588,6 +1614,19 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
         }
 
         return true;
+    }
+
+    // (2026-12-04, Discord Jaymz) the enemy is on this Behind / TA partner mate: it stands still within reach (no usual
+    // melee closing, no declump), and takes its spot again once the hate moves on (squad_position.h HoldsWhileHated)
+    {
+        const float distToEnemy = distance(POwner->loc.p, PTarget->loc.p);
+        const float reach       = melee ? POwner->GetMeleeRange(PTarget) : radius + sp::RangedSlack; // (a swing still lands)
+        if (sp::HoldsWhileHated(static_cast<int32>(POwner->GetLocalVar("SQUAD_POSITION")), PTarget->GetBattleTarget() == POwner, distToEnemy, reach))
+        {
+            m_PositionPlaced = true;
+            POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateEnemyOnIt);
+            return true;
+        }
     }
 
     const sp::Point enemy{ PTarget->loc.p.x, PTarget->loc.p.z };
@@ -1972,7 +2011,28 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
     const bool songOnSelf   = PSpell->getSpellGroup() == SPELLGROUP_SONG && (validTargets & xi::TargetType::Self) != xi::TargetType::None &&
                             (validTargets & xi::TargetType::Enemy) == xi::TargetType::None && PSpell->getAOE() != SPELLAOE_NONE &&
                             !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Pianissimo);
-    const auto castTarget = (validTargets == xi::TargetType::Self || songOnSelf) ? EntityId(POwner) : target;
+    auto castTarget = (validTargets == xi::TargetType::Self || songOnSelf) ? EntityId(POwner) : target;
+
+    // XI: Forever Offline (2026-12-04, Discord Hyperion, squad_spell_target.h): a squad mate's enemy-only spell aimed at itself or
+    // a party member ("Self: MP >= 50% -> Best nuke") goes to its own enemy; with none it is not cast. Before, it hit the mate.
+    if (POwner->GetLocalVar("SQUAD_ID") != 0)
+    {
+        const auto friendly  = xi::TargetType::Self | xi::TargetType::Player | xi::TargetType::PlayerParty | xi::TargetType::PlayerAlliance | xi::TargetType::Npc;
+        const bool enemyOnly = (validTargets & xi::TargetType::Enemy) != xi::TargetType::None && (validTargets & friendly) == xi::TargetType::None;
+        const auto* PAimed   = castTarget.resolve<CBattleEntity>();
+        auto*       PFoe     = POwner->GetBattleTarget();
+        const bool  hasFoe   = PFoe != nullptr && PFoe->allegiance == xi::Allegiance::Mob && PFoe->isAlive();
+        switch (squad::spelltarget::ForEnemyOnly(enemyOnly, PAimed != nullptr && PAimed->allegiance == xi::Allegiance::Mob, hasFoe))
+        {
+            case squad::spelltarget::Aim::ToEnemy:
+                castTarget = EntityId(PFoe);
+                break;
+            case squad::spelltarget::Aim::Refuse:
+                return false;
+            case squad::spelltarget::Aim::Keep:
+                break;
+        }
+    }
 
     const auto PTarget      = castTarget.resolve<CBattleEntity>();
     const auto PSpellFamily = PSpell->getSpellFamily();

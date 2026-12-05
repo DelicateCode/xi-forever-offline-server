@@ -304,9 +304,16 @@ local function step(player)
     end
 end
 
+-- (2026-12-04, the owner, Discord Jaymz "BRD runs into melee to cast Horde Lullaby") RETIRED: the walk is off for everyone.
+-- It came before the Gambits Bard work: it took the bard's movement over (NO_MOVE), ignored the Range and Position settings
+-- and held her songs back while she walked, so she ran in to 5 yalms of the foe with no casters in the party. A squad bard
+-- is always run by Gambits (a Rule Set or the job's rules), and her songs reach 20 yalms (2026-11-28): she moves like any
+-- other mage now, by its Range setting. The file stays loaded only for the Revamped guard and the tests; nothing starts it.
+W.retired = true
+
 -- start the walking loop for this player (once). `!bard off` sets the var to 2: stays off until `!bard on`.
 function W.ensure(player)
-    if player == nil or player:getCharVar('SQUAD_BARD_WALK') == 2 then
+    if W.retired or player == nil or player:getCharVar('SQUAD_BARD_WALK') == 2 then
         return
     end
 
@@ -317,7 +324,7 @@ function W.ensure(player)
 end
 
 local function loop(player)
-    if player == nil or player:getCharVar('SQUAD_BARD_WALK') ~= 1 then
+    if W.retired or player == nil or player:getCharVar('SQUAD_BARD_WALK') ~= 1 then
         return
     end
 
@@ -340,7 +347,15 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
         local command = { cmdprops = { permission = 0, parameters = 's' } }
         command.onTrigger = function(player, arg)
             local word = string.lower(string.match(tostring(arg or ''), '^%s*(%S*)') or '')
-            if word == 'on' then
+            if W.retired then
+                -- (2026-12-04) retired: release any bard still held from before, and say where the bard's place comes from now
+                pcall(function()
+                    for _, e in pairs(player:getPartyWithTrusts()) do
+                        if e:getObjType() == xi.objType.TRUST then hold(e, false); castGate(e, true) end
+                    end
+                end)
+                player:printToPlayer('[bard] Bard walk is retired: a squad bard keeps its distance by its Range setting (!squad range) and sings by its Gambits rules.')
+            elseif word == 'on' then
                 player:setCharVar('SQUAD_BARD_WALK', 0)
                 W.ensure(player)
                 player:printToPlayer('[bard] walking ON')

@@ -1342,7 +1342,9 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             or (R.ROLE_COND_NAMES ~= nil and R.ROLE_COND_NAMES[name] and not (withV12 and R.roleCondReady ~= nil and R.roleCondReady()))
             or (R.ROLE_NOT_NAMES ~= nil and R.ROLE_NOT_NAMES[name] and not (withV12 and R.roleNotReady ~= nil and R.roleNotReady()))
             or (R.LOGIC_NAMES ~= nil and R.LOGIC_NAMES[name] and not (withV12 and R.logicReady ~= nil and R.logicReady()))
-            or (R.HEALER_NAMES ~= nil and R.HEALER_NAMES[name] and not healerOk) then
+            or (R.HEALER_NAMES ~= nil and R.HEALER_NAMES[name] and not healerOk)
+            -- (2026-12-05) takes physical / magic damage: with the editor that knows the immunity conditions and this map server
+            or (R.DMGTAKE_NAMES ~= nil and R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady ~= nil and R.dmgTakeReady())) then
             -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server; 2026-11-30: the roll conditions too;
             -- 2026-12-01: lucky / not lucky and the role conditions too)
         elseif spec == 'ja' then

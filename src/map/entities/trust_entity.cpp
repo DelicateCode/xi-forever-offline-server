@@ -24,6 +24,7 @@
 #include "action/action.h"
 #include "action/interrupts.h"
 #include "ai/ai_container.h"
+#include "ai/controllers/mob_controller.h" // (2026-12-04) the squad wyvern's healing breath
 #include "ai/controllers/trust_controller.h"
 #include "ai/helpers/pathfind.h"
 #include "ai/helpers/targetfind.h"
@@ -338,6 +339,17 @@ void CTrustEntity::OnCastFinished(CMagicState& state, action_t& action)
     auto* PSpell = state.GetSpell();
 
     PRecastContainer->Add(xi::RecastType::Magic, static_cast<xi::Recast>(PSpell->getID()), action.recast);
+
+    // XI: Forever Offline (2026-12-04, Discord Cove) a squad dragoon's wyvern breathes on a low party member when the dragoon
+    // finishes a spell, as a player's wyvern does (CMobController::TrySquadHealingBreath, squad_wyvern.h)
+    if (GetLocalVar("SQUAD_ID") != 0 && GetMJob() == xi::Job::DRG && PPet != nullptr && PPet->objtype == TYPE_PET && PPet->isAlive() &&
+        PPet->PAI != nullptr)
+    {
+        if (auto* PPetController = dynamic_cast<CMobController*>(PPet->PAI->GetController()); PPetController != nullptr)
+        {
+            PPetController->TrySquadHealingBreath();
+        }
+    }
 }
 
 void CTrustEntity::OnMobSkillFinished(CMobSkillState& state, action_t& action)
