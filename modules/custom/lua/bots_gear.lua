@@ -206,7 +206,7 @@ local function makeRoom(bot, keep)
     local gearPick, junkPick, junkValue = nil, nil, nil
     for _, r in ipairs(BotInventory(bot:getID()) or {}) do
         local id = r.id
-        if r.ah and not worn[id] and not keep[id] and not NEVER_SELL[id] and not (id >= 4096 and id <= 4111) then
+        if r.ah and not worn[id] and not keep[id] and not NEVER_SELL[id] and not (GR.pullItems and GR.pullItems[id]) and not (id >= 4096 and id <= 4111) then
             local item = type(GetReadOnlyItem) == 'function' and GetReadOnlyItem(id) or nil
             local isGear = false
             local value = 0
@@ -276,6 +276,304 @@ local function carryOut(bot, plan, quiet)
 end
 
 -- wears the best it owns (after a job change, at log in)
+-----------------------------------
+-- (2026-12-04, Meli) pull gear. Players pulled with a ranged attack, never by running in and hitting the monster, so a
+-- bot of a pulling job (Warrior, Thief, Paladin, Dark Knight, Ranger, Samurai, Ninja, Corsair) carries something to pull
+-- with. Which kind is its own taste, picked once and kept ([Bot]Pull): a bow and arrows, a crossbow and bolts, a gun and
+-- bullets, a boomerang or a chakram (no ammunition), or throwing items (darts, shuriken). A kind it cannot use yet at its
+-- level (a gun before 15) waits: it uses another one meanwhile. Mages never buy any: not when a mage is its job, nor
+-- while a mage levels a subjob (its real job, [Bot]Main, is a mage then). They pull with a spell (bots_hunt.lua).
+-- Bought at the NPC price (else the market's), with at most PULL_SHARE of its gil, never going under KEEP_GIL, and put
+-- on when it goes out hunting (bots_hunt.lua): the fishing rod comes off then. Item ids, levels, prices and the jobs
+-- that wear them are from the server's item tables and the kit's price files (2026-12-04).
+-- [1] item, [2] level, [3] price, [4] jobs that can wear it (the game's job bits)
+-----------------------------------
+local SLOT_RANGED, SLOT_AMMO = 2, 3
+local PULL_SHARE = 0.25          -- of its gil, at most, on its pull gear in one go
+local AMMO_BUY, AMMO_LOW = 24, 8 -- it buys this many rounds when it has fewer than AMMO_LOW
+GR.AMMO_LOW = AMMO_LOW
+
+local STYLES = {
+    bow = {
+        weapons = { { 17152, 1, 43, 7665 }, { 17153, 7, 536, 7665 }, { 17167, 10, 1000, 3265 },
+                    { 17154, 24, 1300, 7665 }, { 17162, 30, 9000, 3265 }, { 17163, 40, 4000, 3265 }, { 17164, 50, 9000, 3265 } },
+        ammo = { { 17318, 1, 4, 7665 }, { 17319, 7, 3, 7665 }, { 17320, 14, 8, 7665 }, { 17321, 24, 17, 7665 },
+                 { 18156, 29, 10, 7665 }, { 18155, 40, 10, 7665 }, { 18159, 60, 30, 7665 } },
+    },
+    crossbow = {
+        weapons = { { 17216, 1, 179, 1153 }, { 17223, 10, 1350, 1185 }, { 17230, 25, 6000, 1185 }, { 17219, 50, 15000, 1185 } },
+        ammo = { { 17336, 1, 6, 1153 }, { 18153, 30, 12, 1153 }, { 17337, 40, 20, 1153 } },
+    },
+    gun = {
+        weapons = { { 17257, 15, 3000, 70688 }, { 17271, 20, 1000, 70688 }, { 17259, 27, 4900, 70688 }, { 18710, 50, 20000, 70688 } },
+        ammo = { { 17343, 1, 60, 70688 }, { 17340, 22, 42, 70688 }, { 17312, 50, 70, 70688 } },
+    },
+    boomerang = { -- (thrown from the ranged slot: no ammunition)
+        weapons = { { 17290, 6, 600, 1057 }, { 17280, 14, 1150, 1057 }, { 17291, 19, 2000, 1057 }, { 17292, 33, 2750, 1057 },
+                    { 17293, 47, 4000, 1057 } },
+    },
+    chakram = { -- (the same, for Thieves and Ninjas)
+        weapons = { { 17281, 24, 9000, 4128 }, { 17284, 28, 9996, 4128 }, { 18134, 43, 7000, 4128 }, { 17286, 68, 10000, 4128 } },
+    },
+    thrown = { -- (from the ammo slot, the ranged slot empty)
+        ammo = { { 17307, 7, 10, 2166961 }, { 17308, 14, 60, 2166961 }, { 17301, 18, 29, 4096 }, { 17302, 28, 52, 4096 },
+                 { 17303, 48, 100, 4096 }, { 18681, 65, 50, 2166961 } },
+    },
+}
+local STYLE_ORDER = { 'bow', 'crossbow', 'gun', 'boomerang', 'chakram', 'thrown' } -- ([Bot]Pull is an index in here)
+local PULL_JOBS = { WAR = true, THF = true, PLD = true, DRK = true, RNG = true, SAM = true, NIN = true, COR = true }
+local MAGES = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true, BRD = true }
+
+local PULL_ITEM = {} -- never sold (bots_craft.lua and the shop above look here)
+for _, s in pairs(STYLES) do
+    for _, list in ipairs({ s.weapons or {}, s.ammo or {} }) do
+        for _, e in ipairs(list) do
+            PULL_ITEM[e[1]] = true
+        end
+    end
+end
+
+GR.pullItems = PULL_ITEM
+GR.pullStyles = STYLES
+if type(xi) == 'table' then
+    xi.bots = xi.bots or {}
+    xi.bots.pullItems = PULL_ITEM
+end
+
+local function jobBit(job)
+    return 2 ^ (job - 1)
+end
+
+local function wears(e, job, lvl)
+    return e[2] <= lvl and math.floor(e[4] / jobBit(job)) % 2 == 1
+end
+
+local function countOf(bot, id)
+    local ok, n = pcall(function()
+        return bot:getItemCount(id)
+    end)
+    return (ok and tonumber(n)) or 0
+end
+
+-- does it play a pulling job (and is it not a mage levelling a subjob)?
+function GR.isPuller(bot)
+    local job = JOBS[bot:getMainJob()]
+    local real = JOBS[bot:getCharVar('[Bot]Main') or 0]
+    return PULL_JOBS[job] == true and not (real and MAGES[real])
+end
+
+-- a kind of pull gear it can use at its level: something to shoot it with, and rounds for it when it takes some
+local function styleUsable(name, job, lvl)
+    local s = STYLES[name]
+    local function any(list)
+        for _, e in ipairs(list or {}) do
+            if wears(e, job, lvl) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    if s.weapons and not any(s.weapons) then
+        return false
+    end
+
+    return not s.ammo or any(s.ammo)
+end
+
+-- its taste, picked once among the kinds its job can ever use; then the kind it uses now
+function GR.pullStyle(bot)
+    local job, lvl = bot:getMainJob(), bot:getMainLvl()
+    local pref = STYLE_ORDER[bot:getCharVar('[Bot]Pull') or 0]
+    if not pref or not styleUsable(pref, job, 75) then
+        local options = {}
+        for i, name in ipairs(STYLE_ORDER) do
+            if styleUsable(name, job, 75) then
+                options[#options + 1] = i
+            end
+        end
+
+        if #options == 0 then
+            return nil
+        end
+
+        local pick = options[math.random(1, #options)]
+        bot:setCharVar('[Bot]Pull', pick)
+        pref = STYLE_ORDER[pick]
+    end
+
+    if styleUsable(pref, job, lvl) then
+        return pref
+    end
+
+    for _, name in ipairs(STYLE_ORDER) do -- (not yet at its level: another kind meanwhile)
+        if styleUsable(name, job, lvl) then
+            return name
+        end
+    end
+
+    return nil
+end
+
+-- the best piece of a list it can wear: one it owns, else one it can afford (nil: none)
+local function pullPick(bot, list, budget)
+    local job, lvl = bot:getMainJob(), bot:getMainLvl()
+    local best
+    for _, e in ipairs(list or {}) do
+        if wears(e, job, lvl) and (owns(bot, e[1]) or e[3] <= budget) and (not best or e[2] > best[2]) then
+            best = e
+        end
+    end
+
+    return best
+end
+
+local function cheapestBundle(bot, list)
+    local job, lvl = bot:getMainJob(), bot:getMainLvl()
+    local cheapest = math.huge
+    for _, e in ipairs(list or {}) do
+        if wears(e, job, lvl) then
+            cheapest = math.min(cheapest, e[3] * AMMO_BUY)
+        end
+    end
+
+    return cheapest
+end
+
+-- buys what is missing and puts it on; true when it has something to pull with on now
+function GR.pullKit(bot)
+    if not GR.isPuller(bot) then
+        return false
+    end
+
+    local name = GR.pullStyle(bot)
+    local style = name and STYLES[name]
+    if not style then
+        return false
+    end
+
+    local gil = bot:getGil()
+    local budget = math.max(0, math.floor(math.min(gil - KEEP_GIL, gil * PULL_SHARE)))
+    local bought = {}
+    local function buy(id, qty, price)
+        if bot:getFreeSlotsCount() < 1 then
+            makeRoom(bot, PULL_ITEM)
+        end
+
+        if bot:getFreeSlotsCount() < 1 or price * qty > budget then
+            return false
+        end
+
+        local ok = pcall(function()
+            bot:delGil(price * qty)
+            bot:addItem(id, qty)
+        end)
+        if ok then
+            budget = budget - price * qty
+            bought[#bought + 1] = qty > 1 and string.format('%d x %d', qty, id) or tostring(id)
+        end
+
+        return ok
+    end
+
+    local weapon
+    if style.weapons then
+        weapon = pullPick(bot, style.weapons, budget)
+        if weapon and not owns(bot, weapon[1]) then
+            -- a weapon that takes rounds only together with them: rounds it has, or the gil for a bundle as well
+            local rounds = style.ammo and pullPick(bot, style.ammo, math.huge)
+            local hasRounds = not style.ammo or (rounds and countOf(bot, rounds[1]) >= AMMO_LOW)
+            if not hasRounds and weapon[3] + cheapestBundle(bot, style.ammo) > budget then
+                weapon = nil
+            elseif not buy(weapon[1], 1, weapon[3]) then
+                weapon = nil
+            end
+        end
+
+        if not weapon then
+            return false -- (nothing it can shoot with yet: it saves up)
+        end
+    end
+
+    local ammo
+    if style.ammo then
+        ammo = pullPick(bot, style.ammo, budget / AMMO_BUY)
+        if ammo and countOf(bot, ammo[1]) < AMMO_LOW then
+            buy(ammo[1], AMMO_BUY, ammo[3])
+        end
+
+        if ammo and countOf(bot, ammo[1]) == 0 then
+            ammo = nil
+        end
+    end
+
+    pcall(function()
+        if weapon then
+            if bot:getEquipID(SLOT_RANGED) ~= weapon[1] then
+                bot:equipItem(weapon[1], 0, SLOT_RANGED) -- (the fishing rod comes off)
+            end
+        elseif bot:getEquipID(SLOT_RANGED) ~= 0 then
+            bot:unequipItem(SLOT_RANGED) -- (throwing from the ammo slot: nothing in the ranged slot)
+        end
+
+        if ammo then
+            if bot:getEquipID(SLOT_AMMO) ~= ammo[1] then
+                bot:equipItem(ammo[1], 0, SLOT_AMMO)
+            end
+        elseif bot:getEquipID(SLOT_AMMO) ~= 0 then
+            -- a boomerang or a chakram flies alone; and rounds of another kind (arrows left from its bow) do not fit
+            local worn, fits = bot:getEquipID(SLOT_AMMO), false
+            for _, e in ipairs(style.ammo or {}) do
+                fits = fits or e[1] == worn
+            end
+
+            if not fits then
+                bot:unequipItem(SLOT_AMMO)
+            end
+        end
+    end)
+
+    if #bought > 0 then
+        note(string.format('%s gets its pull gear (Lv%d %s, %s): items %s', bot:getName(), bot:getMainLvl(), JOBS[bot:getMainJob()] or '?',
+            name, table.concat(bought, ', ')))
+    end
+
+    if not style.ammo then
+        return weapon ~= nil and bot:getEquipID(SLOT_RANGED) == weapon[1]
+    end
+
+    return ammo ~= nil and bot:getEquipID(SLOT_AMMO) == ammo[1]
+end
+
+-- rounds left to pull with: huge for a boomerang or chakram, the stack for a bow, a gun, darts ...; 0 with nothing
+function GR.pullRounds(bot)
+    local ok, n = pcall(function()
+        local ranged, ammo = bot:getEquipID(SLOT_RANGED), bot:getEquipID(SLOT_AMMO)
+        if ranged ~= 0 and PULL_ITEM[ranged] and ammo == 0 then
+            for _, name in ipairs({ 'boomerang', 'chakram' }) do
+                for _, e in ipairs(STYLES[name].weapons) do
+                    if e[1] == ranged then
+                        return math.huge
+                    end
+                end
+            end
+        end
+
+        return ammo ~= 0 and bot:getItemCount(ammo) or 0
+    end)
+    return (ok and n) or 0
+end
+
+-- the fishing rod goes back in the bag when it does something else than fishing (bots_craft.lua, bots_hunt.lua)
+function GR.offRod(bot)
+    pcall(function()
+        if bot:getEquipID(SLOT_RANGED) == 17391 then
+            bot:unequipItem(SLOT_RANGED)
+        end
+    end)
+end
+
 function GR.equipOwned(bot)
     if not gearData() then
         return 0

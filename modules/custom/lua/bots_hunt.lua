@@ -6,6 +6,9 @@
 --     then the next areas out (La Theine / Konschtat / Tahrongi, Valkurm, Jugner, Buburimu, Qufim ...).
 --   in a bot party (level 10+): 3-6 bots of about the same level team up (a real party: one invites the others),
 --     meet at a camp, the leader pulls, everyone attacks its target, the healer cures, they rest together.
+--     (2026-12-04) The best puller leads and pulls from range: a bow, crossbow or gun with its ammunition, a
+--     boomerang, chakram or throwing items (bots_gear.lua buys them), a mage with a spell; the pull passes on when
+--     the puller runs low.
 -- Real fights through the same packets a game client sends: real exp, level ups, real deaths (then Home Point).
 -- They learn their job's spells as they level (as if they bought the scrolls) and use weapon skills at 100% TP.
 -- Same rules as the field parties: never a monster within 40 yalms of you or Kurami (unless you stand at its
@@ -31,7 +34,10 @@ local MELEE_STOP    = 1.5   -- yalms: a melee bot stops this far from the mob's 
                             --  than a small mob, which showed up as missed swings)
 local HOME_AFTER_DEATH = { 15, 40 } -- seconds dead before "return to Home Point"
 local PULL_IN       = 12    -- yalms: a monster this close to the camp is "at camp" (the party takes it)
+local SHOOT_RANGE   = 18    -- yalms: a ranged puller shoots from this far (closer than the game's limit, to be sure)
+local SHOOT_TRIES   = 4     -- shots that do not land before it walks in and pulls by hand
 local PARTY_MIN_LVL = 10
+local GR_AMMO_LOW   = 8     -- rounds: under this a puller hands the pull on (bots_gear.lua AMMO_LOW)
 local PARTY_CHECK   = 20    -- seconds between two "does anyone form a party?" checks
 -- Level Sync (Phoenix rules: the levels in the party within 10 of each other, the target 10+, gear is not synced):
 -- about this share of bot parties are formed that way, synced to their lowest member, as players did
@@ -261,6 +267,14 @@ end
 -- learns its job's spells up to its level (as if it bought the scrolls) and equips its weapon
 local function prepare(bot)
     local job, lvl = jobOf(bot), bot:getMainLvl()
+    -- (2026-12-04, Meli) out to fight: the fishing rod comes off, and a pulling job puts on its bow / throwing items
+    -- (bought if it has none: bots_gear.lua)
+    local okG, gearMod = pcall(require, 'modules/custom/lua/bots_gear')
+    if okG and type(gearMod) == 'table' and gearMod.offRod then
+        gearMod.offRod(bot)
+        pcall(gearMod.pullKit, bot)
+    end
+
     for _, s in pairs(gameData().spells) do
         local need = s[2] and s[2][job]
         -- (spells from scrolls on: 18+ only bought as scrolls, bots_party.lua)
@@ -762,6 +776,230 @@ local function rested(list)
     return true
 end
 
+-- (2026-12-04, Meli) a mage with nothing to shoot pulls with a spell from range, as players did (Dia, Stone, Banish)
+local PULL_SPELLS = { 'dia', 'stone', 'banish' }
+
+local function pullSpell(bot)
+    if bot:getMP() < 10 then
+        return nil
+    end
+
+    return bestSpell(bot, PULL_SPELLS)
+end
+
+H.pullSpell = pullSpell
+
+-- (2026-12-04, Meli) who pulls for a bot party: a ranged weapon it can shoot (a bow or a gun with ammunition, a throwing
+-- weapon) first, then the jobs players pulled with, mages last. Lower is better.
+local SKILL_ARCHERY, SKILL_MARKSMANSHIP, SKILL_THROWING = 25, 26, 27
+local PULL_JOB = { THF = 1, RNG = 1, NIN = 1, WAR = 2, PLD = 2, COR = 2, DRK = 3, SAM = 3, MNK = 3, DRG = 3, BST = 3, BLU = 4, PUP = 4,
+                   RDM = 5, BRD = 5, SMN = 6, BLM = 6, WHM = 7 }
+
+local function canShoot(bot)
+    if not BotShoot or not xi.slot or xi.slot.RANGED == nil or xi.slot.AMMO == nil then
+        return false
+    end
+
+    local ok, yes = pcall(function()
+        local ranged, ammo = bot:getEquipID(xi.slot.RANGED), bot:getEquipID(xi.slot.AMMO)
+        if ranged ~= 0 then
+            local skill = bot:getWeaponSkillType(xi.slot.RANGED)
+            if skill == SKILL_ARCHERY or skill == SKILL_MARKSMANSHIP then
+                return ammo ~= 0 -- (a bow or a gun shoots only with arrows / bullets on)
+            end
+
+            return skill == SKILL_THROWING
+        end
+
+        return ammo ~= 0 and bot:getWeaponSkillType(xi.slot.AMMO) == SKILL_THROWING -- (shuriken, pebbles ...)
+    end)
+    return ok and yes == true
+end
+
+H.canShoot = canShoot
+
+local function pullScore(bot)
+    local s = PULL_JOB[jobOf(bot)] or 5
+    if canShoot(bot) then
+        return s - 10
+    end
+
+    return s - (pullSpell(bot) and 4 or 0)
+end
+
+-- the best puller of a party being formed (the first one picked when it is a tie: nothing changes then)
+local function bestPuller(first, others)
+    local best, bestScore = first, pullScore(first)
+    for _, m in ipairs(others) do
+        local s = pullScore(m)
+        if s < bestScore then
+            best, bestScore = m, s
+        end
+    end
+
+    return best
+end
+
+H.bestPuller = bestPuller
+
+-----------------------------------
+-- (2026-12-04, Meli) the pull passes on, as in a player party. Between two fights the leader looks at who pulls best now
+-- and hands the party lead (camp, timer, level) to that member; it stays on as a member:
+--   * it has nothing left to pull with at range (out of arrows, no MP for its spell): to the best one that can, and
+--     when nobody can shoot any more, to a mage that pulls with a spell
+--   * it pulls with a spell and a member can shoot: to that member
+--   * its rounds run low (under AMMO_LOW): to a member with more
+--   * two or more with a boomerang or a chakram (no rounds to run out): they take turns, every few pulls
+-- Never in a Level Sync party (the sync is its leader's own) and never with a real player in the party.
+-----------------------------------
+local PASS_CHECK = 20       -- seconds between two looks
+local TURN_PULLS = { 3, 6 } -- pulls before a boomerang thrower lets the next one pull
+local gearModule
+
+local function rounds(bot)
+    if not canShoot(bot) then
+        return 0
+    end
+
+    if gearModule == nil then
+        local ok, g = pcall(require, 'modules/custom/lua/bots_gear')
+        gearModule = (ok and type(g) == 'table' and g.pullRounds) and g or false
+    end
+
+    if not gearModule then
+        return math.huge -- (no gear module: anything it can shoot with counts as enough)
+    end
+
+    local ok, n = pcall(gearModule.pullRounds, bot)
+    return (ok and n) or 0
+end
+
+H.rounds = rounds
+
+local function handOff(bot, st, h, heir, why)
+    local id, t = bot:getID(), now()
+    local hst = state[heir:getID()]
+    if not hst or not BotMakeLeader or not BotMakeLeader(id, heir:getName()) then
+        return false
+    end
+
+    local nl = bot:getPartyLeader()
+    if not nl or nl:getID() ~= heir:getID() then
+        return false
+    end
+
+    if h.target then
+        claimed[h.target] = nil
+    end
+
+    hst.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, scanAt = t + 5, lastHP = 0, leaderOf = true,
+                 huntLvl = h.huntLvl, passAt = t + PASS_CHECK * 3, turnPulls = rnd(TURN_PULLS[1], TURN_PULLS[2]),
+                 errandDone = hst.hunt and hst.hunt.errandDone or nil }
+    st.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, errandDone = h.errandDone }
+    print(string.format('[bots] %s hands the pull to %s (%s)', bot:getName(), heir:getName(), why))
+    return true
+end
+
+-- between two fights: true when it handed the lead on (it is a member from now on)
+local function maybePass(bot, st, h, party, t)
+    if #party < 2 or h.sync or bot:isEngaged() or t < (h.passAt or 0) then
+        return false
+    end
+
+    h.passAt = t + PASS_CHECK
+    for _, m in pairs(bot:getParty() or {}) do
+        if m:getObjType() == xi.objType.PC and not BotIsBot(m:getID()) then
+            return false
+        end
+    end
+
+    local mine = rounds(bot)
+    local mySpell = pullSpell(bot) ~= nil
+    local shooters, spellers = {}, {}
+    for _, m in ipairs(party) do
+        if m:getID() ~= bot:getID() and state[m:getID()] and m:isAlive() and m:getZoneID() == bot:getZoneID() then
+            local r = rounds(m)
+            if r > 0 then
+                shooters[#shooters + 1] = { m = m, r = r }
+            elseif pullSpell(m) then
+                spellers[#spellers + 1] = m
+            end
+        end
+    end
+
+    table.sort(shooters, function(a, b)
+        if a.r ~= b.r then
+            return a.r > b.r
+        end
+
+        return pullScore(a.m) < pullScore(b.m)
+    end)
+
+    local best = shooters[1]
+    if mine == 0 and not mySpell then
+        if best then
+            return handOff(bot, st, h, best.m, 'nothing left to pull with')
+        elseif spellers[1] then
+            return handOff(bot, st, h, spellers[1], 'nobody can shoot any more: a spell pull')
+        end
+    elseif mine == 0 and best and best.r >= GR_AMMO_LOW then
+        return handOff(bot, st, h, best.m, 'it can shoot')
+    elseif mine > 0 and mine < GR_AMMO_LOW and best and best.r > mine then
+        return handOff(bot, st, h, best.m, string.format('low on ammunition: %d left', mine))
+    elseif mine == math.huge and (h.pulls or 0) >= (h.turnPulls or TURN_PULLS[2]) then
+        local turn = {}
+        for _, s in ipairs(shooters) do
+            if s.r == math.huge then
+                turn[#turn + 1] = s.m
+            end
+        end
+
+        if #turn > 0 then
+            return handOff(bot, st, h, pick(turn), 'taking turns')
+        end
+
+        h.pulls = 0
+    end
+
+    return false
+end
+
+H.maybePass = maybePass
+
+
+-- a ranged pull: walks up to SHOOT_RANGE, then shoots (or casts its pull spell) until the monster comes. Returns false
+-- when it gives up (nothing lands: no line of sight, out of ammo or MP ...) and pulls by hand instead.
+local function rangedPullTurn(bot, h, target, t)
+    local id = bot:getID()
+    if d2(target:getPos(), bot:getPos()) > SHOOT_RANGE * SHOOT_RANGE then
+        if not BotIsMoving(id) then
+            BotFollow(id, target, SHOOT_RANGE - 3)
+        end
+
+        return true
+    end
+
+    if t < (h.shotAt or 0) then
+        return true
+    end
+
+    local spell = not canShoot(bot) and pullSpell(bot) or nil
+    if (h.shots or 0) >= SHOOT_TRIES or not (canShoot(bot) or spell) then
+        h.pullRanged = nil
+        return false
+    end
+
+    BotStop(id)
+    h.shots, h.shotAt = (h.shots or 0) + 1, t + (spell and 6 or 4)
+    if spell then
+        BotCast(id, spell, target)
+    else
+        BotShoot(id, target)
+    end
+
+    return true
+end
+
 -- returns 'zoning' when the bot changes area, 'home' when it stopped hunting and should go home
 function H.think(bot, st)
     local h = st.hunt
@@ -984,8 +1222,13 @@ function H.think(bot, st)
                 end
 
                 BotStop(id)
-                h.target, h.attacking, h.fightAt, h.pullPhase = nil, nil, nil, nil
+                h.target, h.attacking, h.fightAt, h.pullPhase, h.pullRanged = nil, nil, nil, nil, nil
                 h.phase = 'find'
+                return
+            end
+
+            -- (2026-12-04) a puller with a ranged weapon shoots it from a distance instead of walking up to it
+            if h.pullPhase == 'out' and untouched and h.pullRanged and rangedPullTurn(bot, h, target, t) then
                 return
             end
 
@@ -1016,7 +1259,7 @@ function H.think(bot, st)
 
         claimed[h.target or 0] = nil
         h.target, h.attacking = nil, nil
-        h.fightAt, h.pullPhase = nil, nil
+        h.fightAt, h.pullPhase, h.pullRanged = nil, nil, nil
         h.phase = needsRest(bot, party) and 'rest' or 'find'
         if h.phase == 'rest' then
             BotStop(id)
@@ -1069,6 +1312,11 @@ function H.think(bot, st)
         end
     end
 
+    -- (2026-12-04) between two fights: someone else pulls better now (out of ammunition, taking turns ...)
+    if maybePass(bot, st, h, party, t) then
+        return
+    end
+
     if t < (h.scanAt or 0) then
         return
     end
@@ -1097,7 +1345,14 @@ function H.think(bot, st)
         h.target, h.phase = best:getID(), 'fight'
         h.fightAt = t
         h.pullPhase = (#party >= 2) and 'out' or nil
+        h.pulls = (h.pulls or 0) + (h.pullPhase and 1 or 0)
+        h.pullRanged = (h.pullPhase and (canShoot(bot) or pullSpell(bot) ~= nil)) or nil
+        h.shots, h.shotAt = nil, nil
         claimed[h.target] = id
+        if h.pullRanged then
+            return -- (the next turn walks it into range and shoots)
+        end
+
         fightTurn(bot, h, best)
         return
     end
@@ -1209,6 +1464,25 @@ function H.tick(onlineIds)
     local camp = findCamp(zoneId, huntLvl, true)
     if not camp then
         return
+    end
+
+    -- (2026-12-04, Meli) the party leader pulls, so the one best at pulling leads: a ranged weapon first, then the
+    -- jobs players pulled with. (A random member used to lead, and a White Mage ran in with its rod.)
+    prepare(leader) -- (its spells, and its pull gear on: who pulls depends on it)
+    for _, m in ipairs(members) do
+        prepare(m)
+    end
+
+    local puller = bestPuller(leader, members)
+    if puller ~= leader then
+        for i, m in ipairs(members) do
+            if m == puller then
+                members[i] = leader
+                break
+            end
+        end
+
+        leader = puller
     end
 
     local lst = state[leader:getID()]
