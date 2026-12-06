@@ -4367,9 +4367,17 @@ void ClaimMob(CBattleEntity* PDefender, CBattleEntity* PAttacker, bool passing)
         CBattleEntity* original = PAttacker;
         if (dynamic_cast<const CCharEntity*>(PAttacker) == nullptr)
         {
-            if (PAttacker->PMaster && dynamic_cast<const CCharEntity*>(PAttacker->PMaster) != nullptr)
+            CBattleEntity* owner = PAttacker->PMaster;
+            // (XI: Forever Offline, 2026-12-04, Tazdude: a squad mate's automaton's kill gave no exp) a squad mate's pet
+            // (automaton, wyvern, avatar) has the mate as its master, and the mate's master is the player: it claims for
+            // the player, as the player's own pet would. Before, it could not claim, so a monster only it fought died unclaimed.
+            if (owner && dynamic_cast<const CCharEntity*>(owner) == nullptr && owner->objtype == TYPE_TRUST && owner->PMaster)
+            {
+                owner = owner->PMaster;
+            }
+            if (owner && dynamic_cast<const CCharEntity*>(owner) != nullptr)
             { // claim by master
-                PAttacker = PAttacker->PMaster;
+                PAttacker = owner;
             }
             else
             {
@@ -4453,9 +4461,14 @@ void DirtyExp(CBattleEntity* PDefender, CBattleEntity* PAttacker)
         CMobEntity* mob = static_cast<CMobEntity*>(PDefender);
         if (dynamic_cast<const CCharEntity*>(PAttacker) == nullptr)
         {
-            if (PAttacker->PMaster && dynamic_cast<const CCharEntity*>(PAttacker->PMaster) != nullptr)
+            CBattleEntity* owner = PAttacker->PMaster;
+            if (owner && dynamic_cast<const CCharEntity*>(owner) == nullptr && owner->objtype == TYPE_TRUST && owner->PMaster)
             {
-                PAttacker = PAttacker->PMaster;
+                owner = owner->PMaster; // (XI: Forever Offline) a squad mate's pet counts for the player (see ClaimMob)
+            }
+            if (owner && dynamic_cast<const CCharEntity*>(owner) != nullptr)
+            {
+                PAttacker = owner;
             }
             else
             {
