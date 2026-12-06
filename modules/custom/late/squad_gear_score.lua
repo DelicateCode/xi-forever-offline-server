@@ -162,6 +162,11 @@ local function modNames()
     return names
 end
 
+-- jobs with no MP of their own (job ids: WAR 1, MNK 2, THF 6, BST 9, BRD 10, RNG 11, SAM 12, NIN 13, DRG 14, COR 17,
+-- PUP 18, DNC 19)
+local NO_MP_JOBS = { [1] = true, [2] = true, [6] = true, [9] = true, [10] = true, [11] = true, [12] = true, [13] = true,
+    [14] = true, [17] = true, [18] = true, [19] = true }
+
 local function has(mask, bitIndex)
     return math.floor((mask or 0) / 2 ^ bitIndex) % 2 == 1
 end
@@ -186,6 +191,14 @@ G.rate = function(info, job, lvl)
     -- "Converts HP to MP" and the other way round, and the percent lines, as plain HP and MP
     local convHP = info.mods[xi.mod.CONVMPTOHP] or 0
     local convMP = info.mods[xi.mod.CONVHPTOMP] or 0
+    -- (2026-12-05, blitz: low-level melee mates kept the Physical Earring on for ages) "converts MP to HP" needs MP to
+    -- convert: a job with no MP of its own (WAR, MNK, THF, BST, BRD, RNG, SAM, NIN, DRG, COR, PUP, DNC) gets nothing
+    -- from it, and the converted HP is never more than the MP the job could have at this level
+    if NO_MP_JOBS[job] then
+        convHP = 0
+    else
+        convHP = math.min(convHP, 10 + lvl * 4)
+    end
     local hpp    = info.mods[xi.mod.HPP] or 0
     local mpp    = info.mods[xi.mod.MPP] or 0
     sum.HP = (sum.HP or 0) + convHP - convMP + hpp / 100 * (40 + lvl * 14)
