@@ -1,5 +1,5 @@
 -----------------------------------
--- Steel and Silver: a second copy of a quest's spell scroll (XI: Forever Offline, 2026-12-05)
+-- Iron, Steel and Silver: a second copy of a quest's spell scroll (XI: Forever Offline, 2026-12-05)
 --
 -- Akiraheaven, Zerikferil ("Hardcore change" in #suggestions), Hurami: "drop 2 for all spell quests, for silver and
 -- steel only", "give it retroactively for players that have finished quests". Steel and Silver characters have no
@@ -9,8 +9,10 @@
 -- How: at log in and at every area change, every quest below that the character has finished and not been paid for
 -- yet hands out the second copy. That covers the quests finished before this existed, and a quest finished now pays at
 -- the next area change. A scroll that is Rare (Retrace) and still held, or bags that are full: the squad learns the
--- spell straight away instead (as a scroll traded to a mate does), and you are told. Iron, Randomized and normal
--- characters are not touched (Randomized has its own auction house).
+-- spell straight away instead (as a scroll traded to a mate does), and you are told. Randomized and normal characters
+-- are not touched (Randomized has its own auction house).
+-- (2026-12-05, Hurami) Iron too: it has the same blocks (no auction house, bazaar or trades). Finished quests pay at the
+-- next log in or area change, as for Steel and Silver.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -45,14 +47,14 @@ local QUESTS =
     { 'WINDURST',    'windurst',   'MAKING_THE_GRADE',              4855, 247 }, -- Aspir
 }
 
-local function steelOrSilver(player)
+local function hardcoreCharacter(player)
     local H = xi.hardcore
     if H == nil or type(H.mode) ~= 'function' then
         return false
     end
 
     local ok, mode = pcall(H.mode, player)
-    return ok and (mode == H.STEEL or mode == H.SILVER)
+    return ok and (mode == H.IRON or mode == H.STEEL or mode == H.SILVER)
 end
 
 local function isBot(player)
@@ -93,7 +95,7 @@ local function squadLearns(player, spellId)
 end
 
 local function payOut(player)
-    if isBot(player) or not steelOrSilver(player) then
+    if isBot(player) or not hardcoreCharacter(player) then
         return
     end
 
