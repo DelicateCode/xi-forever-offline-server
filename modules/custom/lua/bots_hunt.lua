@@ -108,11 +108,14 @@ local PARTY_AREAS = {
     { 12, 12, 103, 25 }, { 13, 14, 103, 50 }, { 10, 14, 118, 25 }, -- Valkurm Dunes, Buburimu Peninsula
     { 10, 14, 102, 7 }, { 10, 14, 108, 7 }, { 10, 14, 117, 6 }, -- La Theine Plateau, Konschtat Highlands, Tahrongi Canyon
     { 12, 15, 198, 5 }, { 12, 14, 119, 5 },                -- Maze of Shakhrami, Meriphataud Mountains
-    { 10, 14, 193, 4 }, { 11, 14, 192, 3 },                -- Ordelle's Caves, Inner Horutoto Ruins
+    -- (2026-12-06, 16:05: Lv20 bats killed three bots of a Lv10 party in Ordelle's) Ordelle's from Lv12
+    { 12, 14, 193, 4 }, { 11, 14, 192, 3 },                -- Ordelle's Caves, Inner Horutoto Ruins
     -- 15-19: Valkurm, Buburimu; Jugner, Pashhow, Meriphataud and the rest
     { 15, 19, 103, 45 }, { 15, 19, 118, 25 },
     { 15, 19, 104, 6 }, { 15, 19, 109, 6 }, { 15, 19, 119, 6 }, -- Jugner Forest, Pashhow Marshlands, Meriphataud
-    { 15, 19, 173, 4 }, { 17, 19, 120, 3 }, { 16, 19, 110, 3 }, -- Korroloka Tunnel, Sauromugue Champaign, Rolanberry
+    -- (2026-12-06, 16:05: a Lv15 party wiped twice by Korroloka's aggressive Lv24-25 jellies; its Lv20 worms link with
+    -- Lv24 ones) Korroloka from Lv18
+    { 18, 19, 173, 4 }, { 17, 19, 120, 3 }, { 16, 19, 110, 3 }, -- Korroloka Tunnel, Sauromugue Champaign, Rolanberry
     { 15, 19, 198, 3 }, { 15, 19, 191, 2 }, { 15, 19, 147, 2 }, { 15, 19, 151, 2 }, -- Shakhrami, Dangruf, Beadeaux, Oztroja
     { 15, 19, 193, 4 }, { 15, 19, 192, 3 },                -- Ordelle's Caves, Inner Horutoto Ruins
     -- 20-27: Qufim
@@ -165,7 +168,7 @@ local PARTY_AREAS = {
     { 60, 63, 200, 4 },
 }
 -- (2026-12-05: "If a zone becomes too full") a zone with parties camping in it already is drawn less: a main camp
--- (weight 25+) holds ZONE_FULL_BIG parties, any other ZONE_FULL_SMALL; full: a twentieth of its weight
+-- (weight 25+) holds ZONE_FULL_BIG parties, any other ZONE_FULL_SMALL; full: left out while the band has room (see partyArea)
 local ZONE_FULL_BIG, ZONE_FULL_SMALL = 10, 4
 
 local HOME_NATION = { [230] = 0, [231] = 0, [232] = 0, [100] = 0, [101] = 0, [102] = 0, [234] = 1, [235] = 1, [236] = 1, [106] = 1, [107] = 1, [108] = 1,
@@ -525,7 +528,8 @@ local function onGround(bot, h, t)
     local zone = bot:getZone()
     local p = bot:getPos()
     local q = groundPoint(zone, p)
-    if not q or ((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2 <= 0.6 * 0.6 and math.abs(q.y - p.y) <= 1.3) then
+    -- (2026-12-06, 16:05: 942 in 2 hours, a quarter of them 1.3-1.5 above or below, which the strict walk takes) 1.5
+    if not q or ((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2 <= 0.6 * 0.6 and math.abs(q.y - p.y) <= 1.5) then
         return
     end
 
@@ -538,6 +542,8 @@ local function onGround(bot, h, t)
             bot:getName(), math.sqrt((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2), math.abs(q.y - p.y)))
     end
 end
+
+H.onGround = onGround
 
 local function isEnemy(mob)
     local ok, a = pcall(function()
@@ -745,7 +751,7 @@ H.mainArea = mainArea
 
 -- a weighted draw among the rows for this level, each weight cut down by the parties already there
 -- (2026-12-06: "if Valkurm had max parties ... they go to another zone in the list from their leveling range
--- zones") a full zone is left out while the band has one with room (all full: a twentieth of its weight, as before);
+-- zones") a full zone is left out while the band has one with room (all full: the least crowded ones, see below);
 -- `skip`: zones already tried ([zone id] = true) - nil when every zone of the band was tried
 local function partyArea(lvl, crowd, skip)
     crowd = crowd or partiesIn
@@ -755,14 +761,24 @@ local function partyArea(lvl, crowd, skip)
         if lvl >= a[1] and lvl <= a[2] and not (skip and skip[a[3]]) then
             local full = a[4] >= 25 and ZONE_FULL_BIG or ZONE_FULL_SMALL
             local n = crowd(a[3])
-            local w = n >= full and a[4] / 20 or a[4] * (1 - 0.5 * n / full)
-            rows[#rows + 1] = { a[3], w, n, n >= full }
+            local w = n >= full and a[4] or a[4] * (1 - 0.5 * n / full)
+            rows[#rows + 1] = { a[3], w, n, n >= full, n / full }
             roomy = roomy or n < full
         end
     end
 
+    -- (2026-12-06, 16:05: every zone of the 10-14 band full, the draw kept its weights: Valkurm and Buburimu went to
+    -- 15-16 parties each for 10, their camps emptied, about 50 camp moves in 10 minutes) every zone full: only the
+    -- zones with the most room left (the fewest parties for what they hold) are drawn, by their weights
+    local least
+    if not roomy then
+        for _, row in ipairs(rows) do
+            least = math.min(least or row[5], row[5])
+        end
+    end
+
     for _, row in ipairs(rows) do
-        if roomy and row[4] then
+        if (roomy and row[4]) or (least and row[5] > least + 1e-9) then
             row[2] = 0
         end
 
