@@ -87,6 +87,24 @@ quest.sections =
                 onTrigger = function(player, npc)
                     local progress = quest:getVar(player, 'Prog')
                     local nmKilled = player:getLocalVar('NMKilled')
+                    local anyUp    = false
+                    for i = 0, 5 do
+                        if GetMobByID(bayID.mob.PEERIFOOL + i):isSpawned() then
+                            anyUp = true
+                        end
+                    end
+
+                    -- (2026-12-05, InsidiousDecay: the ??? gave nothing after the six Peerifools) a kill by a squad
+                    -- mate, a pet or a bot player can be counted twice or not at all, so "exactly 6" missed. The
+                    -- player who woke them and saw all six fall gets the scene.
+                    if
+                        progress == 0 and
+                        not anyUp and
+                        (nmKilled >= 6 or player:getLocalVar('PeerifoolsUp') == 1)
+                    then
+                        player:setLocalVar('PeerifoolsUp', 0)
+                        return quest:progressCutscene(34)
+                    end
 
                     if
                         progress == 0 and
@@ -101,6 +119,8 @@ quest.sections =
                         for i = 0, 5 do
                             SpawnMob(bayID.mob.PEERIFOOL + i):updateClaim(player)
                         end
+
+                        player:setLocalVar('PeerifoolsUp', 1)
 
                         player:messageSpecial(bayID.text.IT_WAS_A_TRAP)
                         return quest:messageSpecial(bayID.text.YOU_ARE_NOT_ALONE)
