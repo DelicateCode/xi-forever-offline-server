@@ -65,12 +65,12 @@ C.LOOKS =
     { key = 'rughadjeen', name = 'Rughadjeen', model = 3069, race = 3, item = 10145, bit = -1, how = 'defeat Hydra in Wajaom Woodlands (25%)' },
     { key = 'mihli', name = 'Mihli Aliapoh', model = 3013, race = 7, item = 10115, bit = -1, how = 'defeat Cerberus in Mount Zhayolm (25%)' },
     -- Ciphers from quests
-    { key = 'zeid', name = 'Zeid', model = 3010, race = 8, item = 10112, bit = -1, how = 'finish the quest Blade of Darkness' },
+    { key = 'zeid', name = 'Zeid', model = 3010, race = 8, item = 10112, bit = -1, how = 'finish the quest Blade of Darkness; Randomized characters: a squad may bring it home from a venture' },
     { key = 'cid', name = 'Cid', model = 3041, race = 1, item = 10138, bit = -1, how = 'finish the quest Cid\'s Secret' },
     { key = 'aldo', name = 'Aldo', model = 3034, race = 1, item = 10126, bit = -1, how = 'finish the quest Tenshodo Membership' },
-    { key = 'halver', name = 'Halver', model = 3087, race = 3, item = 10158, bit = -1, how = 'finish the quest A Knight\'s Test' },
-    { key = 'luzaf', name = 'Luzaf', model = 3032, race = 3, item = 10124, bit = -1, how = 'finish the quest Luck of the Draw' },
-    { key = 'qultada', name = 'Qultada', model = 3076, race = 3, item = 10152, bit = -1, how = 'finish the quest Against All Odds' },
+    { key = 'halver', name = 'Halver', model = 3087, race = 3, item = 10158, bit = -1, how = 'finish the quest A Knight\'s Test; Randomized characters: a squad may bring it home from a venture' },
+    { key = 'luzaf', name = 'Luzaf', model = 3032, race = 3, item = 10124, bit = -1, how = 'finish the quest Luck of the Draw; Randomized characters: a squad may bring it home from a venture' },
+    { key = 'qultada', name = 'Qultada', model = 3076, race = 3, item = 10152, bit = -1, how = 'finish the quest Against All Odds; Randomized characters: a squad may bring it home from a venture' },
     -- Ciphers from missions
     { key = 'tenzen', name = 'Tenzen', model = 3012, race = 1, item = 10114, bit = -1, how = 'finish the Promathia mission The Warrior\'s Path' },
     { key = 'selhteus', name = 'Selh\'teus', model = 3094, race = 1, item = 10173, bit = -1, how = 'finish the Promathia mission Dawn' },
@@ -166,6 +166,20 @@ C.EARNED =
 
 -- Ventures only
 C.VENTURE = { 'arkhm', 'arkev', 'arkmr', 'arktt', 'arkgk' }
+
+-- (2026-12-05, Hasuko) a Randomized character's jobs are fated, so it can't do the job quests whose Ciphers these are
+-- (Blade of Darkness, Luck of the Draw, Against All Odds, A Knight's Test): its ventures may bring them home too
+C.VENTURE_RANDOMIZED = { 'zeid', 'luzaf', 'qultada', 'halver' }
+
+local function isRandomized(player)
+    local H = xi.hardcore
+    if H == nil or type(H.mode) ~= 'function' or H.RANDOM == nil then
+        return false
+    end
+
+    local ok, mode = pcall(H.mode, player)
+    return ok and mode == H.RANDOM
+end
 
 -- other words a look answers to in !squad cipher (its key, its name and a part of its name always work)
 C.ALIASES = { aahm = 'arkhm', aaev = 'arkev', aamr = 'arkmr', aatt = 'arktt', aagk = 'arkgk' }
@@ -565,7 +579,18 @@ C.onVentureHome = function(player, venture, tell)
     end
 
     local pool = {}
+    local keys = {}
     for _, key in ipairs(C.VENTURE) do
+        keys[#keys + 1] = key
+    end
+
+    if isRandomized(player) then
+        for _, key in ipairs(C.VENTURE_RANDOMIZED) do
+            keys[#keys + 1] = key
+        end
+    end
+
+    for _, key in ipairs(keys) do
         local look = C.byKey[key]
         if look ~= nil and not C.has(player, look) and not holds(player, look.item) then
             pool[#pool + 1] = look

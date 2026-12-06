@@ -8,6 +8,10 @@
 --   * Forge Your Destiny (SAM, Mumeito): era = three Vana'diel days at the forge (about 2.9 hours); short = 1 hour.
 --   * Yomi Okuri (SAM AF2, 2026-12-04): era = the next Japanese midnight after The Sacred Katana; short = a zone.
 --   * Relic weapons (Switchstix, 2026-12-04): era = Japanese midnight / 7 days / 84 hours; short = under an hour / 2 h / 1 h.
+--   * ENMs (2026-12-05, Phenomffxi): era = 5 days before the same key item again (Monarch Beard, Censers, Zephyr Fan,
+--     Miasma Filter, Astral Covenant, Gate Dial / Operating Lever); short = 1 hour.
+--   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
+--     (checked at log in and at each zone change).
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
 -----------------------------------
 require('modules/module_utils')
@@ -352,8 +356,57 @@ local function toauWaits(player)
     player:timer(TOAU_TIMER_CHECK_MS, toauWaits)
 end
 
+-- (2026-12-05, Phenomffxi) ENM key items and the once-a-tally Requiem of Sin letter
+local SHORT_WAIT = 3600
+local ENM_VARS = { '[ENM]MiasmaFilter', '[ENM]AstralCovenant', '[ENM]OperatingLever', '[ENM]GateDial', '[ENM]MonarchBeard',
+    '[ENM]ZephyrFan', '[ENM]abandonmentTimer', '[ENM]antipathyTimer', '[ENM]animusTimer', '[ENM]acrimonyTimer' }
+local TALLY_VARS = { 'ShikareeBattleWait' }   -- (Requiem of Sin: ready once the var is below the next tally)
+
+local ERA_ENM_COOLDOWN = nil
+
+local function shortenEnmAndTally(player)
+    -- the NPCs give the next key item ENM_COOLDOWN hours later (main.lua: 120); a wait already running is cut too
+    if ERA_ENM_COOLDOWN == nil then
+        ERA_ENM_COOLDOWN = xi.settings.main.ENM_COOLDOWN or 120
+    end
+
+    if not shortWaits() then
+        xi.settings.main.ENM_COOLDOWN = ERA_ENM_COOLDOWN
+        return
+    end
+
+    xi.settings.main.ENM_COOLDOWN = 1
+    local vnow = VanadielTime()
+    for _, name in ipairs(ENM_VARS) do
+        if player:getCharVar(name) > vnow + SHORT_WAIT then
+            player:setCharVar(name, vnow + SHORT_WAIT)
+        end
+    end
+
+    local nextTally, now = NextConquestTally(), os.time()
+    for _, name in ipairs(TALLY_VARS) do
+        local wait, seenName = player:getCharVar(name), '[QW]' .. name
+        if wait ~= 0 and wait >= nextTally then
+            local seen = player:getCharVar(seenName)
+            if seen == 0 then
+                player:setCharVar(seenName, now)
+            elseif now - seen >= SHORT_WAIT then
+                player:setCharVar(name, 0)
+                player:setCharVar(seenName, 0)
+            end
+        elseif player:getCharVar(seenName) ~= 0 then
+            player:setCharVar(seenName, 0)
+        end
+    end
+end
+
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     super(player, firstLogin, zoning)
+
+    local okE, errE = pcall(shortenEnmAndTally, player)
+    if not okE then
+        print('[quest_waits] ENM / tally waits: ' .. tostring(errE))
+    end
 
     -- one running check (started again after a zone change if that stopped it)
     if os.time() - player:getLocalVar('QW_TOAU_RUN') > TOAU_TIMER_CHECK_MS / 1000 + 10 then
