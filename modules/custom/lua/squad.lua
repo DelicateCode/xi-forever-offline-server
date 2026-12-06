@@ -1146,11 +1146,11 @@ function squadCampWaitsFor(player, member)
     local resting = member:getAnimation() == xi.animation.HEALING
     local needHp = SQUAD_CAMPX.readyHp(player)
     if BotIsBot and BotIsBot(member:getID()) then
-        return hp < needHp or mp < CAMP_READY_MP or (resting and (hp < 100 or mp < 100))
+        return hp < needHp or mp < SQUAD_CAMPX.othersMp(player) or (resting and (hp < 100 or mp < 100))
     end
 
     if player:getCharVar('SQUAD_CAMP_WAIT') == 1 then
-        return resting or hp < needHp or mp < CAMP_READY_MP
+        return resting or hp < needHp or mp < SQUAD_CAMPX.othersMp(player)
     end
 
     return not resting and hp < needHp
@@ -1167,6 +1167,18 @@ function SQUAD_CAMPX.readyHp(player)
     local stored = player:getCharVar('SQUAD_CAMP_READY_HP')
     if stored <= 0 then
         return CAMP_READY_HP
+    end
+
+    return math.max(0, math.min(100, stored - 1))
+end
+
+-- (2026-12-06, Discord tealeah_: the puller waited for the Bard's MP) the MP (%) every mate with MP that is not a healer
+-- (and a bot player) needs before a pull: !squad camp othersmp <0-100>, kept as the value + 1 in SQUAD_CAMP_OTHERS_MP
+-- (unset: CAMP_READY_MP, 30). 0 = do not wait for their MP. The healers keep Healer MP (SQUAD_CAMPX.mpNeed).
+function SQUAD_CAMPX.othersMp(player)
+    local stored = player:getCharVar('SQUAD_CAMP_OTHERS_MP')
+    if stored <= 0 then
+        return CAMP_READY_MP
     end
 
     return math.max(0, math.min(100, stored - 1))
@@ -1230,15 +1242,15 @@ function SQUAD_CAMPX.healers(player, trusts)
     return #byRole > 0 and byRole or byJob
 end
 
--- F6: the MP (%) a mate needs before the next pull. Unset (0): CAMP_READY_MP for everyone, as before. Set: the healers need
--- that much instead (higher or lower), everyone else keeps CAMP_READY_MP.
+-- F6: the MP (%) a mate needs before the next pull. Unset (0): Others MP for everyone, as before. Set: the healers need
+-- that much instead (higher or lower), everyone else keeps Others MP (SQUAD_CAMPX.othersMp, 30 unless set).
 function SQUAD_CAMPX.mpNeed(player, trust, healerSet)
     local want = player:getCharVar('SQUAD_PULL_HEALER_MP')
     if want > 0 and healerSet ~= nil and healerSet[trust:getID()] then
         return math.min(100, want)
     end
 
-    return CAMP_READY_MP
+    return SQUAD_CAMPX.othersMp(player)
 end
 
 -- (B10, 2026-11-27) a person in the party (you, your second character; not a bot player, which keeps its own rule) counts
@@ -1523,6 +1535,11 @@ function SQUAD_CAMPX.readyLine(player)
     return string.format('squadpanel:campreadyhp|%d|%d', SQUAD_CAMPX.readyHp(player), player:getCharVar('SQUAD_CAMP_READY_HP') ~= 0 and 1 or 0)
 end
 
+-- (2026-12-06) squadpanel:campothersmp|<MP % the mates that are not healers need, 0 = no wait>|<1 = set by you, 0 = the default>
+function SQUAD_CAMPX.othersMpLine(player)
+    return string.format('squadpanel:campothersmp|%d|%d', SQUAD_CAMPX.othersMp(player), player:getCharVar('SQUAD_CAMP_OTHERS_MP') ~= 0 and 1 or 0)
+end
+
 function SQUAD_CAMPX.pullSpellLine(player)
     local c = camps[player:getID()]
     local who = c and c.puller or 0
@@ -1590,7 +1607,7 @@ end
 -- say the Ready HP / Opener spell lines (all when force, else only what changed)
 function SQUAD_CAMPX.pushReadySpell(player, force)
     SQUAD_CAMPX.lastExtra = SQUAD_CAMPX.lastExtra or {}
-    for _, extra in ipairs({ SQUAD_CAMPX.readyLine(player), SQUAD_CAMPX.pullSpellLine(player) }) do
+    for _, extra in ipairs({ SQUAD_CAMPX.readyLine(player), SQUAD_CAMPX.othersMpLine(player), SQUAD_CAMPX.pullSpellLine(player) }) do
         local key = player:getID() .. extra:match('^squadpanel:(%a+)')
         if force or SQUAD_CAMPX.lastExtra[key] ~= extra then
             SQUAD_CAMPX.lastExtra[key] = extra
@@ -2436,7 +2453,7 @@ local function campTick(mob)
                 text = string.format('waiting for %s: knocked out (raise, or dismiss and call it)', name)
             else
                 text = string.format('waiting for %s: HP %d%% MP %d%% (needs %d%% HP, %d%% MP%s)', name, percentOf(trust, 'getHP', 'getMaxHP'),
-                    percentOf(trust, 'getMP', 'getMaxMP'), needHp, needMp, healerSet and healerSet[trust:getID()] and ', Healer MP' or '')
+                    percentOf(trust, 'getMP', 'getMaxMP'), needHp, needMp, healerSet and healerSet[trust:getID()] and ', Healer MP' or ', Others MP')
                 if percentOf(trust, 'getHP', 'getMaxHP') < needHp then
                     SQUAD_CAMPX.topUp(player, c, trust) -- (2026-12-04) a healer mate cures it
                 end
@@ -3771,8 +3788,16 @@ end
 -- files, so they showed no body) shelved gear auto-equip never picks; sql/shelved_gear.sql takes it off mates too.
 -- A global: squad.lua is at Lua's local limit.
 SQUAD_SHELVED_GEAR = { [25723] = true } -- FOXI Polo (shelved by the user, 2026-11-29)
-function squadAutoEquip(player, mate)
+-- (2026-12-06, Discord blitz "Level-Sync-Aware Squad Equipment", his Option 1; the owner's choice) sync = { level, equip }:
+-- under a Level Sync, the outfit for this call only. Nothing is saved and nothing is put on: it returns a copy of equip in
+-- which each piece above the synced level is replaced by the best one the mate can wear at that level (same rating, locks,
+-- Rare and bag rules as auto-equip; a weapon of the same kind first). A piece at or below the level, an empty slot and
+-- a piece with no replacement stay as they are (so a mate is never left unarmed). Without sync: auto-equip, as always.
+function squadAutoEquip(player, mate, sync)
     local job, lvl = mate.mjob, levelsFor(mate)
+    if sync then
+        lvl = sync.level
+    end
     -- (2026-11-22, lilibun: a Warrior in a Silver Hairpin, the highest-level piece it could wear) every piece is rated
     -- for the job: what it adds, and for a weapon how hard it hits in that job's hands (SQUAD_GEAR_SCORE,
     -- modules/custom/late/squad_gear_score.lua). The best rated goes first; a piece that only hurts the job is left
@@ -3822,6 +3847,10 @@ function squadAutoEquip(player, mate)
     end
 
     if #cand == 0 then
+        if sync then
+            return nil -- (the sync outfit: nothing to wear at this level, the gear stays as it is)
+        end
+
         return 0
     end
 
@@ -3844,9 +3873,19 @@ function squadAutoEquip(player, mate)
     -- (2026-11-27) gear lock: a locked slot keeps its piece, that piece is not put on anywhere else, and the hands and
     -- ammunition are chosen to go with a locked weapon
     mate.equip[job] = mate.equip[job] or {}
+    local saved = sync and (sync.equip or {}) or mate.equip[job]
     local locks = squadGearLocks(player, mate.id, job)
-    local function locked(slot) return hasBit(locks, slot) end
-    local function infoOf(itemId)
+    local infoOf
+    local function locked(slot)
+        if sync then
+            -- (the sync outfit) a slot is kept unless its piece is above the level, locked or not
+            local info = infoOf(saved[slot])
+            return info == nil or (info.level or 0) <= lvl
+        end
+
+        return hasBit(locks, slot)
+    end
+    infoOf = function(itemId)
         if itemId == nil or itemId == 0 then
             return nil
         end
@@ -3878,8 +3917,8 @@ function squadAutoEquip(player, mate)
         end
     end
     for slot = 0, 15 do
-        if locked(slot) and mate.equip[job][slot] then
-            use(mate.equip[job][slot])
+        if locked(slot) and saved[slot] then
+            use(saved[slot])
         end
     end
 
@@ -3903,22 +3942,34 @@ function squadAutoEquip(player, mate)
     local wantMain, wantSub = squadWeaponType(player, mate.id, job)
     -- (2026-11-27) a locked Sub decides what Main may hold: beside a shield or a second weapon a one-handed weapon, beside a
     -- grip a two-handed one (a Great Axe was put beside a locked shield). Nothing that fits: Main stays as it is.
-    local subLockInfo = locked(1) and infoOf(mate.equip[job][1]) or nil
+    local subLockInfo = locked(1) and infoOf(saved[1]) or nil
     local function mainFits(i) return subLockInfo == nil or squadSubConflict(i, subLockInfo, nil) == nil end
     local mainId, mainInfo
     if locked(0) then
-        mainId = mate.equip[job][0]
+        mainId = saved[0]
         mainInfo = infoOf(mainId)
         mainId = mainInfo and mainId or nil
     elseif wantMain > 0 then
         mainId, mainInfo = best(0, function(i) return (i.skill or 0) == wantMain and mainFits(i) end)
         pick[0] = mainId
         if mainId == nil then
-            mainId = mate.equip[job][0]
+            mainId = saved[0]
             mainInfo = infoOf(mainId)
             mainId = mainInfo and mainId or nil
             if mainId then use(mainId) end
         end
+    elseif sync and (function()
+        -- (the sync outfit) Main on Any: a weapon of the same kind as the one above the level first (blitz: keep the
+        -- weapon preference); none of that kind at this level: as below
+        local si = infoOf(saved[0])
+        if si == nil or (si.skill or 0) <= 0 then
+            return false
+        end
+
+        mainId, mainInfo = best(0, function(i) return (i.skill or 0) == si.skill and mainFits(i) end)
+        return mainId ~= nil
+    end)() then
+        pick[0] = mainId
     else
         -- (2026-11-28) Main on Any, Sub chosen: Main is picked to go with that choice when a piece of it is there
         -- (a shield or a second weapon: a one-handed Main; a grip: a two-handed Main). Before, Main took the best weapon
@@ -3980,7 +4031,10 @@ function squadAutoEquip(player, mate)
             pick[1] = best(1, function(i) return (i.shield or 0) == 0 and (i.skill or 0) == 0 end) or 0 -- (a grip)
         elseif skill == 1 then
             pick[1] = 0 -- (hand-to-hand: both hands)
-        elseif job == 13 and lvl >= 10 then
+        elseif job ~= xi.job.PLD and decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id)) ~= 'tank'
+            and squadCanDualWield(job, levelsFor(mate, nil, player)) then
+            -- (2026-12-06, Discord tealeah_: jobs with /NIN took a shield) every mate that can dual wield (squadCanDualWield:
+            -- a Ninja or a /NIN from level 10) gets a second weapon, as a Ninja did; a Paladin and a mate with Role tank keep a shield
             pick[1] = best(1, function(i) return (i.skill or 0) > 1 and not SQUAD_TWO_HANDED[i.skill] and i.skill < 25 end)
                 or best(1, function(i) return (i.shield or 0) > 0 end) or 0
         else
@@ -3990,12 +4044,12 @@ function squadAutoEquip(player, mate)
 
     local rangeId, rangeInfo
     if locked(2) then
-        rangeId = mate.equip[job][2]
+        rangeId = saved[2]
         rangeInfo = infoOf(rangeId)
         rangeId = rangeInfo and rangeId or nil
     else
         -- (2026-11-27) locked arrows or bolts: only a bow or crossbow of the same kind (nothing that fits: Ranged stays as it is)
-        local ammoLock = locked(3) and infoOf(mate.equip[job][3]) or nil
+        local ammoLock = locked(3) and infoOf(saved[3]) or nil
         local ammoSkill = ammoLock and (ammoLock.skill or 0) or 0
         if ammoSkill == 25 or ammoSkill == 26 then
             rangeId, rangeInfo = best(2, function(i) return (i.skill or 0) == ammoSkill end)
@@ -4019,7 +4073,7 @@ function squadAutoEquip(player, mate)
     local function takes(info) return info and tonumber(info.rslot) or 0 end
     for slot = 4, 15 do
         if locked(slot) then
-            local id = mate.equip[job][slot]
+            local id = saved[slot]
             if id and id ~= 0 then filled = bit.bor(filled, bit.lshift(1, slot)) end
             covered = bit.bor(covered, takes(infoOf(id)))
         end
@@ -4037,6 +4091,24 @@ function squadAutoEquip(player, mate)
                 end
             end
         end
+    end
+
+    if sync then
+        -- (the sync outfit) a copy: the saved gear and the database stay as they are
+        local outfit, swapped = {}, 0
+        for k, v in pairs(saved) do
+            outfit[k] = v
+        end
+
+        for slot = 0, 15 do
+            local want = pick[slot]
+            if want ~= nil and not locked(slot) and want ~= (saved[slot] or 0) then
+                outfit[slot] = want ~= 0 and want or nil
+                swapped = swapped + 1
+            end
+        end
+
+        return outfit, swapped
     end
 
     local worn, changed = mate.equip[job], 0
@@ -4167,8 +4239,22 @@ local function callMate(player, mate)
         end
     end
 
+    -- (2026-12-06, Discord blitz, his Option 1) under a Level Sync each piece above the level is swapped, for this call only,
+    -- for the best one the mate can wear at the synced level (squadAutoEquip with sync): no mythic weapon and its weapon
+    -- skill at level 30, and armour that gives its stats. The saved gear is untouched, so it is all back when the sync ends.
+    -- A piece with nothing to replace it stays, as before (weapons on, armour as a look).
+    local wearNow = mate.equip[mate.mjob]
+    if synced and type(wearNow) == 'table' then
+        local okS, syncOutfit = pcall(squadAutoEquip, player, mate, { level = main, equip = wearNow })
+        if okS and type(syncOutfit) == 'table' then
+            wearNow = syncOutfit
+        elseif not okS then
+            print('[squad] level sync gear failed for ' .. tostring(mate.name) .. ': ' .. tostring(syncOutfit))
+        end
+    end
+
     local outfit, looks = require('modules/custom/lua/squad_equipment').projectSpawnGear(
-        mate.equip[mate.mjob], squadLookFitsSub(savedLooks, mate.equip[mate.mjob]), main, synced,
+        wearNow, squadLookFitsSub(savedLooks, wearNow), main, synced,
         itemLevel, SQUAD_LS_SLOTS, STARTER_MARK)
 
     local okFix, _, fixed, raceGone = pcall(function() return squadOutfitFix(outfit, squadCanDualWield(mate.mjob, main, sub, subLevel), mate.race, looks) end)
@@ -6646,6 +6732,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-03) puppet = !squad puppet ui and the squadpup: lines (servermenu 1.53: a Puppetmaster's Automaton view)
         say(player, 'squadpanel:cap2|campwait,avoidlinks,idlerest' .. (rawget(_G, 'SquadHealerEngine') ~= nil and ',withyou' or '')
             .. ',readyhp' .. (rawget(_G, 'SquadPullSpellChoices') ~= nil and ',pullspell' or '') .. ',pullfrom' -- (2026-12-05) pullfrom = !squad camp levels from, plvlfrom|
+            .. ',othersmp' -- (2026-12-06) othersmp = !squad camp othersmp and the campothersmp| line (at most 122 bytes with every word)
             .. ((rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.engineReady()) and ',puppet' or '')
             .. (rawget(_G, 'SQUAD_CIPHERS') ~= nil and ',cipher' or '') -- (2026-12-03) cipher = !squad cipher and the squadsheet:cipher lines (servermenu 1.54)
             -- (2026-12-04, squad bags step 6) food1 = !squad food ui and the squadfood: lines (servermenu 1.55: the profile's
@@ -7159,11 +7246,30 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
 
             if want > 0 then
-                say(player, string.format('Before a pull the healers need %d%% MP (the other mates %d%%). Healers now: %s. (!squad camp healermp default to go back)',
-                    want, SQUAD_CAMPX.READY_MP, #names > 0 and table.concat(names, ', ') or 'none (no White Mage in the party and no mate with the Role Healer): the setting does nothing'))
+                say(player, string.format('Before a pull the healers need %d%% MP (the other mates %d%%, !squad camp othersmp). Healers now: %s. (!squad camp healermp default to go back)',
+                    want, SQUAD_CAMPX.othersMp(player), #names > 0 and table.concat(names, ', ') or 'none (no White Mage in the party and no mate with the Role Healer): the setting does nothing'))
             else
-                say(player, string.format('Before a pull every mate with MP needs %d%% MP. !squad camp healermp <0-100> sets the healers\' own need.', SQUAD_CAMPX.READY_MP))
+                say(player, string.format('Before a pull every mate with MP needs %d%% MP (!squad camp othersmp). !squad camp healermp <0-100> sets the healers\' own need.', SQUAD_CAMPX.othersMp(player)))
             end
+        elseif what == 'othersmp' then
+            -- (2026-12-06, Discord tealeah_) the MP (%) the mates that are not healers need before a pull (char var
+            -- SQUAD_CAMP_OTHERS_MP = value + 1; unset: SQUAD_CAMPX.READY_MP). 0 = never wait for their MP.
+            local word = string.lower(arg2 or '')
+            local n = tonumber(word)
+            if word == 'default' then
+                player:setCharVar('SQUAD_CAMP_OTHERS_MP', 0)
+            elseif n and n >= 0 and n <= 100 then
+                player:setCharVar('SQUAD_CAMP_OTHERS_MP', math.floor(n) + 1)
+            elseif word ~= '' then
+                say(player, 'Others MP: !squad camp othersmp <0-100 | default>')
+                return
+            end
+
+            local need = SQUAD_CAMPX.othersMp(player)
+            SQUAD_CAMPX.push(player, true) -- (servermenu: the menu's Others MP follows the command)
+            say(player, need > 0
+                and string.format('Before a pull every mate with MP that is not a healer needs %d%% MP (healers: Healer MP). (!squad camp othersmp <0-100>, 0 = do not wait, default = %d)', need, SQUAD_CAMPX.READY_MP)
+                or 'The puller does not wait for the MP of mates that are not healers (healers: Healer MP). (!squad camp othersmp <1-100> or default to wait again)')
         elseif what == 'readyhp' then
             -- (2026-12-04, Discord Jaymz) the HP (%) everyone needs before a pull (char var SQUAD_CAMP_READY_HP = value + 1; unset:
             -- SQUAD_CAMPX.READY_HP). 0 = never wait for HP. While the camp waits for someone's HP, a healer mate cures them.
@@ -7205,7 +7311,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             if type(xi.squad.pack) == 'table' then
                 pcall(xi.squad.pack.onCommand, player, 'hold')
             end
-            say(player, 'Who pulls: !squad pull <slot>  (a mate)  or  !squad pull <bot name>  or  !squad pull me  |  !squad camp off  |  !squad camp pause|resume|status|move|range <yalms>|want <Monster_Name or any>|pullat <HP %>|healermp <MP %>|readyhp <HP %>|opener spell <name>')
+            say(player, 'Who pulls: !squad pull <slot>  (a mate)  or  !squad pull <bot name>  or  !squad pull me  |  !squad camp off  |  !squad camp pause|resume|status|move|range <yalms>|want <Monster_Name or any>|pullat <HP %>|healermp <MP %>|othersmp <MP %>|readyhp <HP %>|opener spell <name>')
         end
 
         SQUAD_CAMPX.push(player, true) -- (F7) the menu's compact controls follow the command
@@ -9450,7 +9556,7 @@ jobs[jobIds.WHM] =
         addGambit(mob, ai.t.PARTY, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
         addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'PARALYSIS'), family('PARALYZE'), 60)
         addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'SLOW'), family('SLOW'), 60)
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'FLASH'), spell('FLASH'), 60)
+        -- (2026-12-06, Discord tealeah_) no Flash: its enmity pulled the monster onto the White Mage (a Paladin keeps it)
         -- Now and then, after everything above: Dia (never when the mob already has it) and Banish, keeping MP for cures
         addGambit(mob, ai.t.TARGET, both(cond(ai.c.MPP_GTE, 40), cond(ai.c.NOT_STATUS, 'DIA')), family('DIA'), 60)
         addGambit(mob, ai.t.TARGET, cond(ai.c.MPP_GTE, 50), family('BANISH'), 30)
@@ -9713,9 +9819,10 @@ jobs[jobIds.BRD] =
         -- "ranged attack every minute" is gone: its ranged slot holds an instrument, not a weapon. It was harmless
         -- until 0.1.46 made squad mates' ranged weapons real; from then on the bard really fired its flute.
     end,
+    -- (2026-12-06, Discord blitz: a Bard ran up to the monster and never swung) the Bard stood at MID_RANGE (6 yalms, out
+    -- of melee reach) with auto-attack off, also with Range melee. Its songs reach 26 yalms now, so it fights like any
+    -- melee: with the Melee switch off it stands back at 15 yalms (the melee-off rule after the stance), as other casters.
     stance = function(mob)
-        mob:setAutoAttackEnabled(false)
-        mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.MID_RANGE)
     end,
 }
 
@@ -9749,10 +9856,14 @@ jobs[jobIds.NIN] =
     ja = function(mob)
         addJA(mob, 40, 'YONIN', ai.t.SELF, ai.c.HAS_TOP_ENMITY, 0)
     end,
-    magic = function(mob)
+    magic = function(mob, isSub)
         addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'COPY_IMAGE'), family('UTSUSEMI'))
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'BLINDNESS'), family('KURAYAMI'), 30)
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'SLOW'), family('HOJO'), 30)
+        -- (2026-12-06, Discord krazy: a BRD/NIN spent its MP on Kurayami and Hojo) the enfeebling ninjutsu only for a Ninja;
+        -- a /NIN keeps its shadows
+        if not isSub then
+            addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'BLINDNESS'), family('KURAYAMI'), 30)
+            addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'SLOW'), family('HOJO'), 30)
+        end
     end,
 }
 
@@ -10323,7 +10434,8 @@ local function squadSpawn(mob)
     end
 
     -- (job expansion) the party roles chosen with !squad partyrole, for the engine's Tank/Melee/Mage/Ranged targets
-    pcall(function() require('modules/custom/lua/squad_jobs').applyRoles(mob) end)
+    -- (2026-12-06) with no party role chosen, the Squads menu Role tank / healer counts as that party role (squad_jobs.lua)
+    pcall(function() require('modules/custom/lua/squad_jobs').applyRoles(mob, (behaviorOf(mob))) end)
 
     -- Engage delay the player chose for this mate (!squad delay), in ms for trust_controller.cpp
     local delayMaster = mob:getMaster()
@@ -10674,6 +10786,14 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
 
     -- (spells from scrolls) a squad Blue Mage out with you may learn blue magic from what the party defeats
     if not (BotIsBot and BotIsBot(player:getID())) then
+        -- (2026-12-06, Discord Jaymz: after a game crash the next camp pulled at once) the camp lives in the server, which
+        -- keeps running when only the game closes; logging in again (not zoning) finds it paused, as a new camp is
+        local leftCamp = not zoning and camps[player:getID()] or nil
+        if leftCamp and not leftCamp.paused then
+            leftCamp.paused = true
+            say(player, 'Your camp from before is paused: !squad camp start (or the Start button) to pull again, !squad camp off to end it.')
+        end
+
         if type(xi.squad.shell) == 'table' then
             pcall(xi.squad.shell.onGameIn, player, zoning) -- (mates on your linkshell: squad_shell.lua)
         end

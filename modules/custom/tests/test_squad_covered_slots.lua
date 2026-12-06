@@ -5,7 +5,7 @@ local SERVER = assert(arg[1], 'usage: test_squad_covered_slots.lua <server folde
 local passed, failed = 0, 0
 local function check(c, label) if c then passed = passed + 1 else failed = failed + 1 io.write('FAIL: ', label, '\n') end end
 local f = assert(io.open(SERVER .. '/modules/custom/lua/squad.lua', 'rb')); local source = f:read('*a'); f:close()
-local a = assert(source:find('function squadAutoEquip(player, mate)', 1, true))
+local a = assert(source:find('function squadAutoEquip(player, mate', 1, true))
 local b = assert(source:find("-- (2026-11-19, from Jon Tanta's Squad Update) once a second", a, true))
 local S = 2 ^ 4 -- slot bits: head 4, body 5, hands 6, legs 7, feet 8
 local HEAD, BODY, HANDS, LEGS, FEET = 2 ^ 4, 2 ^ 5, 2 ^ 6, 2 ^ 7, 2 ^ 8
@@ -21,6 +21,7 @@ function squadSubConflict() return nil end
 function squadCanDualWield() return false end
 function squadRaceFits() return true end -- (2026-11-30: the race check, tested in test_squad_race_gear.lua)
 SQUAD_TWO_HANDED = {}
+xi = xi or {}; xi.squad = xi.squad or {} -- (2026-12-06: squad bags level 3 is off here)
 SQUAD_SHELVED_GEAR = {} -- (gear taken out of the game; none here)
 function squadGearIsRare() return false end
 function SetSquadEquip(id, job, slot, item) SET[slot] = item end

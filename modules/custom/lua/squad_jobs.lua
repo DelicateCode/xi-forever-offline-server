@@ -169,6 +169,50 @@ local function hasTpCondition(rule)
     return false
 end
 
+-- (2026-12-06, Discord: blitz, with his patch) true unless the rule can never fire at this level: below its Level, or a
+-- Self level condition (LVL_LT / LVL_GTE of the mate itself) that is false at this level. Every other condition counts as
+-- "may be true". An And group fails only when each of its Or alternatives is such a known-false level condition.
+-- applyRules already leaves out a rule below its Level; the filters below (songs, rolls, SA/TA, Spirit Link) did not,
+-- so a "Lv < 29 -> Minuet to melee" rule kept sending Minuet to the melee after level 29.
+function J.levelEligible(rule, level)
+    if level < (tonumber(rule.level) or 0) then
+        return false
+    end
+
+    local list = rule.conds
+    if type(list) ~= 'table' then
+        list = rule.cond ~= nil and { rule.cond, rule.cond2 } or {}
+    end
+
+    local groupPossible = true
+    for i, c in ipairs(list) do
+        local possible = true
+        if type(c) == 'table' and (c.of == 'SELF' or
+            (rule.target == 'SELF' and (c.of == nil or c.of == 'TARGET'))) then
+            local threshold = tonumber(c[2])
+            if threshold ~= nil then
+                if c[1] == 'LVL_LT' then
+                    possible = level < threshold
+                elseif c[1] == 'LVL_GTE' then
+                    possible = level >= threshold
+                end
+            end
+        end
+
+        if i > 1 and type(c) == 'table' and c.orPrev == true then
+            groupPossible = groupPossible or possible
+        else
+            if not groupPossible then
+                return false
+            end
+
+            groupPossible = possible
+        end
+    end
+
+    return groupPossible
+end
+
 -- What the chosen Rule Set (rules, or nil for none) asks for; sets the mate's local vars. Called when a mate is called.
 function J.analyse(mob, rules)
     local id = mob:getID()
@@ -190,8 +234,10 @@ function J.analyse(mob, rules)
     local uses, songs, songIds, limited = {}, { fam = {}, spell = {} }, familyIds(), false
     local rolls, rollsLimited = {}, false
     local managed, hold = false, false
+    local okL, level = pcall(function() return mob:getMainLvl() end)
+    level = okL and tonumber(level) or 99
     for _, rule in ipairs(rules) do
-        if type(rule) == 'table' and rule.on ~= false and type(rule.action) == 'table' then
+        if type(rule) == 'table' and rule.on ~= false and type(rule.action) == 'table' and J.levelEligible(rule, level) then
             if rule.action[1] == 'ja' and type(rule.action[2]) == 'string' then
                 uses[rule.action[2]] = true
                 -- (2026-11-30, squad Corsair Gambits) as the songs below: a roll rule for party roles gives that roll only to
@@ -575,14 +621,38 @@ function J.roleText(set, jobId)
 end
 
 -- the roles you set, on the mate being called and on you (both read by the engine while the squad is out)
-function J.applyRoles(mob)
+-- (2026-12-06, Discord tealeah_: a WHM/WAR kept provoking off a Warrior set to Role tank) behaviourRole = the mate's Role
+-- in the Squads menu ('tank', 'healer' ...). With no party role chosen (by job), Role tank adds the Tank party role and
+-- Role healer the Healer one, on top of the job's own, so "Party has a tank" and the Tank/Healer targets see it. A party
+-- role chosen with !squad partyrole always wins. Nothing is stored: the choice on the master stays "by job".
+function J.behaviourRoleValue(stored, behaviourRole, jobId)
+    stored = tonumber(stored) or 0
+    local extra = behaviourRole == 'tank' and 1 or (behaviourRole == 'healer' and 16 or 0)
+    if stored ~= 0 or extra == 0 then
+        return stored
+    end
+
+    local mask = J.jobRoleBit(jobId)
+    if not J.hasBit(mask, extra) then
+        mask = mask + extra
+    end
+
+    return J.roleValue(mask)
+end
+
+function J.applyRoles(mob, behaviourRole)
     local master = mob:getMaster()
     if master == nil then
         return
     end
 
     local mateId = mob:getLocalVar('SQUAD_ID')
-    mob:setLocalVar('SQUAD_ROLE', mateId ~= 0 and master:getCharVar(roleVar(mateId)) or 0)
+    local stored = mateId ~= 0 and master:getCharVar(roleVar(mateId)) or 0
+    if mateId ~= 0 then
+        stored = J.behaviourRoleValue(stored, behaviourRole, mob:getMainJob())
+    end
+
+    mob:setLocalVar('SQUAD_ROLE', stored)
     master:setLocalVar('SQUAD_ROLE', master:getCharVar(roleVar(nil)))
 end
 

@@ -2430,7 +2430,9 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::HP_MISSING:
             {
-                predicateResults.push_back((triggerTarget->health.maxhp - triggerTarget->health.hp) >= (int16)predicate.condition_arg);
+                // XI: Forever Offline (2026-12-06, Discord blitz: endless cures under Curse) against the real max HP (gear, food,
+                // Curse: GetMaxHP), as the HP % conditions are; health.maxhp is the base, so a cursed member at full HP still "missed" HP
+                predicateResults.push_back((triggerTarget->GetMaxHP() - triggerTarget->health.hp) >= (int32)predicate.condition_arg);
                 continue;
             }
             case G_CONDITION::SUB_ANIMATION:
