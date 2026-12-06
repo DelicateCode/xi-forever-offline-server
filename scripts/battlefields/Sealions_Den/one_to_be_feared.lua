@@ -61,6 +61,17 @@ local function returnToAirship(player)
     end
 end
 
+-- (2026-12-05, from Lydya-nick77/LSB otbf_stale_phase_reset) the phase reached is a local var that only the door's
+-- "leave" option cleared: after a wipe or a timeout the next try in the same session started on Omega or Ultima
+function content:battlefieldEntry(player, battlefield)
+    player:setLocalVar('[OTBF]battleCompleted', 0)
+end
+
+function content:onBattlefieldLeave(player, battlefield, leavecode)
+    Battlefield.onBattlefieldLeave(self, player, battlefield, leavecode)
+    player:setLocalVar('[OTBF]battleCompleted', 0)
+end
+
 function content.onExitTrigger(player, npc)
     return content:progressEvent(32003, npc:getID() - sealionsDenID.npc.AIRSHIP_DOOR_OFFSET + 1, player:getLocalVar('[OTBF]battleCompleted') * 2):setPriority(1001)
 end
