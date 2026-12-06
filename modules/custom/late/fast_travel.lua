@@ -295,11 +295,14 @@ local function pagedMenu(player, title, entries, page, backFunc, perPage)
         }
     end
 
+    local stamp = (os.time() % 40000000) * 100 + math.random(1, 99)
+    player:setLocalVar('[FT]MenuOpen', stamp)
     player:setFreezeFlag(true)
     player:customMenu({
         title = pages > 1 and string.format('%s %d/%d', title, page, pages) or title,
         options = options,
         onCancelled = function(playerArg)
+            playerArg:setLocalVar('[FT]MenuOpen', 0)
             -- cancel goes back a step instead of dropping out of the whole menu
             if backFunc then
                 later(playerArg, backFunc)
@@ -308,9 +311,37 @@ local function pagedMenu(player, title, entries, page, backFunc, perPage)
             end
         end,
         onEnd = function(playerArg)
+            playerArg:setLocalVar('[FT]MenuOpen', 0)
             playerArg:setFreezeFlag(false)
         end,
     })
+
+    -- (2026-12-05, ArrynRoyce: stuck at the Ru'Lude Gardens guide after cancelling its menu) a menu that closed
+    -- without its cancel or end reaching us left the player frozen. Once no menu or event is open any more, let go.
+    -- Only for this very menu (neither its cancel nor its end came) and in the same area: a status change while the
+    -- player is changing areas is what plays the knock-out sound.
+    local zoneId = player:getZoneID()
+    local function unstick(entity, tries)
+        entity:timer(20000, function(e)
+            if e:getLocalVar('[FT]MenuOpen') ~= stamp or e:getZoneID() ~= zoneId then
+                return
+            end
+
+            if e:isInEvent() then
+                if tries < 30 then
+                    unstick(e, tries + 1)
+                end
+
+                return
+            end
+
+            e:setLocalVar('[FT]MenuOpen', 0)
+            e:setFreezeFlag(false)
+            e:release()
+        end)
+    end
+
+    unstick(player, 0)
 end
 
 -----------------------------------
