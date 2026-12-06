@@ -10,6 +10,8 @@
 --   S4  best nuke for weakness: elemental nukes from the weakest up, Banish only for WHM / PLD, no Drain
 --   S6  every mate that can dual wield gets a second weapon (not PLD, not Role tank)
 --   S7  no Flash in the White Mage's job rules
+--   R15 a squad mate's ability check runs on a copy (Third Eye under Seigan no longer halves the global recast)
+--   R16 out of melee reach, a mate with ranged weapon skills only uses those (no Gust Slash from a gun spot)
 -- squad_jobs.lua runs on stand-ins; the rest is read from the sources.
 --   luajit test_squad_discord_1206.lua <server folder>
 local SERVER = assert(arg[1], 'usage: test_squad_discord_1206.lua <server folder>')
@@ -234,5 +236,33 @@ end
 check(has(squad, "pcall(squadAutoEquip, player, mate, { level = main, equip = wearNow })") and
     has(squad, 'wearNow, squadLookFitsSub(savedLooks, wearNow), main, synced,'), 'the spawn uses the sync outfit under a Level Sync')
 
+-- R15: the ability check on a copy, its recast handed to the ability state's own copy
+do
+    local tc = readAll(SERVER .. '/src/map/ai/controllers/trust_controller.cpp')
+    check(has(tc, 'CAbility     checked(*PAbility);') and has(tc, 'luautils::OnAbilityCheck(POwner, PTarget, &checked, &PMsgTarget)'),
+        'R15: onAbilityCheck runs on a copy')
+    check(not has(tc, 'luautils::OnAbilityCheck(POwner, PTarget, PAbility, &PMsgTarget)'), 'R15: never on the global ability')
+    check(has(tc, 'PState->GetAbility()->setRecastTime(*checkedRecast);') and has(tc, '#include "ai/states/ability_state.h"'),
+        'R15: the checked recast goes to the state\'s copy (Seigan + 2H: 30 s for this use)')
+    local sam = readAll(SERVER .. '/scripts/globals/job_utils/samurai.lua')
+    check(has(sam, 'ability:setRecast(ability:getRecast() / 2)'), 'R15: checkThirdEye still halves (now on the copy)')
+end
+
+-- R16: out of melee reach, melee weapon skills give way to ranged ones
+do
+    local gc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
+    local body = gc:match('auto CGambitsContainer::AreaWeaponSkillOk%(.-\n}\n') or ''
+    check(has(body, 'tp_skills.size() <= 1'), 'R16: a weapon skill the player picked (alone in the list) is always allowed')
+    check(has(body, 'if (PWeaponSkill->isAoE())\n    {\n        return false;'), 'R16: area weapon skills still held back (2026-12-05)')
+    check(has(body, 'xi::SkillType::Archery || type == xi::SkillType::Marksmanship || type == xi::SkillType::Throwing'),
+        'R16: archery, marksmanship and throwing count as ranged')
+    check(has(body, '<= 3.0f + POwner->modelHitboxSize + target->modelHitboxSize'), 'R16: in melee reach (3 + hitboxes) nothing changes')
+    check(has(body, 'return !listHasRanged;'), 'R16: a melee weapon skill out of reach only when the list has a ranged one')
+    -- every place that picks a weapon skill asks AreaWeaponSkillOk
+    local _, uses = gc:gsub('AreaWeaponSkillOk%(', '')
+    check(uses >= 5, 'R16: the opener, random, closers and the settings closer all ask it (' .. uses .. ')')
+    local ws = readAll(SERVER .. '/data/weapon_skills.yaml')
+    check(ws:find('gust_slash:.-range:%s+14') ~= nil, 'R16: Gust Slash reaches 14 yalms (why the range check let it through)')
+end
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

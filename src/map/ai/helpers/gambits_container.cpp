@@ -2915,12 +2915,38 @@ auto CGambitsContainer::AreaWeaponSkillOk(const TrustSkill_t& skill, const CBatt
     }
 
     const CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(skill.skill_id);
-    if (PWeaponSkill == nullptr || !PWeaponSkill->isAoE())
+    if (PWeaponSkill == nullptr)
     {
         return true;
     }
 
-    return false;
+    if (PWeaponSkill->isAoE())
+    {
+        return false;
+    }
+
+    // (2026-12-06, Discord Rysan: a squad COR used Gust Slash at range instead of a gun weapon skill) out of melee reach, a
+    // mate with ranged weapon skills on its list (squad.cpp limitWeaponSkills: the bow, gun or throwing weapon's) only uses
+    // those. Gust Slash, Cyclone, Mistral Axe and Bora Axe reach 14 yalms (data/weapon_skills.yaml), so InWeaponSkillRange
+    // alone let them through when one of them closed a skillchain best. In melee reach nothing changes.
+    const auto isRangedType = [](const CWeaponSkill* PSkill)
+    {
+        const auto type = static_cast<xi::SkillType>(PSkill->getType());
+        return type == xi::SkillType::Archery || type == xi::SkillType::Marksmanship || type == xi::SkillType::Throwing;
+    };
+
+    if (isRangedType(PWeaponSkill) || distance(POwner->loc.p, target->loc.p) <= 3.0f + POwner->modelHitboxSize + target->modelHitboxSize)
+    {
+        return true;
+    }
+
+    const bool listHasRanged = std::ranges::any_of(tp_skills, [&](const TrustSkill_t& other)
+    {
+        const CWeaponSkill* POther = other.skill_type == G_REACTION::WS ? battleutils::GetWeaponSkill(other.skill_id) : nullptr;
+        return POther != nullptr && isRangedType(POther);
+    });
+
+    return !listHasRanged;
 }
 
 // the opening pick (the engine's HIGHEST without a skillchain: the last weapon skill of the list), skipping area weapon

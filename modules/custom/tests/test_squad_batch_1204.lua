@@ -155,7 +155,10 @@ do
         and gc2:find('aspirUndead ||', 1, true), 'arioch: "not immune to Aspir" is false on an undead monster')
     -- (the owner, option 1) never by itself: it would wake slept adds and take hate on a link
     local okFn = gc2:match('auto CGambitsContainer::AreaWeaponSkillOk%(.-\n}') or ''
-    check(okFn:find('tp_skills.size() <= 1', 1, true) and okFn:find('!PWeaponSkill->isAoE()', 1, true) and okFn:find('return false;', 1, true)
+    -- (2026-12-06, R16: the function also holds melee weapon skills back out of melee reach; the area test is now "isAoE() -> false")
+    check(okFn:find('tp_skills.size() <= 1', 1, true)
+        and (okFn:find('!PWeaponSkill->isAoE()', 1, true) or okFn:find('if (PWeaponSkill->isAoE())\n    {\n        return false;', 1, true))
+        and okFn:find('return false;', 1, true)
         and not okFn:find('PartyFoes', 1, true), 'Jaymz: an area weapon skill is never chosen by itself (a picked one, alone in the list, always goes)')
     local openFn = gc2:match('auto CGambitsContainer::OpeningWeaponSkill%(.-\n}') or ''
     check(openFn:find('return std::nullopt;', 1, true) and not openFn:find('tp_skills.back()', 1, true), 'only area weapon skills: none, the TP is kept')

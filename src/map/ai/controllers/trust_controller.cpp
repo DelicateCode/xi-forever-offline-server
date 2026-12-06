@@ -34,6 +34,7 @@
 #include "ai/helpers/squad_threat.h"
 #include "ai/helpers/trust_cast_gate.h"
 #include "ai/helpers/trust_enmity_target.h"
+#include "ai/states/ability_state.h" // (2026-12-06) the checked recast on the state's own copy
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
 #include "data/enums/mob_mod.h"
@@ -1927,6 +1928,11 @@ auto CTrustController::Ability(const EntityId target, uint16 abilityid) -> bool
     // without a shield, no pet command without a pet ... The checks that ask for what a squad mate does not have (an inventory,
     // stored items) have a squad branch in their job_utils (Steal: the owner's inventory; Eagle Eye Shot: the worn weapons; Quick
     // Draw: free cards); hasJugPet and getEquipID answer for squad mates too.
+    // (2026-12-06, Discord JustiaTIA: a squad SAM used Third Eye nonstop) the check runs on a copy of the ability, as a
+    // player's does (CAbilityState keeps its own copy): samurai.checkThirdEye halves the recast under Seigan with
+    // ability:setRecast, and on the global ability that halving stayed for every later use on the whole server
+    // (60 -> 30 -> 15 ... -> 0 s). The recast the check left is handed to the ability state's own copy below.
+    std::optional<timer::duration> checkedRecast;
     if (PAbility != nullptr && POwner->GetLocalVar("SQUAD_ID") != 0)
     {
         CBaseEntity* PTarget = target.resolve<CBaseEntity>();
@@ -1935,16 +1941,32 @@ auto CTrustController::Ability(const EntityId target, uint16 abilityid) -> bool
             PTarget = POwner;
         }
 
+        CAbility     checked(*PAbility);
         CBaseEntity* PMsgTarget = POwner;
-        if (luautils::OnAbilityCheck(POwner, PTarget, PAbility, &PMsgTarget) != 0)
+        if (luautils::OnAbilityCheck(POwner, PTarget, &checked, &PMsgTarget) != 0)
         {
             return false;
         }
+
+        checkedRecast = checked.getRecastTime();
     }
 
     if (POwner->PAI->CanChangeState())
     {
-        return POwner->PAI->Internal_Ability(target, abilityid);
+        if (!POwner->PAI->Internal_Ability(target, abilityid))
+        {
+            return false;
+        }
+
+        if (checkedRecast.has_value())
+        {
+            if (auto* PState = dynamic_cast<CAbilityState*>(POwner->PAI->GetCurrentState()); PState != nullptr && PState->GetAbility() != nullptr)
+            {
+                PState->GetAbility()->setRecastTime(*checkedRecast);
+            }
+        }
+
+        return true;
     }
 
     return false;

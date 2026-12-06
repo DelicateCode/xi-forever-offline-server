@@ -441,7 +441,8 @@ private:
     auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by
-    // the player, the only one in the list, is always allowed)
+    // the player, the only one in the list, is always allowed); (2026-12-06, Discord Rysan) out of melee reach, also false for
+    // a melee weapon's weapon skill when the list has ranged ones (bow, gun, throwing)
     auto AreaWeaponSkillOk(const TrustSkill_t& skill, const CBattleEntity* target) const -> bool;
     auto OpeningWeaponSkill(const CBattleEntity* target) const -> Maybe<TrustSkill_t>; // the last allowed one, or none
     auto PartyHasHealer() -> bool;
