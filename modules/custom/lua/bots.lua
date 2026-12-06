@@ -1038,10 +1038,25 @@ think = function(bot, token)
 
     -- Level Sync stays on for 30 s after a synced party ends, and the server refuses every invite to someone
     -- who has it: a bot that is not in a party any more drops it at once, so you (or a bot leader) can invite it
-    if bot:getPartySize() <= 1 and xi.effect and xi.effect.LEVEL_SYNC and bot:hasStatusEffect(xi.effect.LEVEL_SYNC) then
+    local synced = xi.effect and xi.effect.LEVEL_SYNC and bot:hasStatusEffect(xi.effect.LEVEL_SYNC) or false
+    if synced and bot:getPartySize() <= 1 then
         pcall(function()
             bot:delStatusEffectSilent(xi.effect.LEVEL_SYNC)
         end)
+        synced = false
+    end
+
+    -- (2026-12-04) gear under Level Sync. The server takes off every piece above the synced level (gear is not
+    -- scaled here, as on Phoenix) and nothing went on in its place: a bot fought with empty slots, and kept them for up
+    -- to an hour after the sync, until its next look at its gear in town. Now, when the sync takes hold (or moves to a
+    -- lower member), it wears the best pieces it still has in its bag for the synced level, the way players kept old
+    -- gear for syncing; when the sync ends it puts its own gear back on at once.
+    local syncLvl = synced and bot:getMainLvl() or nil
+    if syncLvl ~= st.syncLvl then
+        st.syncLvl = syncLvl
+        if gear then
+            pcall(gear.equipOwned, bot)
+        end
     end
 
     if bot:isDead() and not (st.hunt and hunt) then
@@ -1113,6 +1128,7 @@ think = function(bot, token)
 
     if leader then
         st.errand = nil -- (2026-12-03: nor a market errand from that hunt)
+        st.seek = nil -- (2026-12-04: nor is it looking for a bot party any more)
     end
 
     if leader and st.task and craft then
@@ -1454,7 +1470,7 @@ think = function(bot, token)
                 if quests.startSpecial(bot, st, 'the subjob quest', function(b) jobs.unlockSub(b) end) == 'zoning' then
                     return
                 end
-            elseif jobPlan == 'levelsub' and hunt and math.random() < 0.5 then
+            elseif jobPlan == 'levelsub' and hunt and math.random() < 0.5 and not (hunt.warmingUp and hunt.warmingUp()) then
                 jobs.startLevelling(bot)
                 if gear then
                     pcall(gear.check, bot, true) -- (gear for the job it now plays)
@@ -1470,6 +1486,7 @@ think = function(bot, token)
             end
 
             -- what next? its personality decides (bots_craft.lua); without it: hunting now and then
+            -- (a bot seeking a party does its own things meanwhile: the party that forms invites it, bots_hunt.lua)
             local plan = st.quest and 'busy' or (craft and craft.choose(bot)) or ((hunt and hunt.wantsToHunt(bot)) and 'hunt' or 'town')
             if plan == 'busy' then
                 plan = 'town'
@@ -1478,7 +1495,18 @@ think = function(bot, token)
             if jobs and bot:getCharVar('[Bot]Main') ~= 0 and math.random() < 0.7 then
                 plan = 'hunt'
             end
+            -- (2026-12-05) the first 5 minutes after the server came up: shops, crafting, gathering, fishing; no
+            -- hunting yet (bots_hunt.lua warmingUp)
+            if plan == 'hunt' and hunt and hunt.warmingUp and hunt.warmingUp() then
+                plan = 'town'
+            end
             if plan == 'hunt' and hunt then
+                -- (2026-12-04) from level 10 it also looks for a party (more and more with its level); it hunts
+                -- alone meanwhile, never idle in town, and a party that forms invites it from where it is
+                if hunt.lookForParty then
+                    hunt.lookForParty(bot, st)
+                end
+
                 if hunt.start(bot, st) then
                     return -- it zones to its hunting area
                 end
@@ -1736,7 +1764,7 @@ local function facts(bot)
         local zone = bot:getZone()
         f.zone = zone and zone:getName():gsub('_', ' ') or nil
     end)
-    local doing = (bcnm and bcnm.describe(st)) or (quests and quests.describe(st)) or (craft and craft.describe(st)) or (st.hunt and 'hunting monsters') or (st.life and 'hanging around town') or nil
+    local doing = (bcnm and bcnm.describe(st)) or (quests and quests.describe(st)) or (craft and craft.describe(st)) or (st.hunt and 'hunting monsters') or (st.seek and 'looking for a party') or (st.life and 'hanging around town') or nil
     if realLeader(bot) then
         doing = 'in a party with ' .. realLeader(bot):getName()
         f.party = realLeader(bot):getName()
@@ -2351,7 +2379,7 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
         end
 
         local st = state[id] or {}
-        local doing = (bcnm and bcnm.describe(st)) or (quests and quests.describe(st)) or (craft and craft.describe(st)) or (st.hunt and ('hunting (' .. (st.hunt.phase or '?') .. ')')) or (st.life and ('in town (' .. (st.life.kind or st.life.phase or '?') .. ')')) or 'with you'
+        local doing = (bcnm and bcnm.describe(st)) or (quests and quests.describe(st)) or (craft and craft.describe(st)) or (st.hunt and ('hunting (' .. (st.hunt.phase or '?') .. ')')) or (st.seek and ('looking for a party (' .. math.floor((os.time() - st.seek.since) / 60) .. ' min)')) or (st.life and ('in town (' .. (st.life.kind or st.life.phase or '?') .. ')')) or 'with you'
         local pos = bot:getPos()
         tell(player, string.format('%s Lv%d: area %d at (%.0f, %.0f), %s, HP %d%%.', bot:getName(), bot:getMainLvl(), bot:getZoneID(), pos.x, pos.z, doing, bot:getHPP()))
         if craft then
