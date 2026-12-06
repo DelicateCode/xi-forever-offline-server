@@ -84,6 +84,8 @@ custom/cpp/hardcore_wardrobe.cpp
 custom/cpp/delivery_take.cpp
 custom/lua/delivery_take.lua
 custom/lua/squad.lua
+# (2026-12-05, VirtualReality's squad gear lab) item details from memory, and !squadown: the owned set and the kept stat sheet for the Squads menu (servermenu squadkeep.lua)
+custom/lua/squad_owned.lua
 # Party chat commands (thin squad.cpp: the chat decisions are in this file; it needs the rebuilt map server)
 custom/lua/squad_logic.lua
 # Job ability rules for party chat commands (thin squad.cpp step 2: the rules are squad_ability_rules.lua, called from this file)
