@@ -641,6 +641,19 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
 
     seen[player:getID()] = true
     local mode = H.mode(player)
+    -- (2026-12-05, Hurami: "if the editor is used on a hardcore character they just lose their icon") NaturalGhast's
+    -- character editor marks a hardcore character it changed with [HC]Edited (the launcher also finds the editor's
+    -- backups at PLAY). Iron, Steel and Silver then become a regular character: shield and title off, regular rules.
+    -- The launcher's next PLAY moves its own XITrove items into the account's trove. A fallen Silver stays fallen;
+    -- Randomized is not a hardcore mode and is left alone.
+    if mode >= 1 and mode <= 3 and player:getCharVar('[HC]Edited') > 0
+        and not (mode == 3 and player:getCharVar(VAR_DEAD) > 0) then
+        player:setCharVar(VAR_MODE, 0)
+        player:setCharVar(VAR_RESET, 0)
+        print(string.format('[hardcore] %s was changed with the character editor: no longer %s', player:getName(), H.modeName(mode)))
+        tell(player, 'This character was changed with the character editor, so it is a regular character now (no hardcore shield).')
+        mode = 0
+    end
     if mode == 0 and not zoning then
         local wanted, entry = pendingFor(player)
         if wanted > 0 then
