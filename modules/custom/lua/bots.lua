@@ -51,7 +51,10 @@ xi.bots.isCasting = function(bot)
     local ok, action = pcall(function()
         return bot:getCurrentAction()
     end)
-    return ok and action == xi.action.MAGIC_CASTING
+    -- the number is xi.action.category.MAGIC_CASTING (30): xi.action.MAGIC_CASTING does not exist, so this was never
+    -- true and a healer standing up to cure was sat down again mid-cast ("casting is interrupted")
+    local casting = (xi.action and xi.action.category and xi.action.category.MAGIC_CASTING) or 30
+    return ok and action == casting
 end
 
 -- Thief bots (THF main or sub, like squad mates): Sneak Attack from behind the monster (THF 15), Trick Attack from

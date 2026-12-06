@@ -742,9 +742,30 @@ local function attacker(bot, zone)
     return nil
 end
 
+-- MP counts for resting only when the main or support job casts (and with some MP to speak of). A Monk/Thief with
+-- 2 MP from its Bastokan Knuckles stood at 1 of 2, which resting never refills for those jobs: its party waited for
+-- 90% and sat for good.
+function H.usesMP(m)
+    -- WHM, BLM, RDM, PLD, DRK, SMN, BLU, SCH
+    local casters = { [3] = true, [4] = true, [5] = true, [7] = true, [8] = true, [15] = true, [16] = true, [20] = true }
+    local ok, yes = pcall(function()
+        local main = casters[m:getMainJob()]
+        local sub  = casters[m:getSubJob()] and (m:getSubLvl() or 0) > 0
+
+        return m:getMaxMP() >= 10 and (main or sub) and true or false
+    end)
+
+    return ok and yes
+end
+
+local REST_MAX = 5 * 60 -- seconds: a party rest never lasts longer (a member that cannot get there does not hold it)
+
 local function needsRest(bot, list)
     for _, m in ipairs(list) do
-        if m:getHPP() < REST_BELOW_HP or (m:getMaxMP() > 0 and m:getMPP() < REST_BELOW_MP) then
+        if
+            m:getHPP() < REST_BELOW_HP or
+            (H.usesMP(m) and m:getMPP() < REST_BELOW_MP)
+        then
             return true
         end
     end
@@ -754,7 +775,10 @@ end
 
 local function rested(list)
     for _, m in ipairs(list) do
-        if m:getHPP() < REST_UNTIL_HP or (m:getMaxMP() > 0 and m:getMPP() < REST_UNTIL_MP) then
+        if
+            m:getHPP() < REST_UNTIL_HP or
+            (H.usesMP(m) and m:getMPP() < REST_UNTIL_MP)
+        then
             return false
         end
     end
@@ -1017,7 +1041,7 @@ function H.think(bot, st)
         claimed[h.target or 0] = nil
         h.target, h.attacking = nil, nil
         h.fightAt, h.pullPhase = nil, nil
-        h.phase = needsRest(bot, party) and 'rest' or 'find'
+        h.phase, h.restSince = needsRest(bot, party) and 'rest' or 'find', nil
         if h.phase == 'rest' then
             BotStop(id)
         end
@@ -1030,9 +1054,15 @@ function H.think(bot, st)
     end
 
     if h.phase == 'rest' then
-        if rested(party) then
+        h.restSince = h.restSince or t
+        local long = t - h.restSince >= REST_MAX
+        if long and not rested(party) then
+            print(string.format("[bots] %s's party has rested 5 minutes: it goes on", bot:getName()))
+        end
+
+        if long or rested(party) then
             BotHeal(id, false)
-            h.phase = 'find'
+            h.phase, h.restSince = 'find', nil
         else
             if pets then
                 pcall(pets.rest, bot, h) -- (a Summoner lets its avatar go: it costs MP)
@@ -1046,7 +1076,7 @@ function H.think(bot, st)
 
     -- find: a monster near the camp (a party leader waits until everyone is there)
     if needsRest(bot, party) then
-        h.phase = 'rest'
+        h.phase, h.restSince = 'rest', nil
         return
     end
 
