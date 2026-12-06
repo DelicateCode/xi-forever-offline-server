@@ -39,7 +39,7 @@ namespace
 {
     struct Waiting
     {
-        uint8  slot;
+        uint16 slot; // (2026-12-05, NaturalGhast) a waiting delivery's slot can pass 255 (a smallint)
         uint16 itemId;
         uint16 subId;
         uint32 quantity;
@@ -77,7 +77,7 @@ class DeliveryTakeModule : public CPPModule
                                        while (rset->next())
                                        {
                                            Waiting w{};
-                                           w.slot     = rset->get<uint8>("slot");
+                                           w.slot     = rset->get<uint16>("slot");
                                            w.itemId   = rset->get<uint16>("itemid");
                                            w.subId    = rset->get<uint16>("itemsubid");
                                            w.quantity = rset->get<uint32>("quantity");

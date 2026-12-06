@@ -608,7 +608,8 @@ cmd.onTrigger = function(player)
     local have, missing = {}, {}
     for id = 2, 39 do
         if M.has(player, id) then
-            have[#have + 1] = M.NAMES[id]
+            -- (2026-12-05, Hyperion) the game's own /mount knows the Forever crab by its client name
+            have[#have + 1] = id == M.FOREVER_CRAB and (M.NAMES[id] .. ' (/mount "Bubble Crab")') or M.NAMES[id]
         end
     end
 

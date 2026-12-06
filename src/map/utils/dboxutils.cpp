@@ -480,7 +480,10 @@ void dboxutils::SendNewItems(Scheduler& scheduler, CCharEntity* PChar, GP_CLI_CO
                         const auto rset = db::preparedStmt("SELECT slot FROM delivery_box WHERE charid = ? AND box = 1 AND slot > 7 ORDER BY slot ASC", PChar->id);
                         FOR_DB_SINGLE_RESULT(rset)
                         {
-                            uint8 queue = rset->get<uint8>("slot");
+                            // (XI: Forever Offline, 2026-12-05, NaturalGhast / Josh) a waiting delivery's slot passes 255
+                            // when many arrive at once (the trigger numbers them MAX + 1): read as uint8 it wrapped
+                            // (439 -> 183), matched no row, and taking anything failed. It is a smallint.
+                            uint16 queue = rset->get<uint16>("slot");
 
                             const auto rset2 = db::preparedStmt("UPDATE delivery_box SET slot = ? WHERE charid = ? AND box = 1 AND slot = ?", PostWorkNo, PChar->id, queue);
                             if (rset2)
