@@ -25,7 +25,11 @@
     BotChat(charId, kind, text)  kind: 0 say, 1 shout, 4 party
     BotAnswerInvite(charId, accept)                   BotLeaveParty(charId)
     BotInvite(charId, playerEntity) (the bot invites you)  BotMakeLeader(charId, name)
-  Lua callbacks (optional): xi.bots.onInvite(botEntity, inviterName), xi.bots.onLogin(botEntity), xi.bots.onZoneIn(botEntity)
+    BotMoveItem(charId, from, slot, to[, qty]) -> ok, reason
+    BotLot(charId, slot) -> ok, reason                BotPass(charId, slot) -> bool
+    BotUseItem(charId, bag, slot) -> ok, reason       BotCollectReturns(charId, max) -> { { id, qty } }
+  Lua callbacks (optional): xi.bots.onInvite(botEntity, inviterName), xi.bots.onLogin(botEntity), xi.bots.onZoneIn(botEntity),
+    xi.bots.onTradeRequest(botEntity, { from, id })
 ===========================================================================
 */
 
@@ -41,6 +45,7 @@
 #include "map/ai/states/magic_state.h"
 #include "map/entities/char_entity.h"
 #include "map/entities/mob_entity.h"
+#include "map/items.h"
 #include "map/lua/lua_base_entity.h"
 #include "map/map_session.h"
 #include "map/map_constants.h"
@@ -93,6 +98,12 @@
 #include "map/utils/moduleutils.h"
 #include "map/utils/zoneutils.h"
 #include "map/zone.h"
+
+// bot players: item moves, item use, lots and passes (the packets the client sends)
+#include "map/packets/c2s/0x029_item_move.h"
+#include "map/packets/c2s/0x037_item_use.h"
+#include "map/packets/c2s/0x041_trophy_entry.h"
+#include "map/packets/c2s/0x042_trophy_absence.h"
 
 #include <algorithm>
 #include <chrono>
@@ -2442,6 +2453,131 @@ class BotsModule : public CPPModule
                                return false;
                            });
 
+        // move the item in one slot of its bags to another bag (gear into a Mog Wardrobe anywhere, stock into the Mog
+        // Safe in a Mog-menu zone), the same 0x029 packet the client sends when you drag an item. qty 0/nil = the whole
+        // stack. The handler's own validate() refuses what a player couldn't do (a bag out of reach, a busy item,
+        // non-equipment into a wardrobe); Lua reads the bags and checks its reasons before calling.
+        // Returns ok, reason. ok means the item really left that slot (checked after the handler ran; it is synchronous).
+        ::lua.set_function("BotMoveItem", [](uint32 charId, uint8 from, uint8 slot, uint8 to, sol::optional<uint32> qty) -> std::tuple<bool, std::string>
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || b->zoning)
+                               {
+                                   return { false, "offline" };
+                               }
+
+                               // Wardrobe 8 is the cosmetic wardrobe (hardcore_wardrobe.cpp / cosmetic_wardrobe.cpp). Those
+                               // filter 0x029 in OnIncomingPacket, which inject() does not go through: keep bots out of it.
+                               if (to >= MAX_CONTAINER_ID || from >= MAX_CONTAINER_ID || static_cast<xi::Container>(to) == xi::Container::Wardrobe8)
+                               {
+                                   return { false, "bad container" };
+                               }
+
+                               CItemContainer* src   = PChar->getStorage(static_cast<xi::Container>(from));
+                               CItemContainer* dst   = PChar->getStorage(static_cast<xi::Container>(to));
+                               const CItem*    PItem = [&]() -> const CItem*
+                               {
+                                   if (!src)
+                                   {
+                                       return nullptr;
+                                   }
+
+                                   return src->GetItem(slot);
+                               }();
+                               if (!PItem || PItem->getID() == 0 || !dst)
+                               {
+                                   return { false, "not found" };
+                               }
+
+                               // a full destination is not refused by validate(); process() would log it as an error
+                               if (dst->GetFreeSlotsCount() == 0)
+                               {
+                                   return { false, "destination full" };
+                               }
+
+                               const uint32 have = PItem->getQuantity();
+                               const uint64 uid  = PItem->uid();
+
+                               // a target slot of 82 or more: the first free one (below 82 the handler merges onto that slot)
+                               constexpr uint8 ANY_FREE_SLOT = 82;
+
+                               GP_CLI_COMMAND_ITEM_MOVE pkt{};
+                               pkt.ItemNum    = std::min(qty.value_or(have), have);
+                               pkt.Category1  = from;
+                               pkt.Category2  = to;
+                               pkt.ItemIndex1 = slot;
+                               pkt.ItemIndex2 = ANY_FREE_SLOT;
+                               if (pkt.ItemNum == 0)
+                               {
+                                   pkt.ItemNum = have;
+                               }
+
+                               if (!inject(b, pkt))
+                               {
+                                   return { false, "refused" };
+                               }
+
+                               // a whole-stack move leaves the slot empty; a split leaves the same object with less in it
+                               const CItem* after = src->GetItem(slot);
+                               if (after && after->uid() == uid && after->getQuantity() >= have)
+                               {
+                                   return { false, "not moved" };
+                               }
+
+                               ShowInfoFmt("[bots-bag] {} moved item {} x{} from bag {} to bag {}", PChar->getName(), PItem->getID(), pkt.ItemNum, from, to);
+                               return { true, "" };
+                           });
+
+        // BotUseItem(charId, bag, slot) -> ok, reason: use one item on itself, as the client's item-use packet (0x037),
+        // through the game's own handler - its checks, the use animation, the item's script and the messages everyone
+        // around sees ("<bot> uses a scroll of Aero III", "<bot> learns Aero III!"). ok: the use started (it completes
+        // a moment later, or is interrupted); Lua checks the result (e.g. bot:hasSpell) afterwards.
+        ::lua.set_function("BotUseItem", [](uint32 charId, uint8 bag, uint8 slot) -> std::tuple<bool, std::string>
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || b->zoning)
+                               {
+                                   return { false, "offline" };
+                               }
+
+                               if (PChar->animation == xi::Animation::Healing && !endBotRest(b))
+                               {
+                                   return { false, "resting" };
+                               }
+
+                               CItemContainer* PBag  = PChar->getStorage(static_cast<xi::Container>(bag));
+                               CItem*          PItem = [&]() -> CItem*
+                               {
+                                   if (!PBag)
+                                   {
+                                       return nullptr;
+                                   }
+
+                                   return PBag->GetItem(slot);
+                               }();
+                               if (!PItem || PItem->getID() == 0 || PItem->isBusy())
+                               {
+                                   return { false, "no free item in that slot" };
+                               }
+
+                               const uint16            itemId = PItem->getID(); // (read before: a use may finish at once)
+                               GP_CLI_COMMAND_ITEM_USE pkt{};
+                               pkt.UniqueNo          = PChar->id;
+                               pkt.ItemNum           = 0;
+                               pkt.ActIndex          = PChar->targid;
+                               pkt.PropertyItemIndex = slot;
+                               pkt.Category          = bag;
+                               if (!inject(b, pkt))
+                               {
+                                   return { false, "refused" };
+                               }
+
+                               ShowInfoFmt("[bots-bag] {} uses item {} (bag {} slot {})", PChar->getName(), itemId, bag, slot);
+                               return { true, "" };
+                           });
+
         // auction house: put an item up (single, or a full stack), the same packet the client sends (towns only)
         ::lua.set_function("BotAucSell", [](uint32 charId, uint16 itemId, uint32 price, bool stack) -> bool
                            {
@@ -2541,6 +2677,91 @@ class BotsModule : public CPPModule
                                }
 
                                return total;
+                           });
+
+        // auction house: the items its expired listings sent back (the search server returns them to the delivery box,
+        // which a bot never opens), moved into its bag while it has room: { { id, qty }, ... }. Only plain items (no
+        // exdata) come out; a row leaves the box before its item is given and goes back if the bag refuses it.
+        ::lua.set_function("BotCollectReturns", [](uint32 charId, uint32 maxItems) -> sol::table
+                           {
+                               auto         t     = ::lua.create_table();
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || b->zoning)
+                               {
+                                   return t;
+                               }
+
+                               struct Returned
+                               {
+                                   uint16 slot;
+                                   uint16 itemId;
+                                   uint32 quantity;
+                               };
+
+                               // only what the auction house sent back (senderid 0, search server ExpireAHItems): no gil,
+                               // nothing with extra data, nothing a player or a script sent
+                               std::vector<Returned> rows;
+                               if (auto rset = db::preparedStmt("SELECT slot, itemid, quantity FROM delivery_box WHERE charid = ? AND box = 1 AND senderid = 0 "
+                                                                "AND itemid != ? AND extra IS NULL ORDER BY slot LIMIT ?",
+                                                                charId,
+                                                                static_cast<uint16>(ITEMID::GIL),
+                                                                std::min<uint32>(maxItems, 80)))
+                               {
+                                   while (rset->next())
+                                   {
+                                       rows.push_back({ rset->get<uint16>("slot"), rset->get<uint16>("itemid"), rset->get<uint32>("quantity") });
+                                   }
+                               }
+
+                               for (const auto& r : rows)
+                               {
+                                   if (PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+                                   {
+                                       break;
+                                   }
+
+                                   // a Rare item it holds again stays in the box (the bag cannot take a second one); the
+                                   // other returns are still taken
+                                   const CItem* PDef = xi::items::lookup(r.itemId);
+                                   if (PDef && PDef->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, r.itemId))
+                                   {
+                                       continue;
+                                   }
+
+                                   // as dboxutils TakeItemFromCell: the row goes and the item comes in one transaction
+                                   auto transaction = ItemClaimTransaction::start(PChar);
+                                   if (!transaction)
+                                   {
+                                       break;
+                                   }
+
+                                   // clang-format off
+                                   const auto success = db::transaction([&]()
+                                   {
+                                       const auto del = db::preparedStmt("DELETE FROM delivery_box WHERE charid = ? AND box = 1 AND slot = ? AND itemid = ? LIMIT 1",
+                                                                         charId, r.slot, r.itemId);
+                                       if (del && del->rowsAffected() && transaction->give(xi::Container::Inventory, r.itemId, r.quantity, Silence::Yes))
+                                       {
+                                           return;
+                                       }
+
+                                       throw std::runtime_error(fmt::format("BotCollectReturns: could not take item {} x{} from slot {} for {}",
+                                                                            r.itemId, r.quantity, r.slot, PChar->getName()));
+                                   });
+                                   // clang-format on
+                                   if (!success || !transaction->commit())
+                                   {
+                                       continue; // (rolled back: the row stays; the next one is tried)
+                                   }
+
+                                   auto row   = ::lua.create_table();
+                                   row["id"]  = r.itemId;
+                                   row["qty"] = r.quantity;
+                                   t.add(row);
+                               }
+
+                               return t;
                            });
 
         // auction house: how many of its own items are up for sale
@@ -3212,6 +3433,78 @@ class BotsModule : public CPPModule
                                pkt.Kind = PartyKind::Party;
                                return inject(b, pkt);
                            });
+
+        // lot on a pool slot, the same packet the client sends. Returns ok, reason. Refused (empty slot, already
+        // lotted or passed, bag full, a Rare it already has) where CTreasurePool::lotItem would silently ignore the lot.
+        ::lua.set_function("BotLot", [](uint32 charId, uint8 slot) -> std::tuple<bool, std::string>
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || b->zoning)
+                               {
+                                   return { false, "offline" };
+                               }
+
+                               CTreasurePool* pool = PChar->PTreasurePool;
+                               if (!pool)
+                               {
+                                   return { false, "no pool" };
+                               }
+
+                               if (slot >= TREASUREPOOL_SIZE || pool->getItems()[slot].ID == 0)
+                               {
+                                   return { false, "empty slot" };
+                               }
+
+                               // copied before injecting: the lot may complete the set and resolve the item at once
+                               const uint16 itemId = pool->getItems()[slot].ID;
+                               if (pool->hasLottedItem(PChar, slot))
+                               {
+                                   return { false, "already acted" };
+                               }
+
+                               if (PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+                               {
+                                   return { false, "bag full" };
+                               }
+
+                               const CItem* PDef = xi::items::lookup(itemId);
+                               if (PDef && PDef->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, itemId))
+                               {
+                                   return { false, "rare held" };
+                               }
+
+                               GP_CLI_COMMAND_TROPHY_ENTRY pkt{};
+                               pkt.TrophyItemIndex = slot;
+                               if (!inject(b, pkt))
+                               {
+                                   return { false, "not accepted" };
+                               }
+
+                               ShowInfoFmt("[bots-loot] {} lots on item {} (pool slot {})", PChar->getName(), itemId, slot);
+                               return { true, "" };
+                           });
+
+        // pass on a pool slot (also takes back its own lot), the same packet the client sends
+        ::lua.set_function("BotPass", [](uint32 charId, uint8 slot) -> bool
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || b->zoning || PChar->PTreasurePool == nullptr)
+                               {
+                                   return false;
+                               }
+
+                               CTreasurePool* pool = PChar->PTreasurePool;
+                               if (slot >= TREASUREPOOL_SIZE || pool->getItems()[slot].ID == 0 || pool->hasPassedItem(PChar, slot))
+                               {
+                                   return false;
+                               }
+
+                               GP_CLI_COMMAND_TROPHY_ABSENCE pkt{};
+                               pkt.TrophyItemIndex = slot;
+                               return inject(b, pkt);
+                           });
     }
 
     // Your own party chat: orders for bots in your party ("follow", "stay", "attack", "stop") -> xi.bots.partyOrder
@@ -3430,7 +3723,18 @@ class BotsModule : public CPPModule
                     if (PBot->TradePending.entity.UniqueNo == PChar->id && !PBot->TradePending.initiator &&
                         PBot->activePlayerTradeTransaction() == nullptr)
                     {
-                        if (PlayerTradeTransaction::start(PBot, PChar) != nullptr)
+                        // let Lua make room first (xi.bots.onTradeRequest: an inventory routine may free slots)
+                        auto info    = ::lua.create_table();
+                        info["from"] = std::string(PChar->getName());
+                        info["id"]   = PChar->id;
+                        callLua("onTradeRequest", PBot, info);
+
+                        if (charOf(botOf(it->bot)) != PBot || PBot->TradePending.entity.UniqueNo != PChar->id ||
+                            PBot->activePlayerTradeTransaction() != nullptr)
+                        {
+                            // the bot went offline or zoning, or the request went away: nothing to open
+                        }
+                        else if (PlayerTradeTransaction::start(PBot, PChar) != nullptr)
                         {
                             PChar->pushPacket<GP_SERV_COMMAND_ITEM_TRADE_RES>(PBot, GP_ITEM_TRADE_RES_KIND::Start);
                             PBot->pushPacket<GP_SERV_COMMAND_ITEM_TRADE_RES>(PChar, GP_ITEM_TRADE_RES_KIND::Start);

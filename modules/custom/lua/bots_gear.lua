@@ -70,12 +70,68 @@ local function equipped(bot, slot)
     return (ok and id) or 0
 end
 
-local function owns(bot, id)
-    local ok, has = pcall(function()
-        return bot:hasItem(id, 0)
-    end)
-    return ok and has
+-- Gear lives in the bag or in Mog Wardrobes 1-7 (an inventory routine may put kept gear there). Wardrobe 8 is left to
+-- the cosmetic modules.
+local function gearBags()
+    if not (xi and xi.inv) then
+        return { 0 } -- (no enums loaded, as in the kit's stand-in tests: the bag only, as before)
+    end
+
+    return {
+        xi.inv.INVENTORY, xi.inv.WARDROBE, xi.inv.WARDROBE_2, xi.inv.WARDROBE_3,
+        xi.inv.WARDROBE_4, xi.inv.WARDROBE_5, xi.inv.WARDROBE_6, xi.inv.WARDROBE_7,
+    }
 end
+
+-- the container to equip it from: one holding an unworn copy (so a second ring or dagger is found), else one where it
+-- is worn, or nil. findItems returns every copy in every bag at once.
+local function containerOf(bot, id)
+    local inGearBag = {}
+    for _, c in ipairs(gearBags()) do
+        inGearBag[c] = true
+    end
+
+    local ok, items = pcall(function()
+        return bot:findItems(id)
+    end)
+
+    local worn
+    for _, it in ipairs((ok and items) or {}) do
+        local c = it:getLocationID()
+        if inGearBag[c] then
+            if it:state() ~= xi.itemState.EQUIPPED then
+                return c
+            end
+
+            worn = worn or c
+        end
+    end
+
+    return worn
+end
+
+-- (the Mog Case counts too: a module may store gear there when the wardrobes are full, so it is not bought again; that
+-- module takes it out to wear it)
+local function owns(bot, id)
+    local bags = gearBags()
+    if xi and xi.inv and xi.inv.MOG_CASE then
+        bags[#bags + 1] = xi.inv.MOG_CASE
+    end
+
+    for _, c in ipairs(bags) do -- (hasItem only: GR.plan asks for many items; it is cheap)
+        local ok, has = pcall(function()
+            return bot:hasItem(id, c)
+        end)
+        if ok and has then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- tells an inventory routine that gear may leave the bag (this file finds and equips it in the wardrobes)
+GR.WARDROBES = true
 
 local function canDualWield(bot)
     return JOBS[bot:getMainJob()] == 'NIN' and bot:getMainLvl() >= 10
@@ -154,7 +210,7 @@ local function wear(bot, slot, id, two)
             bot:unequipItem(1) -- (a shield cannot stay with a two-handed weapon)
         end
 
-        bot:equipItem(id, 0, slot)
+        bot:equipItem(id, containerOf(bot, id) or 0, slot)
     end)
 end
 
@@ -181,16 +237,19 @@ local function sellToShop(bot, r)
         price = (ok and tonumber(p)) or 0
     end
 
-    local ok = pcall(function()
-        bot:delItem(r.id, r.qty)
+    -- pay only when the item really left the bag: delItem returns false (no error) when the first stack
+    -- holds fewer or is listed in the bazaar, and the bot used to get the gil and keep the item
+    local ok, removed = pcall(function()
+        return bot:delItem(r.id, r.qty)
     end)
-    if ok and price > 0 then
+    removed = ok and removed == true
+    if removed and price > 0 then
         pcall(function()
             bot:addGil(price * r.qty)
         end)
     end
 
-    return ok
+    return removed
 end
 
 local function makeRoom(bot, keep)
@@ -203,10 +262,22 @@ local function makeRoom(bot, keep)
         worn[equipped(bot, slot)] = true
     end
 
+    -- another module's keep rule (xi.bots.keepAmount(bot, id, default), as the market's seller asks it): an item it
+    -- keeps any of is not sold here
+    local keepAmount = xi and xi.bots and xi.bots.keepAmount
     local gearPick, junkPick, junkValue = nil, nil, nil
     for _, r in ipairs(BotInventory(bot:getID()) or {}) do
         local id = r.id
-        if r.ah and not worn[id] and not keep[id] and not NEVER_SELL[id] and not (id >= 4096 and id <= 4111) then
+        local kept = false
+        if keepAmount then
+            local ok, n = pcall(keepAmount, bot, id, 0)
+            kept = ok and (tonumber(n) or 0) > 0
+        end
+
+        if
+            r.ah and not kept and not worn[id] and not keep[id] and
+            not NEVER_SELL[id] and not (id >= 4096 and id <= 4111)
+        then
             local item = type(GetReadOnlyItem) == 'function' and GetReadOnlyItem(id) or nil
             local isGear = false
             local value = 0
@@ -234,12 +305,22 @@ local function makeRoom(bot, keep)
     return false
 end
 
+-- the gil it keeps back from gear, and the share of its gil one trip may spend: 500 and 45% here; another module may
+-- set them per bot (bots_live_market.lua: what its job needs next, the rest for gear)
+function GR.reserve(bot)
+    return KEEP_GIL
+end
+
+function GR.spendShare(bot)
+    return SPEND_SHARE
+end
+
 -- wears what the plan says, buying what it must (gil spent, the item bought "at the auction house")
 local function carryOut(bot, plan, quiet)
     local spent, bought, names = 0, 0, {}
     for _, p in ipairs(plan) do
         if p.buy then
-            if bot:getFreeSlotsCount() < 1 and bot:getGil() >= p.price + KEEP_GIL then
+            if bot:getFreeSlotsCount() < 1 and bot:getGil() >= p.price + GR.reserve(bot) then
                 local keep = {}
                 for _, q in ipairs(plan) do
                     keep[q.id] = true -- (never what this trip buys or puts on)
@@ -248,7 +329,7 @@ local function carryOut(bot, plan, quiet)
                 makeRoom(bot, keep)
             end
 
-            if bot:getFreeSlotsCount() < 1 or bot:getGil() < p.price + KEEP_GIL then
+            if bot:getFreeSlotsCount() < 1 or bot:getGil() < p.price + GR.reserve(bot) then
                 break
             end
 
@@ -299,7 +380,7 @@ function GR.check(bot, force)
 
     bot:setCharVar('[Bot]GearKey', key)
     bot:setCharVar('[Bot]GearAt', now)
-    local budget = math.max(0, math.floor(math.min(bot:getGil() - KEEP_GIL, bot:getGil() * SPEND_SHARE)))
+    local budget = math.max(0, math.floor(math.min(bot:getGil() - GR.reserve(bot), bot:getGil() * GR.spendShare(bot))))
     local bought = carryOut(bot, GR.plan(bot, budget), false)
     if bought > 0 and math.random() < 0.35 and BotChat then
         local lines = { 'finally upgraded my gear :)', 'new gear!! feels good', 'spent all my gil on gear again lol', 'got some upgrades at the ah' }
@@ -315,7 +396,7 @@ function GR.catchUp(bot)
         return 0
     end
 
-    local budget = math.max(0, math.floor(math.min(bot:getGil() - KEEP_GIL, bot:getGil() * SPEND_SHARE)))
+    local budget = math.max(0, math.floor(math.min(bot:getGil() - GR.reserve(bot), bot:getGil() * GR.spendShare(bot))))
     bot:setCharVar('[Bot]GearKey', bot:getMainJob() * 100 + bot:getMainLvl())
     bot:setCharVar('[Bot]GearAt', os.time())
     return select(1, carryOut(bot, GR.plan(bot, budget), true))

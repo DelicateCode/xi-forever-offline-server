@@ -135,8 +135,82 @@ function C.setGear(g)
     gearMod = g
 end
 
--- its gil from sales: the server puts it in the delivery box (bots.cpp BotCollectSales takes it out)
+-----------------------------------
+-- the auction house market
+-----------------------------------
+-- With the launcher's AH simulator on (rates.json "ah_sim") its buyers take bot listings, so a bot lists up to
+-- MAX_LISTINGS. With it off only other bots and the player buy: a bot keeps QUIET_LISTINGS up, at most QUIET_PER_ITEM
+-- copies of one item and QUIET_TOTAL bot listings in all are up, and the rest goes to a shop. A listing that came back
+-- unsold (BotCollectReturns) is not listed again for NO_BUYER_FOR: that item goes to a shop (a char var that expires,
+-- so a server restart does not forget it).
+local QUIET_LISTINGS = 1
+local QUIET_PER_ITEM = 2
+local QUIET_TOTAL    = 100
+local NO_BUYER_FOR   = 7 * 86400
+local MARKET_LOOK    = 300 -- seconds between two looks at the setting and at what is up
+
+local market = { at = -MARKET_LOOK, sim = false, total = 0, perItem = {} }
+
+local function marketNow()
+    if os.time() - market.at < MARKET_LOOK then
+        return market
+    end
+
+    market.at = os.time()
+    market.sim = false
+    local okP, paths = pcall(require, 'modules/custom/lua/kit_paths')
+    if okP and type(paths) == 'table' and type(paths.kit) == 'string' then
+        local f = io.open(string.format('%srates.json', paths.kit), 'r')
+        if f then
+            market.sim = f:read('*a'):match('"ah_sim"%s*:%s*true') ~= nil
+            f:close()
+        end
+    end
+
+    -- what bots have up (BotAucListings(0, n) leaves out the simulator's own stock, seller 0; the player's listings
+    -- don't count; with the quiet caps the newest 500 are all of them)
+    market.total, market.perItem = 0, {}
+    if not market.sim and type(BotAucListings) == 'function' then
+        local ok, rows = pcall(BotAucListings, 0, 500)
+        for _, l in ipairs((ok and rows) or {}) do
+            if type(BotIsBot) ~= 'function' or BotIsBot(l.seller) then
+                market.total = market.total + 1
+                market.perItem[l.id] = (market.perItem[l.id] or 0) + 1
+            end
+        end
+    end
+
+    return market
+end
+
+-- (for other modules) is the AH simulator on (its buyers take bot listings)?
+function C.simulatorOn()
+    return marketNow().sim
+end
+
+-- how many more listings it may put up now
+local function listRoom(bot)
+    local m = marketNow()
+    local up = BotAucCount(bot:getID())
+    if m.sim then
+        return MAX_LISTINGS - up
+    end
+
+    return math.min(QUIET_LISTINGS - up, QUIET_TOTAL - m.total)
+end
+
+-- its gil from sales: the server puts it in the delivery box (bots.cpp BotCollectSales takes it out). Items whose
+-- listings expired unsold come back there too (BotCollectReturns): into its bag while it has room, remembered so they
+-- go to a shop next.
 function C.collectSales(bot)
+    if type(BotCollectReturns) == 'function' then
+        local ok, back = pcall(BotCollectReturns, bot:getID(), math.max(0, bot:getFreeSlotsCount() - 2))
+        for _, r in ipairs((ok and back) or {}) do
+            bot:setCharVar(string.format('[Bot]NoBuyer%d', r.id), 1, os.time() + NO_BUYER_FOR)
+            note(string.format('%s takes back %d x item %d: its auction listing did not sell', bot:getName(), r.qty, r.id))
+        end
+    end
+
     if type(BotCollectSales) ~= 'function' then
         return 0
     end
@@ -479,6 +553,12 @@ local function sellPlan(bot, keep, mode)
     local free = bot:getFreeSlotsCount()
     local tight, roomy = free <= TIGHT, free > PART_ROOM
     local scrollUse = xi.bots and xi.bots.scrollUse
+    -- listings it may still put up ('bazaar': no limit, the bazaar shows all of them)
+    local room = mode == 'bazaar' and math.huge or (type(BotAucCount) == 'function' and listRoom(bot) or 0)
+    local m = marketNow()
+    -- how many of an item it keeps: this module's answer (keeps, reserveOf), or a module's own rule given that answer
+    -- (xi.bots.keepAmount(bot, id, default) returns a count, math.huge = all of it)
+    local keepAmount = xi.bots and xi.bots.keepAmount
     local ah, shop, learn, left = {}, {}, {}, {} -- left: what stays after the rows already picked (several slots of
                                                  -- one item never eat into its reserve)
 
@@ -499,17 +579,29 @@ local function sellPlan(bot, keep, mode)
         if not use and r.ah and not wearing and not TOOL_PRICE[id] and id ~= BAIT_ID and not KEEP_FOR_ORBS[id] then
             local single, stackPrice, size, ahOk = priceOf(id)
             local stays = (left[id] or count[id]) - r.qty
-            if not keeps(bot, id, single) and stays >= reserveOf(bot, id, size, keep) then
+            local reserve = keeps(bot, id, single) and math.huge or reserveOf(bot, id, size, keep)
+            if keepAmount then
+                local ok, n = pcall(keepAmount, bot, id, reserve)
+                reserve = (ok and tonumber(n)) or reserve
+            end
+
+            if stays >= reserve then
                 local full = size > 1 and r.qty >= size
                 local worth = (full and stackPrice) or ((size == 1 or not roomy) and single) or nil
                 local vendor = shopPrice(id) * r.qty
-                if id ~= ROD and worth and ahOk and worth >= MIN_AH and worth >= vendor * NPC_MARGIN then
+                -- worth a listing; whether it gets one of the listings it may put up is decided below, best first
+                r.shopOk = vendor > 0 and not (isCrystal(id) or keep[id]) and (size == 1 or full or not roomy)
+                -- not listed again: an item whose listing came back unsold lately; simulator off, a third copy (the
+                -- bazaar offers both: a player at its stall may want them)
+                local listable = mode == 'bazaar' or
+                    (bot:getCharVar(string.format('[Bot]NoBuyer%d', id)) == 0 and (m.sim or (m.perItem[id] or 0) < QUIET_PER_ITEM))
+                if id ~= ROD and worth and ahOk and worth >= MIN_AH and worth >= vendor * NPC_MARGIN and listable then
                     -- what it crafts with and crystals go last (it sells those only above its reserve anyway)
                     r.rank = (full and 0 or 1) + ((isCrystal(id) or keep[id]) and 2 or 0)
                     r.price = worth
                     ah[#ah + 1] = r
                     left[id] = stays
-                    if mode == 'any' then
+                    if mode == 'any' and (room > 0 or r.shopOk) then
                         return ah, shop, tight, count, learn
                     end
                 elseif isCrystal(id) or keep[id] then
@@ -528,7 +620,7 @@ local function sellPlan(bot, keep, mode)
         end
     end
 
-    if mode == 'sorted' and #ah > 1 then
+    if #ah > 1 and mode ~= 'any' then
         table.sort(ah, function(x, y)
             if x.rank ~= y.rank then
                 return x.rank < y.rank
@@ -536,6 +628,20 @@ local function sellPlan(bot, keep, mode)
 
             return x.price > y.price
         end)
+    end
+
+    -- the listings it may put up go to the best; the rest go to a shop (one a shop won't buy stays)
+    if #ah > room then
+        local listed = {}
+        for i, r in ipairs(ah) do
+            if i <= room then
+                listed[#listed + 1] = r
+            elseif r.shopOk then
+                shop[#shop + 1] = r
+            end
+        end
+
+        ah = listed
     end
 
     return ah, shop, tight, count, learn
@@ -547,7 +653,7 @@ local function craftOfBot(bot)
 end
 
 function C.sellables(bot)
-    return (sellPlan(bot, wanted(bot, craftOfBot(bot)), 'sorted'))
+    return (sellPlan(bot, wanted(bot, craftOfBot(bot)), 'bazaar'))
 end
 
 -- (for checks and !bots debugging) what it would list and what it would take to a shop right now
@@ -810,6 +916,31 @@ end
 local GEAR_LOOK = 60 * 60 -- (2026-12-03) a market visit is a look at gear upgrades too, if the last one is this old
                           -- (bots_gear.lua looks about hourly anyway: never more often than that)
 
+-- a shop buys a bag row at the item's shop price; true when it was sold
+local function shopSale(bot, r, task)
+    local price = shopPrice(r.id) * r.qty
+    local ok, removed = pcall(function()
+        -- (2026-12-03, DelicateCode) from the bag place it chose: delItem takes the first place holding the item,
+        -- which can be the rod in its hand (the server refuses a worn item: the spares were never sold)
+        if r.slot and bot.delItemAt then
+            return bot:delItemAt(r.id, r.qty, xi.inv.INVENTORY, r.slot)
+        end
+
+        return bot:delItem(r.id, r.qty)
+    end)
+    if not ok or removed == false then -- (delItem says false when the item was not there: no gil for nothing)
+        return false
+    end
+
+    if price > 0 then
+        bot:addGil(price)
+    end
+
+    task.shopped = (task.shopped or 0) + 1
+    task.shopGil = (task.shopGil or 0) + price
+    return true
+end
+
 -- one market step: shop sales (junk), one auction listing, then shopping (what it needs, or a bargain)
 local function marketStep(bot, task)
     local id = bot:getID()
@@ -840,30 +971,14 @@ local function marketStep(bot, task)
             break
         end
 
-        local price = shopPrice(r.id) * r.qty
-        local ok, removed = pcall(function()
-            -- (2026-12-03, DelicateCode) from the bag place it chose: delItem takes the first place holding the item,
-            -- which can be the rod in its hand (the server refuses a worn item: the spares were never sold)
-            if r.slot and bot.delItemAt then
-                return bot:delItemAt(r.id, r.qty, xi.inv.INVENTORY, r.slot)
-            end
-
-            return bot:delItem(r.id, r.qty)
-        end)
-        if ok and removed ~= false then -- (delItem says false when the item was not there: no gil for nothing)
-            if price > 0 then
-                bot:addGil(price)
-            end
-
+        if shopSale(bot, r, task) then
             sold = sold + 1
-            task.shopped = (task.shopped or 0) + 1
-            task.shopGil = (task.shopGil or 0) + price
         end
     end
 
-    -- 3. one auction listing, while it has fewer than MAX_LISTINGS up
+    -- 3. one auction listing, while it may put one up (listRoom: the AH simulator setting and the caps)
     local listed = false
-    if #ah > 0 and BotAucCount(id) < MAX_LISTINGS then
+    if #ah > 0 and listRoom(bot) > 0 then
         local mood = 0.85 + math.random() * 0.3 + (task.thrift - 2) * 0.05
         for _, r in ipairs(ah) do
             local stack = r.stack > 1 and r.qty >= r.stack
@@ -877,6 +992,8 @@ local function marketStep(bot, task)
             end
 
             if BotAucSell(id, r.id, price, stack) then
+                market.total = market.total + 1 -- (counted until the next look)
+                market.perItem[r.id] = (market.perItem[r.id] or 0) + 1
                 note(string.format('%s puts %s %d on the auction house for %d gil', bot:getName(), stack and 'a stack of item' or 'item', r.id, price))
                 task.sold = task.sold + 1
                 listed = true
@@ -922,6 +1039,37 @@ local function marketStep(bot, task)
     end
 end
 
+-- a market visit at once, for a bot a real player sent to town to sell (its party waits for it): up to `steps` market
+-- steps (scrolls, shop sales, one auction listing each), no buying, until it has ROOMY free places.
+-- Returns its free places and what it did ({ shopped, shopGil, sold, learned }).
+function C.sellNow(bot, steps)
+    local p = C.personality(bot)
+    local task = { kind = 'market', sold = 0, bought = 2, steps = 0, thrift = p.thrift, craft = p.craft } -- (bought 2: no buying)
+    for _ = 1, steps or 8 do
+        marketStep(bot, task)
+        if bot:getFreeSlotsCount() >= ROOMY then
+            break
+        end
+    end
+
+    -- still short of room (its listings are up, or more than a listing a step was needed): what it would list goes
+    -- to a shop instead, as a player in a hurry does. An item a shop won't buy stays.
+    if bot:getFreeSlotsCount() < ROOMY then
+        local ah = sellPlan(bot, wanted(bot, task.craft), 'sorted')
+        for _, r in ipairs(ah) do
+            if bot:getFreeSlotsCount() >= ROOMY then
+                break
+            end
+
+            if shopPrice(r.id) > 0 then
+                shopSale(bot, r, task)
+            end
+        end
+    end
+
+    return bot:getFreeSlotsCount(), task
+end
+
 local function thinkMarket(bot, st)
     local task = st.task
     local t = now()
@@ -932,7 +1080,7 @@ local function thinkMarket(bot, st)
     -- a bag getting full: it stays a few more steps until it has room again (at most 8 more)
     if task.steps <= 0 and (task.extra or 0) < 8 and bot:getFreeSlotsCount() < ROOMY then
         local ah, shop = sellPlan(bot, wanted(bot, task.craft))
-        if #shop > 0 or (#ah > 0 and BotAucCount(bot:getID()) < MAX_LISTINGS) then
+        if #shop > 0 or (#ah > 0 and listRoom(bot) > 0) then
             task.extra = (task.extra or 0) + 1
             task.steps = 1
         end
