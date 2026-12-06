@@ -244,20 +244,17 @@ auto TrustAoeRetail() -> bool
 }
 
 // XI: Forever Offline (2026-11-28, Discord: the Ranger at the back never heard the songs) a squad Bard's buff songs (the
-// Pianissimo kind) reach 20 yalms, not 10: scripts/combat/basic/magic_aoe.lua gives the song that radius, and the rules here
-// count members out to it. Any other spell, a player's or another trust's: its own radius.
-constexpr float kSquadSongReach = 20.0f;
+// Pianissimo kind) reach further than 10 yalms: scripts/combat/basic/magic_aoe.lua gives the song that radius, and the rules here
+// count members out to it. (2026-12-05) 26 yalms, and a spell spreading around its caster (Protectra, the Bar spells, Cura ...)
+// 20 (CBattleEntity::OnCastFinished): gambits_reach.h SquadAreaSpellRadius. Any other spell, a player's or another trust's: its own.
+constexpr float kSquadSongReach = gambits::reach::SquadSongReach;
 
 auto SquadSongRadius(const CBattleEntity* PCaster, const CSpell* PSpell) -> float
 {
-    const float radius = PSpell->getRadius();
-    if (PSpell->getSpellGroup() == SPELLGROUP_SONG && PSpell->getAOE() == SPELLAOE_PIANISSIMO && PCaster->objtype == TYPE_TRUST &&
-        PCaster->GetLocalVar("SQUAD_ID") != 0)
-    {
-        return std::max(radius, kSquadSongReach);
-    }
-
-    return radius;
+    const bool squadMate = PCaster->objtype == TYPE_TRUST && PCaster->GetLocalVar("SQUAD_ID") != 0;
+    return gambits::reach::SquadAreaSpellRadius(squadMate, PSpell->getAOE() == SPELLAOE_RADIAL, PSpell->getSpellGroup() == SPELLGROUP_SONG,
+                                                PSpell->getAOE() == SPELLAOE_PIANISSIMO, static_cast<uint16_t>(PSpell->getValidTarget()),
+                                                PSpell->getRadius());
 }
 
 // XI: Forever Offline (2026-11-29, Discord "COR Range setting issue") a squad Corsair's rolls (the Phantom Roll and Double-Up
@@ -624,6 +621,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // zone) waits until the player has stood still a few seconds (MasterMoving, set by the controller): no buffs cast after
         // a walking party, out of range by the time they land. A status cure (Sleep -> Cure) is not held back.
         if (supportOnly && !wakeOnly && MasterMoving && IsOutOfCombatGambit(gambit))
+        {
+            continue;
+        }
+
+        // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust, then the next gambit") on its way to its
+        // spot in a fight a squad mate only cures and fixes (the support rules); nukes, enfeebles and abilities wait until it is there
+        if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))
         {
             continue;
         }

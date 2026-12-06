@@ -64,6 +64,50 @@ struct SpellReach
     float radius;   // CSpell::getRadius(), yalms; 0 = single target
 };
 
+// XI: Forever Offline (2026-12-05, Discord Art-Machine "Stricter position behavior"; the owner: widen the casting ranges for
+// squad mates so their position stops mattering). A squad mate stands up to 20 yalms from the monster (Range far), and the
+// tank can be on the other side of it. Squad mates (only) therefore reach further than a player:
+//   - a spell cast on someone with a range of at least SquadLongRangeFrom (16 = enemy songs and ninjutsu, 20 = almost all
+//     magic) reaches max(range, 20) + SquadExtraReach; short spells (Blue magic 3-12 yalms) keep their own range
+//   - a spell that spreads around its caster (Protectra, Shellra, the Bar spells, Cura, Esuna ...) reaches SquadAreaRadius
+//   - a buff song and a Corsair roll reach SquadSongReach (scripts/combat/basic/magic_aoe.lua and ability_aoe.lua say the same)
+constexpr float SquadLongRangeFrom = 15.0f;
+constexpr float SquadCastFloor     = 20.0f;
+constexpr float SquadExtraReach    = 6.0f;
+constexpr float SquadAreaRadius    = 20.0f;
+constexpr float SquadSongReach     = 26.0f;
+
+// A squad mate's range for a spell with this range in its data (yalms, without hitboxes)
+constexpr auto SquadSpellRange(const float range) -> float
+{
+    return range >= SquadLongRangeFrom ? std::max(range, SquadCastFloor) + SquadExtraReach : range;
+}
+
+// The radius a spell cast by a squad mate spreads over: a buff song (the Pianissimo kind) SquadSongReach, a spell spreading
+// around its caster (radial, castable on oneself, never on an enemy: Protectra, the Bar spells, Cura ...) SquadAreaRadius.
+// Anything else, and every other caster: its own radius. Used by the rules (gambits_container.cpp), by the cast itself
+// (CBattleEntity::OnCastFinished) and by the step-in (CTrustController::StepInRadius), so all three agree.
+constexpr auto SquadAreaSpellRadius(const bool squadMate, const bool radial, const bool song, const bool pianissimoSong, const uint16_t validTargets,
+                                    const float radius) -> float
+{
+    if (!squadMate)
+    {
+        return radius;
+    }
+
+    if (song)
+    {
+        return pianissimoSong ? std::max(radius, SquadSongReach) : radius;
+    }
+
+    if (radial && radius > 0.0f && (validTargets & TargetSelf) != 0 && (validTargets & TargetEnemy) == 0)
+    {
+        return std::max(radius, SquadAreaRadius);
+    }
+
+    return radius;
+}
+
 // From a spell's data (CSpell::getValidTarget/getRange/getRadius). Empty for a spell that is neither cast on the caster
 // only nor on a party member (an enemy spell in a party rule): such a rule keeps the inherited reach.
 //
@@ -137,7 +181,9 @@ inline auto PartyReach(const bool squadMate, const std::optional<SpellReach>& sp
         return InheritedPartyReach; // (no range in the data: nothing better to go by)
     }
 
-    const float castable = spell->range + std::max(casterHitbox, 0.0f) + std::max(memberHitbox, 0.0f);
+    // (2026-12-05) the squad range (SquadSpellRange) plus both hitboxes: what CMagicState::CanCastSpell allows a squad mate
+    // under the retail rule (before, the spell's own range); still capped below the 28.5 trust limit the 'extended' rule uses
+    const float castable = SquadSpellRange(spell->range) + std::max(casterHitbox, 0.0f) + std::max(memberHitbox, 0.0f);
     return std::clamp(castable, InheritedPartyReach, TrustCastLimit - TrustCastMargin);
 }
 

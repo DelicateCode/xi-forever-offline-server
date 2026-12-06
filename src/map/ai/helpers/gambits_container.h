@@ -419,6 +419,10 @@ public:
     CBattleEntity* WakeTarget = nullptr;
     // XI: Forever Offline (2026-12-03): the player has not stood still long enough: "Out of combat" rules wait (set by the controller)
     bool MasterMoving = false;
+    // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust" between actions): a squad mate that keeps a
+    // distance (or a chosen position) is still walking to its spot in this fight; until it is there only the support rules
+    // (cures, -na, Raise, status fixes) act. Set by the controller every combat tick.
+    bool OutOfPlace = false;
 
     // TODO: make private
     std::vector<TrustSkill_t> tp_skills;

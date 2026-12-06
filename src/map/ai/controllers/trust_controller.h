@@ -67,6 +67,8 @@ public:
     static constexpr float SpawnDistance   = { 3.0f };
     static constexpr float CastingDistance = { 15.0f };
     static constexpr float WarpDistance    = { 30.0f };
+    // (2026-12-05) a squad mate walking to a spot further than this is out of place (CGambitsContainer::OutOfPlace)
+    static constexpr float OutOfPlaceYalms = { 3.0f };
 
     auto GetTopEnmity() const -> CBattleEntity*;
     auto GetPartyPosition() const -> uint8;

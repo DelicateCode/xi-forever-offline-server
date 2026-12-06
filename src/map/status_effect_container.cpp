@@ -29,6 +29,7 @@ When a status effect is gained twice on a player. It can do one or more of the f
 
 */
 
+#include "ai/helpers/gambits_reach.h" // (2026-12-05) a squad Geomancer's aura reach
 #include "common/logging.h"
 
 #include "common/timer.h"
@@ -1830,6 +1831,12 @@ void CStatusEffectContainer::HandleAura(CStatusEffect* PStatusEffect)
         PEntity = PEntity->PMaster;
     }
 
+    // XI: Forever Offline (2026-12-05, squad positioning investigation D7) a squad Geomancer's own Indi aura for the party reaches
+    // gambits::reach::SquadAreaRadius (20 yalms) like the squad's other area spells, so she covers the fighters from her Range spot.
+    // An aura on enemies keeps its 6 yalms (it must not reach monsters out of the fight); players, luopans and other trusts unchanged.
+    const bool  squadIndi  = m_POwner->objtype == TYPE_TRUST && m_POwner->GetLocalVar("SQUAD_ID") != 0;
+    const float allyRange  = squadIndi ? std::max(aura_range, gambits::reach::SquadAreaRadius) : aura_range;
+
     if (auto* PChar = dynamic_cast<CCharEntity*>(PEntity))
     {
         if (auraTarget == AURA_TARGET::ALLIES)
@@ -1841,7 +1848,7 @@ void CStatusEffectContainer::HandleAura(CStatusEffect* PStatusEffect)
                         m_POwner->loc.zone &&
                         PMember->loc.zone &&
                         m_POwner->loc.zone->GetID() == PMember->loc.zone->GetID() &&
-                        distance(m_POwner->loc.p, PMember->loc.p) <= aura_range + PMember->modelHitboxSize &&
+                        distance(m_POwner->loc.p, PMember->loc.p) <= allyRange + PMember->modelHitboxSize &&
                         !PMember->isDead())
                     {
                         CStatusEffect* PEffect = PMember->StatusEffectContainer->GetStatusEffect(static_cast<xi::StatusEffect>(PStatusEffect->GetSubID()));

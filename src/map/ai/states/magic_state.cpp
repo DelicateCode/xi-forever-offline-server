@@ -25,6 +25,7 @@
 #include "action/interrupts.h"
 #include "ai/ai_container.h"
 #include "ai/controllers/pet_controller.h"
+#include "ai/helpers/gambits_reach.h"
 #include "ai/states/inactive_state.h"
 #include "common/settings.h"
 #include "common/utils.h"
@@ -433,7 +434,12 @@ auto CMagicState::CanCastSpell(CBattleEntity* PTarget, bool isEndOfCast) -> bool
     const bool trustUsesPlayerRule = m_PEntity->objtype == TYPE_TRUST && trustAoeRetail();
     if (dynamic_cast<const CCharEntity*>(m_PEntity) != nullptr || trustUsesPlayerRule)
     {
-        float spellRange = m_PSpell->getRange() + PTarget->modelHitboxSize + m_PEntity->modelHitboxSize;
+        // (2026-12-05, Discord Art-Machine; the owner) a squad mate's spells reach further than a player's (gambits_reach.h
+        // SquadSpellRange: 20 + 6 for normal magic, enemy songs and ninjutsu; Blue magic's short spells keep their range), so a
+        // mate at Range far still reaches the monster and a tank on its far side
+        const bool squadCaster = m_PEntity->objtype == TYPE_TRUST && m_PEntity->GetLocalVar("SQUAD_ID") != 0;
+        float      spellRange  = (squadCaster ? gambits::reach::SquadSpellRange(m_PSpell->getRange()) : m_PSpell->getRange()) +
+                           PTarget->modelHitboxSize + m_PEntity->modelHitboxSize;
 
         // Entrust has a 25 yalm range for Indi spells (not affected by hitboxes)
         const auto spellFamily = m_PSpell->getSpellFamily();

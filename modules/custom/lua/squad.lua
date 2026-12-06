@@ -8037,7 +8037,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if live ~= nil and not hasBit(liveMask, SW_BIT.melee) then
             live:setAutoAttackEnabled(false)
             if live:getMobMod(xi.mobMod.TRUST_DISTANCE) == 0 then
-                live:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.MID_RANGE)
+                live:setMobMod(xi.mobMod.TRUST_DISTANCE, SQUAD_MELEE_OFF_YALMS) -- (2026-12-05) 15, was MID_RANGE (6 yalms)
             end
         end
 
@@ -10069,6 +10069,10 @@ SQUAD_RANGE_SPEC = {
                'close behind (6 yalms)', 'from near range (10 yalms)', 'from long range (18 yalms)' },
 }
 
+-- (2026-12-05, squad positioning investigation D6) a mate with the melee switch off and no distance of its own stands at casting
+-- range, 15 yalms (as Range mid). It used xi.trust.movementType.MID_RANGE, which is 6 yalms: next to most monsters.
+SQUAD_MELEE_OFF_YALMS = 15
+
 -- the 2-hour abilities: main job only, so a support job's rules never use them (sparkiie, 2026-11-17). Global:
 -- squad.lua is at the local limit.
 SQUAD_TWO_HOURS = { MIGHTY_STRIKES = true, HUNDRED_FISTS = true, BENEDICTION = true, MANAFONT = true, CHAINSPELL = true,
@@ -10314,7 +10318,7 @@ local function squadSpawn(mob)
     if not hasBit(switches, SW_BIT.melee) then
         mob:setAutoAttackEnabled(false)
         if mob:getMobMod(xi.mobMod.TRUST_DISTANCE) == 0 then
-            mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.MID_RANGE)
+            mob:setMobMod(xi.mobMod.TRUST_DISTANCE, SQUAD_MELEE_OFF_YALMS) -- (2026-12-05) 15, was MID_RANGE (6 yalms)
         end
     end
 

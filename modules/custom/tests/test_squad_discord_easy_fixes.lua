@@ -125,7 +125,7 @@ do
                      getSpellGroup = function() return 5 end, getID = function() return 394 end }
         end
         local r = xi.combat.magicAoE.calculateTypeAndRadius(caster(true, true), song(xi.magic.aoe.PIANISSIMO))
-        check(r[1] == xi.magic.aoe.RADIAL and r[2] == 20, 'a squad Bard\'s March: 20 yalms, got ' .. tostring(r[2]))
+        check(r[1] == xi.magic.aoe.RADIAL and r[2] == 26, 'a squad Bard\'s March: 26 yalms (2026-12-05; was 20), got ' .. tostring(r[2]))
         r = xi.combat.magicAoE.calculateTypeAndRadius(caster(false, false), song(xi.magic.aoe.PIANISSIMO))
         check(r[2] == 10, 'a player Bard: 10, as before')
         r = xi.combat.magicAoE.calculateTypeAndRadius(caster(true, false), song(xi.magic.aoe.PIANISSIMO))
@@ -134,7 +134,9 @@ do
         check(r[2] == 10, 'Horde Lullaby (an area song on the enemy): 10, not widened')
     end
     local cpp = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
-    check(cpp:find('constexpr float kSquadSongReach = 20.0f;', 1, true) ~= nil, 'the rules count members out to the same 20 yalms (C++)')
+    local reachH = readAll(SERVER .. '/src/map/ai/helpers/gambits_reach.h')
+    check(cpp:find('constexpr float kSquadSongReach = gambits::reach::SquadSongReach;', 1, true) ~= nil and
+        reachH:find('constexpr float SquadSongReach     = 26.0f;', 1, true) ~= nil, 'the rules count members out to the same 26 yalms (C++)')
     local walk = readAll(LUA .. '/squad_bard_walk.lua')
     check(walk:find('range = 19,', 1, true) ~= nil, 'the bard walk places her for the 20-yalm reach')
 end

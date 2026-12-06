@@ -24,6 +24,7 @@
 #include "ability.h"
 #include "common/earth_time.h"
 #include "ai/helpers/gambits_container.h"
+#include "ai/helpers/gambits_reach.h" // (2026-12-05) the squad's spell range and area radius
 #include "ai/helpers/squad_cast_approach.h"
 #include "ai/helpers/squad_follow.h"
 #include "ai/helpers/squad_gear_rules.h" // (2026-12-02) a bow or gun needs ammo
@@ -582,6 +583,8 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
         co_return;
     }
 
+    m_GambitsContainer->OutOfPlace = false; // (2026-12-05) set again below, once this tick's movement is known
+
     // XI: Forever Offline (B9): a walk-in for a chat request ends when a fight starts (said as such); the fight's movement is
     // unchanged
     if (IsApproaching())
@@ -706,6 +709,14 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
                     break;
                 }
             }
+
+            // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust" between gambits) a squad mate that keeps a
+            // distance (Range, a chosen position, NO_MOVE's fallback) and is walking to a spot more than OutOfPlaceYalms away is out of
+            // place: only its support rules act until it is there (CGambitsContainer::OutOfPlace). Melee mates and a flanking thief
+            // are not held back (their place is at the monster). Taken before the declump below, whose short sidesteps never count.
+            m_GambitsContainer->OutOfPlace = PTrust->GetLocalVar("SQUAD_ID") != 0 && !flanking && trustDistance != TRUST_MOVEMENT_TYPE::MELEE &&
+                                             trustDistance != TRUST_MOVEMENT_TYPE::NON_COMBAT && PTrust->PAI->PathFind->IsFollowingPath() &&
+                                             distance(PTrust->loc.p, PTrust->PAI->PathFind->GetDestination()) > OutOfPlaceYalms;
 
             if (!PTrust->PAI->PathFind->IsFollowingPath() && PTrust->GetLocalVar("SQUAD_FLANK") == 0 && !m_PositionPlaced)
             {
@@ -1843,8 +1854,13 @@ void CTrustController::PathOutToDistance(const CBattleEntity* PTarget, const flo
     // instead of 2.5 before it moves. Ordinary trusts: unchanged.
     const bool  squadMate = POwner->GetLocalVar("SQUAD_ID") != 0;
     const float tolerance = squadMate ? 4.0f : 2.5f;
-    if ((currentDistanceToTarget < amount - tolerance || currentDistanceToTarget > amount + tolerance || !POwner->PAI->PathFind->ValidPosition(POwner->loc.p)) &&
-        m_Tick - m_LastRepositionTime > 3s && !m_InTransit)
+    // XI: Forever Offline (2026-12-05, Discord Art-Machine) a squad mate well inside its distance (the monster came to it, or the
+    // tank brought it) goes back out after 1 s instead of 3 once nothing is on it; drifting outwards keeps the calm 3 s, so a
+    // monster turning on the spot does not set the casters walking (the owner: no needless movement)
+    const bool tooClose = currentDistanceToTarget < amount - tolerance;
+    const auto every    = (squadMate && tooClose) ? std::chrono::milliseconds(1000) : std::chrono::milliseconds(3000);
+    if ((tooClose || currentDistanceToTarget > amount + tolerance || !POwner->PAI->PathFind->ValidPosition(POwner->loc.p)) &&
+        m_Tick - m_LastRepositionTime > every && !m_InTransit)
     {
         // the angle (0-255, as rotationToRadian counts) of this mate seen from the monster, in the formula below
         const float ownRadian = atan2f(POwner->loc.p.z - PTarget->loc.p.z, -(POwner->loc.p.x - PTarget->loc.p.x));
@@ -2187,7 +2203,16 @@ auto CTrustController::StepInRadius(const CSpell* PSpell, const CBattleEntity* P
         return 0.0f;
     }
 
-    return PSpell->getRadius();
+    // XI: Forever Offline (2026-12-05, Discord Art-Machine: "mages set to FAR keep coming to melee range for like 5 spells") never
+    // in a fight: the mate walked up to the player (in melee) for every Bar spell, Protectra or Cura and then stood there with the
+    // hate it drew. In a fight the spell now covers 20 yalms from where the mate stands (CBattleEntity::OnCastFinished), so it is
+    // cast from its spot. Out of a fight the gather stays, measured with that same radius.
+    if (PMaster->PAI->IsEngaged() || POwner->PAI->IsEngaged())
+    {
+        return 0.0f;
+    }
+
+    return gambits::reach::SquadAreaSpellRadius(true, true, false, false, static_cast<uint16_t>(PSpell->getValidTarget()), PSpell->getRadius());
 }
 
 // true when everyone the spell is for stands inside it: the player, and out of a fight the squad mates around him
@@ -2233,16 +2258,18 @@ auto CTrustController::StepInTick() -> bool
 
     const SpellID spellid = m_StepInSpell;
     const float   radius  = StepInRadius(spell::GetSpell(spellid), POwner);
-    if (radius <= 0.0f || POwner->isDead())
+    auto*         PMaster = static_cast<CCharEntity*>(POwner->PMaster);
+    // (2026-12-05) a fight began while it walked in: StepInRadius is 0 in a fight, and the spell is cast from where it stands
+    const bool fightBegan = radius <= 0.0f && PMaster != nullptr && (PMaster->PAI->IsEngaged() || POwner->PAI->IsEngaged());
+    if ((radius <= 0.0f && !fightBegan) || POwner->isDead())
     {
         m_StepInSpell = SpellID::None;
         DeferResult(spellid, static_cast<uint8>(squad::castapproach::State::Failed), static_cast<uint8>(squad::castapproach::Why::Target));
         return false;
     }
 
-    auto*      PMaster  = static_cast<CCharEntity*>(POwner->PMaster);
     const bool fighting = PMaster->PAI->IsEngaged();
-    if (AreaSpellCovers(radius) || m_Tick - m_StepInSince > (fighting ? 4s : 7s))
+    if (fightBegan || AreaSpellCovers(radius) || m_Tick - m_StepInSince > (fighting ? 4s : 7s))
     {
         m_StepInSpell = SpellID::None;
         POwner->PAI->PathFind->Clear();
@@ -2331,7 +2358,8 @@ auto CTrustController::ApproachTick() -> bool
     if (facts.targetOk)
     {
         facts.dist  = distance(POwner->loc.p, PTarget->loc.p);
-        facts.reach = ca::Reach(PSpell->getRange(), PTarget->modelHitboxSize, POwner->modelHitboxSize);
+        // (2026-12-05) the squad range the cast is checked with (gambits_reach.h SquadSpellRange), so it walks no further than needed
+        facts.reach = ca::Reach(gambits::reach::SquadSpellRange(PSpell->getRange()), PTarget->modelHitboxSize, POwner->modelHitboxSize);
     }
 
     const auto next = ca::Next(facts);

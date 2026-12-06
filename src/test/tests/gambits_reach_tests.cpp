@@ -110,23 +110,34 @@ TEST_CASE("gambits reach: ordinary trusts keep the inherited 15 yalms for every 
     CHECK(Reaches(false, Protectra, { 14.0f, 0.0f, 0.0f })); // (unchanged, including the old Protectra behaviour)
 }
 
-TEST_CASE("gambits reach: squad cures and single-target support reach the spell's range", "[gambits][reach]")
+TEST_CASE("gambits reach: squad cures and single-target support reach the squad range (20 + 6)", "[gambits][reach]")
 {
     for (const auto& spell : { Cure, CureIV, Curaga, Poisona, Haste, Erase })
     {
-        CHECK(PartyReach(true, spell, 0.0f, 0.0f) == 20.0f);
+        CHECK(PartyReach(true, spell, 0.0f, 0.0f) == 26.0f);
         CHECK(Reaches(true, spell, { 16.0f, 0.0f, 0.0f })); // beyond the old 15
-        CHECK(Reaches(true, spell, { 19.9f, 0.0f, 0.0f }));
-        CHECK_FALSE(Reaches(true, spell, { 20.1f, 0.0f, 0.0f })); // beyond the spell
+        CHECK(Reaches(true, spell, { 23.0f, 0.0f, 0.0f })); // (2026-12-05) a tank on the far side of the monster from a far mate
+        CHECK(Reaches(true, spell, { 25.9f, 0.0f, 0.0f }));
+        CHECK_FALSE(Reaches(true, spell, { 26.1f, 0.0f, 0.0f })); // beyond the squad range
     }
 }
 
 TEST_CASE("gambits reach: hitboxes count like a player's cast", "[gambits][reach]")
 {
-    CHECK(std::abs(PartyReach(true, Cure, 0.5f, 0.7f) - 21.2f) < 1e-4f);
-    CHECK(Reaches(true, Cure, { 21.0f, 0.0f, 0.0f }, 0.5f, 0.7f));
-    CHECK_FALSE(Reaches(true, Cure, { 21.3f, 0.0f, 0.0f }, 0.5f, 0.7f));
-    CHECK(PartyReach(true, Cure, -1.0f, -1.0f) == 20.0f); // (a bad hitbox never shrinks the spell)
+    CHECK(PartyReach(true, Cure, 0.25f, 0.25f) == 26.5f);
+    CHECK(Reaches(true, Cure, { 26.4f, 0.0f, 0.0f }, 0.25f, 0.25f));
+    CHECK_FALSE(Reaches(true, Cure, { 26.6f, 0.0f, 0.0f }, 0.25f, 0.25f));
+    CHECK(PartyReach(true, Cure, -1.0f, -1.0f) == 26.0f); // (a bad hitbox never shrinks the spell)
+}
+
+TEST_CASE("gambits reach: the squad spell range (2026-12-05)", "[gambits][reach]")
+{
+    using gambits::reach::SquadSpellRange;
+    CHECK(SquadSpellRange(20.0f) == 26.0f); // almost all magic
+    CHECK(SquadSpellRange(16.0f) == 26.0f); // Foe Requiem, Horde Lullaby, ninjutsu
+    CHECK(SquadSpellRange(12.0f) == 12.0f); // Blue magic: its own range
+    CHECK(SquadSpellRange(3.0f) == 3.0f);
+    CHECK(SquadSpellRange(0.0f) == 0.0f);
 }
 
 TEST_CASE("gambits reach: never beyond the trust cast limit, never below the inherited radius", "[gambits][reach]")
