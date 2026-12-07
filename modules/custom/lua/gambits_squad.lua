@@ -1062,6 +1062,15 @@ local function mateOut(player, mateId)
         end
     end
 
+    -- (unified gambits) an engine-run bot of the party, or the player with !gambits on: the character itself
+    if type(rawget(_G, 'GambitsUnifiedEngine')) == 'function' and type(xi.squad.memberId) == 'function' then
+        for _, member in pairs(player:getParty() or {}) do
+            if xi.squad.memberId(member, player) == mateId and member:getGambitsEnabled() then
+                return member
+            end
+        end
+    end
+
     return nil
 end
 
@@ -1078,8 +1087,25 @@ local function flags(set, charId)
     return f
 end
 
+-- the squad mates, then (unified gambits) the gambit-engine members: you (slot 99) and the engine-run bots of your party
+-- (slots 100 +), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
 local function squadOf(player)
-    return (GetSquad and GetSquad(player:getID())) or {}
+    local list = (GetSquad and GetSquad(player:getID())) or {}
+    if xi and xi.squad and type(xi.squad.extraMembers) == 'function' and type(rawget(_G, 'GambitsUnifiedEngine')) == 'function' then
+        local copy = {}
+        for i, m in ipairs(list) do
+            copy[i] = m
+        end
+
+        local okE, extra = pcall(xi.squad.extraMembers, player)
+        for _, m in ipairs(okE and extra or {}) do
+            copy[#copy + 1] = m
+        end
+
+        return copy
+    end
+
+    return list
 end
 
 -- (2026-12-06, Discord Ichirou) a deleted set is no longer anyone's choice: each of this character's mates that had it
@@ -1535,6 +1561,11 @@ end
 -- ---------------------------------------------------------------- (version 4) one squad mate's own catalog
 -- The levels a call uses, without Level Sync: squad.lua's levelsFor (exported as xi.squad.levelsFor). ok, main, sub, subLevel
 function G.levels(mate, player)
+    -- (unified gambits) a gambit-engine member: its own levels
+    if mate.entity ~= nil then
+        return true, mate.entity:getMainLvl(), mate.entity:getSubJob(), mate.entity:getSubLvl()
+    end
+
     local levelsFor = xi and xi.squad and xi.squad.levelsFor
     if type(levelsFor) ~= 'function' then
         return false
@@ -2436,15 +2467,23 @@ requests.prl = function(player, w)
     replyRole(player, w[2], J, nil)
     count = count + 1
     for _, mate in ipairs(squad) do
-        replyRole(player, w[2], J, mate)
-        count = count + 1
+        -- (unified gambits) you are the line above (who 0), not again as the member "me"
+        if not mate.me then
+            replyRole(player, w[2], J, mate)
+            count = count + 1
+        end
     end
 
     -- everyone else in the party now (a dualbox character, another player, their trusts, a trust that is not a squad
     -- mate): read-only, as the engine sees them, so a summary of "who counts as tank" is never missing them
-    local own = {}
+    local own, ownBots = {}, {}
     for _, mate in ipairs(squad) do
-        own[mate.id] = true
+        -- (unified gambits) the engine-run bots listed above by character id, apart: a mate id can equal a character id
+        if mate.bot then
+            ownBots[mate.id] = true
+        else
+            own[mate.id] = true
+        end
     end
 
     local me = call(player, 'getID', -1)
@@ -2456,6 +2495,8 @@ requests.prl = function(player, w)
             local master = call(member, 'getMaster', nil)
             local masterId = master and type(master) ~= 'number' and call(master, 'getID', -3) or -3
             mine = masterId == me and own[call(member, 'getLocalVar', 0, 'SQUAD_ID')] == true
+        else
+            mine = ownBots[memberId] == true
         end
 
         if memberId ~= me and not mine then
@@ -2501,6 +2542,10 @@ requests.prs = function(player, w)
         if mate == nil then
             G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
             return
+        end
+
+        if mate.me then
+            mate = nil -- (unified gambits: the member "me" is you, who 0)
         end
     end
 
