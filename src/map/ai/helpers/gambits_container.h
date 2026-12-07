@@ -194,6 +194,9 @@ enum class G_CONDITION : uint16
     // checkbox, Rule Set ooc = true): the rule runs in fights as before and also in the out-of-combat pass, as an
     // OUT_OF_COMBAT rule does there. True in a fight; between fights false only while the squad is still coming out.
     ALSO_OUT_OF_COMBAT = 73,
+    // XI: Forever Offline (2026-12-06, the owner: Stock DRK "Drain, not on undead") the enemy is NOT of this ecosystem, the
+    // opposite of ENEMY_ECOSYSTEM (the same enemy). False with no enemy, as ENEMY_ECOSYSTEM.
+    NOT_ENEMY_ECOSYSTEM = 74,
 };
 
 enum class G_REACTION : uint16
@@ -419,6 +422,10 @@ public:
     CBattleEntity* WakeTarget = nullptr;
     // XI: Forever Offline (2026-12-03): the player has not stood still long enough: "Out of combat" rules wait (set by the controller)
     bool MasterMoving = false;
+    // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust" between actions): a squad mate that keeps a
+    // distance (or a chosen position) is still walking to its spot in this fight; until it is there only the support rules
+    // (cures, -na, Raise, status fixes) act. Set by the controller every combat tick.
+    bool OutOfPlace = false;
 
     // TODO: make private
     std::vector<TrustSkill_t> tp_skills;
@@ -437,7 +444,8 @@ private:
     auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by
-    // the player, the only one in the list, is always allowed)
+    // the player, the only one in the list, is always allowed); (2026-12-06, Discord Rysan) out of melee reach, also false for
+    // a melee weapon's weapon skill when the list has ranged ones (bow, gun, throwing)
     auto AreaWeaponSkillOk(const TrustSkill_t& skill, const CBattleEntity* target) const -> bool;
     auto OpeningWeaponSkill(const CBattleEntity* target) const -> Maybe<TrustSkill_t>; // the last allowed one, or none
     auto PartyHasHealer() -> bool;

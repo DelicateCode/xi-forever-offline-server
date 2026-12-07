@@ -20,6 +20,7 @@
 */
 
 #include <algorithm>
+#include <array>
 
 #include "entities/pet_entity.h"
 
@@ -353,57 +354,42 @@ auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, Sp
     };
     // clang-format on
 
-    std::size_t    weakestIndex     = std::ranges::distance(resistances.begin(), std::ranges::min_element(resistances));
-    Maybe<SpellID> choice           = std::nullopt;
-    auto           Weakness_Element = weakestIndex + 1;
-    if (spell::GetSpell(spellId) != nullptr)
+    // XI: Forever Offline (2026-12-06, Discord Fishsticks, Kupo Nut: a BLM/WHM cast its support job's Banish on light-weak
+    // monsters) the elements from the weakest up, equal ranks in the list's order (Fire first, as min_element took). Only
+    // the elemental nukes count, and Banish only for a White Mage or Paladin main job (divine magic at a support job's skill
+    // does next to nothing); Drain is not a nuke. When the weakest element has no spell the caster can cast, the next
+    // weakest is tried.
+    // clang-format off
+    constexpr std::array<SPELLFAMILY, 8> families
     {
-        auto Spell_Element = spell::GetSpell(spellId)->getElement();
-        if (Spell_Element == Weakness_Element)
+        SPELLFAMILY_FIRE, SPELLFAMILY_BLIZZARD, SPELLFAMILY_AERO, SPELLFAMILY_STONE,
+        SPELLFAMILY_THUNDER, SPELLFAMILY_WATER, SPELLFAMILY_BANISH, SPELLFAMILY_NONE,
+    };
+    // clang-format on
+    std::array<std::size_t, 8> order{ 0, 1, 2, 3, 4, 5, 6, 7 };
+    std::ranges::stable_sort(order, [&resistances](const std::size_t a, const std::size_t b)
+                             {
+                                 return resistances[a] < resistances[b];
+                             });
+
+    const auto divineMain = m_PMob->GetMJob() == xi::Job::WHM || m_PMob->GetMJob() == xi::Job::PLD;
+    Maybe<SpellID> choice = std::nullopt;
+    for (const auto index : order)
+    {
+        if (families[index] == SPELLFAMILY_NONE || (families[index] == SPELLFAMILY_BANISH && !divineMain))
+        {
+            continue;
+        }
+
+        // the spell the rule names, when it is of this element: as before, it is cast as it is
+        if (const CSpell* PNamed = spell::GetSpell(spellId); PNamed != nullptr && static_cast<std::size_t>(PNamed->getElement()) == index + 1)
         {
             return spellId;
         }
-    }
-    switch (Weakness_Element) // Adjust to ignore ELEMENT_NONE
-    {
-        case ELEMENT_FIRE:
+
+        choice = GetBestAvailable(families[index]);
+        if (choice)
         {
-            choice = GetBestAvailable(SPELLFAMILY_FIRE);
-            break;
-        }
-        case ELEMENT_ICE:
-        {
-            choice = GetBestAvailable(SPELLFAMILY_BLIZZARD);
-            break;
-        }
-        case ELEMENT_WIND:
-        {
-            choice = GetBestAvailable(SPELLFAMILY_AERO);
-            break;
-        }
-        case ELEMENT_EARTH:
-        {
-            choice = GetBestAvailable(SPELLFAMILY_STONE);
-            break;
-        }
-        case ELEMENT_THUNDER:
-        {
-            choice = GetBestAvailable(SPELLFAMILY_THUNDER);
-            break;
-        }
-        case ELEMENT_WATER:
-        {
-            choice = GetBestAvailable(SPELLFAMILY_WATER);
-            break;
-        }
-        case ELEMENT_LIGHT:
-        {
-            choice = GetBestAvailable(SPELLFAMILY_BANISH);
-            break;
-        }
-        case ELEMENT_DARK:
-        {
-            choice = GetBestAvailable(SPELLFAMILY_DRAIN);
             break;
         }
     }
@@ -436,6 +422,12 @@ auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, Sp
 
 auto CMobSpellContainer::EnSpellAgainstTargetWeakness(CBattleEntity* PTarget) -> Maybe<SpellID>
 {
+    // XI: Forever Offline (2026-12-06, R17): no enemy (a gambit between fights) -> no Enspell, instead of a null pointer read
+    if (PTarget == nullptr)
+    {
+        return std::nullopt;
+    }
+
     // Look up what the target has the _least resistance to_:
     // clang-format off
     std::vector<int16> resistances

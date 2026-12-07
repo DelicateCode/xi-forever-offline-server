@@ -147,12 +147,14 @@ xi.combat.magicAoE.calculateTypeAndRadius = function(caster, spell)
         -- XI: Forever Offline (2026-11-28, Discord: the Ranger at the back never heard the songs) a squad Bard's buff songs
         -- (the Pianissimo kind; Lullaby and Elegy are not) reach 20 yalms instead of 10, so the party heard them from where
         -- each one stands. Must match gambits_container.cpp (kSquadSongReach). Player Bards and other trusts unchanged.
+        -- (2026-12-05, Discord Art-Machine; the owner) 26 yalms: a Bard at Range far (20 from the monster) reaches the melee on
+        -- its far side (gambits_reach.h SquadSongReach)
         if
             baseType == xi.magic.aoe.PIANISSIMO and
             caster:isTrust() and
             caster:getLocalVar('SQUAD_ID') ~= 0
         then
-            songRadius = math.max(songRadius, 20)
+            songRadius = math.max(songRadius, 26)
         end
 
         return { xi.magic.aoe.RADIAL, songRadius }

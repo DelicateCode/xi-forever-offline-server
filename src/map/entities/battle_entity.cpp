@@ -31,6 +31,7 @@
 #include "common/utils.h"
 
 #include "action/action.h"
+#include "ai/helpers/gambits_reach.h"
 #include "action/interrupts.h"
 #include "ai/ai_container.h"
 #include "ai/helpers/targetfind.h"
@@ -2476,6 +2477,15 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
     const auto result    = luautils::callGlobal<sol::table>("xi.combat.magicAoE.calculateTypeAndRadius", this, PSpell);
     SPELLAOE   aoeType   = result.get_or(1, SPELLAOE_NONE);
     float      aoeRadius = result.get_or(2, 0.0f);
+
+    // XI: Forever Offline (2026-12-05, Discord Art-Machine; the owner: widen the squad's ranges) a squad mate's spell that spreads
+    // around itself (Protectra, Shellra, the Bar spells, Cura, Esuna ...) covers SquadAreaRadius (20 yalms) instead of 10, so a mate
+    // at Range far covers the party at the monster and no longer walks up to it first (gambits_reach.h SquadAreaSpellRadius)
+    if (aoeType == SPELLAOE_RADIAL && PActionTarget == this && objtype == TYPE_TRUST && GetLocalVar("SQUAD_ID") != 0)
+    {
+        aoeRadius = gambits::reach::SquadAreaSpellRadius(true, true, PSpell->getSpellGroup() == SPELLGROUP_SONG, false,
+                                                         static_cast<uint16_t>(PSpell->getValidTarget()), aoeRadius);
+    }
 
     // Convergence reduces AoEs to a single target
     // TODO: there isn't a good way to pick out which spells are supposed to be compatible with convergence

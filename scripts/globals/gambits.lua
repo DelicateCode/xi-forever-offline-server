@@ -134,6 +134,7 @@ ai.condition =
     PHYSICAL_TAKES     = 71, -- (XI: Forever Offline, 2026-12-05) the target takes physical damage (not fully immune)
     MAGIC_TAKES        = 72, -- (XI: Forever Offline, 2026-12-05) the target takes magic damage (not fully immune)
     ALSO_OUT_OF_COMBAT = 73, -- (XI: Forever Offline, 2026-12-05) marks an "Also out of combat" rule (ooc = true): it runs between fights too
+    NOT_ENEMY_ECOSYSTEM = 74, -- (XI: Forever Offline, 2026-12-06) the enemy is NOT of this ecosystem ("not undead -> Drain")
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)

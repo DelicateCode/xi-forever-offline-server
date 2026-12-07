@@ -12,7 +12,7 @@ local function cut(from, to)
     assert(loadstring(source:sub(a, b - 1), from))()
 end
 
-xi = { mod = { EQUIPMENT_ONLY_RACE = 276 } }
+xi = { mod = { EQUIPMENT_ONLY_RACE = 276 }, squad = {} } -- (squad = {}: squad bags level 3 off, 2026-12-06)
 ITEMS, UNLOCKS, SET = {}, {}, {}
 function hasBit(mask, n) return math.floor((mask or 0) / (2 ^ n)) % 2 == 1 end
 function GetSquadItemInfo(id) return ITEMS[id] end
@@ -78,7 +78,7 @@ function squadCanDualWield() return false end
 SQUAD_TWO_HANDED = {}
 SQUAD_SHELVED_GEAR = {} -- (gear taken out of the game; none here)
 function SetSquadEquip(id, job, slot, item) SET[slot] = item end
-cut('function squadAutoEquip(player, mate)', "-- (2026-11-19, from Jon Tanta's Squad Update) once a second")
+cut('function squadAutoEquip(player, mate', "-- (2026-11-19, from Jon Tanta's Squad Update) once a second")
 local function auto(race)
     ITEMS[1].level, ITEMS[3].level = 50, 1
     UNLOCKS, SET, SQUAD_ITEM_INFO = { [1] = true, [3] = true }, {}, {}

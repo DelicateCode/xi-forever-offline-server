@@ -187,7 +187,7 @@ function G.decodeCount(name, raw)
     raw = tostring(raw)
     if name == 'ENEMY_FAMILY' then
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { family = raw } or raw
-    elseif name == 'ENEMY_ECOSYSTEM' then -- (2026-11-29) "UNDEAD" <-> { ecosystem = 'UNDEAD' }
+    elseif name == 'ENEMY_ECOSYSTEM' or name == 'NOT_ENEMY_ECOSYSTEM' then -- (2026-11-29) "UNDEAD" <-> { ecosystem = 'UNDEAD' }
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { ecosystem = raw } or raw
     elseif name == 'IMMUNE_TO' or name == 'NOT_IMMUNE_TO' then -- (2026-12-03) "SLOW" <-> { immunity = 'SLOW' }
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { immunity = raw } or raw
@@ -1082,6 +1082,34 @@ local function squadOf(player)
     return (GetSquad and GetSquad(player:getID())) or {}
 end
 
+-- (2026-12-06, Discord Ichirou) a deleted set is no longer anyone's choice: each of this character's mates that had it
+-- chosen (its number, and its id check when one is stored) goes back to "none" (its job rules). Before, the choice stayed,
+-- and a new set given the same number was refused as "a different set" while the editor thought it was already in use.
+function G.clearChoicesOf(player, set)
+    local R = rulesets()
+    if R == nil or type(set) ~= 'table' or set.num == nil or set.id == nil then
+        return 0
+    end
+
+    local jobId = R.JOB_IDS and R.JOB_IDS[set.job] or nil
+    if jobId == nil then
+        return 0
+    end
+
+    local cleared, hash = 0, R.idHash(set.id)
+    for _, mate in ipairs(squadOf(player)) do
+        if mate.id and R.selectedNum(player, mate.id, jobId) == set.num then
+            local stored = tonumber(player:getCharVar(R.hashVarName(mate.id, jobId))) or 0
+            if stored == 0 or stored == hash then
+                R.select(player, mate.id, jobId, 0)
+                cleared = cleared + 1
+            end
+        end
+    end
+
+    return cleared
+end
+
 local requests = {}
 
 requests.ping = function(player, w)
@@ -1199,6 +1227,12 @@ function G.capsMore()
         words[#words + 1] = 'ooc1'
     end
 
+    -- (2026-12-06) noteco1: the condition NOT_ENEMY_ECOSYSTEM (Enemy ecosystem "is not") and the role HEALER in a role target's
+    -- include / exclude ("MELEE.HEALER", "CASTER-HEALER"); the target HEALER may have them too
+    if R ~= nil and type(R.notEcoReady) == 'function' and R.notEcoReady() then
+        words[#words + 1] = 'noteco1'
+    end
+
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
@@ -1225,6 +1259,16 @@ requests.mates = function(player, w)
         end
 
         local chosen = R and R.selectedNum(player, mate.id, mate.mjob) or 0
+        -- (2026-12-06, Discord Ichirou) the set the next call really uses: a choice whose number now names another set
+        -- (or none) is 0, and a set that only got a new number is reported by that number. The editor counts a set as
+        -- "in use" when its number is the chosen one; with the bare number it never offered Assign for a new set that
+        -- had taken a deleted set's number, and the server kept refusing that set as "a different set".
+        if R ~= nil and chosen > 0 and type(R.resolve) == 'function' then
+            liveStore = liveStore or R.load()
+            local okR, selSet = pcall(R.resolve, player, mate.id, mate.mjob, liveStore, true)
+            chosen = (okR and type(selSet) == 'table') and selSet.num or 0
+        end
+
         local trust = mateOut(player, mate.id)
         -- (version 10, capability "live") what this mate really runs, by the same rules as the Squads menu's Rules line:
         -- state | why | number of the set running (0 = job rules) | fallback reason | rules left out. Fields 13-17; an
@@ -1378,7 +1422,9 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
                 lists.c[#lists.c + 1] = name .. ':' .. ({ family = 'y', pcount = 'p', ecount = 'q' })[spec]
             end
         elseif spec == 'ecosys' then
-            if withEco and R.ecosystemReady ~= nil and R.ecosystemReady() then
+            -- (2026-12-06) NOT_ENEMY_ECOSYSTEM only with the map server that has it (R.notEcoReady)
+            if withEco and R.ecosystemReady ~= nil and R.ecosystemReady()
+                and (name ~= 'NOT_ENEMY_ECOSYSTEM' or (R.notEcoReady ~= nil and R.notEcoReady())) then
                 lists.c[#lists.c + 1] = name .. ':o' -- o = an ecosystem name (xi.ecosystem)
             end
         elseif spec == 'immunity' then
@@ -2501,12 +2547,16 @@ requests.del = function(player, w)
         return
     end
 
+    local R = rulesets()
+    local okB, before = pcall(function() return R and R.load().byNum[num] or nil end)
+    before = okB and before or nil
     local set, code, why = G.save({ op = 'delete', num = num, rev = w[4] }, charId)
     if set == nil then
         finish(player, token, 'err', code, why)
         return
     end
 
+    G.clearChoicesOf(player, before)
     finish(player, token, 'ok', num, '-', '-')
 end
 

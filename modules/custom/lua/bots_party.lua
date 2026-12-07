@@ -545,6 +545,10 @@ local function one(c, who, ctx)
         -- (as ENEMY_FAMILY in the engine: the rule's target when it is a monster, else the enemy the bot fights)
         local foe = (xi.objType ~= nil and who:getObjType() == xi.objType.MOB) and who or ctx.mob
         return foe ~= nil and foe.getEcosystem ~= nil and foe:getEcosystem() == value
+    elseif C.NOT_ENEMY_ECOSYSTEM ~= nil and kind == C.NOT_ENEMY_ECOSYSTEM then
+        -- (2026-12-06) the same enemy, of another ecosystem; no enemy = false, as in the engine
+        local foe = (xi.objType ~= nil and who:getObjType() == xi.objType.MOB) and who or ctx.mob
+        return foe ~= nil and foe.getEcosystem ~= nil and foe:getEcosystem() ~= value
     elseif C.WAKE ~= nil and kind == C.WAKE then
         return true -- (only a marker)
     elseif C.OUT_OF_COMBAT ~= nil and kind == C.OUT_OF_COMBAT then
@@ -559,7 +563,8 @@ local JUDGED = { ALWAYS = true, HPP_LT = true, HPP_GTE = true, MPP_LT = true, MP
                  LVL_LT = true, LVL_GTE = true, STATUS = true, NOT_STATUS = true, HAS_TOP_ENMITY = true, NOT_HAS_TOP_ENMITY = true,
                  RANDOM = true, PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, HP_MISSING = true, STATUS_FLAG = true,
                  IS_ECOSYSTEM = true, NOT_SC_AVAILABLE = true, HAS_MP = true, HAS_MP_MPP_LT = true, HAS_MP_MPP_GTE = true,
-                 MOD_LT = true, ERASABLE = true, ENEMY_ECOSYSTEM = true, WAKE = true, OUT_OF_COMBAT = true }
+                 MOD_LT = true, ERASABLE = true, ENEMY_ECOSYSTEM = true, WAKE = true, OUT_OF_COMBAT = true,
+                 NOT_ENEMY_ECOSYSTEM = true }
 
 -- set: a Rule Set (squad_rulesets.lua). Returns { { rule = n, cond = 'TIMER' }, ... } in rule order (empty: all judged)
 function P.unjudged(set, condList)
@@ -612,7 +617,7 @@ end
 -- (2026-11-28, Discord, SprinklesAK: "bots don't follow the gambits like squad mates") the roles as the squad engine counts
 -- them (squad_jobs.lua J.inRole: an explicit party role decides, else the main job: Tank PLD/RUN, Ranged RNG/COR ...)
 local okJobs, Jobs = pcall(require, 'modules/custom/lua/squad_jobs')
-local ROLE_BIT = { 1, 2, 4, 8 } -- tank, melee, caster, ranged (squad_rulesets.lua R.ROLE_BITS)
+local ROLE_BIT = { 1, 2, 4, 8, 16 } -- tank, melee, caster, ranged, healer (squad_rulesets.lua R.ROLE_BITS; 16 since 2026-12-06)
 
 local function inRole(m, role)
     if okJobs and type(Jobs) == 'table' and type(Jobs.inRole) == 'function' then
@@ -633,7 +638,7 @@ end
 
 local function roleBits(m)
     local bits = 0
-    for role = 1, 4 do
+    for role = 1, #ROLE_BIT do
         if inRole(m, role) then
             bits = bits + ROLE_BIT[role]
         end
@@ -642,10 +647,14 @@ local function roleBits(m)
     return bits
 end
 
--- a Rule Set's include / exclude roles ride in the target's high bits (target | include << 8 | exclude << 12)
+-- a Rule Set's include / exclude roles ride in the target's high bits (target | include << 8 | exclude << 12); (2026-12-06)
+-- Healer included = bit 6, excluded = bit 7 (target ids stay below 64), as gambits_container.cpp AddGambit reads them
 local function splitTarget(target)
     target = tonumber(target) or 0
-    return target % 256, math.floor(target / 256) % 16, math.floor(target / 4096) % 16
+    local low = target % 256
+    local inc = math.floor(target / 256) % 16 + (math.floor(low / 64) % 2 == 1 and 16 or 0)
+    local exc = math.floor(target / 4096) % 16 + (math.floor(low / 128) % 2 == 1 and 16 or 0)
+    return low % 64, inc, exc
 end
 
 local function hasAnyBit(bits, mask)

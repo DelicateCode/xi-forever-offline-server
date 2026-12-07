@@ -22,7 +22,8 @@ S.debug  = false -- (true: a [space] line in the map log each time a mate's rang
 S.stuck  = 4     -- seconds without progress before the range steps down
 S.step   = 3     -- yalms per step down
 S.retry  = 40    -- seconds before trying the full range again
-S.cure   = 17    -- a healer stays within this many yalms of the foe's target (cure range is 20)
+S.cure   = 23    -- a healer stays within this many yalms of the foe's target (2026-12-05: a squad mate's cure reaches 26
+                 -- yalms, gambits_reach.h SquadSpellRange; was 17 for the old 20, and stepped the healer in for nothing)
 
 -- job id -> { preferred range, lowest range it will accept }
 S.base = S.base or {
