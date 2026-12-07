@@ -130,8 +130,12 @@ command.onTrigger = function(player, line)
 
         local count = 0
         for _, member in pairs(player:getPartyWithTrusts() or {}) do
-            member:setLocalVar('GAMBIT_TRACE', level)
-            count = count + 1
+            -- (review #68) you, your squad mates and bots; never another real player of the party
+            local isOther = member:getObjType() == xi.objType.PC and member:getID() ~= player:getID() and not (BotIsBot and BotIsBot(member:getID()))
+            if not isOther then
+                member:setLocalVar('GAMBIT_TRACE', level)
+                count = count + 1
+            end
         end
 
         player:printToPlayer(string.format('[Gambits] Trace %s for %d party members (map-server.log, lines "[gambit]").', words[2] or 'on', count),

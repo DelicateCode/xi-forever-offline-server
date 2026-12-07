@@ -1960,6 +1960,10 @@ local function smnMate(player, w)
         G.reply(player, w[2], 'err', 'server', 'the Summoner file is missing on the server')
     elseif mate == nil then
         G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
+    elseif mate.entity ~= nil or mate.me or mate.bot then
+        -- (unified gambits, review #68 S1) you and engine-run bots are real characters: the section's avatar switch would
+        -- dismiss their real avatar (S.release -> despawnPet) and then fail to summon. Their Blood Pacts are Rule Set rows.
+        G.reply(player, w[2], 'err', 'notmate', 'the Summoner section is for squad mates')
     elseif mate.mjob ~= ((xi.job and xi.job.SMN) or 15) then
         G.reply(player, w[2], 'err', 'notsmn', mate.name .. ' is not a Summoner')
     else

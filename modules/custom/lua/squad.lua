@@ -7603,11 +7603,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
-    if action == 'reapply' and arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) == nil and xi.squad.botMember(player, arg1) ~= nil then
+    -- (the block keeps its local out of this function's count: squad.lua is at the local limit)
+    if action == 'reapply' and arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) == nil then
         local rec = xi.squad.botMember(player, arg1)
-        rec.entity:setLocalVar('GAMBIT_REBUILD', rec.entity:getLocalVar('GAMBIT_REBUILD') + 1)
-        say(player, string.format('%s takes its new settings now.', rec.name))
-        return
+        if rec ~= nil then
+            rec.entity:setLocalVar('GAMBIT_REBUILD', rec.entity:getLocalVar('GAMBIT_REBUILD') + 1)
+            say(player, string.format('%s takes its new settings now.', rec.name))
+            return
+        end
     end
 
     if action == 'reapply' then
