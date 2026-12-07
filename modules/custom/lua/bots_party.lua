@@ -1557,16 +1557,27 @@ function P.upkeep(bot, st, leader)
     local okC, consume = pcall(require, 'modules/custom/lua/bots_consumables')
     local okM, meds = pcall(require, 'modules/custom/lua/squad_meds')
     consume = okC and type(consume) == 'table' and consume or {}
-    meds = okM and type(meds) == 'table' and meds.items or {}
+    local medsMod = okM and type(meds) == 'table' and meds or nil
+    meds = medsMod and medsMod.items or {}
 
-    -- a status one of its medicines cures (Echo Drops for Silence ...): the cheapest one that cures it
+    -- a status one of its medicines cures (Echo Drops for Silence ...): the cheapest one that cures it. As a squad mate
+    -- (squad_meds.lua): with a healer near who can cure it, it waits GRACE_SECS first; Doom never waits.
+    st.medSince = st.medSince or {}
     for id, med in pairs(meds) do
         for _, name in ipairs(med.cures or {}) do
             local effect = xi.effect[name]
-            if effect and bot:hasStatusEffect(effect) and useCarried(bot, carried(bot, function(have)
-                return have == id and 1 or nil
-            end)) then
-                return
+            if effect and bot:hasStatusEffect(effect) then
+                st.medSince[name] = st.medSince[name] or os.time()
+                local wait = medsMod and name ~= 'DOOM' and os.time() - st.medSince[name] < medsMod.GRACE_SECS and
+                    medsMod.healerNear(leader or bot, bot, name)
+                if not wait and useCarried(bot, carried(bot, function(have)
+                    return have == id and 1 or nil
+                end)) then
+                    st.medSince[name] = nil
+                    return
+                end
+            elseif effect then
+                st.medSince[name] = nil
             end
         end
     end
