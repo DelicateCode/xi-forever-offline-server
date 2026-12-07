@@ -923,7 +923,18 @@ void stepMovement(Bot* b, float dt)
 
     if (!endBotRest(b)) return; // no walking until the server confirms rest has ended
 
-    float      budget = g_runYalmsPerSec * (PChar->GetSpeed() / 50.0f) * std::min(dt, 0.2f);
+    // (2026-12-07, manual test: bots riding along fell behind your chocobo) a mounted character's speed is sent at half its
+    // pace (CBattleEntity::UpdateSpeed: map.MOUNT_SPEED / 2, the client doubles it), so a riding bot walked at 0.8 of its run
+    const float paceUnits = [&]
+    {
+        if (PChar->isMounted())
+        {
+            return PChar->GetSpeed() * 2.0f;
+        }
+
+        return static_cast<float>(PChar->GetSpeed());
+    }();
+    float      budget = g_runYalmsPerSec * (paceUnits / 50.0f) * std::min(dt, 0.2f);
     position_t pos    = PChar->loc.p;
     uint8      rot    = pos.rotation;
     while (budget > 0 && b->pathIdx < b->path.size())
