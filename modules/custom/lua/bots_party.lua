@@ -212,6 +212,7 @@ end
 -- are left out (as for squad mates); conditions a bot cannot judge make that rule never fire (see one() above).
 -----------------------------------
 local temp = {} -- [bot id] = { owner = char id, num, job, key, list, name }
+local synced = {} -- [bot id] = the Rule Set number this file last wrote as the squad's choice (syncRuleSet)
 
 local function rulesetsMod()
     local ok, R = pcall(require, 'modules/custom/lua/squad_rulesets')
@@ -489,10 +490,24 @@ local function syncRuleSet(leader, bot)
         return -- (none chosen here: a set chosen the squad way, !squad ruleset or the editor, stays)
     end
 
-    if (tonumber(leader:getCharVar(R.varName(id, job))) or 0) ~= chosen.num then
-        leader:setCharVar(R.varName(id, job), chosen.num)
-        leader:setCharVar(R.hashVarName(id, job), R.idHash(chosen.set.id))
+    local squadNum = tonumber(leader:getCharVar(R.varName(id, job))) or 0
+    if squadNum == chosen.num then
+        synced[id] = chosen.num
+        return
     end
+
+    -- (2026-12-07, manual test: a set chosen for Nanaya in the editor went back to the old one within seconds) once this
+    -- choice was written, a different squad choice is newer (the editor or !squad ruleset changed it): the bot takes that
+    -- one, instead of this sync writing the old one back
+    if synced[id] == chosen.num then
+        synced[id] = nil
+        P.setTemp(leader, bot, squadNum > 0 and squadNum or nil)
+        return
+    end
+
+    leader:setCharVar(R.varName(id, job), chosen.num)
+    leader:setCharVar(R.hashVarName(id, job), R.idHash(chosen.set.id))
+    synced[id] = chosen.num
 end
 
 -- true while the gambit engine runs this bot's job (switched on, the leader named and the rules put in here)
