@@ -595,6 +595,7 @@ function St.applyEdit(raw, edit, charId, R, now)
     end
 
     set.name, set.job, set.rules = edit.name, edit.job, edit.rules
+    set.attack = nil -- (r79 kept "normal attacks" on the set; it is the mate's own setting now, so a saved one is dropped)
 
     local problems = {}
     if R and R.setProblems then

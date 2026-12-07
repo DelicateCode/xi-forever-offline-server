@@ -1381,6 +1381,44 @@ function S.restoreChoice(mob, master, rules, settings, level, has, now, fighting
     return ok == true
 end
 
+-- (Gambits-only plan: pets wholly in Gambits) the mate's Rule Set holds pet commands: they call the avatar, send it at the
+-- enemy and release it (S.ruleCall, squad_pet_rule.lua), so the settings below do none of that by themselves. An avatar a
+-- Blood Pact needs is still called for it: that is carrying the pact out.
+local function petByRules(mob)
+    return mob:getLocalVar('SQUAD_PET_RULES') > 0
+end
+
+-- the pet command "Call" of a squad Summoner: the avatar of its Summoner settings (Auto: the one the enemy is weakest to),
+-- paid with MP like every summon; a fallen avatar comes back after the usual wait. True when one was called.
+-- (owner, 2026-12-07) which: the avatar the rule names ("Call: Garuda"), when the squad has it at this level; the rule's own
+-- wait says how soon a fallen avatar comes back (no wait of the squad's here)
+function S.ruleCall(mob, master, target, now, has, which)
+    if master == nil or resting(mob) or currentAvatar(mob) or mob:getLocalVar('SMN_RELEASED_UNTIL') > now then
+        return false
+    end
+
+    local level, mateId = mob:getMainLvl(), mob:getLocalVar('SQUAD_ID')
+    if which ~= nil then
+        if not S.allowed(which, level, has) then
+            return false
+        end
+
+        return S.summon(mob, which, now, has, 2 * math.max(0, S.netUpkeep(mob, which))) == true
+    end
+
+    local name = wantedAvatar(mob, master, level, has, nil)
+    if target ~= nil and master:getCharVar(S.choiceVar(mateId)) == 0 and not manualHold(mob, now) then
+        local best = S.bestFor(target, level, has)
+        if best then
+            name = best
+            mob:setLocalVar('SMN_LAST_TGT', target:getID())
+        end
+    end
+
+    local ok = name ~= nil and S.summon(mob, name, now, has, 2 * math.max(0, S.netUpkeep(mob, name)))
+    return ok == true
+end
+
 -- one planning step; fighting = a combat tick with a living target
 local function plan(mob, master, target, now, has, defaultPick, fighting)
     local st = stateOf(mob)
@@ -1420,7 +1458,8 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     -- an avatar for the fight when it has none: a paid summon that keeps 2 ticks of upkeep in hand
     -- (2026-11-30) not with the default avatar None: an avatar comes only for a pact
     local noneChoice = master:getCharVar(S.choiceVar(mateId)) == S.NONE
-    if fighting and pet == nil and st.intent == nil and not noneChoice and now >= mob:getLocalVar('SQUAD_PET_NEXT') then
+    local byRules = petByRules(mob)
+    if fighting and pet == nil and st.intent == nil and not noneChoice and not byRules and now >= mob:getLocalVar('SQUAD_PET_NEXT') then
         local name = wantedAvatar(mob, master, level, has, defaultPick)
         -- (B8) Auto: the first summon of a fight is already the avatar the enemy is weakest to (before, the random
         -- default pick came first and the weakness switch paid a second summon a moment later)
@@ -1447,7 +1486,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     end
 
     -- normal attacks: on unless you turned them off; never stopped by Rage, its timer, MP or a reserve
-    if fighting and settings.engage then
+    if fighting and settings.engage and not byRules then
         SquadPetAttack(mob, target)
     end
 
@@ -1457,20 +1496,20 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
 
     -- (2026-11-30) default avatar None: the pact is done (and the moment for the next rule's pact of this avatar is over):
     -- released, so no upkeep is paid between pacts. An order of yours ("Lina Garuda") keeps it while it holds.
-    if noneChoice and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
+    if noneChoice and not byRules and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
         S.release(mob, 'pact done')
         return
     end
 
     -- (B8) back to a fixed choice once the rule's pact is done
-    if S.restoreChoice(mob, master, rules, settings, level, has, now, fighting, target) then
+    if not byRules and S.restoreChoice(mob, master, rules, settings, level, has, now, fighting, target) then
         return
     end
 
     local choice = master:getCharVar(S.choiceVar(mateId))
 
     -- Auto: a new fight against something weak to another element brings that avatar, if it can pay for it
-    if fighting and choice == 0 and not manualHold(mob, now) and mob:getLocalVar('SMN_LAST_TGT') ~= target:getID() then
+    if fighting and not byRules and choice == 0 and not manualHold(mob, now) and mob:getLocalVar('SMN_LAST_TGT') ~= target:getID() then
         mob:setLocalVar('SMN_LAST_TGT', target:getID())
         local best, v = S.bestFor(target, level, has)
         local mine = damageWeakness(target, S.ELEMENT[current or '']) or 1
@@ -1496,6 +1535,13 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
         end
     elseif afId and not mob:hasStatusEffect(afId) then
         mob:setLocalVar('SMN_AF_USED', 0)
+    end
+
+    -- (owner, 2026-12-07: no built-in pact choice) a mate with a Rule Set (its own or the Stock set) uses a Blood Pact only by
+    -- a rule: of its set, or of its Summoner section. The built-in wards and Rage below run only for a mate with no set at
+    -- all (no Stock sets file); Rage / Ward mode "Auto" then means the same as "Rules only".
+    if mob:getLocalVar('SQUAD_HAS_SET') == 1 then
+        return
     end
 
     local hasWardRules, hasRageRules = false, false
@@ -1588,13 +1634,15 @@ function S.idleTick(mob, master, now, has, defaultPick)
     end
 
     -- (2026-11-30) default avatar None: an avatar called for a pact between fights leaves when the pact is done
+    -- (pets wholly in Gambits) with pet commands in its set, only a Release command sends the avatar away between fights
+    local byRules = petByRules(mob)
     if currentAvatar(mob) and st.intent == nil and st.sent == nil and master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID'))) == S.NONE
-        and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
+        and not byRules and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
         S.release(mob, 'pact done')
         return
     end
 
-    if currentAvatar(mob) and st.intent == nil and st.sent == nil and now - mob:getLocalVar('SMN_FIGHT_AT') >= S.IDLE_RELEASE then
+    if not byRules and currentAvatar(mob) and st.intent == nil and st.sent == nil and now - mob:getLocalVar('SMN_FIGHT_AT') >= S.IDLE_RELEASE then
         local low = mob:getMaxMP() > 0 and mob:getMP() * 2 < mob:getMaxMP()
         if settings.between == 1 or (settings.between == 2 and low) then
             S.release(mob, 'between pulls')

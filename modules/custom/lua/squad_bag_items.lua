@@ -219,6 +219,19 @@ end
 -- Beastmaster
 -----------------------------------
 -- The best jug in the bag the mate's level allows: itemId, pet id - or nil. info(itemId) = GetSquadItemInfo (tests: a fake)
+-- (owner, 2026-12-07: a named jug pet) the jug in its bag that calls this pet id: item id, pet id; nil without one
+function I.jugForPet(trust, petId, info)
+    info = info or GetSquadItemInfo
+    for _, itemId in ipairs(I.items(trust)) do
+        local ok, it = pcall(info, itemId)
+        if ok and type(it) == 'table' and it.valid and (it.skill or 0) == 0 and (it.subskill or 0) == petId then
+            return itemId, petId
+        end
+    end
+
+    return nil, nil
+end
+
 function I.jugFor(trust, level, info)
     info = info or GetSquadItemInfo
     local best, bestPet, bestLevel = nil, nil, -1

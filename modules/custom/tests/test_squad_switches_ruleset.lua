@@ -28,8 +28,9 @@ check(N(15, true) == nil and N(0, true) == nil and N(7, false) == nil, 'no note 
 
 -- the spawn uses it before the rules are built, and the sw command for a live mate
 check(src:find('switches = SQUAD_SWITCHES.effective(switches, customSet ~= nil)', 1, true) ~= nil, 'squadSpawn applies it')
-check(src:find("SQUAD_SWITCHES.effective(mask, live ~= nil and live:getLocalVar('SQUAD_RS_LIVE') ~= 0)", 1, true) ~= nil,
-    '!squad sw: melee off on a live mate under a set is ignored too')
+-- (owner, 2026-12-07, the sweep) the old body of !squad sw is gone: the command only says so
+check(src:find("SQUAD_SWITCHES.effective(mask, live ~= nil", 1, true) == nil and src:find("if action == 'sw' or action == 'switch' or action == 'switches' then", 1, true) ~= nil,
+    '!squad sw only says that the switches are gone')
 
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

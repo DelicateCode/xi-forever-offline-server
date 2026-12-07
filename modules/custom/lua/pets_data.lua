@@ -75,6 +75,31 @@ function D.jugFor(level)
     return fromTiers(JUGS, level)
 end
 
+-- (owner, 2026-12-07: a named jug pet in a "Call" rule) every jug pet with the level it needs, in tier order
+function D.jugList()
+    local out = {}
+    for _, tier in ipairs(JUGS) do
+        for _, name in ipairs(tier[2]) do
+            out[#out + 1] = { name = name, level = tier[1] }
+        end
+    end
+
+    return out
+end
+
+-- a jug pet by name for a master of this level: its pet id, or nil (unknown here, or the level is too low)
+function D.jugByName(name, level)
+    for _, tier in ipairs(JUGS) do
+        for _, n in ipairs(tier[2]) do
+            if n == name then
+                return level >= tier[1] and id(name) or nil
+            end
+        end
+    end
+
+    return nil
+end
+
 function D.avatarFor(level, has)
     if has == nil then
         return fromTiers(AVATARS, level)

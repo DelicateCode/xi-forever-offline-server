@@ -198,6 +198,23 @@ enum class G_CONDITION : uint16
     // XI: Forever Offline (2026-12-06, the owner: Stock DRK "Drain, not on undead") the enemy is NOT of this ecosystem, the
     // opposite of ENEMY_ECOSYSTEM (the same enemy). False with no enemy, as ENEMY_ECOSYSTEM.
     NOT_ENEMY_ECOSYSTEM = 74,
+    // XI: Forever Offline (Gambits-only plan, phase 2c: pets as Rule Set rows) the target (the mate itself: Self) has / has no
+    // living pet out (jug pet, wyvern, avatar, automaton). "Self: has no pet -> Call".
+    HAS_PET     = 75,
+    NOT_HAS_PET = 76,
+    // ... its pet is / is not fighting the enemy the target fights. NOT_ is true only with a pet out and an enemy to send it
+    // at ("Self: its pet is not on its enemy -> Fight"); both are false without a pet or without an enemy.
+    PET_FIGHTS_ENEMY     = 77,
+    NOT_PET_FIGHTS_ENEMY = 78,
+    // XI: Forever Offline (Gambits-only plan, phase 2b: weapon skills as Rule Set rows) another party member is ready to close
+    // a skillchain this member opens now (PotentialCloserReady: alive, near the enemy, 1000 TP, and weapon skill rules or a
+    // setting that closes; a player counts with the TP). "Self: TP >= 1000 + a partner can close -> Weapon skill".
+    SC_PARTNER_READY = 79,
+    // XI: Forever Offline (Gambits-only plan: ranged attacks as a Stock row) this member stands farther from its enemy than
+    // its melee reach / within it. Both false without an enemy. "Enemy: I am out of melee reach -> Ranged attack" (a mate set
+    // to a range with a bow shoots; one that fights up close does not).
+    NOT_IN_MELEE_REACH = 80,
+    IN_MELEE_REACH     = 81,
 };
 
 enum class G_REACTION : uint16
@@ -216,6 +233,11 @@ enum class G_REACTION : uint16
     // a juice). argument = the item id. The engine asks squad_item_rule.lua (listener SQUAD_ITEM_REQUEST), which takes it out
     // of the mate's bag (level 3) or what was traded to it (levels 1-2) and answers in SQUAD_ITEM_USED.
     ITEM = 8,
+    // XI: Forever Offline (Gambits-only plan, phase 2c): a pet command of a squad mate (argument: 1 call, 2 fight, 3 heel,
+    // 4 reward, 5 repair, 6 release, 7 maneuver). Squad pets are the squad's own (SquadSpawnPet), not the job abilities, so the
+    // engine asks squad_pet_rule.lua (listener SQUAD_PET_REQUEST), which carries it out by the game's rules (a jug from the
+    // bag, the automaton's build, recasts) and answers in SQUAD_PET_DONE.
+    PET = 9,
 };
 
 enum class G_SELECT : uint16
@@ -448,6 +470,13 @@ public:
     // (cures, -na, Raise, status fixes) act. Set by the controller every combat tick.
     bool OutOfPlace = false;
 
+    // XI: Forever Offline (Gambits-only plan, phase 2b): the rules hold a weapon skill row (G_REACTION::WS). Then the rules
+    // decide when a weapon skill is used: the automatic one before the rules (tp_trigger) is not tried.
+    auto HasWeaponSkillRules() const -> bool;
+    // XI: Forever Offline (owner, 2026-12-07: weapon skills only by rules) true when this member's weapon skills come only from
+    // its rules: it has weapon skill rows, or its Rule Set was applied as "rules only" (local var SQUAD_WS_BYRULES, squad.lua)
+    auto WeaponSkillsByRules() const -> bool;
+
     // TODO: make private
     std::vector<TrustSkill_t> tp_skills;
     G_TP_TRIGGER              tp_trigger{};
@@ -459,6 +488,17 @@ private:
     auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool;
     auto TryTrustSkill(bool dryRun = false) -> bool;                            // (dryRun: XI: Forever Offline, gambits_sata.h)
     auto TrySettingsTrustSkill(CBattleEntity* target, bool dryRun = false) -> bool; // the OPEN_AT_TP .. AT_TP triggers
+    // XI: Forever Offline (Gambits-only plan, phase 2b): a weapon skill as a Rule Set row (G_REACTION::WS)
+    auto TryRuleWeaponSkill(const Action_t& action, bool dryRun = false, bool ignoreHold = false) -> bool;
+    // XI: Forever Offline (owner, 2026-12-07: a squad Thief's Sneak / Trick Attack with a rule weapon skill) the squad SA/TA
+    // pairing (gambits_sata.h) for a member whose weapon skills come by rules:
+    //   GambitConditionsHold  the conditions of one rule hold now for its own target (Self, or the member's enemy)
+    //   RuleWeaponSkillNow    the first weapon skill rule, in order, whose wait is over and whose conditions hold: would it
+    //                         go now (fire = false), or use it (fire = true; the rule's wait starts)
+    //   AbilityRuleHolds      a rule that uses this job ability has its conditions met now
+    auto GambitConditionsHold(Gambit_t& gambit) -> bool;
+    auto RuleWeaponSkillNow(bool fire) -> bool;
+    auto AbilityRuleHolds(uint16 abilityId) -> bool;
     auto TpRuleReady(timer::time_point tick) -> bool;                           // XI: Forever Offline (2026-12-04, squad_tp_rule.h)
     auto WeaponSkillWouldFire() -> bool;                                        // XI: Forever Offline: squad SA/TA pairing
     auto CloserOpening(const CBattleEntity* target) const -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration

@@ -577,9 +577,11 @@ local function takeOverOld(player, mateId)
     end
 end
 
+-- (Gambits-only plan, N4, the owner 2026-12-07) the Squads menu Role is gone, so no preset follows it any more: a mate with
+-- no setup of its own gets the default preset, and !squad puppet <slot> preset <name> chooses another. A stored SQUAD_AI_
+-- is no longer read.
 function PU.roleOf(player, mateId)
-    local code = tonumber(player:getCharVar('SQUAD_AI_' .. mateId)) or 0
-    return PU.ROLES[math.floor(code / 10) + 1] or 'auto'
+    return 'auto'
 end
 
 -- the mate's own level in her main job (not the level she is synced to)
@@ -848,9 +850,9 @@ local function riding(player)
 end
 
 -- the mate may use job abilities (her Actions switch, squad.lua: SQUAD_SW_<mate id> = mask + 1, bit 4 = ja)
+-- (Gambits-only plan, N4) the switches are gone: always allowed (a stored SQUAD_SW_ is no longer read)
 local function jaOn(player, mateId)
-    local raw = tonumber(player:getCharVar('SQUAD_SW_' .. mateId)) or 0
-    return raw == 0 or math.floor((raw - 1) / 4) % 2 == 1
+    return true
 end
 
 -- can this mate act right now: alive, not stopped, not pulling, not busy, not held by a status
@@ -918,31 +920,34 @@ function PU.nextManeuver(wanted, have)
     return nil
 end
 
-local function keepManeuvers(player, trust, rec)
-    if #rec.maneuvers == 0 or not free(trust) or trust:hasStatusEffect(xi.effect.OVERLOAD) or
+-- the next missing maneuver of the mate's setup, if she may use one now; true when one was used
+-- (owner, 2026-12-07) element: the maneuver a rule names (1-8); it is used instead of the next missing one of the setup
+local function keepManeuvers(player, trust, rec, element)
+    if (#rec.maneuvers == 0 and element == nil) or not free(trust) or trust:hasStatusEffect(xi.effect.OVERLOAD) or
         not jaOn(player, trust:getLocalVar('SQUAD_ID'))
     then
-        return
+        return false
     end
 
     local now = os.time()
     if now < trust:getLocalVar('SQUAD_PUP_MAN_NEXT') then
-        return
+        return false
     end
 
-    local e = PU.nextManeuver(rec.maneuvers, activeManeuvers(trust))
+    local e = element or PU.nextManeuver(rec.maneuvers, activeManeuvers(trust))
     if e == nil then
-        return
+        return false
     end
 
     local okC, chance = pcall(function() return trust:getOverloadChance(e - 1) end)
     if okC and type(chance) == 'number' and chance > PU.OVERLOAD_CAP then
         trust:setLocalVar('SQUAD_PUP_MAN_NEXT', now + 3) -- (the burden cools down; look again soon)
-        return
+        return false
     end
 
     trust:setLocalVar('SQUAD_PUP_MAN_NEXT', now + PU.MANEUVER_SECS)
     pcall(function() trust:useJobAbility(maneuverAbility(e), trust) end)
+    return true
 end
 
 -- a line in party chat, as if the mate said it; at most one of a kind every five minutes per mate
@@ -1014,17 +1019,9 @@ function PU.tick(player, trust)
             trust:setLocalVar('SQUAD_PUP_NEXT', math.max(trust:getLocalVar('SQUAD_PUP_NEXT'), now + PU.FALLEN_WAIT))
         end
 
-        if now >= trust:getLocalVar('SQUAD_PUP_NEXT') and calm(player, trust) then
-            trust:setLocalVar('SQUAD_PUP_NEXT', now + PU.RESUMMON)
-            local rec = PU.recordOut(player, trust)
-            local petId = 69 + (PU.FRAMES[rec.frame].id - 32) -- PETID_HARLEQUINFRAME.. (the map server asks the hook)
-            local ok, spawned = pcall(SquadSpawnPet, trust, petId)
-            if ok and spawned then
-                PU.kept.built[player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')] = rec.built
-                trust:setLocalVar('SQUAD_PUP_HAD', 1)
-                trust:setLocalVar('SQUAD_PUP_REDO', 0)
-                line(player, trust, 'A', 'Activate! Come on out, partner.')
-            end
+        -- (Gambits-only plan, phase 2c) with pet commands in her Rule Set, the "call" rule decides when (PU.ruleCall)
+        if trust:getLocalVar('SQUAD_PET_BYRULES') ~= 1 then
+            PU.ruleCall(player, trust)
         end
 
         return
@@ -1057,22 +1054,82 @@ function PU.tick(player, trust)
         return
     end
 
+    -- (Gambits-only plan, phase 2c) with pet commands in her Rule Set they decide when it is sent at the enemy, repaired
+    -- and when a maneuver is used (squad_pet_rule.lua: PU.ruleRepair, PU.ruleManeuver); nothing is decided here
+    if trust:getLocalVar('SQUAD_PET_BYRULES') == 1 then
+        return
+    end
+
     if target ~= nil and type(rawget(_G, 'SquadPetAttack')) == 'function' then
         pcall(SquadPetAttack, trust, target)
     end
 
+    PU.ruleRepair(player, trust, PU.REPAIR_HPP)
+    if target ~= nil then
+        keepManeuvers(player, trust, rec)
+    end
+end
+
+-- (Gambits-only plan, phase 2c) the steps of the tick above, for the tick itself (no pet rules) and for the pet commands of
+-- a Rule Set (squad_pet_rule.lua). They only carry out, by the game's rules; each returns true when it did something.
+-- Call: the automaton of her setup (frame, head, attachments), not in a cutscene or while you ride, and after one fell
+-- only once PU.FALLEN_WAIT / PU.RESUMMON have passed.
+-- (owner, 2026-12-07) byRule: a "Call" rule asked - its own wait says how soon a fallen automaton comes back
+function PU.ruleCall(player, trust, byRule)
+    if player == nil or trust == nil or trust:getMainJob() ~= PU.JOB or not engineReady() or not PU.rules(player).on or hasPet(trust) then
+        return false
+    end
+
+    local now = os.time()
+    if (not byRule and now < trust:getLocalVar('SQUAD_PUP_NEXT')) or not calm(player, trust) then
+        return false
+    end
+
+    trust:setLocalVar('SQUAD_PUP_NEXT', now + PU.RESUMMON)
+    local rec = PU.recordOut(player, trust)
+    local petId = 69 + (PU.FRAMES[rec.frame].id - 32) -- PETID_HARLEQUINFRAME.. (the map server asks the hook)
+    local ok, spawned = pcall(SquadSpawnPet, trust, petId)
+    if ok and spawned then
+        PU.kept.built[player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')] = rec.built
+        trust:setLocalVar('SQUAD_PUP_HAD', 1)
+        trust:setLocalVar('SQUAD_PUP_REDO', 0)
+        line(player, trust, 'A', 'Activate! Come on out, partner.')
+        return true
+    end
+
+    return false
+end
+
+-- Repair (level 15, at most every PU.REPAIR_SECS): below hppBelow % (nil: any HP below full, the rule said when)
+-- (owner, 2026-12-07) byRule: a "Repair" rule asked - its own wait paces it, not PU.REPAIR_SECS
+function PU.ruleRepair(player, trust, hppBelow, byRule)
+    local pet = trust ~= nil and petOf(trust) or nil
+    if player == nil or pet == nil or trust:getMainJob() ~= PU.JOB then
+        return false
+    end
+
+    local now = os.time()
     local okH, hpp = pcall(function() return pet:getHPP() end)
-    if okH and trust:getMainLvl() >= PU.REPAIR_LEVEL and hpp > 0 and hpp < PU.REPAIR_HPP and
-        now >= trust:getLocalVar('SQUAD_PUP_REPAIR')
+    if okH and trust:getMainLvl() >= PU.REPAIR_LEVEL and hpp > 0 and hpp < (hppBelow or 100) and
+        (byRule or now >= trust:getLocalVar('SQUAD_PUP_REPAIR'))
     then
         trust:setLocalVar('SQUAD_PUP_REPAIR', now + PU.REPAIR_SECS)
         pcall(function() pet:addHP(math.floor(pet:getMaxHP() * PU.REPAIR_PART)) end)
         line(player, trust, 'R', 'Repair! Hang in there, partner.')
+        return true
     end
 
-    if target ~= nil then
-        keepManeuvers(player, trust, rec)
+    return false
+end
+
+-- The next missing maneuver of her setup (which ones is her puppet setup; when is the rule)
+-- (owner, 2026-12-07) element: the maneuver the rule names (1-8), else the next missing one of her setup
+function PU.ruleManeuver(player, trust, element)
+    if player == nil or trust == nil or trust:getMainJob() ~= PU.JOB or not hasPet(trust) then
+        return false
     end
+
+    return keepManeuvers(player, trust, PU.recordOut(player, trust), element) == true
 end
 
 -- ---------------------------------------------------------------- changes (the chat command and the menu)

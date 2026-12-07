@@ -57,13 +57,15 @@ check(fixed and outfit[HANDS] == nil and outfit[FEET] == nil and outfit[HEAD] ==
 check(source:find('or a piece another piece covers, like a hat under a cloak', 1, true) ~= nil, 'the call\'s note names it')
 
 -- P1: the default Warrior Provoke
-local a = assert(source:find('jobs[jobIds.WAR] =', 1, true))
-local war = source:sub(a, source:find('\n}\n', a, true))
-check(not war:find("addJA(mob, 5, 'PROVOKE', ai.t.SELF, ai.c.NOT_HAS_TOP_ENMITY, 0)", 1, true), 'the old "not top enmity -> Provoke" alone is gone')
-check(war:find('both(cond(ai.c.NOT_HAS_TOP_ENMITY, 0), cond(ai.c.NOT_PT_HAS_TANK, 0))', 1, true) ~= nil, 'Provoke when there is no tank in the party')
-check(war:find('both(cond(ai.c.NOT_HAS_TOP_ENMITY, 0), cond(ai.c.IN_ROLE_TANK, 0))', 1, true) ~= nil
-    and war:find('if ai.c.IN_ROLE_TANK ~= nil then', 1, true) ~= nil, 'or when the mate is the tank itself (a server without the role conditions: only the first)')
-check(war:find('profileLevel >= 5', 1, true) ~= nil, 'still from level 5 (main or support job level)')
+-- (owner, 2026-12-07, the sweep) the built-in job lists are gone from squad.lua: the rule is a row of the Stock Warrior
+local defaultsFile = assert(io.open(SERVER .. '/modules/custom/lua/squad_default_sets.lua', 'rb'))
+local defaults = defaultsFile:read('*a'):gsub('\r\n', '\n')
+defaultsFile:close()
+local a = assert(defaults:find('WAR = {', 1, true))
+local war = defaults:sub(a, defaults:find('MNK = {', a, true))
+check(not source:find("addJA(mob, 5, 'PROVOKE'", 1, true), 'squad.lua has no built-in Provoke rule any more')
+check(war:find("cond = { 'NOT_HAS_TOP_ENMITY' }, cond2 = { 'NOT_PT_HAS_TANK' }, action = { 'ja', 'PROVOKE' }", 1, true) ~= nil, 'Provoke when there is no tank in the party')
+check(war:find("conds = { { 'NOT_HAS_TOP_ENMITY' }, { 'IN_ROLE_TANK', of = 'SELF' } }, action = { 'ja', 'PROVOKE' }", 1, true) ~= nil, 'or when the mate is the tank itself')
 
 -- S: a Summoner no longer uses Astral Flow by itself (Discord Seinto: on Promyvion's Memory Receptacles, flagged notorious)
 local sf = assert(io.open(SERVER .. '/modules/custom/lua/squad_summoner.lua', 'rb')); local smn = sf:read('*a'):gsub('\r\n', '\n'); sf:close()

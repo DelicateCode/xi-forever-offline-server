@@ -79,9 +79,11 @@ end
 local ROLES = { 'auto', 'tank', 'damage', 'healer', 'support' }
 local MODES = { 'balanced', 'aggressive', 'conserve' }
 
+-- (Gambits-only plan, N4, the owner 2026-12-07) Role and Mode are gone: what they did is the content of the Rule Set (the
+-- Stock set of the job, or the player's own), and who counts as Tank or Healer is the party role (!squad partyrole). A
+-- stored SQUAD_AI_ is left as it is and no longer read: every member is "auto, balanced".
 local function decodeBehavior(code)
-    code = tonumber(code) or 0
-    return ROLES[math.floor(code / 10) + 1] or 'auto', MODES[code % 10 + 1] or 'balanced'
+    return 'auto', 'balanced'
 end
 
 -- On/off switches per mate (v1.13, the idea borrowed from the TitanXI Gambits window): which kinds of action a mate may use
@@ -103,13 +105,11 @@ local function withBit(mask, n, on)
     return mask
 end
 
+-- (Gambits-only plan, N4, the owner 2026-12-07) the switches are gone, "Melee off" and the "all off" pause too, with nothing
+-- in their place: the Rule Set decides what a member does, its Position where it stands. A stored SQUAD_SW_ is left as it
+-- is and no longer read.
 local function switchesOf(player, mateId)
-    local raw = tonumber(player:getCharVar('SQUAD_SW_' .. mateId)) or 0
-    if raw <= 0 then
-        return SW_ALL
-    end
-
-    return raw - 1
+    return SW_ALL
 end
 
 local function switchSummary(mask)
@@ -124,6 +124,39 @@ end
 -- (2026-11-30, the owner) the switches that count for a mate: under a Rule Set only "all off" (the pause) counts; the single
 -- switches are ignored there (the set decides). Global: squad.lua is at Lua's limit of local upvalues in places.
 SQUAD_SWITCHES = SQUAD_SWITCHES or {}
+-- (Gambits-only plan, N9) is this mate a Tank by its party role (SQUAD_PROLE_<id>, else its main job)? Asked when it is
+-- dressed (no second weapon for a tank), so it reads the stored choice, not the called mate.
+function SQUAD_SWITCHES.partyTank(player, mateId, jobId)
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+    if not okJ or type(J) ~= 'table' or type(J.rolesMask) ~= 'function' then
+        return false
+    end
+
+    return J.hasBit(J.rolesMask(player:getCharVar('SQUAD_PROLE_' .. mateId), jobId), 1)
+end
+
+-- (Gambits-only plan, phase 2) true when the Stock sets are there (squad_default_sets.lua): the menu's cap word stock1
+-- (owner, 2026-12-07) does a mate with this auto-attack choice (0 by its job, 1 on, 2 off) and main job use its normal attacks?
+function SQUAD_SWITCHES.autoAttack(choice, jobId)
+    if choice == 1 then
+        return true
+    elseif choice == 2 then
+        return false
+    end
+
+    return jobId ~= 4 and jobId ~= 11 -- (by its job: a Black Mage and a Ranger do not)
+end
+
+-- (owner, 2026-12-07) weapon skills only by rules: the Stock sets are there and the map server honours it
+function SQUAD_SWITCHES.wsByRules()
+    return SQUAD_SWITCHES.stockSets() and type(rawget(_G, 'SquadWsOnlyRulesEngine')) == 'function'
+end
+
+function SQUAD_SWITCHES.stockSets()
+    local okR, Rs = pcall(require, 'modules/custom/lua/squad_rulesets')
+    return okR and type(Rs) == 'table' and type(Rs.stockSet) == 'function' and Rs.stockSet('WAR') ~= nil
+end
+
 function SQUAD_SWITCHES.effective(mask, underRuleSet)
     if underRuleSet and mask ~= 0 then
         return SW_ALL
@@ -310,7 +343,11 @@ local function usage(player)
     say(player, '!squad look <slot> <race> <face 1-16>   races: humem humef elvm elvf tarum taruf mithra galka (once: the look is for good)')
     say(player, '!squad size <slot> small | medium | large   (once: the size is for good)')
     say(player, '!squad random on | off   - Randomized characters: your mates roll their own looks and jobs (off by default); !squad random alone lists each mate\'s jobs')
-    say(player, '!squad ws <slot> chain | <TP 1000-3000> [weapon_skill | best]   - when and which weapon skill a mate uses')
+    -- (owner, 2026-12-07: old leftovers) the help no longer lists what the Gambits-only plan removed
+    if not SQUAD_SWITCHES.wsByRules() then
+        say(player, '!squad ws <slot> chain | <TP 1000-3000> [weapon_skill | best]   - when and which weapon skill a mate uses')
+    end
+    say(player, '!squad autoattack <slot> auto | on | off   - whether a mate fights with its normal attacks (auto = by its job)')
     say(player, '!squad range <slot> melee | close | near | mid | long | far | auto   - how far a mate stands from the monster (6 / 10 / 15 / 18 / 20 yalms)')
     say(player, '!squad give <item name or id>   - give an item to your squad once; every mate can then wear it')
     say(player, '   item names as the game shows them, any capitals, spaces or underscores: Light Crossbow +1, light_crossbow_+1, or the id 17228')
@@ -323,7 +360,11 @@ local function usage(player)
     say(player, '!squad call [slot or all]   |   !squad dismiss [slot]   |   !squad food   (what they have eaten)')
     say(player, '!squad ls   |   !squad ls <slot | all> on | off   - put squad mates on your linkshell: they talk there, out with you or not')
     say(player, '!squad food <slot>   - choose what that mate eats (a food is unlocked once, for its auction house price)   |   !squad food <slot> auto')
-    say(player, '!squad ai   |   !squad role <slot> <auto|tank|damage|healer|support>   |   !squad mode <slot> <balanced|aggressive|conserve>')
+    if not SQUAD_SWITCHES.stockSets() then
+        say(player, '!squad ai   |   !squad role <slot> <auto|tank|damage|healer|support>   |   !squad mode <slot> <balanced|aggressive|conserve>')
+    else
+        say(player, 'What a mate does is its Rule Set in Gambits (/gambits): with none of its own it runs the Stock set of its job. Party roles are set there too.')
+    end
     say(player, '!squad engage first | normal   - mates join as soon as you engage (the default), or after your first swing (retail)')
     say(player, '!squad fighton on | off   - mates keep fighting monsters on your party without your weapon drawn (off by default)')
     say(player, '!squad attack   - your squad attacks the monster you have targeted, without you drawing your weapon (also while you rest)   |   !squad stop')
@@ -345,7 +386,9 @@ local function usage(player)
     say(player, '!squad camp rest on | off   - mates sit and rest at camp while the pull is out')
     say(player, '!squad camp wait on | off   - on: the puller waits while you rest or are low on MP (off, the default: it keeps pulling)')
     say(player, '!squad camp levels <low> <high> | reset   - monster levels the puller goes for, against yours (e.g. -10 0)')
-    say(player, '!squad sw <slot> <melee|ranged|ja|magic|all> <on|off>   - stop one kind of action, e.g. stop a healer from meleeing')
+    if not SQUAD_SWITCHES.stockSets() then
+        say(player, '!squad sw <slot> <melee|ranged|ja|magic|all> <on|off>   - stop one kind of action, e.g. stop a healer from meleeing')
+    end
     say(player, '!squad lore <slot>   - write (or rewrite) that mate\'s backstory')
     say(player, '!squad chat [on|off|test]   - in-character party chat with your mates')
     say(player, 'Party chat: /p !note <text>   - add a memory to their adventure journal')
@@ -614,7 +657,77 @@ do
         end
 
         local now = GetSystemTime()
-        if not SquadHasPet(mob) and now >= mob:getLocalVar('SQUAD_PET_NEXT') then
+        -- (Gambits-only plan, phase 2c) the mate's Rule Set holds pet commands: they decide when the pet is called, sent at
+        -- the enemy and tended (squad_pet_rule.lua carries them out with xi.squad.petRule below); nothing is decided here
+        if mob:getLocalVar('SQUAD_PET_BYRULES') == 1 then
+            return
+        end
+
+        xi.squad.petRule.call(mob)
+
+        local target = mob:getTarget()
+        if target ~= nil then
+            SquadPetAttack(mob, target)
+        end
+
+        if not petsData or not SquadHasPet(mob) then
+            return
+        end
+
+        if mob:getMainJob() == jobIds.SMN then
+            xi.squad.petRule.legacySummonerPacts(mob, target, now) -- (only without squad_summoner.lua)
+            return
+        end
+
+        -- the pet's own actions (never allowed to stop the mate: everything in a pcall)
+        pcall(function()
+            local pet = mob:getPet()
+            if not pet then
+                return
+            end
+
+            local job = mob:getMainJob()
+            if job == jobIds.BST then
+                xi.squad.petRule.tend(mob)
+            end
+
+            -- (job expansion) the pet follows its master's target; a dragoon's Spirit Link (squad_jobs.lua)
+            require('modules/custom/lua/squad_jobs').petCare(mob, pet, target, now)
+        end)
+    end
+
+    -- (Gambits-only plan, phase 2c) the steps of the pet loop, for the loop above (no pet rules) and for the pet commands of
+    -- a Rule Set (squad_pet_rule.lua). They only carry out, by the game's rules: a pet that fell comes back after
+    -- PET_RESUMMON_SECONDS, a Beastmaster's pet comes out of a jug in its bag (level 3), tending takes pet food and waits
+    -- TEND_SECONDS. Each returns true when it did something.
+    if type(rawget(xi.squad, 'petRule')) ~= 'table' then
+        xi.squad.petRule = {}
+    end
+    -- (owner, 2026-12-07) opts.byRule: a pet command of a Rule Set asked - the rule's own wait says how soon a fallen pet may
+    -- come back, so the squad's PET_RESUMMON_SECONDS is not applied; opts.jug: the jug pet the rule names (a Beastmaster)
+    xi.squad.petRule.call = function(mob, opts)
+        if not ENABLE_PETS then
+            return false
+        end
+
+        opts = type(opts) == 'table' and opts or {}
+        local petId = squadPetId(mob)
+        if petId == nil then
+            return false
+        end
+
+        local wantedJug = nil
+        if opts.jug ~= nil and mob:getMainJob() == jobIds.BST and petsData and type(petsData.jugByName) == 'function' then
+            wantedJug = petsData.jugByName(opts.jug, mob:getMainLvl())
+            if wantedJug == nil then
+                return false -- (the named jug pet needs a higher level, or this server does not know it)
+            end
+
+            petId = wantedJug
+        end
+
+        local now = GetSystemTime()
+        if not SquadHasPet(mob) and (opts.byRule or now >= mob:getLocalVar('SQUAD_PET_NEXT')) then
             mob:setLocalVar('SQUAD_PET_NEXT', now + PET_RESUMMON_SECONDS)
             -- (2026-12-03, step 4) level 3: a Beastmaster's pet comes out of a jug in its bag (the best its level
             -- allows), one jug per pet; without one it has no pet (squad_bag_items.lua)
@@ -622,6 +735,11 @@ do
             local bagItems = xi.squad.bagItems
             if bagItems and bagItems.on(mob) and mob:getMainJob() == jobIds.BST then
                 local jug, jugPet = bagItems.jugFor(mob, mob:getMainLvl())
+                -- (a named jug pet, squad bags: only when its own jug is in the bag)
+                if wantedJug ~= nil and type(bagItems.jugForPet) == 'function' then
+                    jug, jugPet = bagItems.jugForPet(mob, wantedJug)
+                end
+
                 local freePet = mob:getLocalVar('SQUAD_PET_FREE')
                 if freePet ~= 0 then
                     -- (2026-12-05) the pet it had out before a zone change or re-call comes back with it, without a new
@@ -641,19 +759,57 @@ do
 
             if spawnId then
                 SquadSpawnPet(mob, spawnId)
+                return true
             end
         end
 
-        local target = mob:getTarget()
-        if target ~= nil then
-            SquadPetAttack(mob, target)
+        return false
+    end
+
+    -- a Beastmaster tends a pet below half health (what Reward does): at most every TEND_SECONDS; hpBelow nil = any HP
+    -- below full (the rule's own condition said when)
+    -- (owner, 2026-12-07) byRule: a "Reward" rule asked - its own wait paces it, not the squad's TEND_SECONDS
+    xi.squad.petRule.tend = function(mob, anyHp, byRule)
+        if not ENABLE_PETS or mob:getMainJob() ~= jobIds.BST or not SquadHasPet(mob) then
+            return false
         end
 
-        if not petsData or not SquadHasPet(mob) then
-            return
-        end
+        local okT, did = pcall(function()
+            local pet = mob:getPet()
+            if not pet then
+                return false
+            end
 
-        -- the pet's own actions (never allowed to stop the mate: everything in a pcall)
+            local now, lvl = GetSystemTime(), mob:getMainLvl()
+            local hpp = pet:getHPP()
+            if hpp > 0 and (anyHp and hpp < 100 or hpp < 50) and (byRule or now >= mob:getLocalVar('SQUAD_TEND_NEXT')) then
+                mob:setLocalVar('SQUAD_TEND_NEXT', now + TEND_SECONDS)
+                -- (2026-12-03, step 4) level 3: tending feeds the pet a biscuit from the bag (the best its level allows)
+                local fed = true
+                local bagItems = xi.squad.bagItems
+                if bagItems and bagItems.on(mob) then
+                    local biscuit = bagItems.biscuitFor(mob, lvl)
+                    fed = biscuit ~= nil and bagItems.take(mob, biscuit, 1)
+                    if not fed then
+                        bagItems.tellOnce(mob, 'petfood', string.format('%s has no pet food for its level in its bag and cannot tend its pet. Trade it pet food.',
+                            mob:getPacketName()))
+                    end
+                end
+
+                if fed then
+                    pet:addHP(math.floor(pet:getMaxHP() * 0.3))
+                    return true
+                end
+            end
+
+            return false
+        end)
+
+        return okT and did == true
+    end
+
+    -- (kept for a server without squad_summoner.lua: the old Summoner pact loop; a squad Summoner with it never gets here)
+    local function legacySummonerPacts(mob, target, now)
         pcall(function()
             local pet = mob:getPet()
             if not pet then
@@ -689,32 +845,10 @@ do
                         mob:setLocalVar('SQUAD_BP_NEXT', now + 10)
                     end
                 end
-            elseif job == jobIds.BST then
-                local hpp = pet:getHPP()
-                if hpp > 0 and hpp < 50 and now >= mob:getLocalVar('SQUAD_TEND_NEXT') then
-                    mob:setLocalVar('SQUAD_TEND_NEXT', now + TEND_SECONDS)
-                    -- (2026-12-03, step 4) level 3: tending feeds the pet a biscuit from the bag (the best its level allows)
-                    local fed = true
-                    local bagItems = xi.squad.bagItems
-                    if bagItems and bagItems.on(mob) then
-                        local biscuit = bagItems.biscuitFor(mob, lvl)
-                        fed = biscuit ~= nil and bagItems.take(mob, biscuit, 1)
-                        if not fed then
-                            bagItems.tellOnce(mob, 'petfood', string.format('%s has no pet food for its level in its bag and cannot tend its pet. Trade it pet food.',
-                                mob:getPacketName()))
-                        end
-                    end
-
-                    if fed then
-                        pet:addHP(math.floor(pet:getMaxHP() * 0.3))
-                    end
-                end
             end
-
-            -- (job expansion) the pet follows its master's target; a dragoon's Spirit Link (squad_jobs.lua)
-            require('modules/custom/lua/squad_jobs').petCare(mob, pet, target, now)
         end)
     end
+    xi.squad.petRule.legacySummonerPacts = legacySummonerPacts
 end
 
 -- the eating animation each dish plays for a player (item_usable.animation), and the "<mate> uses <item>." line
@@ -1229,20 +1363,26 @@ function SQUAD_CAMPX.foes(player, c)
     return n, name or '', targ or 0
 end
 
--- F6: the healers of the squad for the camp's MP check. Mates with the Role Healer (!squad role / the Squads menu); with none
--- set, the White Mages; with neither, nobody (the setting then changes nothing).
+-- F6: the healers of the squad for the camp's MP check. (Gambits-only plan, N9) the mates with the party role Healer
+-- (!squad partyrole / the Gambits editor's Party roles; a White Mage is one by its job unless another role is chosen for
+-- it). With none, nobody (the setting then changes nothing). The Squads menu Role is gone.
 function SQUAD_CAMPX.healers(player, trusts)
-    local byRole, byJob = {}, {}
+    local out = {}
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
     for _, trust in ipairs(trusts) do
-        local role = decodeBehavior(player:getCharVar('SQUAD_AI_' .. trust:getLocalVar('SQUAD_ID')))
-        if role == 'healer' then
-            byRole[#byRole + 1] = trust
-        elseif trust:getMainJob() == xi.job.WHM then
-            byJob[#byJob + 1] = trust
+        local healer
+        if okJ and type(J) == 'table' and type(J.inRole) == 'function' then
+            healer = J.inRole(trust, 5)
+        else
+            healer = trust:getMainJob() == xi.job.WHM
+        end
+
+        if healer then
+            out[#out + 1] = trust
         end
     end
 
-    return #byRole > 0 and byRole or byJob
+    return out
 end
 
 -- F6: the MP (%) a mate needs before the next pull. Unset (0): Others MP for everyone, as before. Set: the healers need
@@ -2025,7 +2165,13 @@ local function skillchainRoles(player)
 
     for _, trust in ipairs(members) do
         local ownTp = trust:getLocalVar('SQUAD_WSTP') -- set with !squad ws <slot> <tp>: this mate keeps its own timing
-        if trust:isAlive() and trust:getLocalVar('SQUAD_WSC') > 0 then
+        if trust:getLocalVar('SQUAD_WS_RULES') > 0 or trust:getLocalVar('SQUAD_WS_BYRULES') == 1 then
+            -- (Gambits-only plan, phase 2b) its Rule Set holds weapon skill rules: they decide when it opens and closes (the
+            -- engine counts it as a closer for the others: PotentialCloserReady), so it gets no role here.
+            -- (owner, 2026-12-07: weapon skills only by rules) the same for a mate whose set holds no weapon skill rule: it
+            -- uses none, so it neither opens nor closes
+            trust:setLocalVar('SQUAD_SC_ROLE', 0)
+        elseif trust:isAlive() and trust:getLocalVar('SQUAD_WSC') > 0 then
             -- (Gambits weapon skill settings, squad_ws.lua) a Custom mate keeps its own setting; one that closes still lets a
             -- lone melee mate open for it
             if trust:getLocalVar('SQUAD_WSC_CLOSE_TP') > 0 then
@@ -4076,10 +4222,11 @@ function squadAutoEquip(player, mate, sync)
             pick[1] = best(1, function(i) return (i.shield or 0) == 0 and (i.skill or 0) == 0 end) or 0 -- (a grip)
         elseif skill == 1 then
             pick[1] = 0 -- (hand-to-hand: both hands)
-        elseif job ~= xi.job.PLD and decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id)) ~= 'tank'
+        elseif job ~= xi.job.PLD and not SQUAD_SWITCHES.partyTank(player, mate.id, job)
             and canDual() then
             -- (2026-12-06, Discord tealeah_: jobs with /NIN took a shield) every mate that can dual wield (squadCanDualWield:
-            -- a Ninja or a /NIN from level 10) gets a second weapon, as a Ninja did; a Paladin and a mate with Role tank keep a shield
+            -- a Ninja or a /NIN from level 10) gets a second weapon, as a Ninja did; a Paladin and a mate with the party role
+            -- Tank keep a shield ((Gambits-only plan, N9) the party role: the Squads menu Role is gone)
             pick[1] = best(1, function(i) return (i.skill or 0) > 1 and not SQUAD_TWO_HANDED[i.skill] and i.skill < 25 end)
                 or best(1, function(i) return (i.shield or 0) > 0 end) or 0
         else
@@ -4331,9 +4478,6 @@ local function callMate(player, mate)
         end
     end
 
-    -- (Gambits weapon skill settings) per mate and main job; without a Gambits setting the !squad ws vars, as before
-    local okWs, wsSettings = pcall(require, 'modules/custom/lua/squad_ws')
-    wsSettings = okWs and type(wsSettings) == 'table' and wsSettings or nil
     -- (2026-12-03) a Cipher look: the mate is drawn as a story character of its race (squad_ciphers.lua); 0 = its own look
     local okCipher, cipherLook = pcall(function()
         return rawget(_G, 'SQUAD_CIPHERS') ~= nil and SQUAD_CIPHERS.spawnModel(player, mate, fateLook and fateLook.race or nil) or 0
@@ -4350,8 +4494,9 @@ local function callMate(player, mate)
         race     = fateLook and fateLook.race or (mate.race > 0 and mate.race or 1),
         face     = fateLook and fateLook.face or mate.face,
         size     = fateLook and fateLook.size or player:getCharVar('SQUAD_SIZE_' .. mate.id), -- 0 = not chosen, 1-3 = small / medium / large
-        ws       = wsSettings and wsSettings.spawnWs(player, mate)  -- 0 = every weapon skill it can use, else only this one
-                   or player:getCharVar('SQUAD_WS_' .. mate.id),
+        -- (owner, 2026-12-07, second round) weapon skills only by rules: a weapon skill chosen with !squad ws or in the old
+        -- Weapon Skills settings is no longer read (0 = every weapon skill it can use; a rule names one when it should)
+        ws       = 0, -- (the sweep: the Weapon Skills settings and !squad ws are gone; a rule names a weapon skill)
         scrolls  = squadScrollsOn(player),                              -- spells 18+ only when the squad learned them
         blueSet    = squadBlueSetSpawn(player, mate.id),          -- (a Blue Mage) your chosen set; empty = automatic; { 0 } = your own empty set
         bluePrefer = squadBluePrefer(),
@@ -4403,14 +4548,7 @@ local function callMate(player, mate)
     if type(xi.comforts) == 'table' and type(xi.comforts.damageTaken) == 'function' then
         pcall(xi.comforts.damageTaken, trust)
     end
-    trust:setLocalVar('SQUAD_WSTP', player:getCharVar('SQUAD_WSTP_' .. mate.id)) -- its own weapon skill timing (!squad ws)
-    if wsSettings then
-        -- Gambits weapon skill settings for this job (Custom / Squad default), else the !squad ws timing just set
-        local okApply, applyErr = pcall(wsSettings.onSpawn, player, trust, mate)
-        if not okApply then
-            print('[squad] weapon skill settings: ' .. tostring(applyErr))
-        end
-    end
+    -- (the sweep, 2026-12-07) no weapon skill timing or setting is put on the mate at a call: its weapon skill rules decide
     do
         -- (F12) the mate's WS gear set for this job (squad_wsset.lua), checked against this call's outfit and level
         local okWx, wx = pcall(require, 'modules/custom/lua/squad_wsset')
@@ -6414,14 +6552,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     -- (job expansion) !squad partyrole [slot|me] [tank|melee|mage|ranged|auto]: who the Rule Sets' Tank/Melee/Mage/Ranged
     -- targets (and a squad Bard's role songs) mean
+    -- (Gambits-only plan, owner 2026-12-07: "roles only in Gambits") the chat command is gone: party roles are set in the
+    -- Gambits editor (SQUAD tab, Party roles), for you, your squad mates and the bots of your party. The roles themselves
+    -- are unchanged (SQUAD_PROLE_<id>, squad_jobs.lua J.setRole through !gsq prs).
     if action == 'partyrole' then
-        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
-        if okJ and type(J) == 'table' then
-            J.partyRoleCommand(player, squad, arg1, arg2, { say = say, findMate = findMate, more = { arg3, arg4, arg5 } }) -- (2026-12-01: several roles)
-        else
-            say(player, 'Party roles are not available: ' .. tostring(J))
-        end
-
+        say(player, 'Party roles are set in Gambits now: open Gambits, SQUAD tab, Party roles (for you, your squad mates and your party\'s bots).')
         return
     end
 
@@ -6756,6 +6891,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-11-25) pos|<slot>|<0 normal, 1 behind, 2 ta>: the position chosen with !squad position; an older menu
             -- ignores the line
             say(player, string.format('squadpanel:pos|%d|%d', mate.slot, player:getCharVar('SQUAD_POS_' .. mate.id)))
+            -- (owner, 2026-12-07) atk|<slot>|<0 by its job, 1 on, 2 off>: the mate's auto-attack (!squad autoattack); an older
+            -- menu ignores the line
+            say(player, string.format('squadpanel:atk|%d|%d', mate.slot, player:getCharVar('SQUAD_AUTOATK_' .. mate.id)))
             -- (F18, 2026-11-27) rf|<slot>|<0 off, else the MP % under which it rests in fights>|<Wake to act rules of the mate
             -- that is out, -1 when it is not out>: the menu warns when a mate out has none; an older menu ignores the line
             local wakeRules = -1
@@ -6801,7 +6939,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             .. ((food.meals and food.meals.ui) and ',food1' or '')
             .. ((xi.squad.bags and xi.squad.bags.worldOn()) and ',bags3' or '')
             -- (step 6b) reward1 = !squad reward ui and the squadreward: lines (the profile's Rewards tab, level 3 only)
-            .. ((xi.squad.rewards and xi.squad.rewards.level3()) and ',reward1' or ''))
+            .. ((xi.squad.rewards and xi.squad.rewards.level3()) and ',reward1' or '')
+            -- (Gambits-only plan, phase 2) stock1 = a mate with no Rule Set of its own runs the Stock set of its job (the rs line's
+            -- live name is that set's), and Role, Mode and the switches are gone (servermenu 1.62 hides them)
+            .. (SQUAD_SWITCHES.stockSets() and ',stock1' or '')
+            -- (owner, 2026-12-07) autoattack = !squad autoattack and the atk| lines (servermenu 1.64: a mate's Auto-attack row)
+            .. ',autoattack'
+            -- wsrules = weapon skills only by rules: !squad ws is gone (servermenu 1.64 hides the WS at row)
+            .. (SQUAD_SWITCHES.wsByRules() and ',wsrules' or ''))
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -8141,107 +8286,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     end
 
     if action == 'role' or action == 'mode' then
-        local list = action == 'role' and ROLES or MODES
-        local wanted = string.lower(arg2 or '')
-        local synonyms = { dps = 'damage', attacker = 'damage', heal = 'healer', buffer = 'support', normal = 'balanced', aggro = 'aggressive', careful = 'conserve' }
-        wanted = synonyms[wanted] or wanted
-        local index = nil
-        for i, word in ipairs(list) do
-            if word == wanted then
-                index = i
-            end
-        end
-
-        if index == nil then
-            say(player, string.format('Use: !squad %s <slot> <%s>', action, table.concat(list, '|')))
-            return
-        end
-
-        local currentRole, currentMode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-        local roleIndex, modeIndex = 1, 1
-        for i, word in ipairs(ROLES) do
-            if word == currentRole then
-                roleIndex = i
-            end
-        end
-
-        for i, word in ipairs(MODES) do
-            if word == currentMode then
-                modeIndex = i
-            end
-        end
-
-        if action == 'role' then
-            roleIndex = index
-        else
-            modeIndex = index
-        end
-
-        player:setCharVar('SQUAD_AI_' .. mate.id, (roleIndex - 1) * 10 + (modeIndex - 1))
-        -- (unified gambits) a gambit-engine member (bot, you) gets its rules again by itself within a few seconds
-        say(player, string.format('%s: role %s, mode %s  (%s)', mate.name, ROLES[roleIndex], MODES[modeIndex],
-            mate.entity and 'applies in a few seconds' or 'dismiss and call them again to apply'))
-        if action == 'role' then
-            -- (party roles) this Role is not the Gambits party role: say so for "tank" (squad_jobs.lua J.squadRoleHint)
-            local okHint, hint = pcall(function()
-                return require('modules/custom/lua/squad_jobs').squadRoleHint(player, mate, ROLES[roleIndex], arg1)
-            end)
-
-            if okHint and hint then
-                say(player, hint)
-            end
-        end
-
+        -- (Gambits-only plan, N4) gone: say where it went, change nothing
+        say(player, action == 'role'
+            and 'The Squad Role is gone: the Rule Set decides what a mate does (Gambits, SQUAD tab), and its Party roles section who counts as Tank, Healer, Melee, Mage or Ranged.'
+            or 'The Squad Mode is gone: when a mate cures and how much MP it keeps are conditions in its Rule Set (Gambits, SQUAD tab).')
         return
     end
 
     if action == 'sw' or action == 'switch' or action == 'switches' then
-        local wanted = string.lower(arg2 or '')
-        local state  = string.lower(arg3 or '')
-
-        if wanted == '' then
-            say(player, string.format('%s: %s', mate.name, switchSummary(switchesOf(player, mate.id))))
-            say(player, 'Use: !squad sw <slot> <melee|ranged|ja|magic|all> <on|off>')
-            return
-        end
-
-        local targets = nil
-        if wanted == 'all' then
-            targets = SWITCHES
-        elseif SW_BIT[wanted] ~= nil then
-            targets = { wanted }
-        end
-
-        local on = (state == 'on' or state == 'yes' or state == '1')
-        if targets == nil or (not on and state ~= 'off' and state ~= 'no' and state ~= '0') then
-            say(player, 'Use: !squad sw <slot> <melee|ranged|ja|magic|all> <on|off>')
-            return
-        end
-
-        local mask = switchesOf(player, mate.id)
-        for _, name in ipairs(targets) do
-            mask = withBit(mask, SW_BIT[name], on)
-        end
-
-        player:setCharVar('SQUAD_SW_' .. mate.id, mask + 1)
-
-        -- Melee off takes effect right away on a mate who is already out; everything else is built when they are called.
-        local live = summonedMate(player, mate.id)
-        local liveMask = SQUAD_SWITCHES.effective(mask, live ~= nil and live:getLocalVar('SQUAD_RS_LIVE') ~= 0)
-        if live ~= nil and not hasBit(liveMask, SW_BIT.melee) then
-            live:setAutoAttackEnabled(false)
-            if live:getMobMod(xi.mobMod.TRUST_DISTANCE) == 0 then
-                live:setMobMod(xi.mobMod.TRUST_DISTANCE, SQUAD_MELEE_OFF_YALMS) -- (2026-12-05) 15, was MID_RANGE (6 yalms)
-            end
-        end
-
-        say(player, string.format('%s: %s', mate.name, switchSummary(mask)))
-        -- (2026-11-30) under a live Rule Set only "all off" counts (SQUAD_SWITCHES.effective)
-        local swNote = SQUAD_SWITCHES.note(mask, live ~= nil and live:getLocalVar('SQUAD_RS_LIVE') ~= 0)
-        if swNote then
-            say(player, swNote)
-        end
-        say(player, mate.entity and 'Applies in a few seconds.' or 'Dismiss and call them again to apply everything else.')
+        -- (Gambits-only plan, N4) gone: say where it went, change nothing
+        say(player, 'The action switches are gone: the Rule Set decides what a mate does (switch a rule off in Gambits, SQUAD tab), and !squad position / !squad range where it stands.')
         return
     end
 
@@ -8671,6 +8725,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_WSTP_' .. mate.id, 0)
         player:setCharVar('SQUAD_WS_' .. mate.id, 0)
         player:setCharVar('SQUAD_RANGE_' .. mate.id, 0)
+        player:setCharVar('SQUAD_AUTOATK_' .. mate.id, 0)
         player:setCharVar('SQUAD_POS_' .. mate.id, 0)
         player:setCharVar('SQUAD_DELAY_' .. mate.id, 0)
         player:setCharVar('SQUAD_DELAYSET_' .. mate.id, 0)
@@ -8987,6 +9042,29 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, '(This map server cannot keep a resting mate out of the fight yet: the choice is kept for when it can.)')
         end
         return
+    elseif action == 'autoattack' or action == 'aa' then
+        -- (owner, 2026-12-07) Whether this mate fights with its normal attacks: !squad autoattack <slot> auto | on | off.
+        -- auto = by its job (a Black Mage and a Ranger do not, everyone else does). Only the swings: where the mate stands is
+        -- its Range (!squad range) and nothing else. Stored as SQUAD_AUTOATK_<id> (0 auto, 1 on, 2 off); a mate that is out
+        -- takes it at once.
+        local choices = { auto = 0, job = 0, default = 0, on = 1, off = 2 }
+        local words   = { [0] = 'auto (by its job)', 'on', 'off' }
+        local choice  = choices[string.lower(arg2 or '')]
+        if choice == nil then
+            say(player, string.format('%s: auto-attack %s. !squad autoattack <slot> auto | on | off', mate.name,
+                words[player:getCharVar('SQUAD_AUTOATK_' .. mate.id)] or words[0]))
+            return
+        end
+
+        player:setCharVar('SQUAD_AUTOATK_' .. mate.id, choice)
+        local live = summonedMate(player, mate.id)
+        if live ~= nil then
+            live:setAutoAttackEnabled(SQUAD_SWITCHES.autoAttack(choice, live:getMainJob()))
+        end
+
+        say(player, string.format('%s %s.', mate.name, ({ [0] = 'uses its normal attacks as its job does (a Black Mage and a Ranger do not)',
+            'fights with its normal attacks', 'does not use its normal attacks (it still joins the fight and acts by its rules)' })[choice]))
+        return
     elseif action == 'position' or action == 'pos' then
         -- (2026-11-25) Where this mate stands in a fight: !squad position <slot> normal | behind | ta
         --   behind: on the monster's back side (melee next to it, casters at their distance; several share an arc)
@@ -9039,44 +9117,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
         return
     elseif action == 'ws' then
-        -- When this mate weapon skills, and which one: !squad ws <slot> chain | <TP 1000-3000> [weapon_skill | best]
-        local when = string.lower(arg2 or '')
-        local tp = tonumber(when)
-        if when ~= 'chain' and (tp == nil or tp < 1000 or tp > 3000) then
-            local nowTp, nowWs = player:getCharVar('SQUAD_WSTP_' .. mate.id), player:getCharVar('SQUAD_WS_' .. mate.id)
-            say(player, '!squad ws <slot> chain | <TP 1000-3000> [weapon_skill | best]   e.g. !squad ws 1 1000 raging_axe')
-            say(player, string.format('%s now: %s, %s.', mate.name, nowTp > 0 and ('at ' .. nowTp .. ' TP') or 'skillchains with the party',
-                nowWs > 0 and wsName(nowWs) or 'its best weapon skill'))
-            return
-        end
-
-        local wsId = 0
-        local wanted = string.lower(arg3 or 'best')
-        if wanted ~= 'best' then
-            -- "Tachi:_Enpi", "ascetic's_fury" -> TACHI_ENPI, ASCETICS_FURY (the enum's spelling)
-            local key = string.upper(wanted):gsub("'", ''):gsub('[^%w]+', '_'):gsub('^_+', ''):gsub('_+$', '')
-            wsId = xi.weaponskill and xi.weaponskill[key] or nil
-            if wsId == nil then
-                say(player, string.format('No weapon skill called "%s" (use underscores for spaces, e.g. raging_axe).', arg3))
-                return
-            end
-        end
-
-        tp = when == 'chain' and 0 or math.floor(tp)
-        player:setCharVar('SQUAD_WSTP_' .. mate.id, tp)
-        player:setCharVar('SQUAD_WS_' .. mate.id, wsId)
-        say(player, string.format('%s will use %s %s. Dismiss and call them again to apply it.', mate.name,
-            wsId > 0 and wsName(wsId) or 'its best weapon skill',
-            tp > 0 and ('at ' .. tp .. ' TP' .. (tp < 1500 and ' (as soon as it has 1000)' or '')) or 'to skillchain with the party'))
-        -- (Gambits weapon skill settings) a Gambits setting for the mate's current job comes first: say so
-        local okWs, wsSettings = pcall(require, 'modules/custom/lua/squad_ws')
-        if okWs and type(wsSettings) == 'table' then
-            local okNote, noteText = pcall(wsSettings.legacyNote, player,
-                { id = mate.id, mjob = mate.mjob, name = mate.name, jobName = jobNames[mate.mjob] })
-            if okNote and noteText then
-                say(player, noteText)
-            end
-        end
+        -- (the sweep, 2026-12-07) gone: when a mate uses a weapon skill, and which one, are the weapon skill rules of its Rule Set
+        say(player, '!squad ws is gone: when a mate uses a weapon skill, and which one, are the weapon skill rules of its Rule Set (Gambits: "Weapon skill", Best or one by name).')
         return
     elseif action == 'size' then
         -- Body size, like a player's at character creation. Picked once (part of the look); a GM may still change it.
@@ -9587,68 +9629,16 @@ local jobs = {}
 -- Warrior: Provoke 5, Berserk 15, Warcry 35, Aggressor 45
 jobs[jobIds.WAR] =
 {
-    ja = function(mob)
-        -- (2026-12-02, Discord tealeah / Sinjuro: a THF/WAR provoked whenever the PLD held hate) Provoke only when this mate
-        -- should hold hate: no tank in the party (PLD, RUN, NIN, or a member with the party role Tank), or it is the tank
-        -- itself. Main or support WAR alike. (Dormant v0.4.1-0.4.3, when Self top-enmity conditions were always false.)
-        if profileLevel >= 5 and xi.ja.PROVOKE ~= nil then
-            local provoke = { ai.r.JA, ai.s.SPECIFIC, xi.ja.PROVOKE }
-            addGambit(mob, ai.t.SELF, both(cond(ai.c.NOT_HAS_TOP_ENMITY, 0), cond(ai.c.NOT_PT_HAS_TANK, 0)), provoke)
-            if ai.c.IN_ROLE_TANK ~= nil then
-                addGambit(mob, ai.t.SELF, both(cond(ai.c.NOT_HAS_TOP_ENMITY, 0), cond(ai.c.IN_ROLE_TANK, 0)), provoke)
-            end
-        end
-        addJA(mob, 15, 'BERSERK', ai.t.SELF, ai.c.NOT_STATUS, 'BERSERK')
-        addJA(mob, 35, 'WARCRY', ai.t.SELF, ai.c.NOT_STATUS, 'WARCRY')
-        addJA(mob, 45, 'AGGRESSOR', ai.t.SELF, ai.c.NOT_STATUS, 'AGGRESSOR')
-    end,
 }
 
 -- Monk: Boost 5, Dodge 15, Focus 25, Chakra 35, Counterstance 45
 jobs[jobIds.MNK] =
 {
-    ja = function(mob)
-        addJA(mob, 5, 'BOOST', ai.t.SELF, ai.c.NOT_STATUS, 'BOOST')
-        addJA(mob, 15, 'DODGE', ai.t.SELF, ai.c.ALWAYS, 0)
-        addJA(mob, 25, 'FOCUS', ai.t.SELF, ai.c.ALWAYS, 0)
-        addJA(mob, 35, 'CHAKRA', ai.t.SELF, ai.c.HPP_LT, 50)
-        addJA(mob, 45, 'COUNTERSTANCE', ai.t.SELF, ai.c.HAS_TOP_ENMITY, 0)
-    end,
 }
 
 -- White Mage: cures, status removal and buffs
 jobs[jobIds.WHM] =
 {
-    magic = function(mob)
-        addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 25), family('CURE'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'SLEEP_I'), spell('CURE'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'SLEEP_II'), spell('CURE'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 75), family('CURE'))
-        -- (2026-11-29, Discord tealeah_: Protectra every fight, the others out of reach) out of combat only, when the squad
-        -- gathers (the step-in waits for the others); with an older map server as before
-        if ai.c.OUT_OF_COMBAT ~= nil and type(rawget(_G, 'SquadEcosystemEngine')) == 'function' then
-            addGambit(mob, ai.t.PARTY, both(cond(ai.c.NOT_STATUS, 'PROTECT'), cond(ai.c.OUT_OF_COMBAT, 0)), family('PROTECTRA'))
-            addGambit(mob, ai.t.PARTY, both(cond(ai.c.NOT_STATUS, 'SHELL'), cond(ai.c.OUT_OF_COMBAT, 0)), family('SHELLRA'))
-        else
-            addGambit(mob, ai.t.PARTY, cond(ai.c.NOT_STATUS, 'PROTECT'), family('PROTECTRA'))
-            addGambit(mob, ai.t.PARTY, cond(ai.c.NOT_STATUS, 'SHELL'), family('SHELLRA'))
-        end
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'POISON'), spell('POISONA'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'PARALYSIS'), spell('PARALYNA'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'BLINDNESS'), spell('BLINDNA'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'SILENCE'), spell('SILENA'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'PETRIFICATION'), spell('STONA'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'DISEASE'), spell('VIRUNA'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.STATUS, 'CURSE_I'), spell('CURSNA'))
-        addGambit(mob, ai.t.SELF, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
-        addGambit(mob, ai.t.PARTY, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'PARALYSIS'), family('PARALYZE'), 60)
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'SLOW'), family('SLOW'), 60)
-        -- (2026-12-06, Discord tealeah_) no Flash: its enmity pulled the monster onto the White Mage (a Paladin keeps it)
-        -- Now and then, after everything above: Dia (never when the mob already has it) and Banish, keeping MP for cures
-        addGambit(mob, ai.t.TARGET, both(cond(ai.c.MPP_GTE, 40), cond(ai.c.NOT_STATUS, 'DIA')), family('DIA'), 60)
-        addGambit(mob, ai.t.TARGET, cond(ai.c.MPP_GTE, 50), family('BANISH'), 30)
-    end,
     stance = function(mob)
         mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.NO_MOVE)
     end,
@@ -9657,24 +9647,10 @@ jobs[jobIds.WHM] =
 -- Black Mage: magic bursts and the strongest nuke available. As a sub job it only nukes with plenty of MP left.
 jobs[jobIds.BLM] =
 {
-    -- Elemental Seal 15: on a magic burst (the burst itself is the first magic rule)
-    ja = function(mob)
-        addJA(mob, 15, 'ELEMENTAL_SEAL', ai.t.SELF, ai.c.MB_AVAILABLE, 0)
-    end,
-    magic = function(mob, isSub)
-        addGambit(mob, ai.t.TARGET, both(cond(ai.c.MPP_GTE, isSub and 60 or 0), cond(ai.c.MB_AVAILABLE, 0)), { ai.r.MA, ai.s.MB_ELEMENT, xi.magic.spellFamily.NONE })
-        -- (2026-11-20, Altair: a level 12 BLM cast once a fight or not at all) the last number is the wait before this rule
-        -- may fire again, and 60 seconds is longer than most fights. A Black Mage nukes every 12 seconds now, MP allowing;
-        -- as a sub job it stays at 60.
-        addGambit(mob, ai.t.TARGET, both(cond(ai.c.MPP_GTE, isSub and 60 or 0), cond(ai.c.NOT_SC_AVAILABLE, 0)), { ai.r.MA, ai.s.BEST_AGAINST_TARGET, 0 }, isSub and 60 or 12)
-    end,
     stance = function(mob)
-        local power = mob:getMainLvl() / 10
-        mob:addMod(xi.mod.MATT, power)
-        mob:addMod(xi.mod.MACC, power)
-        mob:addMod(xi.mod.HASTE_MAGIC, 1000) -- 10% haste (magic)
-
-        mob:setAutoAttackEnabled(false)
+        -- (Gambits-only plan, the owner 2026-12-07) the hidden Black Mage bonus is gone (magic attack and accuracy + level / 10,
+        -- 10 % magic haste): a player has no such bonus
+        -- (owner, 2026-12-07) its normal attacks are off by the mate's own setting now (squadSpawn: !squad autoattack), not here
         mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.NO_MOVE)
     end,
 }
@@ -9682,37 +9658,6 @@ jobs[jobIds.BLM] =
 -- Red Mage: heals, buffs itself and you, and slows or weakens the enemy. Convert at 40.
 jobs[jobIds.RDM] =
 {
-    ja = function(mob)
-        addJA(mob, 40, 'CONVERT', ai.t.SELF, ai.c.MPP_LT, 25)
-    end,
-    magic = function(mob)
-        addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 50), family('CURE'))
-        -- 15s, not 60s: the retry timer is global across targets, so a full minute made him skip
-        -- every new mob after the first Dia. The NOT_STATUS check still stops him recasting on one mob.
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'DIA'), family('DIA'), 15) -- Dia from level 1 (Dia II at 31)
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'HASTE'), family('HASTE'))
-        addGambit(mob, ai.t.MASTER, cond(ai.c.NOT_STATUS, 'HASTE'), family('HASTE'))
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'REFRESH'), spell('REFRESH'))
-        addGambit(mob, ai.t.MASTER, cond(ai.c.NOT_STATUS, 'REFRESH'), spell('REFRESH'))
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'PHALANX'), family('PHALANX'))
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'ENFIRE'), spell('ENFIRE'))
-        -- (B7, 2026-11-27) no Distract: a Seekers of Adoulin spell (Hurami: era). The mate's spell list still knows it, since
-        -- squad spell lists ignore the expansion switches (a separate issue); the default rules just never ask for it.
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'SLOW'), family('SLOW'), 60)
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'PARALYSIS'), family('PARALYZE'), 60)
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'PROTECT'), family('PROTECT'))
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'SHELL'), family('SHELL'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.NOT_STATUS, 'PROTECT'), family('PROTECT'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.NOT_STATUS, 'SHELL'), family('SHELL'))
-        -- A skillchain just landed: magic burst it (with MP to spare for cures)
-        -- (F22, 2026-11-27) the MP check reads the Red Mage's own MP: it read the enemy's (a monster without MP is 0%, so
-        -- the burst never came). An older map server keeps the old rule.
-        local selfMp = type(rawget(_G, 'SquadCondSubjectEngine')) == 'function' and ai.SUBJECT_STEP ~= nil
-            and (ai.c.MPP_GTE + ai.SUBJECT_STEP * ai.subject.SELF) or ai.c.MPP_GTE
-        addGambit(mob, ai.t.TARGET, both(cond(selfMp, 30), cond(ai.c.MB_AVAILABLE, 0)), { ai.r.MA, ai.s.MB_ELEMENT, xi.magic.spellFamily.NONE })
-        -- Now and then, after everything above: the best elemental spell the mob is weakest to, keeping MP for the rest
-        addGambit(mob, ai.t.TARGET, cond(ai.c.MPP_GTE, 50), { ai.r.MA, ai.s.BEST_AGAINST_TARGET, 0 }, 30)
-    end,
     stance = function(mob)
         -- Red Mages fight up close and cast between swings. With the melee switch off (!squad sw / the panel),
         -- the melee-off rule below still sends him to casting range.
@@ -9797,28 +9742,11 @@ end
 -- Paladin: Holy Circle 5, Sentinel 30; Flash and Cure come from the spell list
 jobs[jobIds.PLD] =
 {
-    ja = function(mob)
-        addJA(mob, 5, 'HOLY_CIRCLE', ai.t.SELF, ai.c.NOT_STATUS, 'HOLY_CIRCLE')
-        addJA(mob, 30, 'SENTINEL', ai.t.SELF, ai.c.NOT_STATUS, 'SENTINEL')
-    end,
-    magic = function(mob)
-        addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'FLASH'), spell('FLASH'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 75), family('CURE'))
-    end,
 }
 
 -- Dark Knight: Arcane Circle 5, Last Resort 15, Souleater 30; Drain heals when hurt, Aspir restores MP
 jobs[jobIds.DRK] =
 {
-    ja = function(mob)
-        addJA(mob, 5, 'ARCANE_CIRCLE', ai.t.SELF, ai.c.NOT_STATUS, 'ARCANE_CIRCLE')
-        addJA(mob, 15, 'LAST_RESORT', ai.t.SELF, ai.c.NOT_STATUS, 'LAST_RESORT')
-        addJA(mob, 30, 'SOULEATER', ai.t.SELF, ai.c.NOT_STATUS, 'SOULEATER')
-    end,
-    magic = function(mob)
-        addGambit(mob, ai.t.TRIGGER_SELF_ACTION_TARGET, cond(ai.c.HPP_LT, 75), spell('DRAIN'), 30)
-        addGambit(mob, ai.t.TRIGGER_SELF_ACTION_TARGET, cond(ai.c.MPP_LT, 50), spell('ASPIR'), 60)
-    end,
 }
 
 -- Beastmaster: Courier Carrie is called by the pet loop; charm and jug items are not supported yet.
@@ -9826,9 +9754,6 @@ jobs[jobIds.DRK] =
 -- enabled on the C++ side (see petutils::SpawnPet).
 jobs[jobIds.BST] =
 {
-    ja = function(mob)
-        mob:setTrustTPSkillSettings(ai.tp.ASAP, ai.s.HIGHEST, 1000)
-    end,
 }
 
 -- Bard: Minuet and March for you and the party, ranged attacks from a distance
@@ -9887,26 +9812,6 @@ end
 
 jobs[jobIds.BRD] =
 {
-    magic = function(mob)
-        local picked = 0
-        for _, name in ipairs(SQUAD_BRD_SONGS[squadBardParty(mob)]) do
-            local song = SQUAD_BRD_SONG_INFO[name]
-            if picked < 2 and profileLevel >= song.level then
-                addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, song.effect), family(song.family))
-                picked = picked + 1
-            end
-        end
-
-        if profileLevel >= 39 then
-            addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'ELEGY'), family('ELEGY'), 30)
-        end
-        if profileLevel >= 7 then
-            addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'REQUIEM'), family('FOE_REQUIEM'), 30)
-        end
-        -- (2026-11-19, Yache, ticket kupo-4: with a bard out, monsters went unclaimed and stood still) the bard's
-        -- "ranged attack every minute" is gone: its ranged slot holds an instrument, not a weapon. It was harmless
-        -- until 0.1.46 made squad mates' ranged weapons real; from then on the bard really fired its flute.
-    end,
     -- (2026-12-06, Discord blitz: a Bard ran up to the monster and never swung) the Bard stood at MID_RANGE (6 yalms, out
     -- of melee reach) with auto-attack off, also with Range melee. Its songs reach 26 yalms now, so it fights like any
     -- melee: with the Melee switch off it stands back at 15 yalms (the melee-off rule after the stance), as other casters.
@@ -9917,13 +9822,8 @@ jobs[jobIds.BRD] =
 -- Ranger: Sharpshot 20, fires often from a distance
 jobs[jobIds.RNG] =
 {
-    ja = function(mob)
-        addJA(mob, 20, 'SHARPSHOT', ai.t.SELF, ai.c.NOT_STATUS, 'SHARPSHOT')
-        -- (2026-11-28, Discord: "a Ranger shoots every 10-12 s") 3 s: the shot's own delay paces it, as a player's /ra does
-        addGambit(mob, ai.t.TARGET, cond(ai.c.ALWAYS, 0), { ai.r.RATTACK, 0, 0 }, 3)
-    end,
     stance = function(mob)
-        mob:setAutoAttackEnabled(false)
+        -- (owner, 2026-12-07) normal attacks off: the mate's own setting (squadSpawn: !squad autoattack)
         mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.LONG_RANGE)
     end,
 }
@@ -9931,52 +9831,17 @@ jobs[jobIds.RNG] =
 -- Samurai: Third Eye 15, Hasso 25, Meditate 30
 jobs[jobIds.SAM] =
 {
-    ja = function(mob)
-        addJA(mob, 15, 'THIRD_EYE', ai.t.SELF, ai.c.HAS_TOP_ENMITY, 0)
-        addJA(mob, 25, 'HASSO', ai.t.SELF, ai.c.NOT_STATUS, 'HASSO')
-        addJA(mob, 30, 'MEDITATE', ai.t.SELF, ai.c.TP_LT, 1000)
-    end,
 }
 
 -- Ninja: Yonin 40 when holding the enemy's attention; shadows, blind and slow from the spell list
 jobs[jobIds.NIN] =
 {
-    ja = function(mob)
-        addJA(mob, 40, 'YONIN', ai.t.SELF, ai.c.HAS_TOP_ENMITY, 0)
-    end,
-    magic = function(mob, isSub)
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'COPY_IMAGE'), family('UTSUSEMI'))
-        -- (2026-12-06, Discord krazy: a BRD/NIN spent its MP on Kurayami and Hojo) the enfeebling ninjutsu only for a Ninja;
-        -- a /NIN keeps its shadows
-        if not isSub then
-            addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'BLINDNESS'), family('KURAYAMI'), 30)
-            addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'SLOW'), family('HOJO'), 30)
-        end
-    end,
 }
 
 -- Dragoon: Jump 1, Ancient Circle 5 (against dragons), High Jump 35, Super Jump 50; the pet loop calls the wyvern.
 -- Shikaree Z is the DRG trust template: its polearm TP settings and WHM-sub support spells are reused here.
 jobs[jobIds.DRG] =
 {
-    ja = function(mob)
-        addJA(mob, 5, 'ANCIENT_CIRCLE', ai.t.TARGET, ai.c.IS_ECOSYSTEM, xi.ecosystem.DRAGON)
-        addJA(mob, 1, 'JUMP', ai.t.TARGET, ai.c.ALWAYS, 0)
-        addJA(mob, 35, 'HIGH_JUMP', ai.t.TARGET, ai.c.ALWAYS, 0)
-        addJA(mob, 50, 'SUPER_JUMP', ai.t.SELF, ai.c.HAS_TOP_ENMITY, 0)
-        mob:setTrustTPSkillSettings(ai.tp.CLOSER_UNTIL_TP, ai.s.HIGHEST, 2000)
-    end,
-    magic = function(mob)
-        -- Only a DRG/WHM has these spells; a DRG/WAR simply skips the block.
-        if mob:getSubJob() ~= jobIds.WHM then
-            return
-        end
-
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'HASTE'), family('HASTE'))
-        addGambit(mob, ai.t.SELF, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
-        addGambit(mob, ai.t.PARTY, (ai.c.ERASABLE ~= nil and cond(ai.c.ERASABLE, 0) or cond(ai.c.STATUS_FLAG, xi.effectFlag.ERASABLE)), spell('ERASE'))
-        addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 50), family('CURE'))
-    end,
 }
 
 -- Summoner: Carbuncle is called by the pet loop; Blood Pacts and the other avatars are not supported yet
@@ -9987,25 +9852,6 @@ jobs[jobIds.SMN] = {}
 -- hunting for them, no set points). There is no Blue Mage trust to borrow, so it uses the plain body template.
 jobs[jobIds.BLU] =
 {
-    magic = function(mob)
-        addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 50), spell('MAGIC_FRUIT'))              -- 58
-        addGambit(mob, ai.t.PARTY, cond(ai.c.HPP_LT, 50), spell('WILD_CARROT'))              -- 30
-        addGambit(mob, ai.t.SELF, cond(ai.c.HPP_LT, 50), spell('HEALING_BREEZE'))            -- 16
-        addGambit(mob, ai.t.SELF, cond(ai.c.HPP_LT, 50), spell('POLLEN'))                    -- 1
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'DEFENSE_BOOST'), spell('COCOON'))   -- 8
-        addGambit(mob, ai.t.SELF, cond(ai.c.NOT_STATUS, 'STONESKIN'), spell('METALLIC_BODY')) -- 8
-
-        -- (only two attack spells, each on its own timer: with all of them listed it would cast without a pause)
-        local attacks = { { 38, 'JET_STREAM' }, { 38, 'UPPERCUT' }, { 26, 'SCREWDRIVER' }, { 18, 'BLUDGEON' }, { 12, 'HEAD_BUTT' },
-                          { 12, 'BATTLE_DANCE' }, { 4, 'POWER_ATTACK' }, { 4, 'SPROUT_SMACK' }, { 4, 'WILD_OATS' } }
-        local used = 0
-        for _, a in ipairs(attacks) do
-            if used < 2 and profileLevel >= a[1] then
-                used = used + 1
-                addGambit(mob, ai.t.TARGET, cond(ai.c.MPP_GTE, 30), spell(a[2]), used == 1 and 20 or 35)
-            end
-        end
-    end,
     stance = function(mob)
         mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.MELEE)
     end,
@@ -10016,17 +9862,6 @@ jobs[jobIds.BLU] =
 -- It fights up close and fires when it has something to fire.
 jobs[jobIds.COR] =
 {
-    ja = function(mob)
-        addJA(mob, 5, 'CORSAIRS_ROLL', ai.t.SELF, ai.c.NOT_STATUS, 'CORSAIRS_ROLL')
-        if profileLevel >= 14 then
-            addJA(mob, 14, 'CHAOS_ROLL', ai.t.SELF, ai.c.NOT_STATUS, 'CHAOS_ROLL')
-        else
-            addJA(mob, 11, 'HUNTERS_ROLL', ai.t.SELF, ai.c.NOT_STATUS, 'HUNTERS_ROLL')
-        end
-
-        -- (2026-11-28) 8 s, was 15: a Corsair fights up close, so it still swings between shots
-        addGambit(mob, ai.t.TARGET, cond(ai.c.ALWAYS, 0), { ai.r.RATTACK, 0, 0 }, 8)
-    end,
     stance = function(mob)
         mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.MELEE)
     end,
@@ -10057,16 +9892,9 @@ jobs[jobIds.PUP] =
 --   level    the least level a job ability needs (spells are limited by the mate's learned spells instead)
 -- A rule with anything wrong in it is skipped and logged as "[squad] ...", it never stops the mate from spawning.
 -----------------------------------
-local rulesOk, rulesData = pcall(require, 'modules/custom/lua/squad_rules_data')
-if not rulesOk then
-    if not string.find(tostring(rulesData), 'not found', 1, true) then
-        print('[squad] squad_rules_data.lua could not be read: ' .. tostring(rulesData))
-    end
-
-    rulesData = {}
-elseif type(rulesData) ~= 'table' then
-    rulesData = {}
-end
+-- (owner, 2026-12-07, the sweep) squad_rules_data.lua (the launcher's edited job rules) is no longer read: a mate's rules are its
+-- Rule Set, else the Stock set of its job (squad_default_sets.lua). The table stays for the tests' own lists.
+local rulesData = {}
 
 local function ruleArg(arg, isSub)
     if type(arg) == 'table' then
@@ -10253,6 +10081,27 @@ local function ruleAction(spec)
         end
 
         return { ai.r.ITEM, ai.s.SPECIFIC, id }
+    elseif kind == 'pet' then
+        -- (Gambits-only plan, phase 2c) a pet command: the engine asks squad_pet_rule.lua to carry it out
+        -- (owner, 2026-12-07) a named one ("CALL__GARUDA", "MANEUVER__LIGHT") carries its index too: squad_rulesets.lua R.petArg
+        local okPetRs, petRs = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local id = (okPetRs and type(petRs) == 'table' and type(petRs.petArg) == 'function') and petRs.petArg(spec[2]) or (ai.pet and ai.pet[spec[2]])
+        if id == nil or ai.r.PET == nil or type(rawget(_G, 'SquadPetRuleEngine')) ~= 'function' then
+            print(string.format('[squad] pet command %s needs a known command and the updated map server - rule skipped', tostring(spec[2])))
+            return nil
+        end
+
+        return { ai.r.PET, ai.s.SPECIFIC, id }
+    elseif kind == 'ws' then
+        -- (Gambits-only plan, phase 2b) a weapon skill: BEST = the engine's pick (the best closer when a skillchain is open,
+        -- else its opening weapon skill), or one by name
+        local id = spec[2] == 'BEST' and 0 or (xi.weaponskill and xi.weaponskill[spec[2]])
+        if id == nil or type(rawget(_G, 'SquadWsRuleEngine')) ~= 'function' then
+            print(string.format('[squad] weapon skill %s needs a known weapon skill and the updated map server - rule skipped', tostring(spec[2])))
+            return nil
+        end
+
+        return { ai.r.WS, id == 0 and ai.s.HIGHEST or ai.s.SPECIFIC, id }
     end
 
     print(string.format('[squad] unknown action %s - rule skipped', tostring(kind)))
@@ -10374,6 +10223,19 @@ local function applyRules(mob, rules, isSub)
                         and type(rawget(_G, 'SquadPactEngine')) == 'function' then
                         mob:setLocalVar('SQUAD_PACT_RULES', mob:getLocalVar('SQUAD_PACT_RULES') + 1)
                     end
+
+                    -- (Gambits-only plan, phase 2c / 2b) the set has pet commands: they decide for the pet, the squad's own
+                    -- pet loop only carries them out; it has weapon skill rules: they decide every weapon skill, the
+                    -- automatic skillchain roles leave this mate alone
+                    if condition ~= nil and type(rule.action) == 'table' and rule.action[1] == 'pet' and ai.r.PET ~= nil
+                        and type(rawget(_G, 'SquadPetRuleEngine')) == 'function' then
+                        mob:setLocalVar('SQUAD_PET_RULES', mob:getLocalVar('SQUAD_PET_RULES') + 1)
+                    end
+
+                    if condition ~= nil and type(rule.action) == 'table' and rule.action[1] == 'ws'
+                        and type(rawget(_G, 'SquadWsRuleEngine')) == 'function' then
+                        mob:setLocalVar('SQUAD_WS_RULES', mob:getLocalVar('SQUAD_WS_RULES') + 1)
+                    end
                 end
             end
         end
@@ -10455,8 +10317,9 @@ local function squadSpawn(mob)
     activeBehavior = { role = role, mode = mode }
 
     -- (Gambits v2, milestone 1) a Rule Set chosen for this mate and main job (squad_rulesets.lua) replaces the job
-    -- rules of the main AND the sub job, in its own order, untouched by role/mode.
-    -- No set chosen, or the module missing: everything below runs exactly as before.
+    -- rules of the main AND the sub job, in its own order.
+    -- (Gambits-only plan, phase 2) no set chosen: the Stock set of its main job (customSet.stock = true), the same way.
+    -- The built-in lists below run only when there is no Stock set either (squad_default_sets.lua or the module missing).
     local okRs, rulesets = pcall(require, 'modules/custom/lua/squad_rulesets')
     local customSet = okRs and type(rulesets) == 'table' and rulesets.forMob(mob) or nil
     -- (2026-11-30, the owner; Discord: a PLD with a Rule Set never healed: its magic switch was off while the card said
@@ -10466,6 +10329,29 @@ local function squadSpawn(mob)
     activeSwitches = switches
     mob:setLocalVar('SQUAD_WAKE_RULES', 0) -- (F18) counted again by applyRules; the default job rules have none
     mob:setLocalVar('SQUAD_PACT_RULES', 0) -- (2026-11-30) Blood Pact rules of the set, counted by applyRules
+    mob:setLocalVar('SQUAD_PET_RULES', 0)  -- (Gambits-only plan, phase 2c) pet commands of the set, counted by applyRules
+    -- (Gambits-only plan, owner 2026-12-07: "pet behaviour wholly in Gambits") with a set (its own or the Stock set) and a map
+    -- server that runs pet commands, ONLY the set's pet commands call, send, tend and release the pet: the squad's own pet
+    -- loops decide nothing for this mate, also when its set holds no pet command (then it has no pet). Without any set
+    -- (no Stock sets file) or on an older map server the loops run as before.
+    mob:setLocalVar('SQUAD_PET_BYRULES', (customSet ~= nil and type(rawget(_G, 'SquadPetRuleEngine')) == 'function') and 1 or 0)
+    mob:setLocalVar('SQUAD_WS_RULES', 0)   -- (Gambits-only plan, phase 2b) weapon skill rules of the set, counted by applyRules
+    -- (owner, 2026-12-07: weapon skills only by rules) with a set (its own or the Stock set) and a map server that honours it,
+    -- ONLY the set's weapon skill rules use a weapon skill: a set without one uses none (gambits_container.cpp
+    -- WeaponSkillsByRules). The skillchain roles, !squad ws and the Weapon Skills settings decide nothing for this mate.
+    local wsOnly = customSet ~= nil and type(rawget(_G, 'SquadWsOnlyRulesEngine')) == 'function'
+    mob:setLocalVar('SQUAD_WS_BYRULES', wsOnly and 1 or 0)
+    -- (owner, 2026-12-07) a mate with a set: the Summoner's built-in Rage / Ward choice is gone (squad_summoner.lua plan)
+    mob:setLocalVar('SQUAD_HAS_SET', customSet ~= nil and 1 or 0)
+    -- (Gambits-only plan, phase 2c) every squad mate answers the engine's pet command rules (squad_pet_rule.lua)
+    mob:addListener('SQUAD_PET_REQUEST', 'SQUAD_PET_REQUEST', function(m, command)
+        local okP, petRule = pcall(require, 'modules/custom/lua/squad_pet_rule')
+        if okP and type(petRule) == 'table' then
+            petRule.onRequest(m, command)
+        else
+            m:setLocalVar('SQUAD_PET_DONE', 0)
+        end
+    end)
     -- (2026-11-30) a squad Summoner answers the engine's Blood Pact rules (squad_summoner.lua S.requestFromEngine)
     if mob:getMainJob() == xi.job.SMN then
         mob:addListener('SQUAD_PACT_REQUEST', 'SQUAD_PACT_REQUEST', function(m, aim, abilityId, ruleIndex)
@@ -10496,6 +10382,26 @@ local function squadSpawn(mob)
         end
         -- (job expansion) what the set asks of the squad: managed Sneak/Trick Attack, songs for party roles (squad_jobs.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').analyse(mob, customSet.rules) end)
+        -- (pets wholly in Gambits) a job with a pet whose set holds no pet command: said once per call, so a set saved
+        -- before pet commands existed does not leave the player wondering where the pet went
+        local petJob = mob:getMainJob()
+        if mob:getLocalVar('SQUAD_PET_BYRULES') == 1 and mob:getLocalVar('SQUAD_PET_RULES') == 0
+            and (petJob == xi.job.BST or petJob == xi.job.DRG or petJob == xi.job.PUP) then
+            local petOwner = mob:getMaster()
+            if petOwner ~= nil and petOwner.printToPlayer ~= nil then
+                petOwner:printToPlayer(string.format('Squad: %s\'s Rule Set has no pet command, so it calls no pet. Add "Pet command" rules in Gambits (the Stock set shows them).',
+                    mob:getPacketName()))
+            end
+        end
+
+        -- (weapon skills only by rules) the same for a fighting job whose set holds no weapon skill rule
+        if wsOnly and mob:getLocalVar('SQUAD_WS_RULES') == 0 and (SC_MELEE[petJob] or petJob == xi.job.RNG) then
+            local wsOwner = mob:getMaster()
+            if wsOwner ~= nil and wsOwner.printToPlayer ~= nil then
+                wsOwner:printToPlayer(string.format('Squad: %s\'s Rule Set has no weapon skill rule, so it uses no weapon skills. In Gambits, open the set and press "Add weapon skill rules".',
+                    mob:getPacketName()))
+            end
+        end
     else
         pcall(function() require('modules/custom/lua/squad_jobs').analyse(mob, nil) end)
         profileLevel = mob:getMainLvl()
@@ -10516,11 +10422,13 @@ local function squadSpawn(mob)
 
     -- Melee off: the mate swings at nothing and, if its job does not already keep it at a distance, stands at casting range.
     -- Turning melee back on is only done by calling the mate again, so a job that never melees (BLM, WHM) stays that way.
-    if not hasBit(switches, SW_BIT.melee) then
+    -- (owner, 2026-12-07, second round) auto-attack is a setting of the MATE in the Squads menu (!squad autoattack: by its
+    -- job, on, off), not of a Rule Set, and it only decides the swings. It never moves the mate: where it stands is its
+    -- Range (!squad range, below) and nothing else. The job stances no longer switch auto-attack off themselves.
+    local attackMaster = mob:getMaster()
+    local attackChoice = attackMaster and attackMaster:getCharVar('SQUAD_AUTOATK_' .. mob:getLocalVar('SQUAD_ID')) or 0
+    if not SQUAD_SWITCHES.autoAttack(attackChoice, mob:getMainJob()) then
         mob:setAutoAttackEnabled(false)
-        if mob:getMobMod(xi.mobMod.TRUST_DISTANCE) == 0 then
-            mob:setMobMod(xi.mobMod.TRUST_DISTANCE, SQUAD_MELEE_OFF_YALMS) -- (2026-12-05) 15, was MID_RANGE (6 yalms)
-        end
     end
 
     -- (job expansion) the party roles chosen with !squad partyrole, for the engine's Tank/Melee/Mage/Ranged targets
@@ -10555,7 +10463,13 @@ local function squadSpawn(mob)
     -- Only Ranger and Corsair had a ranged-attack rule, so a Thief with a bow at range just stood there. The weapon
     -- is put on after this runs (squad.cpp applyEquipment), so this looks a moment later. Not for a chosen Rule Set
     -- (it has its own rules) or with the Ranged switch off; instruments never count.
+    -- (owner, 2026-12-07: ranged attacks as a Stock row) the Stock sets hold this as a rule now ("Enemy: I am out of melee
+    -- reach -> Ranged attack"), so it is added here only when that row cannot run: no set at all, or a map server without
+    -- the condition (the row was left out of the Stock set).
     local ownJob = mob:getMainJob()
+    -- (owner, 2026-12-07, second round: "unnecessary") the Stock row is gone again, and nothing is added for a mate with a
+    -- set (its own or the Stock set): it shoots when a rule of its Rule Set says so. Only a mate with no set at all (no
+    -- Stock sets file) still gets the shot here.
     if rangeYalms ~= nil and rangeYalms > 0 and customSet == nil and ownJob ~= xi.job.RNG and ownJob ~= xi.job.COR
         and hasBit(switches, SW_BIT.ranged)
         and (role == 'auto' or ROLE_KEEPS.ranged[role] ~= false) then
@@ -11221,6 +11135,34 @@ xi.squad.profileFor = function(mainJob, mainLvl, subJob, subLvl, into)
         end })
     end
 
+    -- (Gambits-only plan, phase 2) the Stock set of the main job, with the rows this bot can use (its level, its sub job):
+    -- the same rules a squad mate with no Rule Set of its own gets. The built-in lists (xi.squad.builtinProfileFor) only
+    -- when there is none.
+    local okSt, RsSt = pcall(require, 'modules/custom/lua/squad_rulesets')
+    if okSt and type(RsSt) == 'table' and type(RsSt.stockFor) == 'function' then
+        local okSet, stock = pcall(RsSt.stockFor, { job = mainJob, level = mainLvl or 1, subJob = subJob or 0, subLevel = subLvl or 0 })
+        if okSet and stock ~= nil then
+            return xi.squad.profileFromRules(mainLvl, stock.rules, into)
+        end
+    end
+
+    return xi.squad.builtinProfileFor(mainJob, mainLvl, subJob, subLvl, into)
+end
+
+-- The built-in job lists (jobs[...].ja / magic) as a gambit list, as profileFor gave them before the Stock sets. Kept until
+-- the lists are removed (phase 3): the fallback above, and the comparison of the Stock sets with them
+-- (modules/custom/tests/test_squad_stock_sets.lua).
+xi.squad.builtinProfileFor = function(mainJob, mainLvl, subJob, subLvl, into)
+    local recorder = into or { list = {} }
+    if not into then
+        function recorder:addGambit(target, condition, action)
+            self.list[#self.list + 1] = { target = target, condition = condition, action = action }
+        end
+        setmetatable(recorder, { __index = function()
+            return function() return 0 end
+        end })
+    end
+
     local savedBehavior, savedSwitches, savedLevel = activeBehavior, activeSwitches, profileLevel
     activeBehavior, activeSwitches = nil, nil
     local ok, err = pcall(function()
@@ -11276,11 +11218,12 @@ end
 xi.squad.spawnRules = squadSpawn
 -- (unified gambits, review #68 S4) the per-member settings (SQUAD_<name>_<member id> on the player) squadSpawn's rule build
 -- reads: a change to one puts a bot's or the player's rules in again (gambits_member.lua M.settingsKey). Add a new one here.
-xi.squad.MEMBER_SETTING_VARS = { 'SQUAD_AI_', 'SQUAD_SW_', 'SQUAD_DELAY_', 'SQUAD_DELAYSET_', 'SQUAD_RESTFIGHT_', 'SQUAD_RANGE_', 'SQUAD_POS_',
+-- (Gambits-only plan, N4) SQUAD_AI_ (Role / Mode) and SQUAD_SW_ (switches) are no longer read, so they are not listed
+xi.squad.MEMBER_SETTING_VARS = { 'SQUAD_DELAY_', 'SQUAD_DELAYSET_', 'SQUAD_RESTFIGHT_', 'SQUAD_RANGE_', 'SQUAD_AUTOATK_', 'SQUAD_POS_',
                                  'SQUAD_WSTP_', 'SQUAD_WS_', 'SQUAD_PROLE_' }
 
 -- (unified gambits) the !squad settings a bot player of your party takes, and the record that stands for it in those commands
-xi.squad.BOT_ACTIONS = { role = true, mode = true, sw = true, switch = true, switches = true, delay = true, restfight = true, rf = true,
+xi.squad.BOT_ACTIONS = { delay = true, restfight = true, rf = true,
                          range = true, position = true, pos = true }
 -- (review #68 S5) the member records for bots and the player (memberId, extraMembers, botMember, botAway, MEMBER_*) live in
 -- gambits_member.lua, which sets them on xi.squad for these commands and the Gambits editor

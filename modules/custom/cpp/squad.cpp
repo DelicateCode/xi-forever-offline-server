@@ -2532,6 +2532,14 @@ class SquadModule : public CPPModule
         // (2026-12-06) marker: NOT_ENEMY_ECOSYSTEM (the enemy is not of an ecosystem) and the role HEALER in a role target's
         // include / exclude (role_include / role_exclude bit 16, the target argument's bits 16-17)
         ::lua.set_function("SquadNotEcoEngine", []() -> int32 { return 1; });
+        // (Gambits-only plan, phase 2c) marker: pet rows - the subject PET (a condition about the mate's own pet), the conditions
+        // HAS_PET / NOT_HAS_PET / PET_FIGHTS_ENEMY / NOT_PET_FIGHTS_ENEMY and the pet command action (G_REACTION::PET)
+        ::lua.set_function("SquadPetRuleEngine", []() -> int32 { return 1; });
+        // (Gambits-only plan, phase 2b) marker: weapon skill rows (G_REACTION::WS as a rule action) and SC_PARTNER_READY
+        ::lua.set_function("SquadWsRuleEngine", []() -> int32 { return 1; });
+        // (owner, 2026-12-07) marker: weapon skills only by rules (local var SQUAD_WS_BYRULES: no automatic weapon skill for a
+        // member whose Rule Set holds no weapon skill row) and the conditions NOT_IN_MELEE_REACH / IN_MELEE_REACH
+        ::lua.set_function("SquadWsOnlyRulesEngine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
         // squad_ciphers.lua keeps a chosen look for later on an older one
         ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });
