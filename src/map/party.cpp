@@ -960,7 +960,11 @@ void CParty::ReloadParty()
                         alliance = memberinfo.flags & (PARTY_SECOND | PARTY_THIRD);
                         j        = 0;
                     }
-                    auto* PPartyMember = zoneutils::GetChar(memberinfo.id);
+                    // (XI: Forever Offline, 2026-12-06, Syfin: "my hp bar shows 0 ... when the sound happens at zoning"; the death
+                    // sound on Home Points, warps and zone lines since 23 Nov) while a character changes areas zoneutils::GetChar
+                    // does not find it, so its own row went out as an absent member: no HP. The game saw its own character at 0 HP
+                    // and played the death sound. A character's own row always comes from the character itself.
+                    auto* PPartyMember = memberinfo.id == PChar->id ? PChar : zoneutils::GetChar(memberinfo.id);
                     if (PPartyMember)
                     {
                         PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PPartyMember, j, memberinfo.flags, PChar->getZone());
@@ -1017,7 +1021,11 @@ void CParty::ReloadParty()
             uint8 j = 0;
             for (auto&& memberinfo : info)
             {
-                auto* PPartyMember = zoneutils::GetChar(memberinfo.id);
+                // (XI: Forever Offline, 2026-12-06, Syfin: "my hp bar shows 0 ... when the sound happens at zoning"; the death
+                // sound on Home Points, warps and zone lines since 23 Nov) while a character changes areas zoneutils::GetChar
+                // does not find it, so its own row went out as an absent member: no HP. The game saw its own character at 0 HP
+                // and played the death sound. A character's own row always comes from the character itself.
+                auto* PPartyMember = memberinfo.id == PChar->id ? PChar : zoneutils::GetChar(memberinfo.id);
                 if (PPartyMember)
                 {
                     PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PPartyMember, j, memberinfo.flags, PChar->getZone());
@@ -1101,7 +1109,11 @@ void CParty::ReloadPartyMembers(CCharEntity* PChar)
             alliance = memberinfo.flags & (PARTY_SECOND | PARTY_THIRD);
             j        = 0;
         }
-        CCharEntity* PPartyMember = zoneutils::GetChar(memberinfo.id);
+        // (XI: Forever Offline, 2026-12-06, Syfin: "my hp bar shows 0 ... when the sound happens at zoning"; the death
+        // sound on Home Points, warps and zone lines since 23 Nov) while a character changes areas zoneutils::GetChar
+        // does not find it, so its own row went out as an absent member: no HP. The game saw its own character at 0 HP
+        // and played the death sound. A character's own row always comes from the character itself.
+        CCharEntity* PPartyMember = memberinfo.id == PChar->id ? PChar : zoneutils::GetChar(memberinfo.id);
         if (PPartyMember)
         {
             PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PPartyMember, j, memberinfo.flags, PChar->getZone());
