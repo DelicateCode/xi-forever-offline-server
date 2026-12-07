@@ -25,10 +25,17 @@ zoneObject.onZoneIn = function(player, prevZone)
     local day = JstDayOfTheMonth()
 
     -- Retail start/end dates vary, set to Dec 5th through Jan 5th.
-    if
-        (month == 12 and day >= 5) or
-        (month == 1 and day <= 5)
-    then
+    -- (XI: Forever Offline, 2026-12-06, Torvo: "I have the Starlight Celebration turned off, but I still hear xmas
+    -- music in jeuno") the Starlight music follows the launcher's Seasonal events setting and its Starlight
+    -- Celebration switch (xi.starlight.isActive, starlight_smilebringers.lua); the dates below only without it
+    local starlight
+    if xi.starlight and xi.starlight.isActive then
+        starlight = xi.starlight.isActive()
+    else
+        starlight = (month == 12 and day >= 5) or (month == 1 and day <= 5)
+    end
+
+    if starlight then
         player:changeMusic(xi.musicSlot.ZONE_DAY, 239)
         player:changeMusic(xi.musicSlot.ZONE_NIGHT, 239)
     end

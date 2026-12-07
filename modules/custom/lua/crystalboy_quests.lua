@@ -75,6 +75,17 @@ local bags =
             'WARDROBE5', 'WARDROBE6', 'WARDROBE7', 'WARDROBE8' },
 }
 
+-- (2026-12-06, Minx: "full bags checked on ... my mog sack is 0/0") The Phoenix merge of 30 Nov renamed the bags
+-- (MOGSACK -> MOG_SACK, WARDROBE2 -> WARDROBE_2, ...). The names below are the old ones, so xi.inv[name] was nil and
+-- every renamed bag was skipped: full bags opened only the inventory and Wardrobe 1, Steel and Silver stopped earning
+-- their bags, and a classic character's Case and Wardrobes 2-8 stayed open. A bag is looked up by either name.
+local INV_NAMES = { MOGSAFE = 'MOG_SAFE', MOGSATCHEL = 'MOG_SATCHEL', MOGSACK = 'MOG_SACK', MOGCASE = 'MOG_CASE',
+    WARDROBE2 = 'WARDROBE_2', WARDROBE3 = 'WARDROBE_3', WARDROBE4 = 'WARDROBE_4', WARDROBE5 = 'WARDROBE_5',
+    WARDROBE6 = 'WARDROBE_6', WARDROBE7 = 'WARDROBE_7', WARDROBE8 = 'WARDROBE_8' }
+local function invOf(name)
+    return xi.inv[name] or xi.inv[INV_NAMES[name] or '']
+end
+
 local CRYSTAL_BOY = 8100
 
 -- Rewards for finishing a Recollection (a Game Boy game) in the Crystal Boy, handed over by Bluffnix once per character.
@@ -610,7 +621,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     if bags.full(player) then
         local opened = false
         for _, name in ipairs(bags.all) do
-            local loc  = xi.inv[name]
+            local loc  = invOf(name)
             local size = loc and player:getContainerSize(loc) or 80
             if size < 80 then
                 player:changeContainerSize(loc, 80 - size)
@@ -662,7 +673,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                              { 'WARDROBE5', 0, 'Mog Wardrobe 5' }, { 'WARDROBE6', 0, 'Mog Wardrobe 6' },
                              { 'WARDROBE7', 0, 'Mog Wardrobe 7' } }
             for _, b in ipairs(earned) do
-                local loc = xi.inv[b[1]]
+                local loc = invOf(b[1])
                 if loc and player:getContainerSize(loc) > b[2] then
                     if bags.shrink(player, loc, b[2]) then
                         shrunk[#shrunk + 1] = b[3]
@@ -674,7 +685,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
 
             local regrown = {}
             for _, b in ipairs(earned) do
-                local loc = xi.inv[b[1]]
+                local loc = invOf(b[1])
                 if loc and b[1] ~= 'INVENTORY' and b[1] ~= 'MOGSATCHEL' and b[1] ~= 'MOGSACK'
                     and player:getContainerSize(loc) < b[2] then
                     player:changeContainerSize(loc, b[2] - player:getContainerSize(loc))
@@ -727,7 +738,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         -- default is 80, so without this they were all open. Only empty bags on a first log in: bags never shrink.
         if firstLogin then
             for _, name in ipairs({ 'MOGCASE', 'WARDROBE', 'WARDROBE2', 'WARDROBE3', 'WARDROBE4', 'WARDROBE5', 'WARDROBE6', 'WARDROBE7', 'WARDROBE8' }) do
-                local loc  = xi.inv[name]
+                local loc  = invOf(name)
                 local size = loc and player:getContainerSize(loc) or 0
                 if size > 0 and player:getFreeSlotsCount(loc) >= size then
                     player:changeContainerSize(loc, -size)
