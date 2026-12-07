@@ -1087,8 +1087,8 @@ local function flags(set, charId)
     return f
 end
 
--- the squad mates, then (unified gambits) the gambit-engine members: you (slot 99) and the engine-run bots of your party
--- (slots 100 +), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
+-- the squad mates, then (unified gambits) the gambit-engine members: you (slot 99) and the bots of your party
+-- (slot = the bot's character id), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
 local function squadOf(player)
     local list = (GetSquad and GetSquad(player:getID())) or {}
     if xi and xi.squad and type(xi.squad.extraMembers) == 'function' and type(rawget(_G, 'GambitsUnifiedEngine')) == 'function' then
