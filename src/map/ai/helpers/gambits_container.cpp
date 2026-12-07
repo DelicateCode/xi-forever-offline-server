@@ -89,15 +89,15 @@ auto HasStatusEffectTier(const CBattleEntity* target, uint32 arg) -> bool
 // battle target is none: EnSpellAgainstTargetWeakness read its resistances through a null pointer), and nothing while that
 // element's Enspell (I or II) is already on. Another element's Enspell is replaced (Enspells overwrite each other), so the
 // rule needs no condition: "Self: Always -> Best Enspell for its weakness".
-auto EnspellForWeakness(CTrustEntity* POwner) -> Maybe<SpellID>
+auto EnspellForWeakness(CBattleEntity* POwner, CMobSpellContainer* spells) -> Maybe<SpellID>
 {
     CBattleEntity* PEnemy = POwner != nullptr ? POwner->GetBattleTarget() : nullptr;
-    if (PEnemy == nullptr || POwner->SpellContainer == nullptr || POwner->StatusEffectContainer == nullptr)
+    if (PEnemy == nullptr || spells == nullptr || POwner->StatusEffectContainer == nullptr)
     {
         return std::nullopt;
     }
 
-    const auto spell = POwner->SpellContainer->EnSpellAgainstTargetWeakness(PEnemy);
+    const auto spell = spells->EnSpellAgainstTargetWeakness(PEnemy);
     if (!spell.has_value())
     {
         return std::nullopt;
@@ -327,7 +327,7 @@ auto SquadRollRadius(const CBattleEntity* PCaster, const CAbility* PAbility) -> 
 // before a target is chosen (a specific spell, or the best of a family), as the reach it gives the rule. A rule made only of
 // spells, or only of job abilities, counts; a spell picked against the target, a ranged attack or a mix gives no reach (the
 // inherited 15). Songs and job abilities with an area only count when the area reach is retail (areaRetail).
-auto RuleSpellReach(CTrustEntity* POwner, const Gambit_t& gambit, const bool areaRetail) -> std::optional<reach::SpellReach>
+auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gambit_t& gambit, const bool areaRetail) -> std::optional<reach::SpellReach>
 {
     const Action_t* first       = nullptr;
     bool            allSpells   = true;
@@ -364,7 +364,7 @@ auto RuleSpellReach(CTrustEntity* POwner, const Gambit_t& gambit, const bool are
         return PAbility != nullptr ? reach::FromAbilityData(static_cast<uint16_t>(PAbility->getValidTarget()), SquadRollRadius(POwner, PAbility)) : std::nullopt;
     }
 
-    if (POwner->SpellContainer == nullptr)
+    if (spells == nullptr)
     {
         return std::nullopt;
     }
@@ -372,11 +372,11 @@ auto RuleSpellReach(CTrustEntity* POwner, const Gambit_t& gambit, const bool are
     Maybe<SpellID> spellId = std::nullopt;
     if (first->select == G_SELECT::SPECIFIC)
     {
-        spellId = POwner->SpellContainer->GetAvailable(static_cast<SpellID>(first->select_arg));
+        spellId = spells->GetAvailable(static_cast<SpellID>(first->select_arg));
     }
     else if (first->select == G_SELECT::HIGHEST)
     {
-        spellId = POwner->SpellContainer->GetBestAvailable(static_cast<SPELLFAMILY>(first->select_arg));
+        spellId = spells->GetBestAvailable(static_cast<SPELLFAMILY>(first->select_arg));
     }
 
     const CSpell* PSpell = spellId.has_value() ? spell::GetSpell(spellId.value()) : nullptr;
@@ -490,7 +490,7 @@ void CGambitsContainer::RemoveAllGambits()
 auto CGambitsContainer::ReactionPassDue(const bool busy) -> bool
 {
     namespace rx = squad::reaction;
-    const bool squadMate = POwner->GetLocalVar("SQUAD_ID") != 0;
+    const bool squadMate = m_Host->SquadRules();
     auto*      PTarget   = POwner->GetBattleTarget();
     uintptr_t  actionKey = 0;
     if (squadMate && PTarget != nullptr && PTarget->PAI != nullptr &&
@@ -530,7 +530,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // (F18) resting in a fight works like the support pass for everything but the rule filter: no weapon skills, no SA/TA
     const bool supportOnly = supportOnlyIn || wakeOnly;
 
-    auto* controller      = static_cast<CTrustController*>(POwner->PAI->GetController());
+    auto* controller      = m_Host.get();
     uint8 currentPartyPos = controller->GetPartyPosition();
     auto  position_offset = static_cast<std::chrono::milliseconds>(currentPartyPos * 100);
 
@@ -607,7 +607,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // request from the player found it busy: squad_requests.lua sets SQUAD_REQ_HOLD (os.time() epoch seconds) a few seconds
     // ahead and renews it each second while the request waits, so the rules start nothing new and the request gets the next
     // free moment. It runs out by itself; 0 (every other trust) changes nothing.
-    if (POwner->GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds() && POwner->GetLocalVar("SQUAD_ID") != 0)
+    if (POwner->GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds() && m_Host->SquadRules())
     {
         co_return;
     }
@@ -620,7 +620,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // XI: Forever Offline (2026-12-04, Discord Jaymz, squad_tp_rule.h) a squad mate's rule that reads its own TP (Self: TP >= 1000
     // -> Berserk) and could act now holds the weapon skill for this pass, so the rules run first; at most MaxHoldSeconds in a row
     bool tpRuleHold = false;
-    if (!supportOnly && POwner->health.tp >= 1000 && POwner->GetLocalVar("SQUAD_ID") != 0)
+    if (!supportOnly && POwner->health.tp >= 1000 && m_Host->SquadRules())
     {
         const uint32 now   = nowSeconds();
         const uint32 since = POwner->GetLocalVar("SQUAD_TPRULE_HOLD");
@@ -641,7 +641,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     }
 
     // XI: Forever Offline (Squad healer range): squad mates' spell rules reach party members as far as the spell does
-    const bool squadMate = POwner->GetLocalVar("SQUAD_ID") != 0;
+    const bool squadMate = m_Host->SquadRules();
 
     // XI: Forever Offline: the area reach of party effects (map.TRUST_AOE_RANGE) and the clock the rest of a rule counts in
     const bool    areaRetail = TrustAoeRetail();
@@ -681,7 +681,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         }
 
         // (other trusts only need the reach under the retail area range; squad mates always had it)
-        const auto ruleSpell = (squadMate || areaRetail) ? RuleSpellReach(POwner, gambit, areaRetail) : std::nullopt;
+        const auto ruleSpell = (squadMate || areaRetail) ? RuleSpellReach(POwner, Spells(), gambit, areaRetail) : std::nullopt;
 
         // XI: Forever Offline: a rule that spreads an area effect from its caster (Protectra, a song, a roll) and keeps acting on
         // a member the area does not reach rests for that member (gambits_backoff.h). Only under the retail area range:
@@ -738,7 +738,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         else if (targetType == G_TARGET::PARTY)
         {
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember))
                     {
@@ -752,7 +752,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             // XI: Forever Offline: the same members as PARTY (alive, same zone, within 15 yalms), tried from the lowest HP%
             // up; equal HP% keeps party order. The first one whose conditions all match is the target.
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember))
                     {
@@ -768,7 +768,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         }
         else if (targetType == G_TARGET::MASTER)
         {
-            potentialTargets.push_back(POwner->PMaster);
+            potentialTargets.push_back(Master());
         }
         else if (targetType == G_TARGET::PARTY_DEAD)
         {
@@ -776,7 +776,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             if (mob != nullptr)
             {
                 // clang-format off
-                    static_cast<CCharEntity*>(POwner->PMaster)->ForParty([&](CBattleEntity* PMember) {
+                    Master()->ForParty([&](CBattleEntity* PMember) {
                         if (PMember->isDead())
                         {
                             potentialTargets.push_back(PMember);
@@ -810,7 +810,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
             const auto include = static_cast<uint8>(RoleBit(targetType) | gambit.role_include);
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember) && anyRole(PMember, include) && !anyRole(PMember, gambit.role_exclude))
                     {
@@ -822,7 +822,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         else if (targetType == G_TARGET::TANK)
         {
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     // XI: Forever Offline (job expansion): a role the squad set for a member (!squad partyrole) decides; without
                     // one, the main job (2026-12-01: one role per job, several roles possible: InRole, squad_party_role.h)
@@ -836,7 +836,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         else if (targetType == G_TARGET::MELEE)
         {
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Melee))
                     {
@@ -848,7 +848,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         else if (targetType == G_TARGET::RANGED)
         {
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Ranged))
                     {
@@ -860,7 +860,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         else if (targetType == G_TARGET::CASTER)
         {
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Mage))
                     {
@@ -873,7 +873,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         {
             // XI: Forever Offline (2026-12-03, Discord Zariyah): the party's healers (role Healer, else White Mage)
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember) && InRole(PMember, squad::partyrole::Healer))
                     {
@@ -887,7 +887,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             if (auto* PMob = dynamic_cast<CMobEntity*>(POwner->GetBattleTarget()))
             {
                 // clang-format off
-                    static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                    Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                     {
                         if (isValidMember(target, PMember) &&
                             PMob->PEnmityContainer->GetHighestEnmity() == PMember)
@@ -925,7 +925,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         else if (targetType == G_TARGET::CURILLA)
         {
             // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (isValidMember(target, PMember))
                     {
@@ -987,11 +987,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         {
             if (action.select == G_SELECT::SPECIFIC)
             {
-                return POwner->SpellContainer->GetAvailable(static_cast<SpellID>(action.select_arg));
+                return Spells()->GetAvailable(static_cast<SpellID>(action.select_arg));
             }
             else if (action.select == G_SELECT::HIGHEST)
             {
-                return POwner->SpellContainer->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
+                return Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
             }
             else if (action.select == G_SELECT::LOWEST)
             {
@@ -1000,23 +1000,23 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else if (action.select == G_SELECT::BEST_INDI)
             {
-                auto* PMaster = static_cast<CCharEntity*>(POwner->PMaster);
-                return POwner->SpellContainer->GetBestIndiSpell(PMaster);
+                auto* PMaster = Master();
+                return Spells()->GetBestIndiSpell(PMaster);
             }
             else if (action.select == G_SELECT::ENTRUSTED)
             {
-                auto* PMaster = static_cast<CCharEntity*>(POwner->PMaster);
+                auto* PMaster = Master();
                 // Entrusted spells target master
-                return POwner->SpellContainer->GetBestEntrustedSpell(PMaster);
+                return Spells()->GetBestEntrustedSpell(PMaster);
             }
             else if (action.select == G_SELECT::BEST_AGAINST_TARGET)
             {
                 auto spell_to_cast = static_cast<SpellID>(action.select_arg);
-                return POwner->SpellContainer->GetBestAgainstTargetWeakness(resolvedTarget, spell_to_cast);
+                return Spells()->GetBestAgainstTargetWeakness(resolvedTarget, spell_to_cast);
             }
             else if (action.select == G_SELECT::DEF_BAR_ELEMENT)
             {
-                auto maybeSpellId = POwner->SpellContainer->GetAvailable(SpellID::Barfire);
+                auto maybeSpellId = Spells()->GetAvailable(SpellID::Barfire);
                 auto element      = POwner->GetLocalVar("[Gambit]CastElement");
 
                 if (element != 0)
@@ -1049,27 +1049,27 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else if (action.select == G_SELECT::STORM_DAY)
             {
-                return POwner->SpellContainer->GetStormDay();
+                return Spells()->GetStormDay();
             }
             else if (action.select == G_SELECT::HELIX_DAY)
             {
-                return POwner->SpellContainer->GetHelixDay();
+                return Spells()->GetHelixDay();
             }
             else if (action.select == G_SELECT::EN_MOB_WEAKNESS)
             {
-                return EnspellForWeakness(POwner); // (R17) none without an enemy or while that Enspell is on
+                return EnspellForWeakness(POwner, Spells()); // (R17) none without an enemy or while that Enspell is on
             }
             else if (action.select == G_SELECT::STORM_MOB_WEAKNESS)
             {
-                return POwner->SpellContainer->StormDayAgainstTargetWeakness(resolvedTarget);
+                return Spells()->StormDayAgainstTargetWeakness(resolvedTarget);
             }
             else if (action.select == G_SELECT::HELIX_MOB_WEAKNESS)
             {
-                return POwner->SpellContainer->HelixAgainstTargetWeakness(resolvedTarget);
+                return Spells()->HelixAgainstTargetWeakness(resolvedTarget);
             }
             else if (action.select == G_SELECT::RANDOM)
             {
-                return POwner->SpellContainer->GetSpell();
+                return Spells()->GetSpell();
             }
             else if (action.select == G_SELECT::MB_ELEMENT)
             {
@@ -1213,7 +1213,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     // Fallback to original, keeps existing behavior for selection
                     if (action.select == G_SELECT::SPECIFIC)
                     {
-                        auto spell_id = POwner->SpellContainer->GetAvailable(static_cast<SpellID>(action.select_arg));
+                        auto spell_id = Spells()->GetAvailable(static_cast<SpellID>(action.select_arg));
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1221,7 +1221,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::HIGHEST)
                     {
-                        auto spell_id = POwner->SpellContainer->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
+                        auto spell_id = Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
                         // XI: Forever Offline (2026-12-03, Discord Y'shtola; the owner: try it) out of combat, Protectra / Shellra are
                         // left to the squad mate with the highest tier: a /WHM no longer casts its lower one first
                         if (spell_id.has_value() && squadMate && supportOnly && !wakeOnly && HigherAreaBuffElsewhere(spell_id.value()))
@@ -1235,8 +1235,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::BEST_INDI)
                     {
-                        auto* PMaster  = static_cast<CCharEntity*>(POwner->PMaster);
-                        auto  spell_id = POwner->SpellContainer->GetBestIndiSpell(PMaster);
+                        auto* PMaster  = Master();
+                        auto  spell_id = Spells()->GetBestIndiSpell(PMaster);
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1244,8 +1244,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::ENTRUSTED)
                     {
-                        auto* PMaster  = static_cast<CCharEntity*>(POwner->PMaster);
-                        auto  spell_id = POwner->SpellContainer->GetBestEntrustedSpell(PMaster);
+                        auto* PMaster  = Master();
+                        auto  spell_id = Spells()->GetBestEntrustedSpell(PMaster);
                         target         = PMaster;
                         if (spell_id.has_value())
                         {
@@ -1255,7 +1255,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     else if (action.select == G_SELECT::BEST_AGAINST_TARGET)
                     {
                         auto spell_to_cast = static_cast<SpellID>(action.select_arg);
-                        auto spell_id      = POwner->SpellContainer->GetBestAgainstTargetWeakness(target, spell_to_cast);
+                        auto spell_id      = Spells()->GetBestAgainstTargetWeakness(target, spell_to_cast);
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1263,7 +1263,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::DEF_BAR_ELEMENT)
                     {
-                        auto maybeSpellId = POwner->SpellContainer->GetAvailable(SpellID::Barfire);
+                        auto maybeSpellId = Spells()->GetAvailable(SpellID::Barfire);
                         auto element      = POwner->GetLocalVar("[Gambit]CastElement");
 
                         if (element != 0)
@@ -1300,7 +1300,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::STORM_DAY)
                     {
-                        auto spell_id = POwner->SpellContainer->GetStormDay();
+                        auto spell_id = Spells()->GetStormDay();
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1308,7 +1308,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::HELIX_DAY)
                     {
-                        auto spell_id = POwner->SpellContainer->GetHelixDay();
+                        auto spell_id = Spells()->GetHelixDay();
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1316,7 +1316,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::EN_MOB_WEAKNESS)
                     {
-                        auto spell_id = EnspellForWeakness(POwner); // (R17)
+                        auto spell_id = EnspellForWeakness(POwner, Spells()); // (R17)
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(POwner->entityId(), spell_id.value()) || executedAnyAction;
@@ -1324,7 +1324,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::STORM_MOB_WEAKNESS)
                     {
-                        auto spell_id = POwner->SpellContainer->StormDayAgainstTargetWeakness(target);
+                        auto spell_id = Spells()->StormDayAgainstTargetWeakness(target);
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(POwner->entityId(), spell_id.value()) || executedAnyAction;
@@ -1332,7 +1332,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::HELIX_MOB_WEAKNESS)
                     {
-                        auto spell_id = POwner->SpellContainer->HelixAgainstTargetWeakness(target);
+                        auto spell_id = Spells()->HelixAgainstTargetWeakness(target);
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1340,7 +1340,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::RANDOM)
                     {
-                        auto spell_id = POwner->SpellContainer->GetSpell();
+                        auto spell_id = Spells()->GetSpell();
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1696,7 +1696,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     "sp40"
                 };
 
-                if (POwner->loc.zone == nullptr || !POwner->PMaster || POwner->PAI->PathFind->IsFollowingPath())
+                if (POwner->loc.zone == nullptr || !Master() || m_Host->IsFollowingPath())
                 {
                     continue;
                 }
@@ -1801,7 +1801,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
         return false;
     }
 
-    auto*             controller = static_cast<CTrustController*>(POwner->PAI->GetController());
+    auto*             controller = m_Host.get();
     std::vector<bool> predicateResults;
 
     // Iterate and collect results from all predicates in the group
@@ -2043,7 +2043,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // (2026-11-30, the owner: after Call all, the WHM came out first and cast Protectra before the others were
                 // there, then again for each one) not while the squad is still coming out: squad.lua's callMate sets
                 // SQUAD_SETTLE_UNTIL on you (epoch seconds) a few seconds past each mate's arrival
-                auto*      PMaster  = POwner->PMaster;
+                auto*      PMaster  = Master();
                 const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
                 predicateResults.push_back(!settling && !POwner->PAI->IsEngaged() && (PMaster == nullptr || !PMaster->PAI->IsEngaged()));
                 continue;
@@ -2093,7 +2093,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             {
                 // (2026-12-05) "Also out of combat": always true in a fight. Between fights (the out-of-combat pass) it waits,
                 // as OUT_OF_COMBAT does, while the squad is still coming out (SQUAD_SETTLE_UNTIL, squad.lua callMate)
-                auto*      PMaster  = POwner->PMaster;
+                auto*      PMaster  = Master();
                 const bool fighting = POwner->PAI->IsEngaged() || (PMaster != nullptr && PMaster->PAI->IsEngaged());
                 const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
                 predicateResults.push_back(fighting || !settling);
@@ -2417,7 +2417,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const int    threshold = static_cast<int>((predicate.condition_arg >> 16) & 0xFF);
                 const int    op        = static_cast<int>((predicate.condition_arg >> 24) & 0x7);
                 int          count     = 0;
-                if (auto* PMaster = dynamic_cast<CCharEntity*>(POwner->PMaster); PMaster != nullptr)
+                if (auto* PMaster = Master(); PMaster != nullptr)
                 {
                     // clang-format off
                     PMaster->ForPartyWithTrusts([&](CBattleEntity* PMember)
@@ -2459,7 +2459,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const int    threshold = static_cast<int>((predicate.condition_arg >> 16) & 0xFF);
                 const int    op        = static_cast<int>((predicate.condition_arg >> 24) & 0x7);
                 int          count     = 0;
-                auto*        PMaster   = dynamic_cast<CCharEntity*>(POwner->PMaster);
+                auto*        PMaster   = Master();
                 const auto*  PEnemy    = POwner->GetBattleTarget();
                 if (PMaster != nullptr && PEnemy != nullptr && !PEnemy->isDead())
                 {
@@ -2492,7 +2492,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::VAL_URIEL_CHECK:
             {
                 bool  canUseUriel = false;
-                auto* PMaster     = dynamic_cast<CCharEntity*>(POwner->PMaster);
+                auto* PMaster     = Master();
                 auto* PMob        = dynamic_cast<CMobEntity*>(PMaster->GetBattleTarget());
 
                 if (PMob != nullptr && PMob->PEnmityContainer != nullptr)
@@ -2650,7 +2650,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
             {
                 bool result = false;
                 // clang-format off
-                static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
                 {
                     if (tp_value <= 1000) // If the value provided by the script is missing or too low
                     {
@@ -2787,7 +2787,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
             }
             case G_SELECT::SPECIAL_AYAME:
             {
-                auto* PMaster                = static_cast<CCharEntity*>(POwner->PMaster);
+                auto* PMaster                = Master();
                 auto* PMasterController      = static_cast<CPlayerController*>(PMaster->PAI->GetController());
                 auto* PMasterLastWeaponSkill = PMasterController->getLastWeaponSkill();
 
@@ -2899,7 +2899,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
 
     if (chosen_skill)
     {
-        auto* controller = static_cast<CTrustController*>(POwner->PAI->GetController());
+        auto* controller = m_Host.get();
         if (chosen_skill->skill_type == G_REACTION::WS)
         {
             CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(chosen_skill->skill_id);
@@ -3031,7 +3031,7 @@ auto CGambitsContainer::InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, con
 // reached). Players (and bots) count when they have the TP: they choose their own weapon skills.
 auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const -> bool
 {
-    auto* PMaster = dynamic_cast<CCharEntity*>(POwner->PMaster);
+    auto* PMaster = Master();
     if (PMaster == nullptr || target == nullptr)
     {
         return false;
@@ -3047,15 +3047,16 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             return;
         }
 
+        // (unified gambits) a member the gambit engine runs (ContainerOf: a trust): its weapon skill settings say whether it closes
         if (PMember->objtype == TYPE_TRUST)
         {
-            const auto* PController = dynamic_cast<CTrustController*>(PMember->PAI->GetController());
-            if (PController == nullptr || PController->m_GambitsContainer == nullptr)
+            const auto* POther = ContainerOf(PMember);
+            if (POther == nullptr)
             {
                 return;
             }
 
-            const auto& other = *PController->m_GambitsContainer;
+            const auto& other = *POther;
             if (other.tp_skills.empty() || other.tp_trigger == G_TP_TRIGGER::OPENER || other.tp_trigger == G_TP_TRIGGER::OPEN_AT_TP)
             {
                 return;
@@ -3183,7 +3184,7 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
         return true;
     }
 
-    auto* controller = static_cast<CTrustController*>(POwner->PAI->GetController());
+    auto* controller = m_Host.get();
     return controller->WeaponSkill(wsTarget->entityId(), PWeaponSkill->getID());
 }
 
@@ -3316,7 +3317,7 @@ auto CGambitsContainer::CloserOpening(const CBattleEntity* target) const -> std:
 auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> bool
 {
     auto* PSpell  = spell::GetSpell(spellId);
-    auto* PMaster = dynamic_cast<CCharEntity*>(POwner->PMaster);
+    auto* PMaster = Master();
     if (PSpell == nullptr || PMaster == nullptr)
     {
         return false;
@@ -3352,7 +3353,7 @@ auto CGambitsContainer::PartyHasHealer() -> bool
 {
     bool hasHealer = false;
     // clang-format off
-        static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+        Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
         {
             auto jobType = PMember->GetMJob();
 
@@ -3370,7 +3371,7 @@ auto CGambitsContainer::PartyHasTank() -> bool
 {
     bool hasTank = false;
     // clang-format off
-        static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
+        Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
         {
             auto       jobType = PMember->GetMJob();
             const auto role    = squadRole(PMember); // XI: Forever Offline (job expansion): an explicit squad party role decides
@@ -3420,7 +3421,7 @@ auto CGambitsContainer::EstimatedCastTime(CSpell* PSpell) const -> timer::durati
 // Light and dark have no -ga: a target weakest to them gets the fallback.
 auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<SpellID>
 {
-    if (target == nullptr || POwner->SpellContainer == nullptr)
+    if (target == nullptr || Spells() == nullptr)
     {
         return std::nullopt;
     }
@@ -3448,7 +3449,7 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<S
     {
         if (target->getMod(mod) == weakest)
         {
-            if (auto spell = POwner->SpellContainer->GetBestAvailable(family))
+            if (auto spell = Spells()->GetBestAvailable(family))
             {
                 return spell;
             }
@@ -3459,7 +3460,7 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<S
     uint16         bestCost = 0;
     for (const auto& [mod, family] : elements)
     {
-        if (const auto spell = POwner->SpellContainer->GetBestAvailable(family))
+        if (const auto spell = Spells()->GetBestAvailable(family))
         {
             if (const CSpell* PSpell = spell::GetSpell(*spell); PSpell != nullptr && PSpell->getMPCost() > bestCost)
             {
@@ -3488,7 +3489,7 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<S
 // as value x 100 + 10000000; the reach is trust_controller.cpp's CampFightRadius, 20 yalms, plus the monster's hitbox)
 auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> bool
 {
-    if (PEntity == nullptr || POwner->GetLocalVar("SQUAD_ID") == 0 || POwner->GetLocalVar("SQUAD_CAMP") == 0)
+    if (PEntity == nullptr || !m_Host->SquadRules() || POwner->GetLocalVar("SQUAD_CAMP") == 0)
     {
         return true;
     }
@@ -3504,7 +3505,7 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
 {
     namespace at = squad::addtarget;
     std::vector<CBattleEntity*> out;
-    auto*                       PMaster = dynamic_cast<CCharEntity*>(POwner->PMaster);
+    auto*                       PMaster = Master();
     if (PMaster == nullptr)
     {
         return out;
@@ -3589,7 +3590,7 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
 // lower tier is used when the capped one is missing, short of MP, recasting, or too slow for the window.
 auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTier) -> Maybe<SpellID>
 {
-    if (target == nullptr || POwner->SpellContainer == nullptr)
+    if (target == nullptr || Spells() == nullptr)
     {
         return std::nullopt;
     }
@@ -3686,10 +3687,10 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
                 continue;
             }
 
-            for (const auto id : POwner->SpellContainer->m_damageList)
+            for (const auto id : Spells()->m_damageList)
             {
                 CSpell* PSpell = spell::GetSpell(id);
-                if (PSpell == nullptr || PSpell->getSpellFamily() != family || !POwner->SpellContainer->GetAvailable(id).has_value())
+                if (PSpell == nullptr || PSpell->getSpellFamily() != family || !Spells()->GetAvailable(id).has_value())
                 {
                     continue;
                 }
@@ -3853,7 +3854,7 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
 
     // the ability's own target, as the rule path picks it (Sneak/Trick Attack: the mate itself)
     CBattleEntity* abilityTarget = PAbility->getValidTarget() == xi::TargetType::Self ? static_cast<CBattleEntity*>(POwner) : target;
-    auto*          controller    = static_cast<CTrustController*>(POwner->PAI->GetController());
+    auto*          controller    = m_Host.get();
     if (!controller->Ability(abilityTarget->entityId(), ability))
     {
         return false; // (refused: the rule pass may still try it, as before)

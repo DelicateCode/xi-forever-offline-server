@@ -27,6 +27,7 @@
 #include <common/types/hash_map.h>
 
 #include "gambits_backoff.h"
+#include "gambits_host.h"
 #include "squad_add_target.h"
 
 #include "ai/ai_container.h"
@@ -403,6 +404,14 @@ class CGambitsContainer
 public:
     CGambitsContainer(CTrustEntity* trust)
     : POwner(trust)
+    , m_Host(MakeTrustHost(trust))
+    {
+    }
+
+    // XI: Forever Offline (unified gambits): the same engine for another kind of owner, through its host (gambits_host.h)
+    CGambitsContainer(CBattleEntity* owner, std::unique_ptr<IGambitsHost> host)
+    : POwner(owner)
+    , m_Host(std::move(host))
     {
     }
 
@@ -417,6 +426,12 @@ public:
     // supportOnly (XI: Forever Offline, B3b): out of combat, only the support rules (gambits_support.h)
     // wakeOnly (F18): resting in a fight, only the rules marked "Wake to act" (G_CONDITION::WAKE); one that acts stands the mate up for that action only
     auto Tick(timer::time_point tick, bool supportOnly = false, bool wakeOnly = false) -> Task<void>;
+
+    // XI: Forever Offline (unified gambits): the real player the owner answers to (a trust's master)
+    auto Master() const -> CCharEntity*
+    {
+        return m_Host->Master();
+    }
     // XI: Forever Offline (2026-12-03, Discord Kupo Nut): a mate resting in a fight is disengaged, so it has no battle target and a
     // "Wake to act" rule against the enemy (a nuke) never found one. The controller puts the fight's monster here for the wake pass.
     CBattleEntity* WakeTarget = nullptr;
@@ -471,8 +486,15 @@ private:
     // next 2-3 s pass. busy: the mate is in an action state now
     auto ReactionPassDue(bool busy) -> bool;
 
-    CTrustEntity*         POwner;
-    timer::time_point     m_lastAction;
+    // XI: Forever Offline (unified gambits): the owner's spells (a trust's mob spell list)
+    auto Spells() const -> CMobSpellContainer*
+    {
+        return m_Host->Spells();
+    }
+
+    CBattleEntity*                POwner;
+    std::unique_ptr<IGambitsHost> m_Host; // XI: Forever Offline (unified gambits): who the owner answers to, its spells, its actions
+    timer::time_point             m_lastAction;
     std::vector<Gambit_t> gambits;
     uintptr_t             m_reactionKey{ 0 }; // (the enemy action an early pass was already run for)
 

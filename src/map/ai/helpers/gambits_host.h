@@ -1,0 +1,87 @@
+/*
+===========================================================================
+
+  Copyright (c) 2026 LandSandBoat Dev Teams
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see http://www.gnu.org/licenses/
+
+===========================================================================
+*/
+
+#pragma once
+
+#include "common/cbasetypes.h"
+#include "common/timer.h"
+#include "entities/entity_id.h"
+
+#include <memory>
+#include <optional>
+
+class CBaseEntity;
+class CBattleEntity;
+class CCharEntity;
+class CMobSpellContainer;
+class CTrustEntity;
+enum class SpellID : uint16;
+
+// XI: Forever Offline (unified gambits): the gambit engine (CGambitsContainer) decides which action its owner takes; a host
+// tells it who the owner answers to, which spells it has, and performs the action. One engine, one host per kind of owner:
+//   TrustHost: a trust or squad mate, exactly the expressions the engine used before (CTrustController, the mob spell list)
+//   CharHost:  a character (a bot player in a real player's party, or the player), through CPlayerController
+// The engine's rule logic is the same for both, so a rule behaves the same on a squad mate and on a bot.
+// (This change adds the interface and TrustHost only; squad mates behave exactly as before. CharHost follows separately.)
+namespace gambits
+{
+
+class CGambitsContainer;
+
+class IGambitsHost
+{
+public:
+    virtual ~IGambitsHost() = default;
+
+    // the actions, as the owner's controller performs them; true when the action started
+    virtual auto Cast(EntityId target, SpellID spellid) -> bool                                             = 0;
+    virtual auto Ability(EntityId target, uint16 abilityid) -> bool                                         = 0;
+    virtual auto RangedAttack(EntityId target) -> bool                                                      = 0;
+    virtual auto WeaponSkill(EntityId target, uint16 wsid) -> bool                                          = 0;
+    virtual auto MobSkill(EntityId target, uint16 skillid, std::optional<timer::duration> castTime) -> bool = 0;
+
+    // the one at the top of the enmity list of the monster this owner fights (or its leader fights)
+    virtual auto GetTopEnmity() const -> CBattleEntity* = 0;
+    // a small number that staggers the owners of one party (100 ms each), so they do not all decide on the same tick
+    virtual auto GetPartyPosition() const -> uint8 = 0;
+    // a script holds a stock decision (trust_hold.h bits)
+    virtual auto ScriptHolds(uint32 bit) -> bool = 0;
+    // the real player this owner answers to: a trust's master; for a character, the real player of its party (or itself)
+    virtual auto Master() const -> CCharEntity* = 0;
+    // the spells the owner can cast now (a mob spell list; for a character, the spells it learned and may cast at its level)
+    virtual auto Spells() -> CMobSpellContainer* = 0;
+    // the owner walks a path now (an animation rule waits)
+    virtual auto IsFollowingPath() const -> bool = 0;
+    // the squad's rules apply to this owner (reach, the TP rule hold, camp ...): a squad mate, or a character run by the engine
+    virtual auto SquadRules() const -> bool = 0;
+};
+
+// a trace line for each action the engine asks a host for, while the owner's local var GAMBIT_TRACE is not 0 (squad mates and
+// characters alike: compare a rule on both). kind: "ma", "ja", "ws", "ra", "ms"; ok: the action started
+void Trace(const CBattleEntity* POwner, const char* kind, uint32 id, EntityId target, bool ok);
+
+// the host of a trust or squad mate: forwards to its CTrustController, reads its mob spell container (behaviour unchanged)
+auto MakeTrustHost(CTrustEntity* PTrust) -> std::unique_ptr<IGambitsHost>;
+
+// the gambit engine of an entity (a trust's), else nullptr
+auto ContainerOf(CBaseEntity* PEntity) -> CGambitsContainer*;
+
+} // namespace gambits
