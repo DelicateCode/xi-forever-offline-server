@@ -94,6 +94,11 @@ Application::Application(const ApplicationConfig& appConfig, int argc, char** ar
 
 Application::~Application()
 {
+    // (2026-12-06, from ZenithXI 128-ShutdownEngineBeforeLogging, sargonnasffxi) destroy the engine while logging still
+    // works: ~MapEngine logs every session it closes, and logging::ShutDown() frees the loggers, so stopping a map
+    // server with players online crashed in spdlog.
+    engine_.reset();
+
     tryRestoreTimerResolution();
     tryRestoreQuickEditMode();
     logging::ShutDown();
