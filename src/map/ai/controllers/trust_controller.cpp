@@ -22,7 +22,7 @@
 #include "trust_controller.h"
 
 #include "ability.h"
-#include "common/earth_time.h"
+#include "ai/helpers/gambits_cast_policy.h"
 #include "ai/helpers/gambits_container.h"
 #include "ai/helpers/gambits_reach.h" // (2026-12-05) the squad's spell range and area radius
 #include "ai/helpers/squad_cast_approach.h"
@@ -37,18 +37,19 @@
 #include "ai/states/ability_state.h" // (2026-12-06) the checked recast on the state's own copy
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
+#include "common/earth_time.h"
 #include "data/enums/mob_mod.h"
 #include "enmity_container.h"
 #include "entities/char_entity.h"
+#include "entities/mob_entity.h"
 #include "entities/trust_entity.h"
 #include "items/item_weapon.h"
 #include "lua/luautils.h"
+#include "mob_spell_container.h"
 #include "player_controller.h"
 #include "recast_container.h"
 #include "utils/battleutils.h" // (squad bags level 3: ninja tools from the bag)
 #include "utils/charutils.h"
-#include "entities/mob_entity.h"
-#include "mob_spell_container.h"
 
 #include <algorithm>
 #include <array>
@@ -2063,97 +2064,17 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
     // (2026-11-29, Discord Norrec: Prelude never reached the Ranger) a song with no area at all is cast on the member: the
     // pre-Abyssea era data (modules/era/sql/abyssea/spell_adjustments.sql) makes Prelude, the Etudes, Foe Sirvente and
     // Adventurer's Dirge single target (AOE 0, valid targets self + party); sung on the Bard, she kept it herself.
-    const auto validTargets = PSpell->getValidTarget();
-    const bool songOnSelf   = PSpell->getSpellGroup() == SPELLGROUP_SONG && (validTargets & xi::TargetType::Self) != xi::TargetType::None &&
-                            (validTargets & xi::TargetType::Enemy) == xi::TargetType::None && PSpell->getAOE() != SPELLAOE_NONE &&
-                            !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Pianissimo);
-    auto castTarget = (validTargets == xi::TargetType::Self || songOnSelf) ? EntityId(POwner) : target;
-
-    // XI: Forever Offline (2026-12-04, Discord Hyperion, squad_spell_target.h): a squad mate's enemy-only spell aimed at itself or
-    // a party member ("Self: MP >= 50% -> Best nuke") goes to its own enemy; with none it is not cast. Before, it hit the mate.
-    if (POwner->GetLocalVar("SQUAD_ID") != 0)
-    {
-        const auto friendly  = xi::TargetType::Self | xi::TargetType::Player | xi::TargetType::PlayerParty | xi::TargetType::PlayerAlliance | xi::TargetType::Npc;
-        const bool enemyOnly = (validTargets & xi::TargetType::Enemy) != xi::TargetType::None && (validTargets & friendly) == xi::TargetType::None;
-        const auto* PAimed   = castTarget.resolve<CBattleEntity>();
-        auto*       PFoe     = POwner->GetBattleTarget();
-        const bool  hasFoe   = PFoe != nullptr && PFoe->allegiance == xi::Allegiance::Mob && PFoe->isAlive();
-        switch (squad::spelltarget::ForEnemyOnly(enemyOnly, PAimed != nullptr && PAimed->allegiance == xi::Allegiance::Mob, hasFoe))
-        {
-            case squad::spelltarget::Aim::ToEnemy:
-                castTarget = EntityId(PFoe);
-                break;
-            case squad::spelltarget::Aim::Refuse:
-                return false;
-            case squad::spelltarget::Aim::Keep:
-                break;
-        }
-    }
-
-    const auto PTarget      = castTarget.resolve<CBattleEntity>();
-    const auto PSpellFamily = PSpell->getSpellFamily();
-    bool       canCast      = true;
-
-    // clang-format off
-    static_cast<CCharEntity*>(POwner->PMaster)->ForPartyWithTrusts(
-        [&](const CBattleEntity* PMember)
-    {
-        if (PMember->objtype == TYPE_TRUST && PMember->PAI->IsCurrentState<CMagicState>())
-        {
-            const auto MState = static_cast<CMagicState*>(PMember->PAI->GetCurrentState());
-
-            if (MState)
-            {
-                const auto MSpell       = MState->GetSpell();
-                const auto MTarget      = MState->target().resolve();
-                const auto MSpellFamily = MSpell->getSpellFamily();
-                const auto MSpellID     = MSpell->getID();
-
-                if (PSpell->isBuff())
-                {
-                    // (B4, 2026-11-25) trust_cast_gate.h: family 0 is "this spell only", and two mates casting a self-only buff
-                    // each on herself (Blink, Aquaveil) no longer wait for each other
-                    const auto selfOnly = [](const CSpell* S)
-                    {
-                        return S->getValidTarget() == xi::TargetType::Self && S->getAOE() != SPELLAOE_RADIAL && S->getSpellGroup() != SPELLGROUP_SONG;
-                    };
-                    const trust::castgate::Buff want{ .id = static_cast<uint16>(spellid), .family = static_cast<uint16>(PSpellFamily), .selfOnly = selfOnly(PSpell) };
-                    const trust::castgate::Buff other{ .id = static_cast<uint16>(MSpellID), .family = static_cast<uint16>(MSpellFamily), .selfOnly = selfOnly(MSpell) };
-                    if (trust::castgate::BuffWaits(want, other, PTarget != nullptr && PTarget == MTarget))
-                    {
-                        canCast = false;
-                    }
-                }
-                if (PSpell->isCure())
-                {
-                    if (PTarget && PTarget == MTarget && PTarget->GetHPP() > 50)
-                    {
-                        canCast = false;
-                    }
-                }
-                if (PSpell->isDebuff())
-                {
-                    if (PSpellFamily == MSpellFamily && spellid <= MSpellID)
-                    {
-                        canCast = false;
-                    }
-                }
-                if (PSpell->isNa())
-                {
-                    if (PSpellFamily == MSpellFamily && spellid == MSpellID)
-                    {
-                        canCast = false;
-                    }
-                }
-            }
-        }
-    });
-    // clang-format on
-
-    if (!canCast)
+    // XI: Forever Offline (unified gambits): where the spell goes (a song or a self-only spell on the caster, an enemy-only spell
+    // on the enemy) and whether it waits for another caster of the party is the shared cast policy (gambits_cast_policy.cpp),
+    // moved there unchanged so a character the gambit engine runs can use the same rules
+    const auto aimed = gambits::castpolicy::Aim(POwner, static_cast<CCharEntity*>(POwner->PMaster), target, PSpell, POwner->GetLocalVar("SQUAD_ID") != 0);
+    if (!aimed.has_value())
     {
         return false;
     }
+
+    const auto castTarget = aimed.value();
+    const auto PTarget    = castTarget.resolve<CBattleEntity>();
 
     // (XI: Forever Offline, 2026-11-22, Hexblood: "the AoE buffs miss me"; the user: "can we have the caster step in
     // range, and if any mates are out of range they do as well") A spell that helps everyone around its caster
