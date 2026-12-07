@@ -128,6 +128,15 @@ public:
             return false;
         }
 
+        // (2026-12-07, round-2 manual test: "protect all" landed on 3 to 4 of 6) a bot working through a party chat request
+        // (bots.lua requestRun / requestArea set GAMBIT_REQUEST_UNTIL) casts only the request: its own rules wait, as one of
+        // their casts (or a walk-in for Protectra) cut the request's casts short
+        if (m_PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > static_cast<uint32>(std::time(nullptr)))
+        {
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "busy with a party request");
+            return false;
+        }
+
         if (ClaimedByRequest(PSpell, aimed.value().resolve<CBattleEntity>()))
         {
             gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "a party request covers it");

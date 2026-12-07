@@ -1710,6 +1710,8 @@ think = function(bot, token)
                 -- the party to gather around you for one (SQUAD_GATHER, as squad mates do)
                 if xi.bots.isCasting(bot) then
                     -- (it stays put until the spell is out: an area spell lands around it where it stands)
+                elseif (st.requestUntil or 0) > os.time() then
+                    -- (a party chat request walks it: requestRun / requestArea)
                 elseif xi.bots.steppingIn(bot) then
                     xi.bots.stepIn(bot, leader)
                 else
@@ -3097,8 +3099,6 @@ local function requestCanCast(bot, spellId)
     return true
 end
 
--- how close to you a bot casts a spell that spreads from itself (Protectra, Shellra: a 10-yalm area)
-local REQUEST_AREA_NEAR = 6
 
 -- (2026-12-07, manual test: "protect all" answered by a bot while the player's own Protect rule cast on the members it had
 -- not reached yet) the spell a request has a bot cast is claimed on each target until the bot gets there: the gambit engine
@@ -3118,6 +3118,157 @@ local function claimForRequest(caster, spellId, targets, seconds)
         t:setLocalVar('GAMBIT_CLAIM_UNTIL', os.time() + seconds)
     end
 end
+
+-- (2026-12-07, round-2 manual test) one line per request and per cast in map-server.log, so a request can be followed
+local function requestLog(fmt, ...)
+    print(string.format('[bots] request: ' .. fmt, ...))
+end
+
+-- (2026-12-07, round-2 manual test: "protect all" under !squad follow far reached 3 of 6) a group request is worked down
+-- one member at a time: the bot walks into reach of a member that is too far (its follow formation waits meanwhile,
+-- st.requestUntil), stands still, casts, and tries again when the cast did not start (it was still moving or busy); a
+-- member it cannot reach is reported, never dropped without a word.
+local REQUEST_REACH = 18
+-- the buff a spell family leaves, to see that a cast really landed (spell.h SPELLFAMILY_*; there is no Lua enum for
+-- spell families): a cast cut short (the bot was moved, the target ran off) is tried again
+local REQUEST_FAMILY_EFFECT = { [10] = 'PROTECT', [11] = 'SHELL', [13] = 'HASTE', [28] = 'REGEN', [29] = 'REFRESH' }
+
+-- run = { casterId, playerId, spellId, spellName, queue = { member ids }, index, tries, check = the member to verify }
+local function requestRun(run)
+    local caster = GetPlayerByID(run.casterId)
+    local st = caster and state[run.casterId]
+    if caster == nil or st == nil or not caster:isAlive() then
+        requestLog('%s: the caster is gone, %d member(s) left without it', run.spellName, #run.queue - run.index + 1)
+        return
+    end
+
+    local stepTo = function(delay, nextIndex, nextTries)
+        run.index, run.tries = nextIndex, nextTries
+        caster:timer(delay, function()
+            requestRun(run)
+        end)
+    end
+
+    if run.index > #run.queue then
+        st.requestUntil = nil
+        caster:setLocalVar('GAMBIT_REQUEST_UNTIL', 0)
+        requestLog('%s by %s: done', run.spellName, caster:getName())
+        return
+    end
+
+    st.requestUntil = os.time() + 12
+    caster:setLocalVar('GAMBIT_REQUEST_UNTIL', st.requestUntil) -- (its own gambit rules wait meanwhile)
+    local m = xi.bots.partyMember(run.playerId, run.queue[run.index])
+    if m == nil or not m:isAlive() or m:getZoneID() ~= caster:getZoneID() then
+        requestLog('%s by %s: skips member %d (gone, knocked out or in another area)', run.spellName, caster:getName(), run.queue[run.index])
+        stepTo(200, run.index + 1, 0)
+        return
+    end
+
+    -- (a bot that sat down to rest stands up for the request; the spell's recast is waited out: Protect's 5 s recast
+    -- refused every other cast of "protect all", which reached 3 of 6)
+    if st.resting or caster:getAnimation() == xi.animation.HEALING then
+        st.resting = nil
+        BotHeal(run.casterId, false)
+    end
+
+    if xi.bots.isCasting(caster) or caster:hasRecast(xi.recast.MAGIC, run.spellId) then
+        stepTo(500, run.index, run.tries)
+        return
+    end
+
+    -- the cast before this one: did it land?
+    if run.check == m:getID() then
+        run.check = nil
+        if run.effect == nil or m:hasStatusEffect(run.effect) then
+            stepTo(200, run.index + 1, 0)
+            return
+        end
+
+        requestLog('%s by %s on %s did not land: again', run.spellName, caster:getName(), m:getName())
+    end
+
+    local d = caster:checkDistance(m)
+    if d > REQUEST_REACH then
+        if run.tries >= 10 then
+            requestLog('%s by %s: %s stays out of reach (%.0f yalms), skipped', run.spellName, caster:getName(), m:getName(), d)
+            stepTo(200, run.index + 1, 0)
+            return
+        end
+
+        BotFollow(run.casterId, m, 8)
+        stepTo(1000, run.index, run.tries + 1)
+        return
+    end
+
+    if run.tries >= 6 then
+        requestLog('%s by %s on %s: no cast after %d tries, skipped', run.spellName, caster:getName(), m:getName(), run.tries)
+        stepTo(200, run.index + 1, 0)
+        return
+    end
+
+    BotStop(run.casterId)
+    local started = BotCast(run.casterId, run.spellId, m)
+    requestLog('%s by %s on %s (%.0f yalms): %s', run.spellName, caster:getName(), m:getName(), d, started and 'cast' or 'not started')
+    run.check = started and m:getID() or nil
+    stepTo(started and 1500 or 1200, run.index, run.tries + 1)
+end
+
+-- (2026-12-07, round-2 manual test: "protectra" under !squad follow far could not get close, then reached 3 members) a
+-- spell that spreads from its caster: out of a fight the party gathers on you (SQUAD_GATHER, as squad mates close up for
+-- such a spell) and the bot walks up to you; it casts once everyone it can see is inside the area, or after 8 s. In a fight
+-- it casts from where it stands (as squad mates since the 2026-12-06 positioning change).
+local function requestArea(casterId, playerId, spellId, spellName, started)
+    local caster = GetPlayerByID(casterId)
+    local player = GetPlayerByID(playerId)
+    local st = caster and state[casterId]
+    if caster == nil or player == nil or st == nil or not caster:isAlive() then
+        return
+    end
+
+    if st.resting or caster:getAnimation() == xi.animation.HEALING then
+        st.resting = nil
+        BotHeal(casterId, false)
+    end
+
+    local okS, spell = pcall(GetSpell, spellId)
+    local radius = (okS and spell and spell:getRadius() or 10) - 1
+    local fighting = player:isEngaged() or caster:isEngaged()
+    local outside = {}
+    for _, m in pairs(player:getPartyWithTrusts() or {}) do
+        if m:isAlive() and m:getZoneID() == caster:getZoneID() and caster:checkDistance(m) > radius then
+            outside[#outside + 1] = string.format('%s %.0f', m:getName(), caster:checkDistance(m))
+            -- (a bot of the party that sat down stays put in its formation: it stands up to gather)
+            local mst = state[m:getID()]
+            if not fighting and mst and mst.resting then
+                mst.resting = nil
+                BotHeal(m:getID(), false)
+            end
+        end
+    end
+
+    local waited = os.time() - started
+    caster:setLocalVar('GAMBIT_REQUEST_UNTIL', os.time() + 4) -- (its own gambit rules wait meanwhile)
+    if not fighting and #outside > 0 and waited < 8 then
+        st.requestUntil = os.time() + 3
+        player:setLocalVar('SQUAD_GATHER', os.time() + 3)
+        if caster:checkDistance(player) > 1.5 then
+            BotFollow(casterId, player, 1)
+        end
+
+        caster:timer(1000, function()
+            requestArea(casterId, playerId, spellId, spellName, started)
+        end)
+        return
+    end
+
+    BotStop(casterId)
+    local ok = BotCast(casterId, spellId, caster)
+    st.requestUntil = nil
+    requestLog('%s by %s on itself%s after %d s: %s; outside the area: %s', spellName, caster:getName(), fighting and ' (in a fight)' or '',
+        waited, ok and 'cast' or 'not started', #outside > 0 and table.concat(outside, ', ') or 'nobody')
+end
+
 local function spellRequest(player, text)
     local words = {}
     -- (v0.3.3, G10) apostrophes disappear, the way the squad mates read a line ("Mage's Ballad" is MAGES_BALLAD; before it was the key MAGE'S_BALLAD)
@@ -3304,34 +3455,25 @@ local function spellRequest(player, text)
     st.partyWait = os.time() + 6 -- (its own party play waits for this cast)
     local forYou = target:getID() == player:getID()
     -- (2026-12-07, manual test: "protectra" was answered and never cast) a spell that only goes on its caster and reaches the
-    -- party around it (Protectra, Shellra, the Bar-ra spells, a song) is cast on the bot itself, next to you: one far from
-    -- you walks up first (the request path aimed it at you, and the server refused it without a word)
+    -- party around it (Protectra, Shellra, the Bar-ra spells, a song) is cast on the bot itself, next to you (requestArea)
     if type(SquadSpellOnCaster) == 'function' and SquadSpellOnCaster(spellId) then
-        local playerId = player:getID()
-        local walk = caster:checkDistance(player) > REQUEST_AREA_NEAR
-        if walk then
-            BotFollow(caster:getID(), player, 2)
-        end
-
-        st.partyWait = os.time() + 10
+        st.requestUntil = os.time() + 3
+        claimForRequest(caster, spellId, { caster }, 10)
+        requestLog('%s asks %s, %s: an area spell from %s (%.0f yalms from you)', player:getName(), spellName, caster:getName(),
+            caster:getName(), caster:checkDistance(player))
         caster:timer(math.random(700, 1500), function(b)
             chat(b, 4, string.format('sure, %s for everyone near me', spellName))
         end)
-        caster:timer(walk and 4500 or 1800, function(b)
-            local p = xi.bots.partyMember(playerId, playerId)
-            if b:isAlive() and p and b:checkDistance(p) <= REQUEST_AREA_NEAR + 4 then
-                BotStop(b:getID())
-                BotCast(b:getID(), spellId, b)
-            else
-                chat(b, 4, "can't get close enough")
-            end
+        local casterId, playerId, now = caster:getID(), player:getID(), os.time()
+        caster:timer(1500, function()
+            requestArea(casterId, playerId, spellId, spellName, now)
         end)
 
         return true
     end
 
     if group then
-        -- one cast per member, a few seconds apart (each waits for the one before), the asker first
+        -- one cast per member, the asker first, worked down one at a time (requestRun)
         local list = { player }
         for _, member in pairs(player:getPartyWithTrusts() or {}) do
             if member:getID() ~= player:getID() and member:isAlive() and member:getZoneID() == player:getZoneID() then
@@ -3339,29 +3481,35 @@ local function spellRequest(player, text)
             end
         end
 
-        st.partyWait = os.time() + 4 * #list + 2
-        claimForRequest(caster, spellId, list, 4 * #list + 6)
+        local queue, names = {}, {}
+        for _, member in ipairs(list) do
+            queue[#queue + 1] = member:getID()
+            names[#names + 1] = member:getName()
+        end
+
+        st.partyWait = os.time() + 6 * #list + 4
+        st.requestUntil = os.time() + 12
+        claimForRequest(caster, spellId, list, 6 * #list + 10)
+        requestLog('%s asks %s for everyone, %s: %s', player:getName(), spellName, caster:getName(), table.concat(names, ', '))
         caster:timer(math.random(700, 1500), function(b)
             chat(b, 4, 'sure, ' .. spellName .. ' on everyone')
         end)
-        local playerId = player:getID()
-        for i, member in ipairs(list) do
-            local memberId = member:getID()
-            caster:timer(1500 + (i - 1) * 4000, function(b)
-                local m = xi.bots.partyMember(playerId, memberId) -- (looked up again: see above)
-                if m and b:isAlive() and m:isAlive() and b:checkDistance(m) <= 20 then
-                    BotCast(b:getID(), spellId, m)
-                end
-            end)
-        end
+        local okS, spell = pcall(GetSpell, spellId)
+        local run = { casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = queue,
+                      index = 1, tries = 0, effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil }
+        caster:timer(1500, function()
+            requestRun(run)
+        end)
 
         return true
     end
 
     claimForRequest(caster, spellId, { target }, 6)
+    requestLog('%s asks %s on %s, %s (%.0f yalms)', player:getName(), spellName, target:getName(), caster:getName(), caster:checkDistance(target))
     caster:timer(math.random(700, 1500), function(b)
         chat(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
-        BotCast(b:getID(), spellId, target)
+        local ok = BotCast(b:getID(), spellId, target)
+        requestLog('%s by %s on %s: %s', spellName, b:getName(), target:getName(), ok and 'cast' or 'not started')
     end)
 
     return true
