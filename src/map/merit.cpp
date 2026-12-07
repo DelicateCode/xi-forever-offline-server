@@ -27,9 +27,12 @@
 #include "packets/s2c/0x0aa_magic_data.h"
 #include "packets/s2c/0x0ac_command_data.h"
 #include "utils/charutils.h"
+#include "utils/hardcoreutils.h"
 #include "utils/dataset_loader.h"
 
 #include <algorithm>
+#include <exception>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -45,6 +48,24 @@ xi::data::Merits                                        meritData{};
 std::unordered_map<uint16, xi::data::MeritCategoryData> categoryById;
 std::unordered_map<uint16, uint16>                      meritIndexById;
 Merit_t                                                 meritDefaults[kMeritPacketSlots]{};
+
+// (XI: Forever Offline, 2026-12-06, Penta, JDHenry86, Hexblood, krazy; the user chose "expanded caps, earned", a world
+// setting, hardcore always era) map.MERIT_CAPS_EXPANDED: the era module (modules/era/data/merits.yaml) cuts every merit
+// and group down to the 75 era's caps (HP 8, an attribute 5, group 2 three each and six a job...). With the switch on,
+// a regular or Randomized character gets the later caps of the game's own data/merits.yaml (HP 15, attributes 15, group
+// 2 five each and ten a job, ...) for every merit the era keeps, still earned with merit points. What an upgrade does
+// stays the era's (values, the spells group 2 teaches), merits the era switches off stay off, and the level caps on how
+// many upgrades count are unchanged (10 at 75). Iron, Steel and Silver keep the era caps.
+xi::data::Merits                   expandedData{};
+std::unordered_map<uint16, size_t> expandedIndexById;   // merit id -> its entry in expandedData
+std::unordered_map<uint16, uint16> expandedCategoryMax; // category id -> its later total
+bool                               expandedLoaded = false;
+
+auto expandedFor(const CCharEntity* PChar) -> bool
+{
+    return expandedLoaded && PChar != nullptr && settings::get<uint8>("map.MERIT_CAPS_EXPANDED") != 0 &&
+           !hardcoreutils::isHardcore(hardcoreutils::mode(PChar));
+}
 
 auto loadNameLookup(const std::unique_ptr<db::ResultSet>& rset, const std::string& column) -> std::unordered_map<std::string, uint16>
 {
@@ -106,6 +127,30 @@ CMeritPoints::CMeritPoints(CCharEntity* PChar)
 {
     std::memcpy(merits, meritDefaults, sizeof(merits));
 
+    if (expandedFor(PChar))
+    {
+        for (auto& merit : merits)
+        {
+            if (merit.upgrade == 0)
+            {
+                continue; // switched off in the era: stays off
+            }
+
+            const auto found = expandedIndexById.find(merit.id);
+            if (found == expandedIndexById.end())
+            {
+                continue;
+            }
+
+            const auto& entry = expandedData.Entries[found->second];
+            if (entry.MaxUpgrades > merit.upgrade && entry.UpgradeCosts.size() >= entry.MaxUpgrades)
+            {
+                merit.upgrade = entry.MaxUpgrades;
+                merit.costs   = entry.UpgradeCosts.data();
+            }
+        }
+    }
+
     LoadMeritPoints(PChar->id);
 
     // (XI: Forever Offline, 2026-11-25, krazy; the user chose "every merit starts at its maximum") map.FULL_MERITS: the
@@ -141,6 +186,7 @@ CMeritPoints::CMeritPoints(CCharEntity* PChar)
 
 void CMeritPoints::LoadMeritPoints(const uint32 charid)
 {
+    m_held.clear();
     for (auto& merit : merits)
     {
         merit.count = 0;
@@ -160,6 +206,10 @@ void CMeritPoints::LoadMeritPoints(const uint32 charid)
 
         auto& merit = merits[index->second];
         merit.count = static_cast<uint8>(std::min<uint32>(upgrades, merit.upgrade));
+        if (upgrades > merit.upgrade)
+        {
+            m_held[merit.id] = static_cast<uint8>(std::min<uint32>(upgrades, 255));
+        }
         merit.next  = nextUpgradeCost(merit);
     }
 }
@@ -168,15 +218,24 @@ void CMeritPoints::SaveMeritPoints(const uint32 charid)
 {
     for (const auto& merit : merits)
     {
-        if (merit.count > 0)
+        // (XI: Forever Offline, 2026-12-06) upgrades held above this world's maximum stay in the database while the
+        // merit is still at that maximum (lowering it on purpose lets them go; a merit the era switches off keeps them)
+        uint8      stored = merit.count;
+        const auto held   = m_held.find(merit.id);
+        if (held != m_held.end() && merit.count >= merit.upgrade)
+        {
+            stored = std::max(stored, held->second);
+        }
+
+        if (stored > 0)
         {
             db::preparedStmt("INSERT INTO char_merit (charid, meritid, upgrades) "
                              "VALUES(?, ?, ?) "
                              "ON DUPLICATE KEY UPDATE upgrades = ?",
                              charid,
                              merit.id,
-                             merit.count,
-                             merit.count);
+                             stored,
+                             stored);
         }
         else
         {
@@ -318,7 +377,18 @@ void CMeritPoints::RaiseMerit(const xi::Merit merit)
     }
 
     // (XI: Forever Offline, 2026-11-22, PTgamerguy, Ricc) map.FULL_MERITS: no per-group cap, every merit to its own maximum
-    const bool groupRoom = settings::get<uint8>("map.FULL_MERITS") != 0 || GetMeritCountInSameCategory(merit) < category->second.MaxUpgrades;
+    // (2026-12-06) map.MERIT_CAPS_EXPANDED: the group's later total for a regular or Randomized character
+    uint16 groupMax = category->second.MaxUpgrades;
+    if (groupMax > 0 && expandedFor(m_PChar))
+    {
+        const auto later = expandedCategoryMax.find(categoryOf(merit));
+        if (later != expandedCategoryMax.end())
+        {
+            groupMax = std::max(groupMax, later->second);
+        }
+    }
+
+    const bool groupRoom = settings::get<uint8>("map.FULL_MERITS") != 0 || GetMeritCountInSameCategory(merit) < groupMax;
     if (m_MeritPoints >= PMerit->next && PMerit->count < PMerit->upgrade && groupRoom)
     {
         m_MeritPoints -= PMerit->next;
@@ -460,6 +530,34 @@ void LoadMeritsList()
     for (const auto& category : meritData.Categories)
     {
         categoryById[std::to_underlying(category.Id)] = category;
+    }
+
+    // (2026-12-06) map.MERIT_CAPS_EXPANDED: the game's own data/merits.yaml without the era module over it, for its caps
+    expandedLoaded = false;
+    expandedIndexById.clear();
+    expandedCategoryMax.clear();
+    if (settings::get<uint8>("map.MERIT_CAPS_EXPANDED") != 0)
+    {
+        try
+        {
+            expandedData = MeritsDataset::decode(xi::data::loadMergedYaml("data/merits.yaml", std::span<const std::string>{}));
+            for (size_t index = 0; index < expandedData.Entries.size(); ++index)
+            {
+                expandedIndexById[std::to_underlying(expandedData.Entries[index].Id)] = index;
+            }
+
+            for (const auto& category : expandedData.Categories)
+            {
+                expandedCategoryMax[std::to_underlying(category.Id)] = category.MaxUpgrades;
+            }
+
+            expandedLoaded = true;
+            ShowInfoFmt("[merits] Expanded merit caps: on (the era's merits, earned up to the later caps)");
+        }
+        catch (const std::exception& error)
+        {
+            ShowErrorFmt("[merits] Expanded merit caps: data/merits.yaml could not be read ({}); the era's caps stay", error.what());
+        }
     }
 
     for (size_t index = 0; index < meritData.Entries.size(); ++index)

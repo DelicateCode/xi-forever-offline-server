@@ -27,6 +27,7 @@
 #include "data/enums/skill_type.h"
 
 #include <optional>
+#include <unordered_map>
 
 constexpr uint16 kMeritPacketSlots = 305; // 5 full packages of 61 elements
 
@@ -88,6 +89,10 @@ private:
     uint16       m_LimitPoints{};
     uint8        m_MeritPoints{};
     CCharEntity* m_PChar;
+
+    // (XI: Forever Offline, 2026-12-06) upgrades the database holds above a merit's maximum on this world (bought with
+    // Expanded merit caps on, now off, or by a hardcore character's old regular self): kept as they are, never cut
+    std::unordered_map<uint16, uint8> m_held;
     Merit_t      merits[kMeritPacketSlots]{};
 
     auto GetMeritPointer(xi::Merit merit) -> Merit_t*;
