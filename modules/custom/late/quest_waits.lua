@@ -10,6 +10,7 @@
 --   * Relic weapons (Switchstix, 2026-12-04): era = Japanese midnight / 7 days / 84 hours; short = under an hour / 2 h / 1 h.
 --   * ENMs (2026-12-05, Phenomffxi): era = 5 days before the same key item again (Monarch Beard, Censers, Zephyr Fan,
 --     Miasma Filter, Astral Covenant, Gate Dial / Operating Lever); short = 1 hour.
+--   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
@@ -149,6 +150,30 @@ m:addOverride('xi.server.onServerStart', function()
             print('[quest_waits] Yomi Okuri not changed: ' .. tostring(errY))
         elseif ourYomi then
             dropOtherCopies(ourYomi) -- (the copy loaded before would still answer with its wait: see Chocobo's Wounds)
+        end
+    end
+
+    -- (2026-12-06, Josh) Enveloped in Darkness (RDM AF2): the era module makes the buried boots wait for the next
+    -- Japanese midnight. With short waits it is the game's own 30 seconds again (the quest file loaded fresh here has
+    -- that wait), and boots already buried on the era clock are ready at once.
+    if short then
+        local ourEnv = nil
+        local okE, errE = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/sandoria/RDM_AF2_Enveloped_in_Darkness', function(quest)
+            ourEnv = quest
+            local nest = quest.sections[2][xi.zone.CRAWLERS_NEST]
+            local base = nest['qm8'].onTrigger
+            nest['qm8'].onTrigger = function(player, npc)
+                if quest:getVar(player, 'Time') > GetSystemTime() + 30 then
+                    quest:setVar(player, 'Time', GetSystemTime())
+                end
+
+                return base(player, npc)
+            end
+        end)
+        if not okE then
+            print('[quest_waits] Enveloped in Darkness not changed: ' .. tostring(errE))
+        elseif ourEnv then
+            dropOtherCopies(ourEnv) -- (the era copy would still bury the boots until Japanese midnight)
         end
     end
 
