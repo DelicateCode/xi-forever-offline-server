@@ -3097,6 +3097,27 @@ local function requestCanCast(bot, spellId)
     return true
 end
 
+-- how close to you a bot casts a spell that spreads from itself (Protectra, Shellra: a 10-yalm area)
+local REQUEST_AREA_NEAR = 6
+
+-- (2026-12-07, manual test: "protect all" answered by a bot while the player's own Protect rule cast on the members it had
+-- not reached yet) the spell a request has a bot cast is claimed on each target until the bot gets there: the gambit engine
+-- of every other character leaves that spell (its family) on that target to the bot (gambit_char_controller.cpp
+-- ClaimedByRequest)
+local function claimForRequest(caster, spellId, targets, seconds)
+    local okS, spell = pcall(GetSpell, spellId)
+    local family = 0
+    if okS and spell then
+        family = spell:getSpellFamily()
+    end
+
+    for _, t in ipairs(targets) do
+        t:setLocalVar('GAMBIT_CLAIM_SPELL', spellId)
+        t:setLocalVar('GAMBIT_CLAIM_FAMILY', family)
+        t:setLocalVar('GAMBIT_CLAIM_BY', caster:getID())
+        t:setLocalVar('GAMBIT_CLAIM_UNTIL', os.time() + seconds)
+    end
+end
 local function spellRequest(player, text)
     local words = {}
     -- (v0.3.3, G10) apostrophes disappear, the way the squad mates read a line ("Mage's Ballad" is MAGES_BALLAD; before it was the key MAGE'S_BALLAD)
@@ -3224,6 +3245,7 @@ local function spellRequest(player, text)
         state[far:getID()] = st
         st.partyWait = os.time() + 10
         BotFollow(far:getID(), target, 8)
+        claimForRequest(far, spellId, { target }, 10)
         far:timer(math.random(700, 1500), function(b)
             chat(b, 4, 'on my way, ' .. spellName .. ' in a moment')
         end)
@@ -3281,6 +3303,33 @@ local function spellRequest(player, text)
     state[caster:getID()] = st
     st.partyWait = os.time() + 6 -- (its own party play waits for this cast)
     local forYou = target:getID() == player:getID()
+    -- (2026-12-07, manual test: "protectra" was answered and never cast) a spell that only goes on its caster and reaches the
+    -- party around it (Protectra, Shellra, the Bar-ra spells, a song) is cast on the bot itself, next to you: one far from
+    -- you walks up first (the request path aimed it at you, and the server refused it without a word)
+    if type(SquadSpellOnCaster) == 'function' and SquadSpellOnCaster(spellId) then
+        local playerId = player:getID()
+        local walk = caster:checkDistance(player) > REQUEST_AREA_NEAR
+        if walk then
+            BotFollow(caster:getID(), player, 2)
+        end
+
+        st.partyWait = os.time() + 10
+        caster:timer(math.random(700, 1500), function(b)
+            chat(b, 4, string.format('sure, %s for everyone near me', spellName))
+        end)
+        caster:timer(walk and 4500 or 1800, function(b)
+            local p = xi.bots.partyMember(playerId, playerId)
+            if b:isAlive() and p and b:checkDistance(p) <= REQUEST_AREA_NEAR + 4 then
+                BotStop(b:getID())
+                BotCast(b:getID(), spellId, b)
+            else
+                chat(b, 4, "can't get close enough")
+            end
+        end)
+
+        return true
+    end
+
     if group then
         -- one cast per member, a few seconds apart (each waits for the one before), the asker first
         local list = { player }
@@ -3291,6 +3340,7 @@ local function spellRequest(player, text)
         end
 
         st.partyWait = os.time() + 4 * #list + 2
+        claimForRequest(caster, spellId, list, 4 * #list + 6)
         caster:timer(math.random(700, 1500), function(b)
             chat(b, 4, 'sure, ' .. spellName .. ' on everyone')
         end)
@@ -3308,6 +3358,7 @@ local function spellRequest(player, text)
         return true
     end
 
+    claimForRequest(caster, spellId, { target }, 6)
     caster:timer(math.random(700, 1500), function(b)
         chat(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
         BotCast(b:getID(), spellId, target)

@@ -128,6 +128,12 @@ public:
             return false;
         }
 
+        if (ClaimedByRequest(PSpell, aimed.value().resolve<CBattleEntity>()))
+        {
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "a party request covers it");
+            return false;
+        }
+
         if (StepInHolds(PSpell, aimed.value().resolve<CBattleEntity>(), spellid))
         {
             gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "stepping in");
@@ -606,6 +612,26 @@ private:
     // the magic state's own refusals that would each tell a real player a message (CMagicState::CanCastSpell): silenced,
     // not enough MP, out of the spell's reach. Checked first, so a rule that cannot start now is passed over quietly.
     // nullptr when it can start, else why not
+    // XI: Forever Offline (2026-12-07, manual test: "protect all" answered by a bot while the player's own Protect rule cast on the
+    // members it had not reached yet) a party chat request a bot is answering claims its spell family on each target for a few
+    // seconds (bots.lua: GAMBIT_CLAIM_*); the engine of every other character leaves that spell on that target to it.
+    auto ClaimedByRequest(CSpell* PSpell, const CBattleEntity* PTarget) const -> bool
+    {
+        if (PTarget == nullptr || PTarget->GetLocalVar("GAMBIT_CLAIM_UNTIL") <= static_cast<uint32>(std::time(nullptr)) ||
+            PTarget->GetLocalVar("GAMBIT_CLAIM_BY") == m_PChar->id)
+        {
+            return false;
+        }
+
+        const auto family = static_cast<uint32>(PSpell->getSpellFamily());
+        if (family != 0)
+        {
+            return PTarget->GetLocalVar("GAMBIT_CLAIM_FAMILY") == family;
+        }
+
+        return PTarget->GetLocalVar("GAMBIT_CLAIM_SPELL") == static_cast<uint32>(PSpell->getID());
+    }
+
     auto SpellCannotStart(CSpell* PSpell, const CBattleEntity* PTarget) const -> const char*
     {
         if (PTarget == nullptr)
