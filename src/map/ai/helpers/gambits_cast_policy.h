@@ -33,7 +33,7 @@ namespace gambits::castpolicy
 {
 
 // XI: Forever Offline (unified gambits): the rules a companion's spell goes through before it starts, the same for a squad mate
-// (CTrustController::Cast) and, later, a character the gambit engine runs:
+// (CTrustController::Cast) and a character the gambit engine runs (gambit_char_controller.cpp):
 // - a song or a self-only spell is cast on the caster; with squadRules, an enemy-only spell goes to the caster's enemy
 // - a buff, cure, debuff or -na another companion of the party is casting on the same target waits (trust_cast_gate.h)
 // Returns the target to cast on, or nothing when the spell must not start now.

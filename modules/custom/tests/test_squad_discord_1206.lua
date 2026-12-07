@@ -147,7 +147,8 @@ end
 -- S4 ------------------------------------------------------------------------------------------------------------------
 check(has(spellC, 'std::ranges::stable_sort(order') and has(spellC, 'SPELLFAMILY_THUNDER, SPELLFAMILY_WATER, SPELLFAMILY_BANISH, SPELLFAMILY_NONE'),
     'the elements from the weakest up; dark has no nuke family')
-check(has(spellC, 'const auto divineMain = m_PMob->GetMJob() == xi::Job::WHM || m_PMob->GetMJob() == xi::Job::PLD;') and
+-- (unified gambits) the list's owner: a mob, or a character the gambit engine runs (m_PMob is null for a character)
+check(has(spellC, 'const auto divineMain = m_POwner->GetMJob() == xi::Job::WHM || m_POwner->GetMJob() == xi::Job::PLD;') and
     has(spellC, '(families[index] == SPELLFAMILY_BANISH && !divineMain)'), 'Banish only for a WHM / PLD main job')
 check(not has(spellC, 'GetBestAvailable(SPELLFAMILY_DRAIN)'), 'no Drain as a nuke')
 -- the same choice in Lua: ranks (lower = weaker), known families -> the family cast

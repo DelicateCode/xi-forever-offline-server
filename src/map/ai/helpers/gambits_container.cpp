@@ -710,8 +710,18 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 return distance(POwner->loc.p, PPartyTarget->loc.p) <= 15.0f; // (other trusts: unchanged)
             }
 
-            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p,
-                                      reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize));
+            // XI: Forever Offline (2026-12-06) a caster that walks in first (a bot: AreaStepInReach) also counts the members it can
+            // walk to, so a member out of the spell's radius still gets it
+            const float stepIn = [&]
+            {
+                if (ruleSpell.has_value() && ruleSpell->selfOnly && ruleSpell->radius > 0.0f)
+                {
+                    return m_Host->AreaStepInReach();
+                }
+
+                return 0.0f;
+            }();
+            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, std::max(stepIn, reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize)));
         };
 
         G_TARGET targetType = gambit.target_selector;
@@ -1519,7 +1529,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     {
                         // (on recast: nothing to prepare - no request, so the thief does not move for it. Trust recasts are
                         //  kept by ability id, CBattleEntity::OnAbility.)
-                        if (POwner->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(abilityId), 0s))
+                        if (m_Host->HasAbilityRecast(abilityId))
                         {
                             continue;
                         }
@@ -1924,7 +1934,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // charges (one Phantom Roll puts every roll on cooldown; Quick Draw only with no charge left).
                 const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<ABILITY>(predicate.condition_arg)) : nullptr;
                 predicateResults.push_back(PAbility != nullptr && POwner->PRecastContainer != nullptr &&
-                                           POwner->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
+                                           m_Host->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
                 continue;
             }
             case G_CONDITION::HAS_MP:
@@ -2609,11 +2619,24 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
         return false;
     }
 
+    // XI: Forever Offline (2026-12-06) why no weapon skill went, in the trace (GAMBIT_TRACE 2): bots never weapon-skilled and
+    // nothing said why
+    const bool traceWs = !dryRun && POwner->GetLocalVar("GAMBIT_TRACE") >= 2;
+    if (traceWs && tp_skills.empty())
+    {
+        ShowInfo(fmt::format("[gambit] {} ws: no weapon skill in its list (trigger {})", POwner->getName(), static_cast<int>(tp_trigger)));
+    }
+
     if (!dryRun)
     {
         // XI: Forever Offline (job expansion): a squad thief preparing Sneak Attack / Trick Attack keeps its TP for a moment
         if (HoldWeaponSkill(target))
         {
+            if (traceWs)
+            {
+                ShowInfo(fmt::format("[gambit] {} ws: held for Sneak / Trick Attack", POwner->getName()));
+            }
+
             return false;
         }
     }
@@ -3058,8 +3081,8 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             return;
         }
 
-        // (unified gambits) a member the gambit engine runs (ContainerOf: a trust): its weapon skill settings say whether it closes
-        if (PMember->objtype == TYPE_TRUST)
+        // (unified gambits) a trust, or a character the engine runs: its weapon skill settings say whether it closes
+        if (PMember->objtype == TYPE_TRUST || ContainerOf(PMember) != nullptr)
         {
             const auto* POther = ContainerOf(PMember);
             if (POther == nullptr)
@@ -3261,7 +3284,7 @@ auto CGambitsContainer::TpRuleReady(const timer::time_point tick) -> bool
         }
         const auto id = static_cast<ABILITY>(action.select_arg);
         if (ability::GetAbility(id) == nullptr || !ability::CanLearnAbility(POwner, id) ||
-            POwner->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(id), 0s))
+            m_Host->HasAbilityRecast(id))
         {
             continue;
         }
@@ -3788,7 +3811,7 @@ auto CGambitsContainer::HoldWeaponSkill(CBattleEntity* target) -> bool
     {
         const auto* PAbility = ability::GetAbility(id);
         return PAbility != nullptr && ability::CanLearnAbility(POwner, id) &&
-               !POwner->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(id), 0s);
+               !m_Host->HasAbilityRecast(id);
     };
 
     // (2026-11-23) only when the weapon skill would really go now: a closer still waiting for its window or its TP, or an
@@ -3855,7 +3878,7 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
                           POwner->GetLocalVar("SQUAD_SATA_WSHOLD") != 0 && POwner->health.tp >= 1000 && target->isAlive() &&
                           POwner->GetLocalVar("SQUAD_SATA_TGT") == target->id && ability::CanLearnAbility(POwner, static_cast<ABILITY>(ability));
     const bool effectOn = POwner->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SneakAttack, xi::StatusEffect::TrickAttack });
-    const bool onRecast = POwner->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(ability), 0s);
+    const bool onRecast = m_Host->HasAbilityRecast(ability);
     const bool locked   = busy || POwner->PAI->IsCurrentState<CInactiveState>();
     const auto step     = sata::CloserSaStep(opening->first, opening->second, timer::count_milliseconds(PAbility->getAnimationTime()));
     if (!sata::UseWhenReady(authorized, POwner->GetLocalVar("SQUAD_SATA_READY") == pending, eligible, effectOn, onRecast, locked, m_sataFollowUp, step))

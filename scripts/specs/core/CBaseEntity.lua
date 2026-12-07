@@ -3552,6 +3552,17 @@ end
 function CBaseEntity:setTrustTPSkillSettings(trigger, select, value)
 end
 
+---@param enabled boolean
+---@param leader CBaseEntity|integer?
+---@return nil
+function CBaseEntity:setGambitsEnabled(enabled, leader)
+end
+
+---@nodiscard
+---@return boolean
+function CBaseEntity:getGambitsEnabled()
+end
+
 ---@nodiscard
 ---@return boolean
 function CBaseEntity:hasPet()

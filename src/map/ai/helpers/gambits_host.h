@@ -28,6 +28,7 @@
 #include <memory>
 #include <optional>
 
+class CAbility;
 class CBaseEntity;
 class CBattleEntity;
 class CCharEntity;
@@ -40,7 +41,6 @@ enum class SpellID : uint16;
 //   TrustHost: a trust or squad mate, exactly the expressions the engine used before (CTrustController, the mob spell list)
 //   CharHost:  a character (a bot player in a real player's party, or the player), through CPlayerController
 // The engine's rule logic is the same for both, so a rule behaves the same on a squad mate and on a bot.
-// (This change adds the interface and TrustHost only; squad mates behave exactly as before. CharHost follows separately.)
 namespace gambits
 {
 
@@ -68,20 +68,39 @@ public:
     virtual auto Master() const -> CCharEntity* = 0;
     // the spells the owner can cast now (a mob spell list; for a character, the spells it learned and may cast at its level)
     virtual auto Spells() -> CMobSpellContainer* = 0;
+    // the ability's recast is running (by ability id, as the engine names abilities)
+    virtual auto HasAbilityRecast(uint16 abilityId) const -> bool = 0;
+    // the ability cannot be used yet because of a recast (shared groups and charges included where the owner has them)
+    virtual auto IsAbilityOnRecast(CAbility* PAbility) const -> bool = 0;
     // the owner walks a path now (an animation rule waits)
     virtual auto IsFollowingPath() const -> bool = 0;
     // the squad's rules apply to this owner (reach, the TP rule hold, camp ...): a squad mate, or a character run by the engine
     virtual auto SquadRules() const -> bool = 0;
+
+    // called at the start of each engine tick (a character refreshes its spell list and weapon skills here)
+    virtual void BeginTick(CGambitsContainer& /* container */)
+    {
+    }
+
+    // XI: Forever Offline (2026-12-06, parity audit gap 5) how far away a party member may be for a rule whose spell spreads
+    // from its caster (Protectra, Shellra) when the caster walks in before it casts: 0 = only members inside the spell's own
+    // radius (a squad mate: its trust controller steps in for the player and the mates already in reach, as before)
+    virtual auto AreaStepInReach() const -> float
+    {
+        return 0.0f;
+    }
 };
 
 // a trace line for each action the engine asks a host for, while the owner's local var GAMBIT_TRACE is not 0 (squad mates and
 // characters alike: compare a rule on both). kind: "ma", "ja", "ws", "ra", "ms"; ok: the action started
 void Trace(const CBattleEntity* POwner, const char* kind, uint32 id, EntityId target, bool ok);
+// with GAMBIT_TRACE 2 or more: an action a host turned down before trying it, and why (a character's pre-checks)
+void TraceRefusal(const CBattleEntity* POwner, const char* kind, uint32 id, EntityId target, const char* why);
 
 // the host of a trust or squad mate: forwards to its CTrustController, reads its mob spell container (behaviour unchanged)
 auto MakeTrustHost(CTrustEntity* PTrust) -> std::unique_ptr<IGambitsHost>;
 
-// the gambit engine of an entity (a trust's), else nullptr
+// the gambit engine of an entity: a trust's, or a character's while the engine runs it (CGambitCharController); else nullptr
 auto ContainerOf(CBaseEntity* PEntity) -> CGambitsContainer*;
 
 } // namespace gambits

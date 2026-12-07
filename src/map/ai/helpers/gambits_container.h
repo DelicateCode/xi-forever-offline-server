@@ -408,7 +408,7 @@ public:
     {
     }
 
-    // XI: Forever Offline (unified gambits): the same engine for another kind of owner, through its host (gambits_host.h)
+    // XI: Forever Offline (unified gambits): the same engine for another kind of owner (a character, gambits_host.h)
     CGambitsContainer(CBattleEntity* owner, std::unique_ptr<IGambitsHost> host)
     : POwner(owner)
     , m_Host(std::move(host))
@@ -426,6 +426,12 @@ public:
     // supportOnly (XI: Forever Offline, B3b): out of combat, only the support rules (gambits_support.h)
     // wakeOnly (F18): resting in a fight, only the rules marked "Wake to act" (G_CONDITION::WAKE); one that acts stands the mate up for that action only
     auto Tick(timer::time_point tick, bool supportOnly = false, bool wakeOnly = false) -> Task<void>;
+
+    // XI: Forever Offline (unified gambits): the host's start of a tick (a character reads its spells and weapon skills again)
+    void BeginHostTick()
+    {
+        m_Host->BeginTick(*this);
+    }
 
     // XI: Forever Offline (unified gambits): the real player the owner answers to (a trust's master)
     auto Master() const -> CCharEntity*
@@ -486,7 +492,7 @@ private:
     // next 2-3 s pass. busy: the mate is in an action state now
     auto ReactionPassDue(bool busy) -> bool;
 
-    // XI: Forever Offline (unified gambits): the owner's spells (a trust's mob spell list)
+    // XI: Forever Offline (unified gambits): the owner's spells (a trust's mob spell list, a character's learned spells)
     auto Spells() const -> CMobSpellContainer*
     {
         return m_Host->Spells();
