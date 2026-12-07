@@ -1096,8 +1096,19 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 {
                     firstMAIndex    = static_cast<int>(i);
                     auto maybeSpell = ResolveMA(action, target);
-                    const auto* PSupportSpell = (supportOnly && maybeSpell.has_value()) ? spell::GetSpell(maybeSpell.value()) : nullptr;
-                    if (!maybeSpell.has_value() || (supportOnly && (PSupportSpell == nullptr || PSupportSpell->canTargetEnemy())))
+                    // XI: Forever Offline (2026-12-06, Discord reports / play test: a resting mage never woke to nuke) only the
+                    // out-of-combat pass refuses a spell on an enemy; the wake pass (resting in a fight) is in a fight
+                    const bool  outOfCombatPass = supportOnlyIn && !wakeOnly;
+                    const auto* PSupportSpell   = [&]() -> const CSpell*
+                    {
+                        if (outOfCombatPass && maybeSpell.has_value())
+                        {
+                            return spell::GetSpell(maybeSpell.value());
+                        }
+
+                        return nullptr;
+                    }();
+                    if (!maybeSpell.has_value() || (outOfCombatPass && (PSupportSpell == nullptr || PSupportSpell->canTargetEnemy())))
                     {
                         // Couldn't resolve first spell -> cannot use this gambit now
                         // (B3b: out of combat, never a spell cast on an enemy)
