@@ -67,7 +67,39 @@ local function optsOf(bot)
     return o
 end
 
+-- (unified gambits) the range the player chose for this bot with !squad range (SQUAD_RANGE_<bot id>, as for a squad mate):
+-- 1 = melee, else its yalms from the monster; nil when none was chosen (or the engine does not run it)
+local function squadRange(bot)
+    local leaderId = bot:getLocalVar('GAMBIT_LEADER')
+    local leader = leaderId ~= 0 and bot:getGambitsEnabled() and GetPlayerByID(leaderId) or nil
+    local choice = leader and leader:getCharVar('SQUAD_RANGE_' .. bot:getID()) or 0
+    if choice == 0 or SQUAD_RANGE_SPEC == nil then
+        return nil
+    end
+
+    return SQUAD_RANGE_SPEC.yalms[choice]
+end
+
+-- (unified gambits, roadmap M4) where the squad's rule build puts a squad mate of the bot's job, set and role: the
+-- TRUST_DISTANCE it chose (job stance, the Melee switch off, !squad range), kept by gambits_member.lua as GAMBIT_DIST
+-- (+100; 0 = none), and whether its job has a spacing row (squad_space.lua). nil when the engine does not run the bot.
+local function squadPlace(bot)
+    local stored = bot:getGambitsEnabled() and bot:getLocalVar('GAMBIT_DIST') or 0
+    if stored == 0 then
+        return nil
+    end
+
+    local space = rawget(_G, 'SQUAD_SPACE')
+    local row = space ~= nil and space.on ~= false and type(space.rowFor) == 'function' and space.rowFor(bot:getMainJob()) or nil
+    return { dist = stored - 100, row = row }
+end
+
 function P.stayBack(bot)
+    local chosen = squadRange(bot)
+    if chosen ~= nil then
+        return chosen > 0
+    end
+
     local o = optsOf(bot)
     if o and o.range == 1 then
         return false
@@ -75,13 +107,34 @@ function P.stayBack(bot)
         return true
     end
 
+    -- (unified gambits) as a squad mate: back at its job's spacing row, or at the distance its stance keeps (a bard's 6)
+    local place = squadPlace(bot)
+    if place ~= nil then
+        return place.row ~= nil or place.dist ~= 0
+    end
+
     return NO_MELEE[bot:getMainJob()] == true
 end
 
 -- yalms from the monster a bot set to mid or far range keeps (nil: its job's way)
 function P.standOff(bot)
+    local chosen = squadRange(bot)
+    if chosen ~= nil then
+        return chosen > 0 and chosen or nil
+    end
+
     local o = optsOf(bot)
-    return o and STAND_OFF[o.range] or nil
+    if o and STAND_OFF[o.range] then
+        return STAND_OFF[o.range]
+    end
+
+    -- (unified gambits) a job with a spacing row uses it (casterTurn reads it); otherwise the stance's distance in yalms
+    local place = squadPlace(bot)
+    if place ~= nil and place.row == nil and place.dist > 0 then
+        return place.dist
+    end
+
+    return nil
 end
 
 -----------------------------------
@@ -180,7 +233,8 @@ inPartyOf = function(bot, ownerId)
     return false
 end
 
-local function buildFromSet(bot, set)
+-- the rules of a Rule Set this bot can use at its jobs and levels (as for a squad mate: R.usableRules), or nil
+local function usableRules(bot, set)
     local R = rulesetsMod()
     if not R or type(xi.squad) ~= 'table' or type(xi.squad.profileFromRules) ~= 'function' then
         return nil
@@ -190,6 +244,15 @@ local function buildFromSet(bot, set)
                 owner = bot }
     local ok, usable = pcall(R.usableRules, set, m)
     if not ok or type(usable) ~= 'table' or #usable == 0 then
+        return nil
+    end
+
+    return usable
+end
+
+local function buildFromSet(bot, set)
+    local usable = usableRules(bot, set)
+    if not usable then
         return nil
     end
 
@@ -217,8 +280,16 @@ local function tempProfile(bot)
     return t.list
 end
 
+local engineKeys = {} -- [bot id] = which rules are in its gambit engine now (P.engineDrives)
+
 -- (bots.lua, every think while it has no real player to follow) the Rule Set and the settings end with the party
 function P.dropIfLeft(bot)
+    -- (2026-12-06 review) only an engine you led ends with your party: a bot that is its own leader (alone) or follows a bot
+    -- leader keeps its engine and its rules (stopping it here rebuilt every solo bot's rules each second)
+    local lead = bot:getLocalVar('GAMBIT_LEADER')
+    if lead ~= 0 and lead ~= bot:getID() and not BotIsBot(lead) then
+        P.engineStop(bot)
+    end
     local mark = restored[bot:getID()]
     if mark and not inPartyOf(bot, mark) then
         restored[bot:getID()] = nil      -- (2026-11-30) it left that party: restored again when it next joins
@@ -239,6 +310,12 @@ function P.setTemp(player, bot, num)
     if num == nil then
         temp[bot:getID()] = nil
         remember(player, bot, '[BotRS]', 0)
+        -- (unified gambits) and the squad's own choice for it in this job, which the gambit engine's rules follow
+        local Rs = rulesetsMod()
+        if Rs then
+            player:setCharVar(Rs.varName(bot:getID(), bot:getMainJob()), 0)
+            player:setCharVar(Rs.hashVarName(bot:getID(), bot:getMainJob()), 0)
+        end
         return true, bot:getName() .. ' is back on its own job rules.'
     end
 
@@ -383,6 +460,129 @@ local function profileOf(bot)
     end
 
     return profiles[key]
+end
+
+-----------------------------------
+-- (unified gambits, 2026-12-05) While a bot plays with a real player, the squad mates' own gambit engine runs its job: the
+-- same C++ engine and the same rules (its job profile, or the Rule Set chosen for it), put in by the same squad.lua code a
+-- squad mate's go through, so a rule does on a bot what it does on a squad mate: every condition, target and weapon skill
+-- setting the engine knows. It acts on the bot's AI tick through the player's own action rules (learned spells, recasts and
+-- charges, the lock after a spell). The bot's brain (bots.lua) still moves it, engages and rests. P.ENGINE = false: the Lua
+-- rules below (P.act's own loop), as before.
+-----------------------------------
+P.ENGINE = true
+P.ENGINE_SOLO = true -- (2026-12-06) a bot hunting alone runs the engine as its own leader; false = the old Lua path for it
+
+local GM = require('modules/custom/lua/gambits_member')
+
+-- the Rule Set chosen for the bot in this party (P.setTemp), as the squad's own choice for this member and job, so the rule
+-- build finds it the way it finds a mate's (squad_rulesets.lua R.forMob)
+local function syncRuleSet(leader, bot)
+    local R = rulesetsMod()
+    if not R then
+        return
+    end
+
+    local id, job = bot:getID(), bot:getMainJob()
+    local chosen = tempProfile(bot) and temp[id] or nil
+    if chosen == nil then
+        return -- (none chosen here: a set chosen the squad way, !squad ruleset or the editor, stays)
+    end
+
+    if (tonumber(leader:getCharVar(R.varName(id, job))) or 0) ~= chosen.num then
+        leader:setCharVar(R.varName(id, job), chosen.num)
+        leader:setCharVar(R.hashVarName(id, job), R.idHash(chosen.set.id))
+    end
+end
+
+-- true while the gambit engine runs this bot's job (switched on, the leader named and the rules put in here)
+function P.engineDrives(bot, leader)
+    if not P.ENGINE or leader == nil or type(bot.setGambitsEnabled) ~= 'function' or not P.available() then
+        return false
+    end
+
+    local id = bot:getID()
+    if not bot:getGambitsEnabled() then
+        engineKeys[id] = nil -- (a new entity after a zone change, or after a charm: the rules go in again)
+    end
+
+    bot:setGambitsEnabled(true, leader)
+    if not bot:getGambitsEnabled() then
+        return false -- (charmed: the Lua rules until it is itself again)
+    end
+
+    bot:setLocalVar('GAMBIT_LEADER', leader:getID())
+    syncRuleSet(leader, bot)
+    -- who opens and who closes a skillchain, mates and engine-run bots of the party together (squad.lua, every few seconds)
+    if type(xi.squad.skillchainRoles) == 'function' and os.time() >= leader:getLocalVar('SQUAD_SC_BOTS_AT') then
+        leader:setLocalVar('SQUAD_SC_BOTS_AT', os.time() + 4)
+        pcall(xi.squad.skillchainRoles, leader)
+    end
+
+    local key = string.format('%d:%d:%d:%d:%d:%s', leader:getID(), bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(),
+        GM.settingsKey(leader, bot))
+    if engineKeys[id] == key then
+        return true
+    end
+
+    engineKeys[id] = key
+    local chosen = tempProfile(bot) and temp[id] or nil
+    if type(xi.squad.spawnRules) ~= 'function' and chosen then
+        -- (an older squad.lua: the chosen set the old way)
+        bot:removeAllGambits()
+        local usable = usableRules(bot, chosen.set)
+        if usable then
+            xi.squad.profileFromRules(bot:getMainLvl(), usable, GM.target(bot))
+        end
+
+        return true
+    end
+
+    GM.install(bot, leader)
+    -- (2026-12-06, parity audit: skillchain call-out) its weapon skill opened a skillchain: it tells the party, as a squad mate
+    -- does ("Opening with Fast Blade, close it!"), at most every 8 s
+    bot:addListener('WEAPONSKILL_USE', 'BOT_SC_CALL', function(b, target, skill)
+        pcall(P.skillchainCall, b, target, skill)
+    end)
+    return true
+end
+
+local wsNames
+function P.skillchainCall(bot, target, skill)
+    if target == nil or os.time() < bot:getLocalVar('BOT_SC_SAID') or type(BotChat) ~= 'function' then
+        return
+    end
+
+    local effect = target:getStatusEffect(xi.effect.SKILLCHAIN)
+    if effect == nil or effect:getTier() ~= 0 or #(bot:getParty() or {}) <= 1 then
+        return -- (it closed one: the game says "Skillchain: ..."; alone: nobody to close it)
+    end
+
+    if wsNames == nil then
+        wsNames = {}
+        for key, value in pairs(xi.weaponskill or {}) do
+            wsNames[value] = string.gsub(string.gsub(string.lower(key), '_', ' '), '(%a)(%w*)', function(a, b)
+                return string.upper(a) .. b
+            end)
+        end
+    end
+
+    bot:setLocalVar('BOT_SC_SAID', os.time() + 8)
+    local name = wsNames[skill and skill:getID() or 0] or 'a weapon skill'
+    local lines = { 'Opening with %s, close it!', '%s, go!', 'Opener: %s' }
+    BotChat(bot:getID(), 4, string.format(lines[math.random(1, #lines)], name))
+end
+
+-- the engine lets go of this bot (it left the party, or P.ENGINE was switched off)
+function P.engineStop(bot)
+    engineKeys[bot:getID()] = nil
+    bot:setLocalVar('GAMBIT_LEADER', 0)
+    -- (2026-12-06 review) what the squad's rule build set on it goes with the engine (the old Lua path reads its own)
+    bot:setLocalVar('SQUAD_PACT_RULES', 0)
+    bot:setLocalVar('SQUAD_SATA_MANAGED', 0)
+    if type(bot.getGambitsEnabled) == 'function' and bot:getGambitsEnabled() then
+        bot:setGambitsEnabled(false)
+    end
 end
 
 -- every spell of a family, lowest first (once)
@@ -944,7 +1144,133 @@ function P.learn(bot)
             end)
         end
     end
+
+    -- (2026-12-05) Corsair rolls are learned abilities: the server lets a player roll only after using the die. A bot
+    -- never used one, so a COR bot (or /COR) had Phantom Roll and no roll to use with it. With the switch off it knows
+    -- every roll of its level, as it knows its spells; with it on, it buys or loots the dice (P.buyScrolls, P.learnDice).
+    -- (a stand-in server without job ids, as in the squad tests, learns no rolls)
+    local okLvl, corLvl = pcall(P.corLevel, bot)
+    if not on and okLvl and corLvl > 0 then
+        for _, r in ipairs(P.rolls()) do
+            if r.lvl <= corLvl then
+                pcall(function()
+                    if not bot:hasLearnedAbility(r.ability) then
+                        bot:addLearnedAbility(r.ability)
+                    end
+                end)
+            end
+        end
+    end
 end
+
+-- (2026-12-05) the Corsair rolls: { ability, die item, level } (levels from sql/abilities.sql, dice from
+-- scripts/items/*_die.lua). Built on first use, when the enums are loaded.
+local ROLLS
+function P.rolls()
+    if ROLLS then
+        return ROLLS
+    end
+
+    local ja, it = xi.jobAbility or {}, xi.item or {}
+    local list = {
+        { 'CORSAIRS_ROLL', 'CORSAIR_DIE', 5 }, { 'NINJA_ROLL', 'NINJA_DIE', 8 }, { 'HUNTERS_ROLL', 'RANGER_DIE', 11 },
+        { 'CHAOS_ROLL', 'DARK_KNIGHT_DIE', 14 }, { 'MAGUSS_ROLL', 'BLUE_MAGE_DIE', 17 }, { 'HEALERS_ROLL', 'WHITE_MAGE_DIE', 20 },
+        { 'DRACHEN_ROLL', 'DRAGOON_DIE', 23 }, { 'CHORAL_ROLL', 'BARD_DIE', 26 }, { 'MONKS_ROLL', 'MONK_DIE', 31 },
+        { 'BEAST_ROLL', 'BEASTMASTER_DIE', 34 }, { 'SAMURAI_ROLL', 'SAMURAI_DIE', 37 }, { 'EVOKERS_ROLL', 'SUMMONER_DIE', 40 },
+        { 'ROGUES_ROLL', 'THIEF_DIE', 43 }, { 'WARLOCKS_ROLL', 'RED_MAGE_DIE', 46 }, { 'FIGHTERS_ROLL', 'WARRIOR_DIE', 49 },
+        { 'PUPPET_ROLL', 'PUPPETMASTER_DIE', 52 }, { 'GALLANTS_ROLL', 'PALADIN_DIE', 55 }, { 'WIZARDS_ROLL', 'BLACK_MAGE_DIE', 58 },
+        { 'DANCERS_ROLL', 'DANCER_DIE', 61 }, { 'SCHOLARS_ROLL', 'SCHOLAR_DIE', 64 }, { 'NATURALISTS_ROLL', 'GEOMANCER_DIE', 67 },
+        { 'RUNEISTS_ROLL', 'RUNE_FENCER_DIE', 70 }, { 'BOLTERS_ROLL', 'BOLTERS_DIE', 76 }, { 'CASTERS_ROLL', 'CASTERS_DIE', 79 },
+        { 'COURSERS_ROLL', 'COURSERS_DIE', 81 }, { 'BLITZERS_ROLL', 'BLITZERS_DIE', 83 }, { 'TACTICIANS_ROLL', 'TACTICIANS_DIE', 86 },
+        { 'ALLIES_ROLL', 'ALLIES_DIE', 89 }, { 'MISERS_ROLL', 'MISERS_DIE', 92 }, { 'COMPANIONS_ROLL', 'COMPANIONS_DIE', 95 },
+        { 'AVENGERS_ROLL', 'AVENGERS_DIE', 97 },
+    }
+    ROLLS = {}
+    for _, r in ipairs(list) do
+        if ja[r[1]] and it[r[2]] then
+            ROLLS[#ROLLS + 1] = { ability = ja[r[1]], die = it[r[2]], lvl = r[3] }
+        end
+    end
+
+    return ROLLS
+end
+
+-- its Corsair level: main, else sub (0 without Corsair)
+function P.corLevel(bot)
+    local lvl = 0
+    if bot:getMainJob() == xi.job.COR then
+        lvl = bot:getMainLvl()
+    end
+
+    if bot:getSubJob() == xi.job.COR then
+        lvl = math.max(lvl, bot:getSubLvl())
+    end
+
+    return lvl
+end
+
+-- (2026-12-05, switch on) a die in its bag teaches the roll, as a player uses it: with BotUseItem (bots.cpp) the game
+-- uses the die and its item script teaches the roll; without it the die is used up and the roll added here. One per
+-- call (a use takes a moment). Returns the ability id it learned or started to learn, else nil.
+function P.learnDice(bot)
+    if not P.scrollsOn() then
+        return nil
+    end
+
+    local corLvl = P.corLevel(bot)
+    if corLvl == 0 then
+        return nil
+    end
+
+    for _, r in ipairs(P.rolls()) do
+        if
+            r.lvl <= corLvl and
+            not bot:hasLearnedAbility(r.ability) and
+            bot:hasItem(r.die, xi.inv.INVENTORY)
+        then
+            local used = false
+            if type(BotUseItem) == 'function' then
+                for _, item in ipairs(bot:getItems(xi.inv.INVENTORY) or {}) do
+                    if not used and item:getID() == r.die then
+                        local okU, ok = pcall(BotUseItem, bot:getID(), xi.inv.INVENTORY, item:getSlotID())
+                        used = okU and ok
+                    end
+                end
+            elseif bot:delItem(r.die, 1) then
+                bot:addLearnedAbility(r.ability)
+                used = true
+            end
+
+            if used then
+                print(string.format('[bots] %s uses its die %d to learn roll %d', bot:getName(), r.die, r.ability))
+                return r.ability
+            end
+        end
+    end
+
+    return nil
+end
+
+xi.bots.learnDice = P.learnDice
+
+-- (2026-12-05) is this die worth keeping (switch on, a roll it does not know, at its Corsair level or within 10 levels)?
+-- The sell guard asks it (bots_live_fixes.lua), so a looted die is not sold before it is used.
+function P.dieUse(bot, itemId)
+    if not P.scrollsOn() then
+        return false
+    end
+
+    local corLvl = P.corLevel(bot)
+    for _, r in ipairs(P.rolls()) do
+        if r.die == itemId then
+            return corLvl > 0 and r.lvl <= corLvl + 10 and not bot:hasLearnedAbility(r.ability)
+        end
+    end
+
+    return false
+end
+
+xi.bots.dieUse = P.dieUse
 
 -- (2026-12-03, DelicateCode) a spell scroll in its bag (looted or bought): 'learn' = a spell of its main or sub job at
 -- its level that it does not know yet, 'later' = one its job learns within SCROLL_LATER levels (kept), nil = of no
@@ -999,8 +1325,10 @@ end
 xi.bots.scrollUse = P.scrollUse
 xi.bots.learnScroll = P.learnScroll
 
--- (spells from scrolls) in town now and then: buys up to two scrolls it is missing (18+ for its jobs and levels,
--- lowest first) when it can spare the gil. Returns how many it learned.
+-- (spells from scrolls) in town now and then: buys every scroll it is missing (18+ for its jobs and levels) and every
+-- Corsair die for a roll of its level it does not know, lowest level first, while it can pay and keep a small reserve.
+-- (2026-12-05, the user: learning is what a job can do, and a player may give a bot a large sum to go load up) it used
+-- to buy at most two per visit and keep half its gil. Returns how many it learned.
 function P.buyScrolls(bot)
     if not P.scrollsOn() then
         return 0
@@ -1021,24 +1349,45 @@ function P.buyScrolls(bot)
         end)
     end
 
+    -- (2026-12-05) the dice for the rolls of its Corsair level it does not know; a die in its bag is used first
+    pcall(P.learnDice, bot)
+    local corLvl = P.corLevel(bot)
+    for _, r in ipairs(corLvl > 0 and P.rolls() or {}) do
+        if
+            r.lvl <= corLvl and
+            not bot:hasLearnedAbility(r.ability) and
+            not bot:hasItem(r.die)
+        then
+            want[#want + 1] = { ability = r.ability, die = r.die, lvl = r.lvl }
+        end
+    end
+
     table.sort(want, function(x, y)
         return x.lvl < y.lvl
     end)
 
+    -- the same reserve the supplies restock keeps (bots_live_fixes.lua L.KEEP_GIL)
+    local reserve = (xi.botsLive and tonumber(xi.botsLive.KEEP_GIL)) or 500
     local bought = 0
     for _, w in ipairs(want) do
-        if bought >= 2 then
-            break
-        end
-
         local okP, price = pcall(function()
+            if w.die then
+                return GetReadOnlyItem(w.die):getBasePrice()
+            end
+
             return GetItemByID(SCROLL_ITEM + w.id):getBasePrice()
         end)
         price = (okP and tonumber(price) and price > 0) and price or (w.lvl * w.lvl * 15)
         price = math.floor(price * 1.5) -- (the auction house asks a bit more than the shop price)
-        if bot:getGil() >= price * 2 then -- (keeps half its gil for gear and food)
+        if bot:getGil() - price >= reserve then
             bot:delGil(price)
-            bot:addSpell(w.id, { silentLog = true })
+            if w.die then
+                bot:addLearnedAbility(w.ability)
+                print(string.format('[bots] %s bought die %d for %d gil and learned roll %d', bot:getName(), w.die, price, w.ability))
+            else
+                bot:addSpell(w.id, { silentLog = true })
+            end
+
             bought = bought + 1
         end
     end
@@ -1125,7 +1474,178 @@ end
 
 -- one decision for a bot in a party (with you or with other bots); mob = the monster being fought (or nil).
 -- Returns true when it did something.
+-- (2026-12-06, parity audit: food, medicines, juices) what a squad mate does by itself in a fight, from the bot's own bags
+-- (bots_consumables.lua knows what each item is): eat when it has no food on, use a medicine it carries for a status that
+-- medicine cures (squad_meds.lua), and drink an HP potion / an MP drink when low with nobody to heal it (alone, or no healer
+-- in the party). Every UPKEEP_EVERY seconds, one item at a time (an item use takes a moment: GAMBIT_ITEM_AT, as the Use item
+-- rules). Only out of the Rule Set's way: a Use item rule already decides when it acts.
+P.UPKEEP_EVERY = 4
+local function carried(bot, want)
+    local ok, items = pcall(function()
+        return bot:getItems(xi.inv.INVENTORY)
+    end)
+    local best
+    for _, item in ipairs((ok and items) or {}) do
+        local okI, id, slot = pcall(function()
+            return item:getID(), item:getSlotID()
+        end)
+        local score = okI and want(id) or nil
+        if score and (best == nil or score > best.score) then
+            best = { id = id, slot = slot, score = score }
+        end
+    end
+
+    return best
+end
+
+-- (2026-12-06 review) "carries none of these" is remembered a while per bot and kind, so a bot with no food or potion does not
+-- go through its whole bag every few seconds; a bag that changed (an item handed over or bought takes a free place) is looked
+-- through again at once
+local noneUntil = {}
+local function carriedKind(bot, kind, want)
+    local key  = string.format('%d:%s', bot:getID(), kind)
+    local free = bot:getFreeSlotsCount()
+    local miss = noneUntil[key]
+    if miss and os.time() < miss.untilAt and miss.free == free then
+        return nil
+    end
+
+    local best = carried(bot, want)
+    if best == nil then
+        noneUntil[key] = { untilAt = os.time() + 120, free = free }
+    else
+        noneUntil[key] = nil
+    end
+
+    return best
+end
+
+local function useCarried(bot, best)
+    if best == nil or type(BotUseItem) ~= 'function' then
+        return false
+    end
+
+    local used = BotUseItem(bot:getID(), xi.inv.INVENTORY, best.slot) == true
+    if used then
+        bot:setLocalVar('GAMBIT_ITEM_AT', os.time())
+    end
+
+    return used
+end
+
+function P.upkeep(bot, st, leader)
+    if now() < (st.upkeepAt or 0) or not bot:isAlive() or not bot:isEngaged() or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5 then
+        return
+    end
+
+    st.upkeepAt = now() + P.UPKEEP_EVERY
+    local okC, consume = pcall(require, 'modules/custom/lua/bots_consumables')
+    local okM, meds = pcall(require, 'modules/custom/lua/squad_meds')
+    consume = okC and type(consume) == 'table' and consume or {}
+    meds = okM and type(meds) == 'table' and meds.items or {}
+
+    -- a status one of its medicines cures (Echo Drops for Silence ...): the cheapest one that cures it
+    for id, med in pairs(meds) do
+        for _, name in ipairs(med.cures or {}) do
+            local effect = xi.effect[name]
+            if effect and bot:hasStatusEffect(effect) and useCarried(bot, carried(bot, function(have)
+                return have == id and 1 or nil
+            end)) then
+                return
+            end
+        end
+    end
+
+    -- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
+    if not bot:hasStatusEffect(xi.effect.FOOD) and useCarried(bot, carriedKind(bot, 'food', function(have)
+        local e = consume[have]
+        return e and e[1] == 'food' and e[3] or nil
+    end)) then
+        return
+    end
+
+    -- low HP / MP with nobody to heal it: the strongest potion / drink it carries
+    local healer = false
+    for _, m in pairs(leader and leader:getPartyWithTrusts() or {}) do
+        local job = m:getMainJob()
+        if m:getID() ~= bot:getID() and m:isAlive() and (job == xi.job.WHM or job == xi.job.RDM or job == xi.job.SCH) then
+            healer = true
+        end
+    end
+
+    if not healer and bot:getHPP() < 35 and useCarried(bot, carriedKind(bot, 'hp', function(have)
+        local e = consume[have]
+        return e and (e[1] == 'hp' or e[1] == 'elixir') and e[3] or nil
+    end)) then
+        return
+    end
+
+    if bot:getMaxMP() > 0 and bot:getMPP() < 20 and useCarried(bot, carriedKind(bot, 'mp', function(have)
+        local e = consume[have]
+        return e and e[1] == 'mp' and e[3] or nil
+    end)) then
+        return
+    end
+
+    pcall(P.maneuvers, bot)
+end
+
+-- (2026-12-06, parity audit: Puppetmaster) a Puppetmaster bot keeps three maneuvers up while its automaton fights, as a squad
+-- Puppetmaster does (squad_puppet.lua: its next-maneuver choice, overload cap and shared 10 s recast); the elements by frame
+-- (a melee frame Fire / Thunder / Wind, Sharpshot Wind / Thunder / Fire, Stormwaker Light / Light / Dark)
+P.MANEUVERS = { [0x20] = { 1, 5, 3 }, [0x21] = { 1, 5, 3 }, [0x22] = { 3, 5, 1 }, [0x23] = { 7, 7, 8 } } -- (PU.ELEMENTS: 1 fire, 3 wind, 5 thunder, 7 light, 8 dark)
+function P.maneuvers(bot)
+    local pet = bot:getPet()
+    local okP, PU = pcall(require, 'modules/custom/lua/squad_puppet')
+    if bot:getMainJob() ~= xi.job.PUP or pet == nil or not pet:isAlive() or not okP or type(PU) ~= 'table' or
+        bot:hasStatusEffect(xi.effect.OVERLOAD) or os.time() < bot:getLocalVar('BOT_PUP_MAN_NEXT')
+    then
+        return
+    end
+
+    local okF, frame = pcall(function()
+        return pet:getAutomatonFrame()
+    end)
+    local wanted = P.MANEUVERS[okF and frame or 0] or P.MANEUVERS[0x20]
+    local have = {}
+    for e = 1, 8 do
+        local effect = xi.effect[string.upper(PU.ELEMENTS[e]) .. '_MANEUVER']
+        have[e] = effect and bot:countEffect(effect) or 0
+    end
+
+    local e = PU.nextManeuver(wanted, have)
+    if e == nil then
+        return
+    end
+
+    local okC, chance = pcall(function()
+        return bot:getOverloadChance(e - 1)
+    end)
+    if okC and type(chance) == 'number' and chance > PU.OVERLOAD_CAP then
+        bot:setLocalVar('BOT_PUP_MAN_NEXT', os.time() + 3)
+        return
+    end
+
+    bot:setLocalVar('BOT_PUP_MAN_NEXT', os.time() + PU.MANEUVER_SECS)
+    BotAbility(bot:getID(), PU.maneuverAbility(e), bot)
+end
+
 function P.act(bot, st, leader, mob)
+    -- (unified gambits) the engine decides its actions now; true also keeps the Lua weapon skill (bots_hunt.lua) out of it
+    if P.engineDrives(bot, leader) then
+        if now() >= (st.learnCheck or 0) then
+            st.learnCheck = now() + CHECK_EVERY
+            P.learn(bot)
+        end
+
+        pcall(P.upkeep, bot, st, leader)
+        return true
+    end
+
+    if P.ENGINE == false then
+        P.engineStop(bot)
+    end
+
     if not P.available() or bot:isDead() or now() < (st.partyWait or 0) or now() < (st.partyCheck or 0) then
         return false
     end
@@ -1178,6 +1698,116 @@ function P.act(bot, st, leader, mob)
     end
 
     return false
+end
+
+-----------------------------------
+-- (unified AI, roadmap M4; B10: a bot puller with a fishing rod stared at its monster, and none pulled with Provoke or a
+-- spell) a bot camp puller opens on its monster as a squad mate puller does (trust_controller.cpp campPullSpell /
+-- hasRangedWeapon / the opener): the opener you chose for it (SQUAD_PULLOPEN_<bot id>: 0 Auto, 1 Ranged, 2 Spell,
+-- 3 Provoke; SQUAD_PULLSPELL_<bot id> = a spell), else a pull spell it can cast, else a shot from a real ranged weapon (a bow
+-- or gun with its ammo, or a throwing weapon), at most 3 shots at one monster. What it cannot do falls back to Auto.
+-- p is the pull's own state (bots.lua campPullTurn). True while it opened (or waits for its try) from where it stands;
+-- false: it walks in and swings, as before.
+-----------------------------------
+local PULL_SONGS  = { 422, 421, 373, 372, 371, 370, 369, 368 } -- (a bard: Carnage / Battlefield Elegy, Foe Requiem VI..I)
+local PULL_SPELLS = { 23, 24, 230, 220, 159, 169, 154, 144, 149, 164, 28 } -- Dia, Dia II, Bio, Poison, Stone ... Banish
+local PULL_CAST_RANGE, PULL_SHOOT_RANGE, PULL_TRY_S = 18, 20, 4
+
+-- (as the mates' campPullSpell: known, castable and ready now)
+local function pullReady(bot, id)
+    local okR, onRecast = pcall(function()
+        return bot:hasRecast(xi.recast.MAGIC, id)
+    end)
+    return canCast(bot, id) and not (okR and onRecast)
+end
+
+local function pullSpell(bot, leader)
+    -- (a chosen spell that cannot go on a monster is refused by the server: the 3 tries in P.pullOpen end that)
+    local chosen = leader:getCharVar('SQUAD_PULLSPELL_' .. bot:getID())
+    if chosen > 0 and pullReady(bot, chosen) then
+        return chosen
+    end
+
+    if bot:getMainJob() == xi.job.BRD then
+        for _, id in ipairs(PULL_SONGS) do
+            if pullReady(bot, id) then
+                return id
+            end
+        end
+    end
+
+    for _, id in ipairs(PULL_SPELLS) do
+        if pullReady(bot, id) then
+            return id
+        end
+    end
+
+    return nil
+end
+
+-- a player's rule (CRangeState::CanUseRangedAttack): a throwing weapon, or a bow / gun with ammo of its kind
+local function canShoot(bot)
+    local ok, ranged, ammo = pcall(function()
+        return bot:getWeaponSkillType(xi.slot.RANGED), bot:getWeaponSkillType(xi.slot.AMMO)
+    end)
+    if not ok then
+        return false
+    end
+
+    if ranged == xi.skill.THROWING or (ranged == 0 and ammo == xi.skill.THROWING) then
+        return true
+    end
+
+    return (ranged == xi.skill.ARCHERY or ranged == xi.skill.MARKSMANSHIP) and ammo == ranged
+end
+
+local function provokeReady(bot)
+    local level = (bot:getMainJob() == xi.job.WAR and bot:getMainLvl()) or (bot:getSubJob() == xi.job.WAR and bot:getSubLvl()) or 0
+    local recastId = abilityRecast(xi.jobAbility.PROVOKE)
+    return level >= 5 and not (recastId ~= nil and bot:hasRecast(xi.recast.ABILITY, recastId))
+end
+
+function P.pullOpen(bot, leader, mob, p)
+    local id, t = bot:getID(), os.time()
+    local away = bot:checkDistance(mob)
+    if away > PULL_SHOOT_RANGE or xi.bots.isCasting(bot) then
+        return xi.bots.isCasting(bot) -- (casting its opener: it stands; farther: it walks on)
+    end
+
+    local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. id)
+    local spell, shoot = pullSpell(bot, leader), canShoot(bot) and BotShoot ~= nil
+    local useProvoke = choice == 3 and provokeReady(bot)
+    local useSpell = not useProvoke and spell ~= nil and not (choice == 1 and shoot) and (p.casts or 0) < 3
+    local useShot = not useProvoke and shoot and not (choice == 2 and spell ~= nil) and (p.shots or 0) < 3
+
+    if (useProvoke and away > 16) or (not useProvoke and not (useSpell and away <= PULL_CAST_RANGE) and not useShot) then
+        return false -- (nothing it can open with from here: closer first; Provoke reaches about 16 yalms)
+    end
+
+    if t < (p.tryAt or 0) then
+        return true -- (it waits for its next try where it stands)
+    end
+
+    if BotIsMoving(id) then
+        BotStop(id)
+    end
+
+    pcall(function()
+        bot:lookAt(mob:getPos())
+    end)
+    p.tryAt = t + PULL_TRY_S
+    if useProvoke then
+        BotAbility(id, xi.jobAbility.PROVOKE, mob)
+    elseif useSpell and away <= PULL_CAST_RANGE then
+        -- (at most 3 tries at one monster, as shots: out of sight, or refused, it then walks in and swings, as before)
+        p.casts = (p.casts or 0) + 1
+        BotCast(id, spell, mob)
+    else
+        p.shots = (p.shots or 0) + 1
+        BotShoot(id, mob)
+    end
+
+    return true
 end
 
 -- for the tests

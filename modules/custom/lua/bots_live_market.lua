@@ -81,6 +81,72 @@ local function cheapestListing(bot, itemId, maxPrice)
     return best
 end
 
+-- (2026-12-05) the best piece for an equipment slot that it can buy now when the gear table's pick is not for sale:
+-- every item an NPC sells (at the shop price) and, with withAuction, every single listing here, that its main job can
+-- wear at its level in that slot (the full gear index), is a true upgrade (L.upgradeFor) and the game lets it equip.
+-- Each upgrade may take the same share of room as the table's pick (25% to 75% by how big a step it is).
+-- Returns { id, price, how = 'NPC' | 'AH', listing, score, two } or nil.
+local PAIRED = { [xi.slot.EAR1] = xi.slot.EAR2, [xi.slot.EAR2] = xi.slot.EAR1, [xi.slot.RING1] = xi.slot.RING2, [xi.slot.RING2] = xi.slot.RING1 }
+function L.marketAlternative(bot, slot, room, withAuction, taken)
+    if not (L.gearIndex and type(L.entriesFor) == 'function' and type(L.upgradeFor) == 'function') or slot == nil or room <= 0 then
+        return nil
+    end
+
+    local job, lvl = L.jobName(bot), bot:getMainLvl()
+    local best
+    local function consider(id, price, how, listing)
+        if taken[id] or price > room then
+            return
+        end
+
+        local entry
+        for _, e in ipairs(L.entriesFor(job, id)) do
+            if not e.dummy and (e.slot == slot or e.slot == PAIRED[slot]) and (e.level or 1) <= lvl then
+                entry = e
+                break
+            end
+        end
+
+        if not entry or (best and (entry.score < best.score or (entry.score == best.score and price >= best.price))) then
+            return
+        end
+
+        local okU, u = pcall(L.upgradeFor, bot, id, true)
+        if not okU or not u or price > math.floor(room * math.min(L.BUY_SHARE_MAX, L.BUY_SHARE_MIN + 0.5 * (u.rel or 0))) then
+            return
+        end
+
+        local okC, can = pcall(function()
+            return bot:canEquipItem(id, true)
+        end)
+        if okC and not can then
+            return
+        end
+
+        local okT, two = pcall(function()
+            local item = GetReadOnlyItem(id)
+            -- (armor: the weapon checks log an error for anything but a weapon)
+            return item:isType(xi.itemType.WEAPON) and (item:isTwoHanded() or item:isHandToHand())
+        end)
+        best = { id = id, price = price, how = how, listing = listing, score = entry.score, two = okT and two or false }
+    end
+
+    local okP, prices = pcall(require, 'modules/custom/lua/bots_npc_prices')
+    for id, price in pairs(okP and type(prices) == 'table' and prices or {}) do
+        consider(id, price, 'NPC', nil)
+    end
+
+    if withAuction and type(BotAucListings) == 'function' then
+        for _, listing in ipairs(BotAucListings(bot:getID(), 500) or {}) do
+            if not listing.stack then
+                consider(listing.id, listing.price, 'AH', listing)
+            end
+        end
+    end
+
+    return best
+end
+
 local function owns(bot, id)
     local ok, has = pcall(function()
         return bot:hasItem(id)
@@ -474,6 +540,7 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
         end)
 
         local left = math.max(0, tonumber(budget) or 0)
+        local taken = {} -- [itemId] = true: bought on this trip (two rings are two different pieces)
         for _, p in ipairs(buys) do
             local l, npc = p.lvListing, p.lvNpc
             local room = math.min(left, math.max(0, bot:getGil() - keepGil(bot)))
@@ -495,6 +562,22 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
                 how, price = 'AH', l.price
             elseif npc and npc <= room then
                 how, price = 'NPC', npc
+            end
+
+            -- (2026-12-05 play test: a Monk with 2000 gil and no weapon came back with nothing) the table's pick is not
+            -- for sale here: the best piece for that slot an NPC sells or the auction house lists, within what it may spend
+            if not how and on then
+                local alt = L.marketAlternative(bot, p.slot, math.min(left, math.max(0, bot:getGil() - keepGil(bot))), ahHere and not bagFull, taken)
+                if alt then
+                    L.log('market', string.format('%s finds no item %d for sale: item %d instead (%s, %d gil)', bot:getName(), p.id, alt.id, alt.how, alt.price))
+                    p.id, p.score, p.two = alt.id, alt.score, alt.two
+                    l, npc = alt.listing, alt.how == 'NPC' and alt.price or nil
+                    how, price = alt.how, alt.price
+                end
+            end
+
+            if how then
+                taken[p.id] = true
             end
 
             if not how then

@@ -44,6 +44,7 @@ L.FEATURES = {
     crate      = 'on',        -- L7: wait for the treasure pool after a bot-only battlefield win, B22 (bots_live_fixes.lua)
     ninjatools = 'on',        -- L7: NIN bots keep a stack of Shihei, B21 (bots_live_fixes.lua)
     ammo       = 'on',        -- L7: bots with a bow, crossbow or gun keep a stack of ammo that fits it (bots_live_fixes.lua)
+    jobtools   = 'on',        -- (2026-12-05) a few of each other ninja tool it can use and a Corsair's Quick Draw cards (bots_live_fixes.lua)
     market     = 'on',        -- L4: buy gear from real AH listings or NPC shops, never conjured (bots_live_market.lua) - Live only
     startgil   = 'on',        -- L5: no free starting gil for new bots (bots_live_market.lua) - Live only
     favorites  = 'on',        -- D1: favorite jobs (1-4 by personality, friends may add up to 8); keep, lotting and what it plays follow them (bots_live_favorites.lua) - any setting

@@ -240,6 +240,10 @@ local function fieldTick()
             INV.learnQueue[id] = nil
             INV.DRY = false
             pcall(INV.learnNow, bot)
+            -- (2026-12-05) and a Corsair die it looted (spells from scrolls on: bots_party.lua P.learnDice)
+            if type(xi.bots.learnDice) == 'function' then
+                pcall(xi.bots.learnDice, bot)
+            end
         end
     end
 
@@ -286,7 +290,7 @@ local function fieldTick()
                         if L.mode('inventory') == 'on' and okG and type(GR.check) == 'function' then
                             lastShop[id] = os.time()
                             pcall(GR.check, bot, true)
-                        elseif (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on') and type(L.restockSupplies) == 'function' then
+                        elseif (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on' or L.mode('jobtools') == 'on') and type(L.restockSupplies) == 'function' then
                             lastShop[id] = os.time()
                             pcall(L.restockSupplies, bot)
                         end

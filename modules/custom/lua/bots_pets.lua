@@ -277,7 +277,9 @@ function Pets.fight(bot, st, target)
     end
 
     local job = bot:getMainJob()
-    if job == SMN and t >= (st.bpNext or 0) then
+    -- (2026-12-06) a Rule Set with Blood Pact rules decides the pacts (the engine asks through gambits_member.lua): one
+    -- controller for the avatar, so no Rage pact of its own then
+    if job == SMN and bot:getLocalVar('SQUAD_PACT_RULES') == 0 and t >= (st.bpNext or 0) then
         st.bpNext = t + BP_EVERY
         local okId, pid = pcall(function()
             return pet:getPetID()
