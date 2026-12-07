@@ -3875,11 +3875,25 @@ function squadAutoEquip(player, mate, sync)
     mate.equip[job] = mate.equip[job] or {}
     local saved = sync and (sync.equip or {}) or mate.equip[job]
     local locks = squadGearLocks(player, mate.id, job)
+    -- (2026-12-06, Discord blitz, R19) Dual Wield at the levels the mate fights at: under a sync the synced ones (sync.dual,
+    -- from the call), else its own. A WAR/NIN synced from 20/10 to 19/9 has none, so Sub takes a shield, not a second axe.
+    local function canDual()
+        if sync and sync.dual ~= nil then
+            return sync.dual == true
+        end
+
+        return squadCanDualWield(job, levelsFor(mate, nil, player))
+    end
     local infoOf
     local function locked(slot)
         if sync then
-            -- (the sync outfit) a slot is kept unless its piece is above the level, locked or not
+            -- (the sync outfit) a slot is kept unless its piece is above the level, locked or not; (R19) a second weapon
+            -- in Sub is not kept without Dual Wield at the synced levels
             local info = infoOf(saved[slot])
+            if slot == 1 and info and sync.dual == false and (info.shield or 0) == 0 and (info.skill or 0) > 0 then
+                return false
+            end
+
             return info == nil or (info.level or 0) <= lvl
         end
 
@@ -3979,7 +3993,7 @@ function squadAutoEquip(player, mate, sync)
             subKind = function(i) return (i.shield or 0) > 0 end
         elseif not locked(1) and wantSub == 2 then
             subKind = function(i) return (i.shield or 0) == 0 and (i.skill or 0) == 0 end
-        elseif not locked(1) and wantSub > 10 and squadCanDualWield(job, levelsFor(mate, nil, player)) then
+        elseif not locked(1) and wantSub > 10 and canDual() then
             subKind = function(i) return (i.shield or 0) == 0 and (i.skill or 0) == wantSub - 10 end
         end
 
@@ -4019,7 +4033,7 @@ function squadAutoEquip(player, mate, sync)
             if wantSub == 2 then pick[1], typedSub = best(1, isGrip) or 0, true end
         elseif wantSub == 1 then
             pick[1], typedSub = best(1, isShield) or 0, true
-        elseif wantSub > 10 and squadCanDualWield(job, levelsFor(mate, nil, player)) then
+        elseif wantSub > 10 and canDual() then
             local ws = wantSub - 10
             pick[1], typedSub = best(1, function(i) return (i.skill or 0) == ws end) or 0, true
         end
@@ -4032,7 +4046,7 @@ function squadAutoEquip(player, mate, sync)
         elseif skill == 1 then
             pick[1] = 0 -- (hand-to-hand: both hands)
         elseif job ~= xi.job.PLD and decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id)) ~= 'tank'
-            and squadCanDualWield(job, levelsFor(mate, nil, player)) then
+            and canDual() then
             -- (2026-12-06, Discord tealeah_: jobs with /NIN took a shield) every mate that can dual wield (squadCanDualWield:
             -- a Ninja or a /NIN from level 10) gets a second weapon, as a Ninja did; a Paladin and a mate with Role tank keep a shield
             pick[1] = best(1, function(i) return (i.skill or 0) > 1 and not SQUAD_TWO_HANDED[i.skill] and i.skill < 25 end)
@@ -4063,6 +4077,13 @@ function squadAutoEquip(player, mate, sync)
         local rs = rangeInfo.skill or 0
         if rs == 25 or rs == 26 then
             pick[3] = best(3, function(i) return (i.skill or 0) == rs end) or 0
+        elseif pick[2] ~= nil then
+            -- (2026-12-06, R19) Ranged changed to something that shoots nothing (a throwing weapon): arrows or bolts left
+            -- in Ammo would have no bow to go with, so they come off
+            local ai = infoOf(saved[3])
+            if ai and ((ai.skill or 0) == 25 or (ai.skill or 0) == 26) then
+                pick[3] = 0
+            end
         end
     end
 
@@ -4245,7 +4266,8 @@ local function callMate(player, mate)
     -- A piece with nothing to replace it stays, as before (weapons on, armour as a look).
     local wearNow = mate.equip[mate.mjob]
     if synced and type(wearNow) == 'table' then
-        local okS, syncOutfit = pcall(squadAutoEquip, player, mate, { level = main, equip = wearNow })
+        local okS, syncOutfit = pcall(squadAutoEquip, player, mate,
+            { level = main, equip = wearNow, dual = squadCanDualWield(mate.mjob, main, sub, subLevel) })
         if okS and type(syncOutfit) == 'table' then
             wearNow = syncOutfit
         elseif not okS then
@@ -10052,11 +10074,13 @@ local function ruleCondition(spec, isSub)
     end
 
     -- (2026-11-29) ENEMY_ECOSYSTEM { ecosystem = 'UNDEAD' } -> the ecosystem id (R.ecosystemArg)
-    if spec[1] == 'ENEMY_ECOSYSTEM' then
+    -- (2026-12-06) NOT_ENEMY_ECOSYSTEM the same way (it also needs R.notEcoReady)
+    if spec[1] == 'ENEMY_ECOSYSTEM' or spec[1] == 'NOT_ENEMY_ECOSYSTEM' then
         local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
-        local packed = okR and type(R) == 'table' and R.ecosystemReady and R.ecosystemReady() and R.ecosystemArg(spec[2]) or nil
+        local packed = okR and type(R) == 'table' and R.ecosystemReady and R.ecosystemReady()
+            and (spec[1] == 'ENEMY_ECOSYSTEM' or (R.notEcoReady and R.notEcoReady())) and R.ecosystemArg(spec[2]) or nil
         if packed == nil then
-            print('[squad] ENEMY_ECOSYSTEM has a wrong value or needs the updated map server - rule skipped')
+            print(string.format('[squad] %s has a wrong value or needs the updated map server - rule skipped', spec[1]))
             return nil
         end
 

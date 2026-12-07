@@ -187,7 +187,7 @@ function G.decodeCount(name, raw)
     raw = tostring(raw)
     if name == 'ENEMY_FAMILY' then
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { family = raw } or raw
-    elseif name == 'ENEMY_ECOSYSTEM' then -- (2026-11-29) "UNDEAD" <-> { ecosystem = 'UNDEAD' }
+    elseif name == 'ENEMY_ECOSYSTEM' or name == 'NOT_ENEMY_ECOSYSTEM' then -- (2026-11-29) "UNDEAD" <-> { ecosystem = 'UNDEAD' }
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { ecosystem = raw } or raw
     elseif name == 'IMMUNE_TO' or name == 'NOT_IMMUNE_TO' then -- (2026-12-03) "SLOW" <-> { immunity = 'SLOW' }
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { immunity = raw } or raw
@@ -1227,6 +1227,12 @@ function G.capsMore()
         words[#words + 1] = 'ooc1'
     end
 
+    -- (2026-12-06) noteco1: the condition NOT_ENEMY_ECOSYSTEM (Enemy ecosystem "is not") and the role HEALER in a role target's
+    -- include / exclude ("MELEE.HEALER", "CASTER-HEALER"); the target HEALER may have them too
+    if R ~= nil and type(R.notEcoReady) == 'function' and R.notEcoReady() then
+        words[#words + 1] = 'noteco1'
+    end
+
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
@@ -1416,7 +1422,9 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
                 lists.c[#lists.c + 1] = name .. ':' .. ({ family = 'y', pcount = 'p', ecount = 'q' })[spec]
             end
         elseif spec == 'ecosys' then
-            if withEco and R.ecosystemReady ~= nil and R.ecosystemReady() then
+            -- (2026-12-06) NOT_ENEMY_ECOSYSTEM only with the map server that has it (R.notEcoReady)
+            if withEco and R.ecosystemReady ~= nil and R.ecosystemReady()
+                and (name ~= 'NOT_ENEMY_ECOSYSTEM' or (R.notEcoReady ~= nil and R.notEcoReady())) then
                 lists.c[#lists.c + 1] = name .. ':o' -- o = an ecosystem name (xi.ecosystem)
             end
         elseif spec == 'immunity' then

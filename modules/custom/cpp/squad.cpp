@@ -2529,6 +2529,9 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadDmgTakeEngine", []() -> int32 { return 1; });
         // (2026-12-05) marker: ALSO_OUT_OF_COMBAT, the mark of an "Also out of combat" rule (Rule Set ooc = true)
         ::lua.set_function("SquadAlsoOocEngine", []() -> int32 { return 1; });
+        // (2026-12-06) marker: NOT_ENEMY_ECOSYSTEM (the enemy is not of an ecosystem) and the role HEALER in a role target's
+        // include / exclude (role_include / role_exclude bit 16, the target argument's bits 16-17)
+        ::lua.set_function("SquadNotEcoEngine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
         // squad_ciphers.lua keeps a chosen look for later on an older one
         ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });

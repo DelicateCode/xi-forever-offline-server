@@ -126,7 +126,8 @@ local REPLY_MAX = tonumber(gs:match('local REPLY_MAX%s*=%s*(%d+)'))
 local helloLine = 'GSQ|99999999|hello|12|32|120|64|' .. capsWords('G.caps')
 local capsLine = 'GSQ|99999999|caps|' .. capsWords('G.capsMore')
 check(REPLY_MAX == 140 and #helloLine <= REPLY_MAX, 'the fullest hello line fits (' .. #helloLine .. ' bytes)')
-check(#capsLine <= REPLY_MAX and capsWords('G.caps'):find('healer1', 1, true) == nil and capsWords('G.capsMore') == 'healer1',
+check(#capsLine <= REPLY_MAX and capsWords('G.caps'):find('healer1', 1, true) == nil and capsWords('G.capsMore'):find('^healer1') ~= nil
+        and capsWords('G.capsMore'):find('noteco1', 1, true) ~= nil and capsWords('G.caps'):find('noteco1', 1, true) == nil, -- (later words: item1, ooc1, r65 noteco1)
     'healer1 is on the caps line (' .. #capsLine .. ' bytes), not on the hello line')
 local capsAt, helloAt = gs:find("G.reply(player, w[2], 'caps', more)", 1, true), gs:find("G.reply(player, w[2], 'hello', VERSION", 1, true)
 check(capsAt ~= nil and helloAt ~= nil and capsAt < helloAt, 'the caps line is sent before the hello line (the editor reads it with the hello answer)')

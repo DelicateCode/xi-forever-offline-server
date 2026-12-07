@@ -422,6 +422,12 @@ auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, Sp
 
 auto CMobSpellContainer::EnSpellAgainstTargetWeakness(CBattleEntity* PTarget) -> Maybe<SpellID>
 {
+    // XI: Forever Offline (2026-12-06, R17): no enemy (a gambit between fights) -> no Enspell, instead of a null pointer read
+    if (PTarget == nullptr)
+    {
+        return std::nullopt;
+    }
+
     // Look up what the target has the _least resistance to_:
     // clang-format off
     std::vector<int16> resistances

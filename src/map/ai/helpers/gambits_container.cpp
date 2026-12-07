@@ -84,6 +84,49 @@ auto HasStatusEffectTier(const CBattleEntity* target, uint32 arg) -> bool
     return found;
 }
 
+// XI: Forever Offline (2026-12-06, Discord PikaFox, R17) "Best Enspell for its weakness" (EN_MOB_WEAKNESS): the Enspell of
+// the element the mate's enemy is weakest to, or nothing. Nothing without an enemy (between fights, in the support pass, the
+// battle target is none: EnSpellAgainstTargetWeakness read its resistances through a null pointer), and nothing while that
+// element's Enspell (I or II) is already on. Another element's Enspell is replaced (Enspells overwrite each other), so the
+// rule needs no condition: "Self: Always -> Best Enspell for its weakness".
+auto EnspellForWeakness(CTrustEntity* POwner) -> Maybe<SpellID>
+{
+    CBattleEntity* PEnemy = POwner != nullptr ? POwner->GetBattleTarget() : nullptr;
+    if (PEnemy == nullptr || POwner->SpellContainer == nullptr || POwner->StatusEffectContainer == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    const auto spell = POwner->SpellContainer->EnSpellAgainstTargetWeakness(PEnemy);
+    if (!spell.has_value())
+    {
+        return std::nullopt;
+    }
+
+    // Enfire .. Enwater (100-105) and Enfire II .. Enwater II (312-317), in the order of their effects (94-99, 277-282)
+    static constexpr xi::StatusEffect kEnspell[6]   = { xi::StatusEffect::Enfire, xi::StatusEffect::Enblizzard, xi::StatusEffect::Enaero,
+                                                        xi::StatusEffect::Enstone, xi::StatusEffect::Enthunder, xi::StatusEffect::Enwater };
+    static constexpr xi::StatusEffect kEnspellII[6] = { xi::StatusEffect::EnfireIi, xi::StatusEffect::EnblizzardIi, xi::StatusEffect::EnaeroIi,
+                                                        xi::StatusEffect::EnstoneIi, xi::StatusEffect::EnthunderIi, xi::StatusEffect::EnwaterIi };
+    const auto  id      = static_cast<uint16>(spell.value());
+    std::size_t element = 6;
+    if (id >= static_cast<uint16>(SpellID::Enfire) && id <= static_cast<uint16>(SpellID::Enwater))
+    {
+        element = id - static_cast<uint16>(SpellID::Enfire);
+    }
+    else if (id >= static_cast<uint16>(SpellID::Enfire_II) && id <= static_cast<uint16>(SpellID::Enwater_II))
+    {
+        element = id - static_cast<uint16>(SpellID::Enfire_II);
+    }
+
+    if (element < 6 && POwner->StatusEffectContainer->HasStatusEffect({ kEnspell[element], kEnspellII[element] }))
+    {
+        return std::nullopt;
+    }
+
+    return spell;
+}
+
 // XI: Forever Offline (job expansion): a skillchain effect's resonance. Before a skillchain forms (tier 0, an opening)
 // the power packs the opening weapon skill's three properties, 4 bits each; once a skillchain has formed (tier > 0) the
 // power is that skillchain's type (battleutils::GetSkillChainEffect). Reading a formed chain as three nibbles split
@@ -225,6 +268,8 @@ auto RoleBit(G_TARGET target) -> uint8
             return 4;
         case G_TARGET::RANGED:
             return 8;
+        case G_TARGET::HEALER:
+            return 16; // (2026-12-06) the party role Healer (squad_party_role.h: the 16 bit)
         default:
             return 0;
     }
@@ -393,18 +438,21 @@ auto CGambitsContainer::AddGambit(const Gambit_t& gambit) -> std::string
     // XI: Forever Offline (Gambits 0.3.3, Bard role targeting): a role target may carry role filters in the target
     // argument's high byte (include bits 8-11, exclude bits 12-15). Only for TANK / MELEE / CASTER / RANGED; on any other
     // target the high byte is refused (the rule is not added) instead of being read as another target.
+    // (2026-12-06, the owner) the role Healer too: include Healer = bit 6, exclude Healer = bit 7 of the low byte (target ids
+    // stay below 64, so a saved rule never had them), and the target HEALER may carry filters as well.
     const auto raw = static_cast<uint16>(stored.target_selector);
-    if (raw > 0xFF)
+    if (raw > 0x3F)
     {
-        const auto base = static_cast<G_TARGET>(raw & 0xFF);
-        if (base != G_TARGET::TANK && base != G_TARGET::MELEE && base != G_TARGET::CASTER && base != G_TARGET::RANGED)
+        const auto base = static_cast<G_TARGET>(raw & 0x3F);
+        if (base != G_TARGET::TANK && base != G_TARGET::MELEE && base != G_TARGET::CASTER && base != G_TARGET::RANGED &&
+            base != G_TARGET::HEALER)
         {
             return "";
         }
 
         stored.target_selector = base;
-        stored.role_include    = static_cast<uint8>((raw >> 8) & 0x0F);
-        stored.role_exclude    = static_cast<uint8>((raw >> 12) & 0x0F);
+        stored.role_include    = static_cast<uint8>(((raw >> 8) & 0x0F) | ((raw & 0x40) != 0 ? 16 : 0));
+        stored.role_exclude    = static_cast<uint8>(((raw >> 12) & 0x0F) | ((raw & 0x80) != 0 ? 16 : 0));
     }
     gambits.emplace_back(std::move(stored));
     return gambits.back().identifier;
@@ -749,7 +797,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             };
             auto anyRole = [&inRole](CBattleEntity* PMember, uint8 bits) -> bool
             {
-                for (uint8 bit = 1; bit <= 8; bit = static_cast<uint8>(bit << 1))
+                for (uint8 bit = 1; bit <= 16; bit = static_cast<uint8>(bit << 1)) // (2026-12-06: 16 = Healer)
                 {
                     if ((bits & bit) != 0 && inRole(PMember, bit))
                     {
@@ -1009,8 +1057,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else if (action.select == G_SELECT::EN_MOB_WEAKNESS)
             {
-                CBattleEntity* battleTarget = POwner->GetBattleTarget();
-                return POwner->SpellContainer->EnSpellAgainstTargetWeakness(battleTarget);
+                return EnspellForWeakness(POwner); // (R17) none without an enemy or while that Enspell is on
             }
             else if (action.select == G_SELECT::STORM_MOB_WEAKNESS)
             {
@@ -1269,8 +1316,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::EN_MOB_WEAKNESS)
                     {
-                        CBattleEntity* battleTarget = POwner->GetBattleTarget();
-                        auto           spell_id     = POwner->SpellContainer->EnSpellAgainstTargetWeakness(battleTarget);
+                        auto spell_id = EnspellForWeakness(POwner); // (R17)
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(POwner->entityId(), spell_id.value()) || executedAnyAction;
@@ -2349,16 +2395,19 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 continue;
             }
             case G_CONDITION::ENEMY_ECOSYSTEM:
+            case G_CONDITION::NOT_ENEMY_ECOSYSTEM:
             {
                 // (2026-11-29) as ENEMY_FAMILY: the rule's target when it is a monster, else the enemy this mate fights
+                // (2026-12-06) NOT_ENEMY_ECOSYSTEM: that enemy is of another ecosystem; no enemy = false for both
                 const auto* PEnemy = dynamic_cast<const CMobEntity*>(triggerTarget);
                 if (PEnemy == nullptr)
                 {
                     PEnemy = dynamic_cast<const CMobEntity*>(POwner->GetBattleTarget());
                 }
 
-                predicateResults.push_back(PEnemy != nullptr && !PEnemy->isDead() &&
-                                           static_cast<uint32>(PEnemy->m_EcoSystem) == (predicate.condition_arg & 0xFFFF));
+                const bool is   = predicate.condition == G_CONDITION::ENEMY_ECOSYSTEM;
+                const bool same = PEnemy != nullptr && static_cast<uint32>(PEnemy->m_EcoSystem) == (predicate.condition_arg & 0xFFFF);
+                predicateResults.push_back(PEnemy != nullptr && !PEnemy->isDead() && (is ? same : !same));
                 continue;
             }
             case G_CONDITION::PARTY_COUNT:

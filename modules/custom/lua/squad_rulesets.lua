@@ -77,7 +77,7 @@ R.SUBJECT_STEP = 0x1000
 -- conditions that do not read a subject (a subject on them would mean nothing)
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
                   PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, ENEMY_ECOSYSTEM = true,
-                  OUT_OF_COMBAT = true }
+                  OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true }
 
 -- (F22 / F20 / F21 / F10 / F18) true when xi_map has the feedback batch's engine (squad.cpp registers SquadCondSubjectEngine)
 function R.subjectReady()
@@ -209,6 +209,8 @@ R.CONDITIONS =
     -- (2026-11-29) the enemy is of an ecosystem: { ecosystem = NAME } (xi.ecosystem: UNDEAD, AQUAN, ARCANA ...), the enemy as for
     -- ENEMY_FAMILY ("Undead -> Holy Circle", "Aquan -> Barwatera"). Needs that map server (R.ecosystemReady).
     ENEMY_ECOSYSTEM = 'ecosys',
+    -- (2026-12-06, the owner) ... NOT of that ecosystem: "not undead -> Drain". False with no enemy. R.notEcoReady
+    NOT_ENEMY_ECOSYSTEM = 'ecosys',
     -- (2026-11-29) the mate is not fighting: the rule also runs out of combat, when the squad gathers (Protectra / Shellra);
     -- never in a fight. Needs that map server (R.ecosystemReady).
     OUT_OF_COMBAT = 'none',
@@ -289,6 +291,11 @@ end
 
 function R.ecosystemReady()
     return type(rawget(_G, 'SquadEcosystemEngine')) == 'function'
+end
+
+-- (2026-12-06) NOT_ENEMY_ECOSYSTEM and the role HEALER in include / exclude need the xi_map that registers SquadNotEcoEngine
+function R.notEcoReady()
+    return type(rawget(_G, 'SquadNotEcoEngine')) == 'function'
 end
 
 -- (2026-11-30, squad Corsair Gambits) true when xi_map has the roll conditions (squad.cpp registers SquadCorEngine)
@@ -587,6 +594,10 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, 2026-11-29)'
     end
 
+    if name == 'NOT_ENEMY_ECOSYSTEM' and not (R.ecosystemReady() and R.notEcoReady()) then
+        return name .. ' needs the updated map server (xi_map, 2026-12-06)'
+    end
+
     if R.COR_NAMES[name] and not R.corReady() then
         return name .. ' needs the updated map server (xi_map, 2026-11-30 Corsair)'
     end
@@ -882,8 +893,10 @@ end
 --   { target = 'MELEE', exclude = { 'TANK' } }          melee members that are not tanks (a PLD on Auto is both)
 --   { target = 'TANK', include = { 'CASTER' } }         tanks or mages
 -- The engine reads them from the target argument (gambits_container.cpp AddGambit; R.roleMasks). Bits as the engine's.
-R.ROLE_BITS = { TANK = 1, MELEE = 2, CASTER = 4, RANGED = 8 }
-R.ROLE_ORDER = { 'TANK', 'MELEE', 'CASTER', 'RANGED' }
+-- (2026-12-06, the owner) HEALER too, as a role filter and as a target with filters: the engine's Healer bit is 16, carried in the
+-- target argument's bit 6 (include) / bit 7 (exclude); it needs the map server that reads it (R.notEcoReady)
+R.ROLE_BITS = { TANK = 1, MELEE = 2, CASTER = 4, RANGED = 8, HEALER = 16 }
+R.ROLE_ORDER = { 'TANK', 'MELEE', 'CASTER', 'RANGED', 'HEALER' }
 
 -- true when xi_map reads role filters (squad.cpp registers SquadRoleFilterEngine)
 function R.roleFilterReady()
@@ -897,15 +910,17 @@ function R.roleFilterProblem(rule)
     end
 
     if R.ROLE_BITS[rule.target or ''] == nil then
-        return 'include / exclude roles only work with the targets TANK, MELEE, CASTER or RANGED'
+        return 'include / exclude roles only work with the targets TANK, MELEE, CASTER, RANGED or HEALER'
     end
+
+    local healerUsed = rule.target == 'HEALER'
 
     local seen = { [rule.target] = 'target' }
     for _, key in ipairs({ 'include', 'exclude' }) do
         local list = rule[key]
         if list ~= nil then
-            if type(list) ~= 'table' or #list == 0 or #list > 3 then
-                return key .. ' must be a list of 1-3 roles (TANK, MELEE, CASTER, RANGED)'
+            if type(list) ~= 'table' or #list == 0 or #list > 4 then
+                return key .. ' must be a list of 1-4 roles (TANK, MELEE, CASTER, RANGED, HEALER)'
             end
 
             for k in pairs(list) do
@@ -916,8 +931,10 @@ function R.roleFilterProblem(rule)
 
             for _, role in ipairs(list) do
                 if R.ROLE_BITS[role] == nil then
-                    return key .. ': unknown role ' .. tostring(role) .. ' (TANK, MELEE, CASTER or RANGED)'
+                    return key .. ': unknown role ' .. tostring(role) .. ' (TANK, MELEE, CASTER, RANGED or HEALER)'
                 end
+
+                healerUsed = healerUsed or role == 'HEALER'
 
                 if seen[role] then
                     return string.format('the role %s is named twice (%s and %s): a role is either included or excluded',
@@ -933,11 +950,16 @@ function R.roleFilterProblem(rule)
         return 'include / exclude roles need the updated map server (xi_map, role filters)'
     end
 
+    if healerUsed and not R.notEcoReady() then
+        return 'the role Healer in include / exclude (or a HEALER target with them) needs the updated map server (xi_map, 2026-12-06)'
+    end
+
     return nil
 end
 
--- { target, include, exclude } -> the engine's target argument (target id | include bits << 8 | exclude bits << 12), or
--- the plain target id when the rule has no role filter
+-- { target, include, exclude } -> the engine's target argument (target id | include bits << 8 | exclude bits << 12, and
+-- (2026-12-06) Healer: include 64, exclude 128), or the plain target id when the rule has no role filter. inc / exc are the
+-- engine's role bits (Healer = 16).
 function R.roleMasks(rule, targetId)
     local inc, exc = 0, 0
     for _, role in ipairs(type(rule.include) == 'table' and rule.include or {}) do
@@ -948,7 +970,9 @@ function R.roleMasks(rule, targetId)
         exc = exc + (R.ROLE_BITS[role] or 0)
     end
 
-    return targetId + inc * 256 + exc * 4096, inc, exc
+    local hiInc, hiExc = inc % 16, exc % 16
+    local packed = targetId + hiInc * 256 + hiExc * 4096 + (inc >= 16 and 64 or 0) + (exc >= 16 and 128 or 0)
+    return packed, inc, exc
 end
 
 -- Problems with one rule (an empty list = fine)

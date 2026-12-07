@@ -194,6 +194,9 @@ enum class G_CONDITION : uint16
     // checkbox, Rule Set ooc = true): the rule runs in fights as before and also in the out-of-combat pass, as an
     // OUT_OF_COMBAT rule does there. True in a fight; between fights false only while the squad is still coming out.
     ALSO_OUT_OF_COMBAT = 73,
+    // XI: Forever Offline (2026-12-06, the owner: Stock DRK "Drain, not on undead") the enemy is NOT of this ecosystem, the
+    // opposite of ENEMY_ECOSYSTEM (the same enemy). False with no enemy, as ENEMY_ECOSYSTEM.
+    NOT_ENEMY_ECOSYSTEM = 74,
 };
 
 enum class G_REACTION : uint16

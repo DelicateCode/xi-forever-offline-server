@@ -12,6 +12,7 @@
 --   S7  no Flash in the White Mage's job rules
 --   R15 a squad mate's ability check runs on a copy (Third Eye under Seigan no longer halves the global recast)
 --   R16 out of melee reach, a mate with ranged weapon skills only uses those (no Gust Slash from a gun spot)
+--   R19 under a Level Sync, Dual Wield at the synced levels: no second weapon without it (a shield, or empty) - blitz
 -- squad_jobs.lua runs on stand-ins; the rest is read from the sources.
 --   luajit test_squad_discord_1206.lua <server folder>
 local SERVER = assert(arg[1], 'usage: test_squad_discord_1206.lua <server folder>')
@@ -164,7 +165,7 @@ check(pick({ 0, 0, 0, 0, 0, 0, -3, 0 }, all, true) == 'BANISH', 'WHM main vs lig
 check(pick({ 0, 0, 0, 0, -2, -1, 0, 0 }, { FIRE = true, WATER = true }, false) == 'WATER', 'no Thunder yet: the next weakest, Water')
 
 -- S6 / S7 -------------------------------------------------------------------------------------------------------------
-check(has(squad, "elseif job ~= xi.job.PLD and decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id)) ~= 'tank'\n            and squadCanDualWield(job, levelsFor(mate, nil, player)) then"),
+check(has(squad, "elseif job ~= xi.job.PLD and decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id)) ~= 'tank'\n            and canDual() then"),
     'a second weapon for every mate that can dual wield (not PLD, not Role tank)')
 check(not has(squad, 'elseif job == 13 and lvl >= 10 then'), 'not only a Ninja main job')
 local whm = squad:sub(assert(squad:find('jobs[jobIds.WHM] =', 1, true)), assert(squad:find('jobs[jobIds.BLM] =', 1, true)))
@@ -232,8 +233,44 @@ do
     local mate = { id = 1, mjob = 12, equip = { [12] = {} } }
     squadAutoEquip({ getID = function() return 1 end, getCharVar = function() return 0 end }, mate)
     check(SET[5] == 910 and mate.equip[12][5] == 910, 'without sync: auto-equip saves the best (level 75) body, as before')
+
+    -- R19 (blitz): Dual Wield at the synced levels (sync.dual). squadCanDualWield (the unsynced levels) says false here,
+    -- so a second weapon can only come from sync.dual.
+    local SUB, RANGED, AMMO = 2, 4, 8
+    local function syncJob(job, its, saved, level, dual)
+        ITEMS, UNLOCKS, LOCKS, SET, SQUAD_ITEM_INFO = its, {}, 0, {}, {}
+        for id in pairs(its) do UNLOCKS[id] = true end
+        local before = {}
+        for k, v in pairs(saved) do before[k] = v end
+        local m = { id = 1, mjob = job, equip = { [job] = saved } }
+        local o = squadAutoEquip({ getID = function() return 1 end, getCharVar = function() return 0 end }, m,
+            { level = level, equip = saved, dual = dual })
+        local same = true
+        for k, v in pairs(before) do same = same and saved[k] == v end
+        return o, same and next(SET) == nil
+    end
+    local shield = { valid = true, level = 10, jobs = 0xFFFFFF, slot = SUB, skill = 0, shield = 1 }
+    local axes = { [700] = item(19, MAIN + SUB, 5), [701] = item(18, MAIN + SUB, 5), [710] = shield }
+    -- WAR/NIN 20/10 synced to 19/9: both axes are at the level, but there is no Dual Wield
+    local o, kept = syncJob(1, axes, { [0] = 700, [1] = 701 }, 19, false)
+    check(o[0] == 700 and o[1] == 710, 'R19: WAR/NIN at 19/9 (no Dual Wield): Main keeps its axe, Sub gets a shield, got ' .. tostring(o[1]))
+    check(kept, 'R19: the saved axes and the database are untouched (both axes come back after the sync)')
+    o = syncJob(1, { [700] = item(19, MAIN + SUB, 5), [701] = item(18, MAIN + SUB, 5) }, { [0] = 700, [1] = 701 }, 19, false)
+    check(o[0] == 700 and o[1] == nil, 'R19: no shield to wear: Sub is left empty (not a second axe the final check drops)')
+    o = syncJob(1, axes, { [0] = 700, [1] = 701 }, 19, true)
+    check(o[1] == 701, 'R19: with Dual Wield at the synced levels (/NIN 10+) the second axe stays')
+    -- NIN 10 synced to 9 (no Dual Wield) / kept at 10 with a Sub axe above the level
+    o = syncJob(13, { [700] = item(19, MAIN + SUB, 5), [702] = item(9, MAIN + SUB, 5), [711] = { valid = true, level = 5, jobs = 0xFFFFFF, slot = SUB, skill = 0, shield = 1 } }, { [0] = 702, [1] = 700 }, 9, false)
+    check(o[0] == 702 and o[1] == 711, 'R19: a Ninja synced to 9 takes a shield in Sub')
+    o = syncJob(13, { [700] = item(19, MAIN + SUB, 5), [702] = item(9, MAIN + SUB, 5), [703] = item(8, MAIN + SUB, 5), [710] = shield },
+        { [0] = 702, [1] = 700 }, 10, true)
+    check((o[1] == 702 or o[1] == 703) and o[1] ~= nil, 'R19: a Ninja at 10 with a Sub axe above the level gets another weapon (sync.dual, not the unsynced levels)')
+    -- a throwing weapon in Ranged: arrows above the level come off instead of staying without a bow
+    o = syncJob(11, { [720] = item(75, RANGED, 25), [721] = item(60, AMMO, 25), [722] = item(20, RANGED, 27) },
+        { [2] = 720, [3] = 721 }, 30, false)
+    check(o[2] == 722 and o[3] == nil, 'R19: Ranged swapped for a throwing weapon: the arrows come off')
 end
-check(has(squad, "pcall(squadAutoEquip, player, mate, { level = main, equip = wearNow })") and
+check(has(squad, "pcall(squadAutoEquip, player, mate,\n            { level = main, equip = wearNow, dual = squadCanDualWield(mate.mjob, main, sub, subLevel) })") and
     has(squad, 'wearNow, squadLookFitsSub(savedLooks, wearNow), main, synced,'), 'the spawn uses the sync outfit under a Level Sync')
 
 -- R15: the ability check on a copy, its recast handed to the ability state's own copy
@@ -264,5 +301,62 @@ do
     local ws = readAll(SERVER .. '/data/weapon_skills.yaml')
     check(ws:find('gust_slash:.-range:%s+14') ~= nil, 'R16: Gust Slash reaches 14 yalms (why the range check let it through)')
 end
+
+-- R17: "Best Enspell for its weakness" casts only in a fight and only when that element's Enspell is not on
+do
+    local gc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
+    local fn = gc:match('auto EnspellForWeakness%(CTrustEntity%* POwner%) %-> Maybe<SpellID>\n{.-\n}\n') or ''
+    check(fn ~= '', 'R17: EnspellForWeakness exists')
+    check(has(fn, 'if (PEnemy == nullptr') and has(fn, 'return std::nullopt;'), 'R17: no enemy (between fights): no Enspell, no null read')
+    check(has(fn, 'HasStatusEffect({ kEnspell[element], kEnspellII[element] })'), 'R17: that element\'s Enspell (I or II) on: nothing')
+    check(has(fn, 'SpellID::Enfire_II') and has(fn, 'xi::StatusEffect::EnwaterIi'), 'R17: the II tier counts too')
+    local _, direct = gc:gsub('EnSpellAgainstTargetWeakness%(', '')
+    local _, viaHelper = gc:gsub('EnspellForWeakness%(POwner%)', '')
+    check(direct == 1 and viaHelper == 2, 'R17: both places (choice and cast) go through the helper (' .. direct .. ', ' .. viaHelper .. ')')
+    local msc = readAll(SERVER .. '/src/map/mob_spell_container.cpp')
+    local en = msc:match('auto CMobSpellContainer::EnSpellAgainstTargetWeakness%(.-%-> Maybe<SpellID>\n{.-getMod') or ''
+    check(has(en, 'if (PTarget == nullptr)'), 'R17: EnSpellAgainstTargetWeakness itself checks for no target')
+    -- the order the helper relies on: spells Enfire..Enwater 100-105 / 312-317, effects 94-99 / 277-282
+    local sh = readAll(SERVER .. '/src/map/spell.h')
+    check(sh:find('Enfire%s+= 100,') and sh:find('Enwater%s+= 105,') and sh:find('Enfire_II%s+= 312,') and sh:find('Enwater_II%s+= 317,'),
+        'R17: spell ids in element order')
+    local eff = readAll(SERVER .. '/scripts/enum/effect.codegen.lua')
+    check(eff:find('ENFIRE%s+= 94,') and eff:find('ENWATER%s+= 99,') and eff:find('ENFIRE_II%s+= 277,') and eff:find('ENWATER_II%s+= 282,'),
+        'R17: effect ids in the same order')
+end
+
+-- r65 (the owner, 2026-12-06): "Enemy is not" an ecosystem (NOT_ENEMY_ECOSYSTEM = 74), Healer as a role filter
+do
+    local hdr = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.h')
+    local glua = readAll(SERVER .. '/scripts/globals/gambits.lua')
+    check(hdr:find('NOT_ENEMY_ECOSYSTEM%s+= 74,') and glua:find('NOT_ENEMY_ECOSYSTEM%s+= 74,'), 'r65: NOT_ENEMY_ECOSYSTEM = 74 in the C++ and the Lua enum')
+    local maxTarget = 0
+    for v in (hdr:match('enum class G_TARGET : uint16\n{(.-)};') or ''):gmatch('= (%d+),') do maxTarget = math.max(maxTarget, tonumber(v)) end
+    check(maxTarget > 0 and maxTarget < 64, 'r65: every G_TARGET id is below 64 (bits 6 and 7 carry Healer): max ' .. maxTarget)
+    local gc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
+    check(has(gc, 'case G_CONDITION::ENEMY_ECOSYSTEM:') and has(gc, 'case G_CONDITION::NOT_ENEMY_ECOSYSTEM:'), 'r65: the engine judges both ecosystem conditions')
+    check(has(gc, 'if (raw > 0x3F)') and has(gc, 'raw & 0x3F') and has(gc, '((raw & 0x40) != 0 ? 16 : 0)') and has(gc, '((raw & 0x80) != 0 ? 16 : 0)'),
+        'r65: AddGambit reads Healer include (bit 6) / exclude (bit 7)')
+    check(has(gc, 'for (uint8 bit = 1; bit <= 16;'), 'r65: the role loop includes the Healer bit 16')
+    local sq = readAll(SERVER .. '/modules/custom/cpp/squad.cpp')
+    check(has(sq, '"SquadNotEcoEngine"'), 'r65: xi_map registers the marker SquadNotEcoEngine')
+    -- bots_party.lua splitTarget (the Lua twin of AddGambit), run from its source
+    local bp = readAll(L .. 'bots_party.lua')
+    local src = bp:match('(local function splitTarget%(target%).-\nend\n)')
+    check(src ~= nil, 'r65: bots_party.lua has splitTarget')
+    local split = src and assert(loadstring(src .. 'return splitTarget'))()
+    if split then
+        local t, i, e = split(5 + 128)
+        check(t == 5 and i == 0 and e == 16, 'r65: Melee, exclude Healer -> 5, 0, 16')
+        t, i, e = split(4 + 4 * 256 + 64)
+        check(t == 4 and i == 4 + 16 and e == 0, 'r65: Tank, include Mage + Healer -> 4, 20, 0')
+        t, i, e = split(16 + 1 * 4096)
+        check(t == 16 and i == 0 and e == 1, 'r65: Healer, exclude Tank -> 16, 0, 1')
+        t, i, e = split(5 + 2 * 4096)
+        check(t == 5 and i == 0 and e == 2, 'r65: an old filter (no Healer) is read as before')
+    end
+    check(has(bp, 'local ROLE_BIT = { 1, 2, 4, 8, 16 }') or bp:find('ROLE_BIT = {%s*1,%s*2,%s*4,%s*8,%s*16'), 'r65: bots_party knows the Healer bit')
+end
+
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)
