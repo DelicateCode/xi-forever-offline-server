@@ -6394,7 +6394,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     -- (Gambits v2, milestone 1) !squad ruleset [slot] [number|off]: a Rule Set per mate and main job (squad_rulesets.lua)
     if action == 'ruleset' or action == 'rulesets' then
-        if xi.squad.botAway(player, arg1) then
+        if (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
             return
         end
 
@@ -6402,7 +6402,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if okRs and type(rulesets) == 'table' then
             -- (unified gambits) a bot player of your party the gambit engine runs is named instead of a slot
             local memberOf = function(sq, slot)
-                return findMate(sq, slot) or xi.squad.botMember(player, arg1)
+                return findMate(sq, slot) or (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
             end
             rulesets.command(player, squad, arg1, arg2, { say = say, findMate = memberOf, jobNames = jobNames })
         else
@@ -7599,13 +7599,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     -- The Squad menu's "Apply now": the mates who are out come back with their new settings (no cooldown)
     -- (unified gambits) !squad reapply <bot|me|99|100+>: an engine-run member builds its rules again at once (it is not called)
-    if action == 'reapply' and xi.squad.botAway(player, arg1) then
+    if action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
         return
     end
 
     -- (the block keeps its local out of this function's count: squad.lua is at the local limit)
     if action == 'reapply' and arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) == nil then
-        local rec = xi.squad.botMember(player, arg1)
+        local rec = (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
         if rec ~= nil then
             rec.entity:setLocalVar('GAMBIT_REBUILD', rec.entity:getLocalVar('GAMBIT_REBUILD') + 1)
             say(player, string.format('%s takes its new settings now.', rec.name))
@@ -8128,11 +8128,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (unified gambits, 2026-12-05) a bot player of your party that the gambit engine runs takes these settings by its name, as a
     -- squad mate does (stored under its character id; its rules are built again by itself: bots_party.lua)
     if mate == nil and xi.squad.BOT_ACTIONS[action or ''] then
-        if xi.squad.botAway(player, arg1) then
+        if (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
             return
         end
 
-        mate = xi.squad.botMember(player, arg1)
+        mate = (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
     end
 
     if mate == nil then
@@ -11274,86 +11274,16 @@ end
 -- party roles, managed SA/TA, the ranged rule ...) for another member: bots_party.lua gives a stand-in that answers like a
 -- squad mate (getMaster = its player, SQUAD_ID = its own id) and passes the rules to that member's gambit engine.
 xi.squad.spawnRules = squadSpawn
+-- (unified gambits, review #68 S4) the per-member settings (SQUAD_<name>_<member id> on the player) squadSpawn's rule build
+-- reads: a change to one puts a bot's or the player's rules in again (gambits_member.lua M.settingsKey). Add a new one here.
+xi.squad.MEMBER_SETTING_VARS = { 'SQUAD_AI_', 'SQUAD_SW_', 'SQUAD_DELAY_', 'SQUAD_DELAYSET_', 'SQUAD_RESTFIGHT_', 'SQUAD_RANGE_', 'SQUAD_POS_',
+                                 'SQUAD_WSTP_', 'SQUAD_WS_', 'SQUAD_PROLE_' }
 
 -- (unified gambits) the !squad settings a bot player of your party takes, and the record that stands for it in those commands
 xi.squad.BOT_ACTIONS = { role = true, mode = true, sw = true, switch = true, switches = true, delay = true, restfight = true, rf = true,
                          range = true, position = true, pos = true }
--- the record a gambit-engine member stands as in the squad's settings commands and the Gambits editor: a bot player of the
--- party (editor slot = its character id, 16000000 and up) or the player (slot 99, "me"); a bot's settings live under its
--- character id, as a mate's under its mate id. The player's own settings live under MEMBER_ID_ME: squad_mate ids are a
--- global auto-increment from 1, and so are player character ids, so the player's id would name a mate's settings.
-xi.squad.MEMBER_SLOT_ME   = 99
-xi.squad.MEMBER_SLOT_BOTS = 100
-xi.squad.MEMBER_ID_ME     = 2000000000
-xi.squad.memberId = function(entity, player)
-    if player ~= nil and entity:getID() == player:getID() then
-        return xi.squad.MEMBER_ID_ME
-    end
-
-    return entity:getID()
-end
-
-xi.squad.memberRecord = function(entity, slot, isMe) -- (a field: squad.lua is at the local limit)
-    local jobs = { [entity:getMainJob()] = { level = entity:getMainLvl(), exp = 0 } }
-    if entity:getSubJob() ~= 0 then
-        jobs[entity:getSubJob()] = { level = entity:getSubLvl(), exp = 0 }
-    end
-
-    return { id = isMe and xi.squad.MEMBER_ID_ME or entity:getID(), slot = slot, name = entity:getName(), mjob = entity:getMainJob(), sjob = entity:getSubJob(), jobs = jobs,
-             bot = not isMe, me = isMe, entity = entity }
-end
-
--- the bot players of the player's party and the player: { record, ... } (the Gambits editor lists them after the mates)
--- (2026-12-07, manual test: "!squad ruleset 104 7" stored nothing) every bot of the party is listed, in any zone and whether
--- its engine runs now or not (its settings live under its character id, so they can be changed while it is away). A bot's
--- slot is its character id: unique, never reused and the same in every session, so the editor's slot always names the
--- same bot (a numbered slot moved when another bot zoned or joined, and a freed number could name a newcomer).
-xi.squad.extraMembers = function(player)
-    local out = { xi.squad.memberRecord(player, xi.squad.MEMBER_SLOT_ME, true) }
-    local bots = {}
-    for _, m in pairs(player:getParty() or {}) do
-        -- (bots only: another real character's id could name a mate's settings, and its engine reads its own as "me")
-        if m:getID() ~= player:getID() and BotIsBot and BotIsBot(m:getID()) then
-            bots[#bots + 1] = m
-        end
-    end
-
-    table.sort(bots, function(a, b)
-        return a:getID() < b:getID()
-    end)
-    for _, m in ipairs(bots) do
-        out[#out + 1] = xi.squad.memberRecord(m, m:getID(), false)
-    end
-
-    return out
-end
-
--- a bot of the party (its name or its slot, the character id), or the player ("me" or slot 99), as such a record; nil otherwise
-xi.squad.botMember = function(player, name)
-    if type(name) ~= 'string' and type(name) ~= 'number' then
-        return nil
-    end
-
-    local key = string.lower(tostring(name))
-    for _, rec in ipairs(xi.squad.extraMembers(player)) do
-        if tostring(rec.slot) == key or (not rec.me and string.lower(rec.name) == key) or (rec.me and key == 'me') then
-            return rec
-        end
-    end
-
-    return nil
-end
-
--- a command named a bot (its slot, the character id) that is not in the player's party: says so, and true (nothing is stored)
-xi.squad.botAway = function(player, arg)
-    local id = tonumber(arg or '')
-    if id == nil or id < xi.squad.MEMBER_SLOT_BOTS or not (BotIsBot and BotIsBot(id)) or xi.squad.botMember(player, id) ~= nil then
-        return false
-    end
-
-    player:printToPlayer(string.format('[Squad] That bot (%d) is not in your party: nothing was changed.', id), xi.msg.channel.SYSTEM_3)
-    return true
-end
+-- (review #68 S5) the member records for bots and the player (memberId, extraMembers, botMember, botAway, MEMBER_*) live in
+-- gambits_member.lua, which sets them on xi.squad for these commands and the Gambits editor
 
 xi.squad.skillchainRoles = skillchainRoles
 

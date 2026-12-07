@@ -15,11 +15,6 @@ local GM = require('modules/custom/lua/gambits_member')
 -----------------------------------
 local m = Module:new('gambits_player')
 
--- the marker gambits_squad.lua looks for before it offers the Foe targets and the action attack to the editor (cap foe1)
-GambitsUnifiedEngine = function()
-    return true
-end
-
 local ON_VAR     = 'GAMBITS_ON' -- char var: 1 while your gambits are on (kept when you zone and log out)
 local CHECK_SECS = 2            -- how often the rules are checked against your job, level and settings
 

@@ -7,12 +7,13 @@ local SERVER = assert(arg[1], 'usage: test_squad_bot_slots.lua <server folder>')
 local passed, failed = 0, 0
 local function check(c, label) if c then passed = passed + 1 else failed = failed + 1 io.write('FAIL: ', label, '\n') end end
 local function readAll(p) local f = assert(io.open(p, 'rb')); local s = f:read('*a'); f:close(); return (s:gsub('\r\n', '\n')) end
-local squad = readAll(SERVER .. '/modules/custom/lua/squad.lua')
+-- (review #68 S5: the member records moved from squad.lua to gambits_member.lua)
+local squad = readAll(SERVER .. '/modules/custom/lua/gambits_member.lua')
 local a = assert(squad:find('xi.squad.MEMBER_SLOT_ME   = 99', 1, true), 'the member slots')
-local b = assert(squad:find('xi.squad.skillchainRoles = skillchainRoles', a, true), 'the end of botAway')
+local b = assert(squad:find("-- The stand-in squad.lua's rule build", a, true), 'the end of botAway')
 
 xi = { squad = {}, msg = { channel = { SYSTEM_3 = 1 } } }
-assert(loadstring(squad:sub(a, b - 1), 'squad.lua member slots'))()
+assert(loadstring(squad:sub(a, b - 1), 'gambits_member.lua member slots'))()
 
 local bots = {}
 BotIsBot = function(id) return bots[id] == true end

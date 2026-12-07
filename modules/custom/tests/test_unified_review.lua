@@ -19,7 +19,6 @@ package.loaded['modules/custom/lua/squad_summoner'] = {
     summon = function() summoned = summoned + 1 end,
 }
 xi = { msg = { channel = { SYSTEM_3 = 1 } }, job = { SMN = 15 }, objType = { TRUST = 2, PC = 0 }, squad = {} }
-GambitsUnifiedEngine = function() end
 GetSquad = function() return {} end
 local me = { id = 2000000000, slot = 99, name = 'Me', mjob = 15, me = true, bot = false, entity = {} }
 local bot = { id = 16000135, slot = 16000135, name = 'Bot', mjob = 15, me = false, bot = true, entity = {} }

@@ -23,6 +23,7 @@
 
 #include "ability.h"
 #include "ai/helpers/gambits_cast_policy.h"
+#include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/gambits_container.h"
 #include "ai/helpers/gambits_reach.h" // (2026-12-05) the squad's spell range and area radius
 #include "ai/helpers/squad_cast_approach.h"
@@ -239,7 +240,7 @@ auto campFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
 
 // XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone the mates cast Protect and Shell while the party walked on,
 // out of range when they landed; the owner: try it) the player has stood within 1 yalm of one spot for MasterStillSecs.
-constexpr auto MasterStillSecs = 3s;
+constexpr auto MasterStillSecs = gambits::stepin::MasterStill; // (one value for every body: gambits_stepin.h)
 auto CTrustController::MasterStill(const CBattleEntity* PMaster) -> bool
 {
     if (PMaster == nullptr)
@@ -2089,7 +2090,7 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
             auto*      PMaster  = static_cast<CCharEntity*>(POwner->PMaster);
             const bool fighting = PMaster->PAI->IsEngaged();
             const bool waiting  = m_StepInSpell == spellid;
-            if (AreaSpellCovers(radius) || (waiting && m_Tick - m_StepInSince > (fighting ? 4s : 7s)))
+            if (AreaSpellCovers(radius) || (waiting && m_Tick - m_StepInSince > gambits::stepin::WaitFor(fighting)))
             {
                 m_StepInSpell = SpellID::None;
             }
@@ -2103,7 +2104,7 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
 
                 if (!fighting)
                 {
-                    PMaster->SetLocalVar("SQUAD_GATHER", earth_time::timestamp() + 5);
+                    gambits::stepin::Gather(PMaster, gambits::stepin::GatherOnHold);
                 }
 
                 return false;
@@ -2128,8 +2129,7 @@ auto CTrustController::StepInRadius(const CSpell* PSpell, const CBattleEntity* P
         return 0.0f;
     }
 
-    if (PSpell->getAOE() != SPELLAOE_RADIAL || PSpell->getSpellGroup() == SPELLGROUP_SONG || PSpell->getRadius() < 5.0f ||
-        (PSpell->getValidTarget() & xi::TargetType::Enemy) != xi::TargetType::None)
+    if (!gambits::stepin::IsAreaSelfSpell(PSpell, PTarget, POwner))
     {
         return 0.0f;
     }
@@ -2141,7 +2141,7 @@ auto CTrustController::StepInRadius(const CSpell* PSpell, const CBattleEntity* P
     }
 
     auto* PMaster = POwner->PMaster;
-    if (PMaster->isDead() || PMaster->getZone() != POwner->getZone() || distance(POwner->loc.p, PMaster->loc.p) > 40.0f)
+    if (PMaster->isDead() || PMaster->getZone() != POwner->getZone() || distance(POwner->loc.p, PMaster->loc.p) > gambits::stepin::LeaderFar)
     {
         return 0.0f;
     }
@@ -2162,31 +2162,19 @@ auto CTrustController::StepInRadius(const CSpell* PSpell, const CBattleEntity* P
 auto CTrustController::AreaSpellCovers(const float radius) const -> bool
 {
     auto* PMaster = static_cast<CCharEntity*>(POwner->PMaster);
-    if (distance(POwner->loc.p, PMaster->loc.p) > radius - 1.5f)
+    // (review #68 S3: the decision is gambits::stepin::Covers; a mate waits for the squad's other mates)
+    // clang-format off
+    return gambits::stepin::Covers(POwner, PMaster, radius, [&](const std::function<void(const CBattleEntity*)>& each)
     {
-        return false;
-    }
-
-    if (PMaster->PAI->IsEngaged())
-    {
-        return true; // in a fight nobody is called off the monster for it
-    }
-
-    for (auto* POther : PMaster->PTrusts)
-    {
-        if (POther == nullptr || POther == POwner || POther->isDead() || POther->GetLocalVar("SQUAD_ID") == 0 ||
-            POther->GetLocalVar("SQUAD_PULL_PHASE") != 0 || POther->PAI->IsEngaged() || distance(POther->loc.p, PMaster->loc.p) > 25.0f)
+        for (auto* POther : PMaster->PTrusts)
         {
-            continue; // (out pulling, fighting, or left behind: not waited for)
+            if (POther != nullptr && POther->GetLocalVar("SQUAD_ID") != 0)
+            {
+                each(POther);
+            }
         }
-
-        if (distance(POwner->loc.p, POther->loc.p) > radius - 1.0f)
-        {
-            return false;
-        }
-    }
-
-    return true;
+    });
+    // clang-format on
 }
 
 // Called at the top of the roam and combat ticks. true = an area spell is waiting and this tick walked towards the
@@ -2212,7 +2200,7 @@ auto CTrustController::StepInTick() -> bool
     }
 
     const bool fighting = PMaster->PAI->IsEngaged();
-    if (fightBegan || AreaSpellCovers(radius) || m_Tick - m_StepInSince > (fighting ? 4s : 7s))
+    if (fightBegan || AreaSpellCovers(radius) || m_Tick - m_StepInSince > gambits::stepin::WaitFor(fighting))
     {
         m_StepInSpell = SpellID::None;
         POwner->PAI->PathFind->Clear();
@@ -2227,7 +2215,7 @@ auto CTrustController::StepInTick() -> bool
 
     if (!fighting)
     {
-        PMaster->SetLocalVar("SQUAD_GATHER", earth_time::timestamp() + 4);
+        gambits::stepin::Gather(PMaster, gambits::stepin::GatherOnWalk);
     }
 
     const float want = fighting ? radius - 3.0f : 2.5f;

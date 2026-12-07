@@ -6,6 +6,87 @@
 -----------------------------------
 local M = {}
 
+xi = xi or {}
+xi.squad = xi.squad or {}
+
+-- (moved from squad.lua, review #68 S5)
+-- the record a gambit-engine member stands as in the squad's settings commands and the Gambits editor: a bot player of the
+-- party (editor slot = its character id, 16000000 and up) or the player (slot 99, "me"); a bot's settings live under its
+-- character id, as a mate's under its mate id. The player's own settings live under MEMBER_ID_ME: squad_mate ids are a
+-- global auto-increment from 1, and so are player character ids, so the player's id would name a mate's settings.
+xi.squad.MEMBER_SLOT_ME   = 99
+xi.squad.MEMBER_SLOT_BOTS = 100
+xi.squad.MEMBER_ID_ME     = 2000000000
+xi.squad.memberId = function(entity, player)
+    if player ~= nil and entity:getID() == player:getID() then
+        return xi.squad.MEMBER_ID_ME
+    end
+
+    return entity:getID()
+end
+
+xi.squad.memberRecord = function(entity, slot, isMe) -- (a field: squad.lua is at the local limit)
+    local jobs = { [entity:getMainJob()] = { level = entity:getMainLvl(), exp = 0 } }
+    if entity:getSubJob() ~= 0 then
+        jobs[entity:getSubJob()] = { level = entity:getSubLvl(), exp = 0 }
+    end
+
+    return { id = isMe and xi.squad.MEMBER_ID_ME or entity:getID(), slot = slot, name = entity:getName(), mjob = entity:getMainJob(), sjob = entity:getSubJob(), jobs = jobs,
+             bot = not isMe, me = isMe, entity = entity }
+end
+
+-- the bot players of the player's party and the player: { record, ... } (the Gambits editor lists them after the mates)
+-- (2026-12-07, manual test: "!squad ruleset 104 7" stored nothing) every bot of the party is listed, in any zone and whether
+-- its engine runs now or not (its settings live under its character id, so they can be changed while it is away). A bot's
+-- slot is its character id: unique, never reused and the same in every session, so the editor's slot always names the
+-- same bot (a numbered slot moved when another bot zoned or joined, and a freed number could name a newcomer).
+xi.squad.extraMembers = function(player)
+    local out = { xi.squad.memberRecord(player, xi.squad.MEMBER_SLOT_ME, true) }
+    local bots = {}
+    for _, m in pairs(player:getParty() or {}) do
+        -- (bots only: another real character's id could name a mate's settings, and its engine reads its own as "me")
+        if m:getID() ~= player:getID() and BotIsBot and BotIsBot(m:getID()) then
+            bots[#bots + 1] = m
+        end
+    end
+
+    table.sort(bots, function(a, b)
+        return a:getID() < b:getID()
+    end)
+    for _, m in ipairs(bots) do
+        out[#out + 1] = xi.squad.memberRecord(m, m:getID(), false)
+    end
+
+    return out
+end
+
+-- a bot of the party (its name or its slot, the character id), or the player ("me" or slot 99), as such a record; nil otherwise
+xi.squad.botMember = function(player, name)
+    if type(name) ~= 'string' and type(name) ~= 'number' then
+        return nil
+    end
+
+    local key = string.lower(tostring(name))
+    for _, rec in ipairs(xi.squad.extraMembers(player)) do
+        if tostring(rec.slot) == key or (not rec.me and string.lower(rec.name) == key) or (rec.me and key == 'me') then
+            return rec
+        end
+    end
+
+    return nil
+end
+
+-- a command named a bot (its slot, the character id) that is not in the player's party: says so, and true (nothing is stored)
+xi.squad.botAway = function(player, arg)
+    local id = tonumber(arg or '')
+    if id == nil or id < xi.squad.MEMBER_SLOT_BOTS or not (BotIsBot and BotIsBot(id)) or xi.squad.botMember(player, id) ~= nil then
+        return false
+    end
+
+    player:printToPlayer(string.format('[Squad] That bot (%d) is not in your party: nothing was changed.', id), xi.msg.channel.SYSTEM_3)
+    return true
+end
+
 -- The stand-in squad.lua's rule build (xi.squad.spawnRules = squadSpawn) works on: it answers like a squad mate of `leader`
 -- (getMaster = the player, SQUAD_ID = its member id (M.memberId), so the player's squad settings for it - SQUAD_AI_<id>, SQUAD_SW_<id>,
 -- SQUAD_RS_<id>_<job>, SQUAD_POS_<id> ... - apply as they do to a mate) and passes the rules and settings to the bot.
@@ -250,8 +331,7 @@ function M.settingsKey(leader, bot)
     local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
     R = okR and type(R) == 'table' and R or nil
     local rs = R and tonumber(leader:getCharVar(R.varName(id, bot:getMainJob()))) or 0
-    local vars = { 'SQUAD_AI_', 'SQUAD_SW_', 'SQUAD_DELAY_', 'SQUAD_DELAYSET_', 'SQUAD_RESTFIGHT_', 'SQUAD_RANGE_', 'SQUAD_POS_', 'SQUAD_WSTP_',
-                   'SQUAD_WS_', 'SQUAD_PROLE_' }
+    local vars = xi.squad.MEMBER_SETTING_VARS or {} -- (squad.lua: the list the rule build reads, kept next to it)
     local okW, W = pcall(require, 'modules/custom/lua/squad_ws')
     local ws = (okW and type(W) == 'table' and W.varName) and (tonumber(leader:getCharVar(W.varName(id, bot:getMainJob()))) or 0) or 0
     -- (GAMBIT_REBUILD: !squad reapply / the editor's Apply now for this member)

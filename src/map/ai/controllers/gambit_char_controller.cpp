@@ -28,6 +28,7 @@
 #include "ai/helpers/gambits_cast_policy.h"
 #include "ai/helpers/gambits_container.h"
 #include "ai/helpers/gambits_host.h"
+#include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
@@ -58,16 +59,13 @@ constexpr uint32 BotAccountBase = 21000000;
 // how often a character's spell list and weapon skills are read again, when nothing else changed (a scroll, a skill up)
 constexpr auto RefreshEvery = 30s;
 
-// "Out of combat" rules wait until the player stood still this long (CTrustController MasterStillSecs)
-constexpr auto MasterStillSecs = 3s;
+// "Out of combat" rules wait until the player stood still this long (the same value as a squad mate's: gambits_stepin.h)
+constexpr auto MasterStillSecs = gambits::stepin::MasterStill;
 
 // the engine waits this long after a command of the player's own (FF12: a manual command goes first)
 constexpr auto ManualPause = 3s;
 // how far a bot caster counts party members for a spell it walks in to cast (Protectra ...): about its cast range
 constexpr float StepInReach = 20.0f;
-// the step-in (out of a fight only, as a squad mate's since 2026-12-07) waits at most this long before it casts from where it
-// stands
-constexpr auto StepInWait = 7s;
 
 // The host of a character: the player's own action rules, its learned spells and weapon skills, its party.
 class CharHost final : public gambits::IGambitsHost
@@ -460,16 +458,14 @@ private:
         }
 
         const float radius = PSpell->getRadius();
-        const bool  area   = PSpell->getAOE() == SPELLAOE_RADIAL && PSpell->getSpellGroup() != SPELLGROUP_SONG && radius >= 5.0f &&
-                             (PSpell->getValidTarget() & xi::TargetType::Enemy) == xi::TargetType::None;
-        if (!area || PTarget != m_PChar)
+        if (!gambits::stepin::IsAreaSelfSpell(PSpell, PTarget, m_PChar))
         {
             return false; // (another spell: a step-in under way goes on)
         }
 
         auto* PLeader = m_PMaster;
         if (AreaStepInReach() <= 0.0f || PLeader == nullptr || PLeader->isDead() || PLeader->getZone() != m_PChar->getZone() ||
-            distance(m_PChar->loc.p, PLeader->loc.p) > 40.0f)
+            distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar)
         {
             ClearStepIn();
             return false;
@@ -507,14 +503,15 @@ public:
         auto*   PLeader = m_PMaster;
         CSpell* PSpell  = spell::GetSpell(m_StepInSpell);
         if (PSpell == nullptr || PLeader == nullptr || PLeader->isDead() || PLeader->getZone() != m_PChar->getZone() ||
-            distance(m_PChar->loc.p, PLeader->loc.p) > 40.0f || m_PChar->isDead())
+            distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar || m_PChar->isDead())
         {
             ClearStepIn();
             return;
         }
 
         const auto waited = timer::now() - m_StepInSince;
-        if (!InFight() && !AreaCovers(PLeader, PSpell->getRadius()) && waited <= StepInWait)
+        const auto wait   = gambits::stepin::WaitFor(InFight());
+        if (!InFight() && !AreaCovers(PLeader, PSpell->getRadius()) && waited <= wait)
         {
             KeepWalkingIn(PLeader);
             return;
@@ -522,7 +519,7 @@ public:
 
         if (!MayAct() || !m_PChar->PAI->CanChangeState())
         {
-            if (waited > StepInWait + 5s)
+            if (waited > wait + 5s)
             {
                 ClearStepIn(); // (it never got the chance: the rule asks again)
             }
@@ -542,35 +539,23 @@ private:
     {
         m_PChar->SetLocalVar("GAMBIT_STEPIN", static_cast<uint32>(m_StepInSpell));
         m_PChar->SetLocalVar("GAMBIT_STEPIN_AT", static_cast<uint32>(std::time(nullptr)));
-        PLeader->SetLocalVar("SQUAD_GATHER", static_cast<uint32>(std::time(nullptr)) + 5);
+        gambits::stepin::Gather(PLeader, gambits::stepin::GatherOnHold);
     }
 
     // the leader inside the spell, and every party member standing near the leader (CTrustController::AreaSpellCovers, which
     // counts the squad mates; here the whole party with its mates). Out of a fight only (InFight: no step-in)
     auto AreaCovers(CCharEntity* PLeader, const float radius) const -> bool
     {
-        if (distance(m_PChar->loc.p, PLeader->loc.p) > radius - 1.5f)
-        {
-            return false;
-        }
-
-        bool covered = true;
+        // (review #68 S3: the decision is gambits::stepin::Covers; a character waits for its whole party, mates included)
         // clang-format off
-        PLeader->ForPartyWithTrusts([&](CBattleEntity* PMember)
+        return gambits::stepin::Covers(m_PChar, PLeader, radius, [&](const std::function<void(const CBattleEntity*)>& each)
         {
-            if (PMember == m_PChar || PMember == PLeader || PMember->isDead() || PMember->PAI->IsEngaged() || PMember->getZone() != PLeader->getZone() ||
-                distance(PMember->loc.p, PLeader->loc.p) > 25.0f)
+            PLeader->ForPartyWithTrusts([&](CBattleEntity* PMember)
             {
-                return; // (fighting, or left behind: not waited for)
-            }
-
-            if (distance(m_PChar->loc.p, PMember->loc.p) > radius - 1.0f)
-            {
-                covered = false;
-            }
+                each(PMember);
+            });
         });
         // clang-format on
-        return covered;
     }
 
     void ClearStepIn()
