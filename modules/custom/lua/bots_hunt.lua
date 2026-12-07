@@ -1536,6 +1536,12 @@ local function healTurn(bot, h)
 
     -- sitting (the party rests): only a real emergency gets it up; resting brings the rest back
     local sitting = bot:getAnimation() == 33
+    -- (unified gambits) a bot the gambit engine runs cures and casts -na through its rules (also between fights, "Also
+    -- out of combat"): here it only raises a fallen member at the camp, the party's job
+    if bot:getGambitsEnabled() then
+        return raiseTurn(bot, h, sitting)
+    end
+
     local worst, worstHP = nil, sitting and 30 or CURE_BELOW
     for _, m in ipairs(partyBots(bot)) do
         if m:isAlive() and m:getZoneID() == bot:getZoneID() and m:getHPP() < worstHP and d2(m:getPos(), bot:getPos()) <= 20 * 20 then
@@ -2217,13 +2223,19 @@ local function fightTurn(bot, h, target)
 
     -- (2026-12-05, stage 4) a skillchain just formed: a mage bursts it; the fight goes badly: its 2-hour; a tense
     -- moment: Divine Seal, Provoke by the tank, Defender, Sentinel, Convert, Elemental Seal
-    if burstTurn(bot, h, target) or twoHourTurn(bot, h) or tacticTurn(bot, h, target) then
+    -- (unified gambits) a bot the gambit engine runs bursts through its rules ("Magic burst"): only the party's tactics
+    -- (2-hours, Provoke by the tank, Defender, Sentinel ...) stay here, as abilities a recast keeps from doubling
+    local engineOn = bot:getGambitsEnabled()
+    if (not engineOn and burstTurn(bot, h, target)) or twoHourTurn(bot, h) or tacticTurn(bot, h, target) then
         return
     end
 
     -- its job abilities and spells, from the same job profiles the squad mates use. (This used to run only in a
     -- party: a bot hunting alone never used Berserk, Boost, Provoke, its buffs ... at all.)
-    if partyPlay and partyPlay.act(bot, h, inParty and bot:getPartyLeader() or nil, target) then
+    -- (unified gambits) a bot hunting alone runs the gambit engine too, as its own leader (P.ENGINE_SOLO = false: the
+    -- old Lua job profile, as before)
+    local soloLeader = (partyPlay and partyPlay.ENGINE_SOLO ~= false) and bot or nil
+    if partyPlay and partyPlay.act(bot, h, inParty and bot:getPartyLeader() or soloLeader, target) then
         return
     end
 
