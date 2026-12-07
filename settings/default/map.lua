@@ -224,6 +224,7 @@ xi.settings.map =
 
     -- Adjust mob drop rate. Acts as a multiplier, so default is 1.
     DROP_RATE_MULTIPLIER = 1.0,
+    CRYSTAL_DROP_RATE = 1.0, -- (XI: Forever Offline) times the chance of an elemental crystal (Signet still needed): 1 = the era, 2 = double. src/map/entities/mob_entity.cpp
 
     -- Multiplier for gil naturally dropped by mobs. Does not apply to the bonus gil from all_mobs_gil_bonus. Default is 1.0.
     MOB_GIL_MULTIPLIER = 1.0,

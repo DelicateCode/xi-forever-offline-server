@@ -32,6 +32,11 @@
 #include "utils/zoneutils.h"
 #include "zone.h"
 
+#include "common/settings.h"
+
+#include <algorithm>
+#include <chrono>
+
 namespace
 {
 
@@ -115,7 +120,22 @@ void SpawnHandler::registerForRespawn(CMobEntity* PMob, const Maybe<timer::durat
         return;
     }
 
-    const timer::duration   duration  = respawnTime.value_or(PMob->m_RespawnTime);
+    timer::duration duration = respawnTime.value_or(PMob->m_RespawnTime);
+
+    // (XI: Forever Offline, 2026-12-06, P, Syfin, Jaymz) main.MOB_RESPAWN_RATE: a regular monster's own respawn wait
+    // times this (1 = the era, 0.5 = half; never under 30 seconds). Notorious monsters (main.NM_TIMED_RESPAWN), ones that
+    // wait an hour or more, scripted spawns and a wait the game set on purpose (deaggro, scripts) keep theirs.
+    if (!respawnTime.has_value() && (PMob->m_Type & xi::MobType::Notorious) == xi::MobType::Normal &&
+        PMob->m_SpawnType != xi::SpawnType::Scripted && PMob->m_RespawnTime > 0s && PMob->m_RespawnTime < std::chrono::seconds(3600))
+    {
+        const float rate = settings::get<float>("main.MOB_RESPAWN_RATE");
+        if (rate > 0.0f && rate != 1.0f)
+        {
+            const auto scaled = std::chrono::duration_cast<timer::duration>(std::chrono::duration<double>(timer::count_seconds(duration) * std::min(rate, 10.0f)));
+            duration          = std::max<timer::duration>(scaled, std::chrono::seconds(30));
+        }
+    }
+
     const timer::time_point respawnAt = timer::now() + duration;
 
     if (auto slot = PMob->GetSpawnSlot())

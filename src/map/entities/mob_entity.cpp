@@ -1353,9 +1353,19 @@ void CMobEntity::DropItems(CCharEntity* PChar)
                 crystalRate = 30;
             }
 
+            // (XI: Forever Offline, 2026-12-06, Mike, Syfin) map.CRYSTAL_DROP_RATE times the chance: 1 = the era. Above
+            // 100% the whole hundreds are sure crystals and the rest is the chance of one more (55% x 3 = one, and 65%
+            // for a second). Signet (Sanction, Sigil) is still needed.
+            const double crystalMult = std::clamp(hardcoreutils::rate(PChar, "map.CRYSTAL_DROP_RATE"), 0.0, 10.0);
+            const auto   crystalPct  = static_cast<uint32>(crystalRate * crystalMult + 0.5);
             for (uint8 i = 0; i < playersNearby; i++)
             {
-                if (xirand::GetRandomNumber(100) < crystalRate)
+                for (uint32 sure = 0; sure < crystalPct / 100; ++sure)
+                {
+                    AddItemToPool(4095 + m_Element);
+                }
+
+                if (static_cast<uint32>(xirand::GetRandomNumber(100)) < crystalPct % 100)
                 {
                     AddItemToPool(4095 + m_Element);
                 }
