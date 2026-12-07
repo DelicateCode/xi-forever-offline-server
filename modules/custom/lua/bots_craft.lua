@@ -576,7 +576,8 @@ local function sellPlan(bot, keep, mode)
         end
 
         local wearing = (worn and worn[r.slot]) or (equipped and equipped[id])
-        if not use and r.ah and not wearing and not TOOL_PRICE[id] and id ~= BAIT_ID and not KEEP_FOR_ORBS[id] then
+        local pullGear = xi.bots and xi.bots.pullItems and xi.bots.pullItems[id] -- (its bow, arrows ... for pulling: bots_gear.lua)
+        if not use and r.ah and not wearing and not pullGear and not TOOL_PRICE[id] and id ~= BAIT_ID and not KEEP_FOR_ORBS[id] then
             local single, stackPrice, size, ahOk = priceOf(id)
             local stays = (left[id] or count[id]) - r.qty
             local reserve = keeps(bot, id, single) and math.huge or reserveOf(bot, id, size, keep)
@@ -1418,6 +1419,12 @@ local function endFish(bot, st)
     setAnim(bot, ANIM_STOP)
     local task = st.task
     st.task = nil
+    -- (2026-12-04: bots wore their fishing rod everywhere) the rod goes back in the bag after fishing
+    pcall(function()
+        if bot:getEquipID(2) == ROD then
+            bot:unequipItem(2)
+        end
+    end)
     if task and task.caught > 0 then
         note(string.format('%s stops fishing: %d caught', bot:getName(), task.caught))
     end

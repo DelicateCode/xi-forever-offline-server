@@ -43,6 +43,10 @@ local SETTING = { zilart = 'ENABLE_ROTZ', cop = 'ENABLE_COP', toau = 'ENABLE_TOA
 local TALK_TIME   = { 8, 20 }    -- seconds at the questgiver
 local ERRAND_MIN  = { 8, 25 }    -- minutes out doing it
 local QUEST_GAP   = 40 * 60      -- seconds before the same bot tries a quest it gave up on again
+-- (2026-12-05) a mission with a boss fight is done with a party of lonely bots (bots_hunt.lua H.missionParty)
+local HELP_MIN    = { 20, 45 }   -- minutes the party is out
+local HELP_EVERY  = 20           -- seconds between two looks for helpers at the questgiver
+local HELP_WAIT   = 5 * 60       -- seconds it looks before it leaves the mission for later
 
 local Q_state                    -- [bot id] = st (from bots.lua)
 local hunt, life
@@ -105,6 +109,18 @@ local function questgiver(path)
 
     f:close()
     return found
+end
+
+-- (2026-12-05) a mission with a boss fight: its script enters a battlefield. Not done alone (Q.think: help first)
+local function bossFight(path)
+    local f = io.open(path, 'r')
+    if not f then
+        return false
+    end
+
+    local text = f:read('*a') or ''
+    f:close()
+    return text:find('[Bb]attlefield') ~= nil
 end
 
 local function load(file)
@@ -178,6 +194,7 @@ local function buildCatalog()
                         catalog.missions[nation][#catalog.missions[nation] + 1] = {
                             file = file, obj = obj, tier = t, num = n, sub = tonumber(sub) or 0, giver = giver, name = prettyName(file),
                             minLvl = MISSION_LVL[t][n] or MISSION_LVL[t][#MISSION_LVL[t]],
+                            party = bossFight(file:find('%.lua$') and file or (file .. '.lua')),
                         }
                     end
                 end
@@ -201,7 +218,7 @@ local function buildCatalog()
                         list[#list + 1] = {
                             file = file, obj = obj, order = order, line = line.key, label = line.label, rank = line.rank,
                             giver = questgiver(file:find('%.lua$') and file or (file .. '.lua')), name = prettyName(file),
-                            minLvl = lvl, hub = line.hub,
+                            minLvl = lvl, hub = line.hub, party = bossFight(file:find('%.lua$') and file or (file .. '.lua')),
                         }
                     end
                 end
@@ -280,7 +297,7 @@ local function nationMission(bot)
         if not seen[m.obj.missionId] then
             seen[m.obj.missionId] = true
             if not missionDone(bot, m) then
-                if bot:getMainLvl() >= m.minLvl and rank >= m.tier and m.giver then
+                if bot:getMainLvl() >= m.minLvl and rank >= m.tier and m.giver and (gaveUp[bot:getID() .. ':' .. m.file] or 0) + QUEST_GAP < now() then
                     return m
                 end
 
@@ -577,6 +594,38 @@ function Q.think(bot, st)
     end
 
     if BotIsMoving(bot:getID()) or t < qs.at then
+        return
+    end
+
+    -- (2026-12-05) a mission with a boss fight: it asks lonely bots for help (bots_hunt.lua H.missionParty) and
+    -- goes out with them; nobody around after HELP_WAIT: it leaves it for now (QUEST_GAP) and goes on with its day
+    if qs.phase == 'talk' and qs.kind == 'mission' and qs.item.party and hunt and hunt.missionParty then
+        local name = (qs.item.label and (qs.item.label .. ' ') or '') .. qs.item.name
+        if not qs.helpSince then
+            qs.helpSince = t
+            BotChat(bot:getID(), 1, pick({ 'LFG ' .. name .. ', need a few people!', 'anyone free to help with ' .. name .. '?',
+                                            'need help with a mission fight (' .. name .. '), any job welcome' }))
+        end
+
+        local okP, r = pcall(hunt.missionParty, bot, rnd(HELP_MIN[1], HELP_MIN[2]), '"' .. name .. '"')
+        if not okP then
+            note('mission party failed: ' .. tostring(r))
+        elseif r then
+            qs.phase = 'errand'
+            return r == 'zoning' and 'zoning' or nil
+        end
+
+        if t - qs.helpSince >= HELP_WAIT then
+            gaveUp[bot:getID() .. ':' .. qs.item.file] = t
+            st.quest = nil
+            note(string.format('%s found no help for the mission "%s": later', bot:getName(), name))
+            if math.random() < 0.5 then
+                BotChat(bot:getID(), 0, pick({ 'nobody around for ' .. name .. ', maybe later', 'no help today, ill try again later' }))
+            end
+            return
+        end
+
+        qs.at = t + HELP_EVERY
         return
     end
 
