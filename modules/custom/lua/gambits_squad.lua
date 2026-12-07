@@ -325,8 +325,10 @@ function G.reply(player, ...)
     end
 
     local line = table.concat(parts, '|')
-    if #line > REPLY_MAX and parts[3] == 'err' and #parts >= 5 then
-        -- an error's last field is text for the player: shortened (data lines are never shortened)
+    local textLast = (parts[3] == 'err' and #parts >= 5) or (parts[3] == 'prob' and #parts >= 4)
+    if #line > REPLY_MAX and textLast then
+        -- an error's or a set problem's last field is text for the player: shortened (data lines are never shortened).
+        -- (2026-12-07) A long problem line was turned into an error, and the addon then never finished loading the list.
         local keep = #parts[#parts] - (#line - REPLY_MAX) - 3
         parts[#parts] = string.sub(parts[#parts], 1, math.max(0, keep)) .. '...'
         line = table.concat(parts, '|')
