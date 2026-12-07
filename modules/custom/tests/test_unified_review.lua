@@ -100,8 +100,16 @@ trusts = { mate(1, 1), mate(2, 4) }
 roles(leader)
 check(trusts[1].vars.SQUAD_SC_ROLE == SC_ROLE.alone and trusts[2].vars.SQUAD_SC_ROLE == nil, 'S2: the Black Mage takes no role; the melee mate is alone')
 
--- the player is never counted (mates only in the party list here: the player itself)
-check(true, 'S2: the player takes no automatic role (only engine-run party members other than the player are added)')
+-- the player is never counted, even with its own gambits on: a melee player with !gambits on in the party list
+local me = mate(0, 1)
+function me:getID() return 1 end
+function me:getGambitsEnabled() return true end
+local withMe = { getID = function() return 1 end }
+function withMe:getParty() return { me } end
+trusts = { mate(1, 1) }
+roles(withMe)
+check(me.vars.SQUAD_SC_ROLE == nil and trusts[1].vars.SQUAD_SC_ROLE == SC_ROLE.alone,
+    'S2: the player (gambits on) takes no automatic role and the lone melee mate stays alone')
 
 print(string.format('test_unified_review: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

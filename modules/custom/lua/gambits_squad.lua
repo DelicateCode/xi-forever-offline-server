@@ -1341,6 +1341,10 @@ requests.mates = function(player, w)
                 G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                     subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped)
             end
+        elseif w[3] == 'm1' then
+            -- (review #68) without the live fields, an editor that asked still gets kind and presence as fields 18-19
+            G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
+                subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence)
         else
             G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                 subName, chosen, trust and 1 or 0, subLevel)
