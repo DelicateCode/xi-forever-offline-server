@@ -40,17 +40,18 @@ local TOPICS =
         '!startergear me | squad  basic level 1 gear  |  !squad spells  spells learned from scrolls',
     } },
     { 'fight', 'how your mates fight', {
-        '!squad ai  every mate\'s role, mode and switches',
-        '!squad role <slot> auto | tank | damage | healer | support  |  !squad mode <slot> balanced | aggressive | conserve',
-        '!squad sw <slot> melee | ranged | ja | magic | all on | off  |  !squad engage first | normal',
+        -- (2026-12-08) what a mate does is its Gambits Rule Set (the Stock set of its job when it has none): !squad ai,
+        -- role, mode, sw and ws are gone
+        'What a mate does in a fight is its Rule Set: /gambits (with none of its own it runs the Stock set of its job)',
+        '!squad autoattack <slot> auto | on | off  normal attacks  |  !squad engage first | normal',
         '!squad range <slot> melee | close | near | mid | long | far | auto  |  !squad follow close | normal | far',
-        '!squad ws <slot> chain | <TP 1000-3000> [weapon skill | best]  |  !squad restfight <slot> off | 10-90',
+        '!squad restfight <slot> off | 10-90  |  !idle on | off  the whole squad stops',
         '!squad ruleset [slot] [number | off]  which Gambits Rule Set a mate follows  |  !squad reapply',
     } },
     { 'camp', 'camping and pulling', {
         '!squad camp  set a camp where you stand  |  !squad camp start  the first pull',
         '!squad camp off | pause | resume | status  |  !squad camp rest on | off',
-        '!squad pull <slot> | me | <bot name>  |  !squad camp range <yalms>',
+        '!squad pull <slot> | me | <bot name>  |  !squad camp range <yalms>  |  !squad camp fight <5-20>',
         '!squad camp want <Monster_Name | any>  |  !squad camp levels <low> <high> | reset',
         '!squad camp opener auto | ranged | spell | provoke [slot]  how the puller opens',
     } },

@@ -5915,6 +5915,14 @@ restTick = function(mob)
         return -- (2026-11-30) the idle ring is forming: it sits down once it stands on its spot
     end
 
+    -- (2026-12-08) a Summoner with a Blood Pact on its way finishes it before it sits down (squad_summoner.lua pactPending)
+    if not sitting and xi.squad.summoner and type(xi.squad.summoner.pactPending) == 'function' then
+        local okPact, pactOnItsWay = pcall(xi.squad.summoner.pactPending, mob)
+        if okPact and pactOnItsWay == true then
+            return
+        end
+    end
+
     if not sitting then
         -- (F13) as a player must, a Summoner releases its avatar before it sits down (and calls none while it rests)
         if xi.squad.summoner and type(xi.squad.summoner.onRest) == 'function' and SquadHasPet(mob) then
@@ -9384,6 +9392,15 @@ function squadThiefTick(mob)
         lvl = mob:getSubLvl()
     end
 
+    -- (2026-12-08, audit P3) not a Thief by main or sub job: nothing to do here (this ran in full for every mate, every tick)
+    if lvl == 0 then
+        if mob:getLocalVar('SQUAD_FLANK') ~= 0 then
+            mob:setLocalVar('SQUAD_FLANK', 0)
+        end
+
+        return
+    end
+
     local flank  = 0
     local target = mob:isEngaged() and mob:getTarget() or nil
     -- (job expansion) the mate's Rule Set uses Sneak/Trick Attack: it decides when; here only the position is kept
@@ -9397,6 +9414,19 @@ function squadThiefTick(mob)
 
             return
         end
+    end
+
+    -- (2026-12-08, audit A1) a mate with a Rule Set (its own or the Stock set) uses Sneak Attack and Trick Attack only by a
+    -- rule. The built-in use below ran for every Thief or /THF whose set had no such rule (a Warrior / Thief on the Stock
+    -- Warrior; a Thief whose player had taken the two rules out): unpaired with the weapon skill, and not to be switched off
+    -- in Gambits. It is left for a mate with no set at all (no Stock sets file). The Stock sets of the melee jobs hold the
+    -- two rows for a /THF now.
+    if mob:getLocalVar('SQUAD_HAS_SET') == 1 then
+        if mob:getLocalVar('SQUAD_FLANK') ~= 0 then
+            mob:setLocalVar('SQUAD_FLANK', 0)
+        end
+
+        return
     end
 
     if lvl >= 15 and target ~= nil and target:isAlive() then

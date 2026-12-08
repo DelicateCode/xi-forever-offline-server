@@ -643,3 +643,32 @@ TEST_CASE("Sequence: TP lost meanwhile ends the follow-up", "[gambits][sata]")
     CHECK(out.wsAt == -1);
     CHECK(out.endedAt == static_cast<int>(AnimationMs));
 }
+
+// ---------------------------------------------------------------- (2026-12-08) Sneak Attack + Trick Attack together
+TEST_CASE("MayStack: the other of the two only when everything allows it", "[gambits][sata]")
+{
+    using gambits::sata::MayStack;
+    // positionFree, tried, closerOpening, otherEffectOn, otherKnown, otherOnRecast, otherRuleHolds, inReach, tp
+    CHECK(MayStack(true, false, false, false, true, false, true, true, 1000));
+    CHECK_FALSE(MayStack(false, false, false, false, true, false, true, true, 1000)); // the era's positions: two places
+    CHECK_FALSE(MayStack(true, true, false, false, true, false, true, true, 1000));   // one try per weapon skill
+    CHECK_FALSE(MayStack(true, false, true, false, true, false, true, true, 1000));   // a close comes first
+    CHECK_FALSE(MayStack(true, false, false, true, true, false, true, true, 1000));   // already on
+    CHECK_FALSE(MayStack(true, false, false, false, false, false, true, true, 1000)); // not at its level
+    CHECK_FALSE(MayStack(true, false, false, false, true, true, true, true, 1000));   // on recast
+    CHECK_FALSE(MayStack(true, false, false, false, true, false, false, true, 1000)); // no rule for it holds (no tank ...)
+    CHECK_FALSE(MayStack(true, false, false, false, true, false, true, false, 1000)); // out of reach
+    CHECK_FALSE(MayStack(true, false, false, false, true, false, true, true, 999));   // no weapon skill TP
+}
+
+TEST_CASE("AttackPauseOver: the swings come back with the weapon skill, and always after the limit", "[gambits][sata]")
+{
+    using gambits::sata::AttackPauseMs;
+    using gambits::sata::AttackPauseOver;
+    CHECK_FALSE(AttackPauseOver(false, false, true)); // not paused: nothing to give back
+    CHECK_FALSE(AttackPauseOver(true, true, false));  // the weapon skill is still pending, inside the limit
+    CHECK(AttackPauseOver(true, false, false));       // the weapon skill went (or the follow-up ended)
+    CHECK(AttackPauseOver(true, true, true));         // whatever happened: never longer than the limit
+    // two abilities (2 s each), the ticks between and after them (WsLatencyMs each) and a tick to spare fit in the limit
+    CHECK(AttackPauseMs >= 2 * (AnimationMs + gambits::sata::WsLatencyMs) + TickMs);
+}

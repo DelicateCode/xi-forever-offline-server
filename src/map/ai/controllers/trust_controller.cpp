@@ -224,8 +224,27 @@ namespace
 // smaller radius lets the puller bring the monster all the way in before the others start on it.
 auto campFightRadius(CCharEntity* PMaster) -> float
 {
-    const int32 own = PMaster != nullptr ? charutils::GetCharVar(PMaster, "SQUAD_CAMP_FIGHT") : 0;
-    return (own >= 5 && own <= 20) ? static_cast<float>(own) : CampFightRadius;
+    if (PMaster == nullptr)
+    {
+        return CampFightRadius;
+    }
+
+    // (2026-12-08, audit P4) asked several times a tick for every mate at a camp: the stored value is read once per player
+    // and tick (0.4 s); a change with !squad camp fight shows within that time. The map server runs its ticks on one thread.
+    static uint32            lastMaster = 0;
+    static timer::time_point lastAt{};
+    static float             lastValue = CampFightRadius;
+    const auto               now       = timer::now();
+    if (PMaster->id == lastMaster && now - lastAt < 400ms)
+    {
+        return lastValue;
+    }
+
+    const int32 own = charutils::GetCharVar(PMaster, "SQUAD_CAMP_FIGHT");
+    lastMaster      = PMaster->id;
+    lastAt          = now;
+    lastValue       = (own >= 5 && own <= 20) ? static_cast<float>(own) : CampFightRadius;
+    return lastValue;
 }
 
 auto campFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*

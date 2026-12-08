@@ -477,6 +477,14 @@ public:
     // XI: Forever Offline (Gambits-only plan, phase 2b): the rules hold a weapon skill row (G_REACTION::WS). Then the rules
     // decide when a weapon skill is used: the automatic one before the rules (tp_trigger) is not tried.
     auto HasWeaponSkillRules() const -> bool;
+    // (2026-12-08, the owner: "Y having TP must not make X open") one of those rows closes: it asks for an open skillchain
+    // (SC_AVAILABLE). Only such a member is a partner for another member's opening (PotentialCloserReady).
+    auto HasClosingWeaponSkillRule() const -> bool;
+    // (2026-12-08, audit P2) both answers are worked out once per rule list (they were a walk through the list at every
+    // call, several times a rules pass and once per party member for "a partner is ready"): bit 0 a weapon skill row,
+    // bit 1 one that closes; -1 = not worked out since the list last changed (AddGambit, RemoveGambit, RemoveAllGambits)
+    auto WsRuleFlags() const -> int8;
+    mutable int8 m_wsRuleFlags{ -1 };
     // XI: Forever Offline (owner, 2026-12-07: weapon skills only by rules) true when this member's weapon skills come only from
     // its rules: it has weapon skill rows, or its Rule Set was applied as "rules only" (local var SQUAD_WS_BYRULES, squad.lua)
     auto WeaponSkillsByRules() const -> bool;
@@ -535,6 +543,10 @@ private:
     auto TryUseSataWhenReady(timer::time_point tick, bool busy) -> bool;                       // I-B
     auto SataAbilityEndsThisTick(timer::time_point tick) const -> bool;                        // I-C
     void WithdrawSataAfterWeaponSkill(const CBattleEntity* target);                            // R
+    // (2026-12-08) Sneak Attack + Trick Attack together, and no swing between a paired ability and its weapon skill
+    auto TryStackSata(timer::time_point tick) -> bool;
+    void PauseAttacksForSata(timer::time_point tick);
+    void ResumeAttacksAfterSata(timer::time_point tick);
     // XI: Forever Offline (2026-11-30, squad_reaction.h): the mate's target is casting / readying a move / using an ability
     // and the mate has a rule that reacts to that: run the rules on this tick (every tick until the mate acts), not at the
     // next 2-3 s pass. busy: the mate is in an action state now
@@ -566,6 +578,12 @@ private:
     // (final batch, I-C) the paired ability that was used and when (taken right after the use: at or after the state's entry)
     uint16            m_sataUsedAbility{ 0 };
     timer::time_point m_sataUsedAt{};
+    // (2026-12-08) the other of the two was tried for this weapon skill; the normal attacks are paused (what they were
+    // before, and the latest moment they come back)
+    bool              m_sataStackTried{ false };
+    bool              m_sataPaused{ false };
+    bool              m_sataPausedWas{ true };
+    timer::time_point m_sataPauseUntil{};
 
     HashMap<std::string, timer::time_point> m_timerConditionLastTrigger;
 

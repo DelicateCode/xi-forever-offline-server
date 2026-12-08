@@ -2579,6 +2579,8 @@ class SquadModule : public CPPModule
         // the rule mark REFRESH_EARLY ("Refresh early": a buff rule also fires when the buff is about to run out)
         ::lua.set_function("SquadCampFightEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadRefreshEarlyEngine", []() -> int32 { return 1; });
+        // (2026-12-08) Sneak Attack + Trick Attack before one weapon skill, normal attacks paused meanwhile (gambits_sata.h MayStack)
+        ::lua.set_function("SquadSataStackEngine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
         // squad_ciphers.lua keeps a chosen look for later on an older one
         ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });

@@ -1671,6 +1671,24 @@ function S.onRest(mob)
     end
 end
 
+-- (2026-12-08, DEV r85: at a camp, "Out of combat: no Stoneskin -> Earthen Ward" called Titan four times before the pact
+-- went off) a Blood Pact is on its way: one that was sent to the avatar, or one the mate means to use and can pay for now.
+-- squad.lua restTick does not START a rest then: calling the avatar costs MP, so the mate was "hurt" the moment it had
+-- called it, sat down, released the avatar and gave the pact up - again after every rest. A pact it cannot pay for does
+-- not count (the rest is what gets it the MP).
+function S.pactPending(mob)
+    local st = S.state[mob:getID()]
+    if st == nil then
+        return false
+    end
+
+    if st.sent ~= nil then
+        return true
+    end
+
+    return st.intent ~= nil and mob:getMP() >= S.pactCost(mob, st.intent.name)
+end
+
 -- ---------------------------------------------------------------- your orders and the Gambits avatar setting
 -- set a mate's avatar (idx nil = Auto, S.KEEP = keep the current one). manual = a chat or command order (it wins for
 -- S.MANUAL_SECONDS); the Gambits setting is not an order. Naming the avatar that is out changes nothing.

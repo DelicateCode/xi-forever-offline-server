@@ -1909,7 +1909,10 @@ function R.forMob(mob)
                 owner = master }
     local function stock(fb, droppedOfChosen)
         local set, dropped = R.stockFor(m)
-        R.markLive(mob, master, mateId, jobId, nil, fb, (droppedOfChosen or 0) + (set and dropped or 0))
+        -- (2026-12-08) the Stock set's own left-out rows are not counted as "skipped": it holds rows for several sub jobs and
+        -- levels by design (/NIN, /WAR, /THF ...), so every mate would carry a "(2 rules skipped)" warning in the Squads
+        -- menu for rows that were never meant for it. Rows of a set the player chose still count (droppedOfChosen).
+        R.markLive(mob, master, mateId, jobId, nil, fb, droppedOfChosen or 0)
         mob:setLocalVar('SQUAD_RS_STOCK', set and 1 or 0)
         return set
     end

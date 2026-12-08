@@ -105,7 +105,8 @@ do
     local thf = R.stockFor(m('THF', 40, 'WAR', 20))
     check(names(thf) == 'SNEAK_ATTACK TRICK_ATTACK BEST BEST BEST STEAL MUG BERSERK UTSUSEMI', 'THF 40 / WAR 20: Sneak and Trick Attack before the weapon skill rows, then Steal, Mug, Berserk (Warcry needs 35) - ' .. names(thf))
     local bst, dropped = R.stockFor(m('BST', 30))
-    check(bst ~= nil and dropped == 2 and names(bst) == 'CALL FIGHT REWARD BEST BEST BEST CURE UTSUSEMI',
+    -- (2026-12-08) three rows left out: the /WAR abilities and the /THF Sneak Attack row
+    check(bst ~= nil and dropped == 3 and names(bst) == 'CALL FIGHT REWARD BEST BEST BEST CURE UTSUSEMI',
           'a BST without a sub job: its pet and weapon skill rows; the /WAR abilities are left out - ' .. names(bst))
     local whm = R.stockFor(m('WHM', 30))
     check(whm.rules[1].action[1] == 'ws' and whm.rules[2].action[1] ~= 'ws', 'a White Mage: one weapon skill row (1000 TP), then its own rules')
