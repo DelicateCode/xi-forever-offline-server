@@ -2651,21 +2651,63 @@ class BotsModule : public CPPModule
                            });
 
         // auction house: what is for sale right now (not its own), newest first: { { id, stack, price, seller }, ... }
+        // (XI: Forever Offline, 2026-12-07, Vinci Alessandro: lag spikes and R0s, worse with a full squad) every bot's market
+        // errand, gear shopping and crafting trip asked the database for the newest 500 listings itself: up to ~110 times a
+        // minute at ~0.4 s each on a large auction house, and the map server waits for each one. One read every 30
+        // seconds now serves every caller (the newest 520 unsold listings; each caller's own are left out here, so a
+        // caller still gets up to its limit). A listing sold in between only makes a bot's bid fail, as with a player.
         ::lua.set_function("BotAucListings", [](uint32 charId, uint32 limit) -> sol::table
                            {
-                               auto t = ::lua.create_table();
-                               if (auto rset = db::preparedStmt("SELECT itemid, stack, price, seller FROM auction_house WHERE sale = 0 AND seller != ? ORDER BY date DESC LIMIT ?",
-                                                                charId, std::min<uint32>(limit, 500)))
+                               struct AucRow
                                {
-                                   while (rset->next())
+                                   uint16 id;
+                                   bool   stack;
+                                   uint32 price;
+                                   uint32 seller;
+                               };
+
+                               static std::vector<AucRow>                    cache;
+                               static std::chrono::steady_clock::time_point readAt{};
+                               static bool                                   everRead = false;
+
+                               const auto now = std::chrono::steady_clock::now();
+                               if (!everRead || now - readAt >= std::chrono::seconds(30))
+                               {
+                                   everRead = true;
+                                   readAt   = now;
+                                   cache.clear();
+                                   if (auto rset = db::preparedStmt("SELECT itemid, stack, price, seller FROM auction_house WHERE sale = 0 ORDER BY date DESC LIMIT 520"))
                                    {
-                                       auto row      = ::lua.create_table();
-                                       row["id"]     = rset->get<uint16>("itemid");
-                                       row["stack"]  = rset->get<uint8>("stack") != 0;
-                                       row["price"]  = rset->get<uint32>("price");
-                                       row["seller"] = rset->get<uint32>("seller");
-                                       t.add(row);
+                                       while (rset->next())
+                                       {
+                                           cache.push_back({ rset->get<uint16>("itemid"), rset->get<uint8>("stack") != 0,
+                                                             rset->get<uint32>("price"), rset->get<uint32>("seller") });
+                                       }
                                    }
+                               }
+
+                               auto         t    = ::lua.create_table();
+                               const uint32 most = std::min<uint32>(limit, 500);
+                               uint32       n    = 0;
+                               for (const auto& r : cache)
+                               {
+                                   if (n >= most)
+                                   {
+                                       break;
+                                   }
+
+                                   if (r.seller == charId)
+                                   {
+                                       continue;
+                                   }
+
+                                   auto row      = ::lua.create_table();
+                                   row["id"]     = r.id;
+                                   row["stack"]  = r.stack;
+                                   row["price"]  = r.price;
+                                   row["seller"] = r.seller;
+                                   t.add(row);
+                                   ++n;
                                }
 
                                return t;
