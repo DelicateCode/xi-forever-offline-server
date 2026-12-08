@@ -1492,11 +1492,12 @@ end
 
 -- one decision for a bot in a party (with you or with other bots); mob = the monster being fought (or nil).
 -- Returns true when it did something.
--- (2026-12-06, parity audit: food, medicines, juices) what a squad mate does by itself in a fight, from the bot's own bags
--- (bots_consumables.lua knows what each item is): eat when it has no food on, use a medicine it carries for a status that
--- medicine cures (squad_meds.lua), and drink an HP potion / an MP drink when low with nobody to heal it (alone, or no healer
--- in the party). Every UPKEEP_EVERY seconds, one item at a time (an item use takes a moment: GAMBIT_ITEM_AT, as the Use item
--- rules). Only out of the Rule Set's way: a Use item rule already decides when it acts.
+-- (2026-12-06, parity audit: food, medicines, juices) what a squad mate does by itself, from the bot's own bags
+-- (bots_consumables.lua knows what each item is): in a fight, eat when it has no food on and use a medicine it carries for a
+-- status that medicine cures (squad_meds.lua); in a fight or out of it, drink a juice when its MP runs low and no Refresh is
+-- on (squad_juice.lua). Every UPKEEP_EVERY seconds, one item at a time (an item use takes a moment: GAMBIT_ITEM_AT, as the
+-- Use item rules).
+-- (2026-12-08, items like mates) HP potions and ethers only through a "Use item" rule, as for a mate: no automatic use.
 P.UPKEEP_EVERY = 4
 local function carried(bot, want)
     local ok, items = pcall(function()
@@ -1552,11 +1553,29 @@ local function useCarried(bot, best)
 end
 
 function P.upkeep(bot, st, leader)
-    if now() < (st.upkeepAt or 0) or not bot:isAlive() or not bot:isEngaged() or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5 then
+    if now() < (st.upkeepAt or 0) or not bot:isAlive() or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5 then
         return
     end
 
     st.upkeepAt = now() + P.UPKEEP_EVERY
+
+    -- a juice: MP below the mate's mark, no Refresh on, not resting (an item use would stand it up); the most MP it carries
+    local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
+    local drink = okJ and type(juice) == 'table' and not st.resting and bot:getMaxMP() > 0 and
+        bot:getMPP() < juice.MP_BELOW and not bot:hasStatusEffect(xi.effect.REFRESH) and
+        carriedKind(bot, 'juice', function(have)
+            local info = juice.items[have]
+            return info and info.power * info.duration or nil
+        end)
+
+    if drink and useCarried(bot, drink) then
+        return
+    end
+
+    if not bot:isEngaged() then
+        return
+    end
+
     local okC, consume = pcall(require, 'modules/custom/lua/bots_consumables')
     local okM, meds = pcall(require, 'modules/custom/lua/squad_meds')
     consume = okC and type(consume) == 'table' and consume or {}
@@ -1589,29 +1608,6 @@ function P.upkeep(bot, st, leader)
     if not bot:hasStatusEffect(xi.effect.FOOD) and useCarried(bot, carriedKind(bot, 'food', function(have)
         local e = consume[have]
         return e and e[1] == 'food' and e[3] or nil
-    end)) then
-        return
-    end
-
-    -- low HP / MP with nobody to heal it: the strongest potion / drink it carries
-    local healer = false
-    for _, m in pairs(leader and leader:getPartyWithTrusts() or {}) do
-        local job = m:getMainJob()
-        if m:getID() ~= bot:getID() and m:isAlive() and (job == xi.job.WHM or job == xi.job.RDM or job == xi.job.SCH) then
-            healer = true
-        end
-    end
-
-    if not healer and bot:getHPP() < 35 and useCarried(bot, carriedKind(bot, 'hp', function(have)
-        local e = consume[have]
-        return e and (e[1] == 'hp' or e[1] == 'elixir') and e[3] or nil
-    end)) then
-        return
-    end
-
-    if bot:getMaxMP() > 0 and bot:getMPP() < 20 and useCarried(bot, carriedKind(bot, 'mp', function(have)
-        local e = consume[have]
-        return e and e[1] == 'mp' and e[3] or nil
     end)) then
         return
     end
