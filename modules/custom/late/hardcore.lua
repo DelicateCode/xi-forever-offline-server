@@ -2063,7 +2063,8 @@ local function unfate(mob)
 end
 
 H.makeFated = function(player, mob)
-    local name = mob:getPacketName()
+    -- (2026-12-07, Furion) the packet name can carry underscores ("Savanna_Rarab"): the game shows them as spaces
+    local name = string.gsub(mob:getPacketName() or mob:getName() or '', '_', ' ')
     mob:setLocalVar(FATED, player:getID())
     mob:addMod(xi.mod.HPP, H.FATED_HPP)
     mob:addMod(xi.mod.ATTP, H.FATED_ATTP)

@@ -10,6 +10,7 @@
 --   * Relic weapons (Switchstix, 2026-12-04): era = Japanese midnight / 7 days / 84 hours; short = under an hour / 2 h / 1 h.
 --   * ENMs (2026-12-05, Phenomffxi): era = 5 days before the same key item again (Monarch Beard, Censers, Zephyr Fan,
 --     Miasma Filter, Astral Covenant, Gate Dial / Operating Lever); short = 1 hour.
+--   * A Thief in Norg!? (SAM AF3, 2026-12-07, Jaymz): era = the helm is repaired at Japanese midnight; short = 1 minute.
 --   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
@@ -174,6 +175,30 @@ m:addOverride('xi.server.onServerStart', function()
             print('[quest_waits] Enveloped in Darkness not changed: ' .. tostring(errE))
         elseif ourEnv then
             dropOtherCopies(ourEnv) -- (the era copy would still bury the boots until Japanese midnight)
+        end
+    end
+
+    -- (2026-12-07, Jaymz) A Thief in Norg!? (SAM AF3): the era module makes Jaucribaix repair the charred helm at the
+    -- next Japanese midnight. With short waits it is the game's own minute again (and a zone), and a helm already
+    -- waiting on the era clock is ready at once.
+    if short then
+        local ourThief = nil
+        local okT, errT = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/outlands/SAM_AF3_A_Thief_in_Norg', function(quest)
+            ourThief = quest
+            local norg = quest.sections[2][xi.zone.NORG]
+            local base = norg['Jaucribaix'].onTrigger
+            norg['Jaucribaix'].onTrigger = function(player, npc)
+                if quest:getVar(player, 'Wait') > GetSystemTime() + 60 then
+                    quest:setVar(player, 'Wait', GetSystemTime())
+                end
+
+                return base(player, npc)
+            end
+        end)
+        if not okT then
+            print('[quest_waits] A Thief in Norg not changed: ' .. tostring(errT))
+        elseif ourThief then
+            dropOtherCopies(ourThief)
         end
     end
 

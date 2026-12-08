@@ -532,11 +532,13 @@ void LoadMeritsList()
         categoryById[std::to_underlying(category.Id)] = category;
     }
 
-    // (2026-12-06) map.MERIT_CAPS_EXPANDED: the game's own data/merits.yaml without the era module over it, for its caps
+    // (2026-12-06) map.MERIT_CAPS_EXPANDED: the game's own data/merits.yaml without the era module over it, for its caps.
+    // (2026-12-07, krazy, Art-Machine, Phenomffxi: the switch did nothing) loaded always, because the launcher changes the
+    // settings while the servers run (the settings file watcher reloads them) and this list is only made at start; the
+    // switch itself is read whenever a character logs in or raises a merit
     expandedLoaded = false;
     expandedIndexById.clear();
     expandedCategoryMax.clear();
-    if (settings::get<uint8>("map.MERIT_CAPS_EXPANDED") != 0)
     {
         try
         {
@@ -552,7 +554,7 @@ void LoadMeritsList()
             }
 
             expandedLoaded = true;
-            ShowInfoFmt("[merits] Expanded merit caps: on (the era's merits, earned up to the later caps)");
+            ShowInfoFmt("[merits] Expanded merit caps ready ({}: map.MERIT_CAPS_EXPANDED)", settings::get<uint8>("map.MERIT_CAPS_EXPANDED") != 0 ? "on" : "off");
         }
         catch (const std::exception& error)
         {
