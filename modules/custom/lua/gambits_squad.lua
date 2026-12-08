@@ -657,7 +657,8 @@ function G.decodeRule(text, index)
         end
 
         -- (2026-12-05) FLAGS may also hold "o" = Also out of combat ("w", "o", "wo")
-        if f[16] ~= '' and f[16] ~= 'w' and f[16] ~= 'o' and f[16] ~= 'wo' then
+        -- (w, o, e in that order, each at most once; e = Refresh early, 2026-12-08)
+        if string.match(f[16], '^w?o?e?$') == nil then
             return nil, 'rule ' .. index .. ': unknown flags ' .. f[16]
         end
 
@@ -669,6 +670,7 @@ function G.decodeRule(text, index)
         Rs.setConds(rule, list)
         rule.wake = string.find(f[16], 'w', 1, true) ~= nil or nil
         rule.ooc = string.find(f[16], 'o', 1, true) ~= nil or nil
+        rule.early = string.find(f[16], 'e', 1, true) ~= nil or nil -- (2026-12-08) Refresh early
     end
 
     return rule
@@ -678,7 +680,7 @@ end
 -- exactly (a table argument, a field this version does not know, a fraction, an odd value): the addon then shows the
 -- rule as "?" and keeps it read-only, so nothing is ever lost by an edit.
 local RULE_KEYS = { id = true, on = true, target = true, cond = true, cond2 = true, action = true, retry = true, level = true,
-                    include = true, exclude = true, conds = true, wake = true, ooc = true } -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
+                    include = true, exclude = true, conds = true, wake = true, ooc = true, early = true } -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
 function G.encodeRule(rule, index)
     if type(rule) ~= 'table' or type(rule.action) ~= 'table' or (type(rule.cond) ~= 'table' and type(rule.conds) ~= 'table') then
         return nil
@@ -695,7 +697,8 @@ function G.encodeRule(rule, index)
         return nil
     end
 
-    if (rule.wake ~= nil and type(rule.wake) ~= 'boolean') or (rule.ooc ~= nil and type(rule.ooc) ~= 'boolean') then
+    if (rule.wake ~= nil and type(rule.wake) ~= 'boolean') or (rule.ooc ~= nil and type(rule.ooc) ~= 'boolean')
+        or (rule.early ~= nil and type(rule.early) ~= 'boolean') then
         return nil
     end
 
@@ -745,7 +748,7 @@ function G.encodeRule(rule, index)
         return nil
     end
 
-    local conds, long = {}, type(rule.conds) == 'table' or rule.wake == true or rule.ooc == true
+    local conds, long = {}, type(rule.conds) == 'table' or rule.wake == true or rule.ooc == true or rule.early == true
     for i = 1, 4 do
         local c = list[i]
         if c ~= nil then
@@ -840,7 +843,7 @@ function G.encodeRule(rule, index)
         fields[10], fields[11] = level, id
         fields[12], fields[13] = conds[3] and conds[3][1] or '', conds[3] and conds[3][2] or ''
         fields[14], fields[15] = conds[4] and conds[4][1] or '', conds[4] and conds[4][2] or ''
-        fields[16] = (rule.wake == true and 'w' or '') .. (rule.ooc == true and 'o' or '')
+        fields[16] = (rule.wake == true and 'w' or '') .. (rule.ooc == true and 'o' or '') .. (rule.early == true and 'e' or '')
         return table.concat(fields, ',')
     end
 
@@ -1266,6 +1269,11 @@ function G.capsMore()
     -- (2026-12-05, Discord Tetsu / Akiraheaven) ooc1: the rule flag "o" = Also out of combat (Rule Set ooc = true)
     if R ~= nil and type(R.alsoOocReady) == 'function' and R.alsoOocReady() then
         words[#words + 1] = 'ooc1'
+    end
+
+    -- (2026-12-08, owner S5) early1: the rule flag "e" = Refresh early (Rule Set early = true)
+    if R ~= nil and type(R.earlyReady) == 'function' and R.earlyReady() then
+        words[#words + 1] = 'early1'
     end
 
     -- (2026-12-06) noteco1: the condition NOT_ENEMY_ECOSYSTEM (Enemy ecosystem "is not") and the role HEALER in a role target's

@@ -89,7 +89,7 @@ enum TRUST_MOVEMENT_TYPE : int8
 // engaged (2) it runs back to camp, and at camp the phase goes back to 0 and the fight is on.
 // The camp position is in SQUAD_CAMP_X / _Y / _Z, as yalms * 100 + 10000000 (local vars are unsigned).
 constexpr float CampHoldRadius  = 2.5f;
-constexpr float CampFightRadius = 20.0f;
+constexpr float CampFightRadius = 20.0f; // (the default and the most; campFightRadius below gives the player's own)
 constexpr float CampLeash       = 30.0f;
 
 auto campDecode(const uint32 value) -> float
@@ -219,6 +219,15 @@ namespace
 // (2026-12-01, Discord Josh / FalconX51; the owner's choice) the monster the camp fights first: the one the puller brought.
 // squad.lua sets SQUAD_CAMP_FOCUS (its targid) on the player when a pull reaches camp; with an early pull the new monster
 // waits until the one before is dead. Links and anything else that comes are fought after it. None while it is gone.
+// XI: Forever Offline (2026-12-08, Discord Jaymz: "pulls don't reach camp") how close to the camp spot a monster must be for the
+// camp to fight it: the player's own choice (char var SQUAD_CAMP_FIGHT: 5-20 yalms, !squad camp fight), else 20 as before. A
+// smaller radius lets the puller bring the monster all the way in before the others start on it.
+auto campFightRadius(CCharEntity* PMaster) -> float
+{
+    const int32 own = PMaster != nullptr ? charutils::GetCharVar(PMaster, "SQUAD_CAMP_FIGHT") : 0;
+    return (own >= 5 && own <= 20) ? static_cast<float>(own) : CampFightRadius;
+}
+
 auto campFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
 {
     const auto targid = PMaster != nullptr ? PMaster->GetLocalVar("SQUAD_CAMP_FOCUS") : 0;
@@ -229,7 +238,7 @@ auto campFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
 
     auto* PMob = dynamic_cast<CMobEntity*>(PMaster->GetEntity(static_cast<uint16>(targid), TYPE_MOB));
     if (PMob == nullptr || PMob->isDead() || PMob->status == xi::Status::Disappear || !PMob->PAI->IsEngaged() ||
-        distance(PMob->loc.p, camp) > CampFightRadius)
+        distance(PMob->loc.p, camp) > campFightRadius(PMaster))
     {
         return nullptr;
     }
@@ -282,7 +291,7 @@ auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
         }
     }
 
-    for (auto* PFoe : PartyFoes(PMaster, camp, CampFightRadius))
+    for (auto* PFoe : PartyFoes(PMaster, camp, campFightRadius(PMaster)))
     {
         if (std::find(pulling.begin(), pulling.end(), PFoe->targid) == pulling.end())
         {
@@ -550,7 +559,7 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
         }
     }
 
-    if (inCamp && PMob && distance(PMob->loc.p, camp) > CampFightRadius)
+    if (inCamp && PMob && distance(PMob->loc.p, camp) > campFightRadius(PMaster))
     {
         PMob = nullptr; // (what you are fighting out there is not the camp's fight)
     }
@@ -856,7 +865,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
         if (PMaster->PAI->IsEngaged())
         {
             auto* PTarget = PMaster->GetBattleTarget();
-            if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= CampFightRadius)
+            if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= campFightRadius(PMaster))
             {
                 PFight = PTarget;
             }
@@ -865,7 +874,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
         if (PFight == nullptr && !PMaster->PAI->IsEngaged())
         {
             // (!squad attack at a camp) a monster the player pointed out, if it is within the camp's reach
-            if (auto* POrdered = OrderedTarget(); POrdered != nullptr && distance(POrdered->loc.p, camp) <= CampFightRadius)
+            if (auto* POrdered = OrderedTarget(); POrdered != nullptr && distance(POrdered->loc.p, camp) <= campFightRadius(PMaster))
             {
                 PFight = POrdered;
             }
@@ -881,7 +890,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
             if (POther != nullptr && POther != POwner && POther->PAI->IsEngaged())
             {
                 auto* PTarget = POther->GetBattleTarget();
-                if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= CampFightRadius)
+                if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= campFightRadius(PMaster))
                 {
                     PFight = PTarget;
                 }

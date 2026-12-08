@@ -215,6 +215,10 @@ enum class G_CONDITION : uint16
     // to a range with a bow shoots; one that fights up close does not).
     NOT_IN_MELEE_REACH = 80,
     IN_MELEE_REACH     = 81,
+    // XI: Forever Offline (2026-12-08, Discord blitz: "refresh a buff before it wears off") always true: it marks a "Refresh
+    // early" rule (Rule Set early = true). On such a rule a NOT_STATUS condition is also true when the effect is on but runs
+    // out within the cast time of the rule's spell + 2 s, so a song, roll or Haste is renewed before it drops.
+    REFRESH_EARLY = 82,
 };
 
 enum class G_REACTION : uint16
@@ -497,6 +501,10 @@ private:
     //                         go now (fire = false), or use it (fire = true; the rule's wait starts)
     //   AbilityRuleHolds      a rule that uses this job ability has its conditions met now
     auto GambitConditionsHold(Gambit_t& gambit) -> bool;
+    // XI: Forever Offline (2026-12-08, "Refresh early"): how long before a buff runs out a rule marked REFRESH_EARLY may renew
+    // it - the cast time of the rule's spell (the one it names, or the best of its family now) + 2 s; nothing for a rule
+    // without the mark
+    auto RefreshEarlyWindow(const Gambit_t& gambit) -> std::optional<timer::duration>;
     auto RuleWeaponSkillNow(bool fire) -> bool;
     auto AbilityRuleHolds(uint16 abilityId) -> bool;
     auto TpRuleReady(timer::time_point tick) -> bool;                           // XI: Forever Offline (2026-12-04, squad_tp_rule.h)

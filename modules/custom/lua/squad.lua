@@ -157,22 +157,6 @@ function SQUAD_SWITCHES.stockSets()
     return okR and type(Rs) == 'table' and type(Rs.stockSet) == 'function' and Rs.stockSet('WAR') ~= nil
 end
 
-function SQUAD_SWITCHES.effective(mask, underRuleSet)
-    if underRuleSet and mask ~= 0 then
-        return SW_ALL
-    end
-
-    return mask
-end
-
--- the note for the switch commands when a set is live: nil when nothing is ignored
-function SQUAD_SWITCHES.note(mask, underRuleSet)
-    if underRuleSet and mask ~= 0 and mask ~= SW_ALL then
-        return 'Its Rule Set decides what it does: the single switches are ignored while the set is used (all off still pauses it).'
-    end
-
-    return nil
-end
 
 local commandObj = {}
 
@@ -1503,6 +1487,16 @@ function SQUAD_CAMPX.push(player, force)
             say(player, rline)
         end
 
+        -- (2026-12-08, S1) the camp's Fight radius
+        if SQUAD_CAMPX.fightReady() then
+            local fline = SQUAD_CAMPX.fightLine(player)
+            SQUAD_CAMPX.lastFight = SQUAD_CAMPX.lastFight or {}
+            if force or SQUAD_CAMPX.lastFight[player:getID()] ~= fline then
+                SQUAD_CAMPX.lastFight[player:getID()] = fline
+                say(player, fline)
+            end
+        end
+
         -- (2026-12-01) the current puller's opener
         local oline = SQUAD_CAMPX.openerLine(player)
         SQUAD_CAMPX.lastOpener = SQUAD_CAMPX.lastOpener or {}
@@ -1788,6 +1782,24 @@ end
 function SQUAD_CAMPX.rangeLine(player)
     local own = player:getCharVar('SQUAD_PULL_RANGE')
     return string.format('squadpanel:camprange|%d|%d', campRange(player), (own >= CAMP_RANGE_LIMITS[1] and own <= CAMP_RANGE_LIMITS[2]) and 1 or 0)
+end
+
+-- (2026-12-08, owner S1) Fight radius: how far from the camp spot a mate fights a monster before it lets it come back to the
+-- camp (char var SQUAD_CAMP_FIGHT, 5-20 yalms; unset = 20, the value it always was). The map server reads the var itself
+-- (trust_controller.cpp campFightRadius); it needs the xi_map that registers SquadCampFightEngine.
+SQUAD_CAMPX.FIGHT_RADII = { 5, 10, 15, 20 }
+function SQUAD_CAMPX.fightReady()
+    return type(rawget(_G, 'SquadCampFightEngine')) == 'function'
+end
+
+function SQUAD_CAMPX.fightRadius(player)
+    local own = player:getCharVar('SQUAD_CAMP_FIGHT')
+    return (own >= 5 and own <= 20) and own or 20
+end
+
+-- squadpanel:campfight|<yalms>: said only by a map server that has the setting, so the line itself tells the menu to show it
+function SQUAD_CAMPX.fightLine(player)
+    return string.format('squadpanel:campfight|%d', SQUAD_CAMPX.fightRadius(player))
 end
 
 -- F5: the puller may fetch the next monster while the squad finishes this one, once it is at or under SQUAD_PULL_AT_HP (%).
@@ -2134,9 +2146,6 @@ SQUAD_CAMPX.say = campSay -- (2026-12-03: SQUAD_CAMPX.wait, above, names what th
 -----------------------------------
 local SC_MELEE    = { [1] = true, [2] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [12] = true, [13] = true,
                       [14] = true, [16] = true, [17] = true, [18] = true }
-local SC_HOLD     = 1500  -- a closer weapon skills anyway at this much TP (was 2000)
-local SC_HOLD_ONE = 1500  -- a lone melee mate (holding for yours)
-local SC_ROLE     = { opener = 1, closer = 2, alone = 3 }
 local wsNames     = nil
 
 local function wsName(id)
@@ -2150,95 +2159,8 @@ local function wsName(id)
     return wsNames[id] or 'a weapon skill'
 end
 
--- who opens and who closes (every few seconds while fighting): the first melee mate opens (a Red Mage only if no one
--- else can), the rest close
-local function skillchainRoles(player)
-    local melee = {}
-    local customClosers = 0
-    -- (unified gambits, 2026-12-05) the bot players the gambit engine runs in this party take a role too, after the mates
-    local members = squadTrusts(player)
-    for _, m in pairs(player:getParty() or {}) do
-        if m:getID() ~= player:getID() and m:getGambitsEnabled() then
-            members[#members + 1] = m
-        end
-    end
-
-    for _, trust in ipairs(members) do
-        local ownTp = trust:getLocalVar('SQUAD_WSTP') -- set with !squad ws <slot> <tp>: this mate keeps its own timing
-        if trust:getLocalVar('SQUAD_WS_RULES') > 0 or trust:getLocalVar('SQUAD_WS_BYRULES') == 1 then
-            -- (Gambits-only plan, phase 2b) its Rule Set holds weapon skill rules: they decide when it opens and closes (the
-            -- engine counts it as a closer for the others: PotentialCloserReady), so it gets no role here.
-            -- (owner, 2026-12-07: weapon skills only by rules) the same for a mate whose set holds no weapon skill rule: it
-            -- uses none, so it neither opens nor closes
-            trust:setLocalVar('SQUAD_SC_ROLE', 0)
-        elseif trust:isAlive() and trust:getLocalVar('SQUAD_WSC') > 0 then
-            -- (Gambits weapon skill settings, squad_ws.lua) a Custom mate keeps its own setting; one that closes still lets a
-            -- lone melee mate open for it
-            if trust:getLocalVar('SQUAD_WSC_CLOSE_TP') > 0 then
-                customClosers = customClosers + 1
-            end
-        elseif trust:isAlive() and ownTp > 0 then
-            local role = 100 + math.floor(ownTp / 100)
-            if trust:getLocalVar('SQUAD_SC_ROLE') ~= role then
-                trust:setLocalVar('SQUAD_SC_ROLE', role)
-                pcall(function()
-                    if ownTp >= 1500 then
-                        trust:setTrustTPSkillSettings(ai.tp.CLOSER_UNTIL_TP, ai.s.HIGHEST, ownTp)
-                    else
-                        trust:setTrustTPSkillSettings(ai.tp.ASAP, ai.s.HIGHEST, 0) -- (the game's lowest is 1000 TP)
-                    end
-                end)
-            end
-        elseif trust:isAlive() and SC_MELEE[trust:getMainJob()] then
-            melee[#melee + 1] = trust
-        end
-    end
-
-    table.sort(melee, function(a, b)
-        local ar, br = a:getMainJob() == 5 and 1 or 0, b:getMainJob() == 5 and 1 or 0
-        if ar ~= br then
-            return ar < br
-        end
-
-        local ai, bi = a:getLocalVar('SQUAD_ID'), b:getLocalVar('SQUAD_ID')
-        if ai == 0 or bi == 0 then
-            return (ai == 0 and a:getID() or ai) < (bi == 0 and b:getID() or bi) -- (a bot's id is far above any mate id)
-        end
-
-        return ai < bi
-    end)
-
-    for i, trust in ipairs(melee) do
-        local role = (#melee == 1 and customClosers == 0 and SC_ROLE.alone) or (i == 1 and SC_ROLE.opener) or SC_ROLE.closer
-        if trust:getLocalVar('SQUAD_SC_ROLE') ~= role then
-            trust:setLocalVar('SQUAD_SC_ROLE', role)
-            pcall(function()
-                if role == SC_ROLE.opener then
-                    trust:setTrustTPSkillSettings(ai.tp.OPENER, ai.s.HIGHEST, 1000)
-                elseif role == SC_ROLE.closer then
-                    trust:setTrustTPSkillSettings(ai.tp.CLOSER_UNTIL_TP, ai.s.HIGHEST, SC_HOLD)
-                else
-                    trust:setTrustTPSkillSettings(ai.tp.CLOSER_UNTIL_TP, ai.s.HIGHEST, SC_HOLD_ONE)
-                end
-            end)
-        end
-    end
-end
-
-local function skillchainTick(mob)
-    local player = mob:getMaster()
-    if player == nil or player:getObjType() ~= xi.objType.PC then
-        return
-    end
-
-    local now = os.time()
-    if now < mob:getLocalVar('SQUAD_SC_AT') then
-        return
-    end
-
-    mob:setLocalVar('SQUAD_SC_AT', now + 4)
-    skillchainRoles(player)
-end
+-- (owner, 2026-12-08: the last of the old skillchain roles) nobody is given an opener / closer role any more: a member's
+-- weapon skill rules open and close skillchains (TP, "a skillchain is open", "a partner is ready to close").
 
 -- a mate's weapon skill landed: it opened a chain (tell the party, so you can close it) or closed one
 local function skillchainCall(mob, target, skill)
@@ -4348,7 +4270,7 @@ function squadTeamTick(mob)
     end
 
     local fighting = foe ~= nil and foe:isAlive() and foe:getObjType() == xi.objType.MOB
-    for _, mod in ipairs({ SQUAD_SPACE, SQUAD_CHAIN }) do
+    for _, mod in ipairs({ SQUAD_SPACE }) do -- (squad_chain.lua, the opener's wait, went with the skillchain roles: no mate has one)
         if type(mod) == 'table' and mod.tick ~= nil then
             local ok, err = pcall(mod.tick, mob, boss, foe, fighting, now, mob:getMainLvl(), mob:getMainJob())
             if not ok and now - SQUAD_TEAM_ERR >= 20 then
@@ -4622,7 +4544,6 @@ local function callMate(player, mate)
 
     trust:addListener('COMBAT_TICK', 'SQUAD_FOOD', function(mobArg)
         campTick(mobArg)
-        pcall(skillchainTick, mobArg)
         eatIfNeeded(mobArg)
         petTick(mobArg)
         if rawget(_G, 'SQUAD_PUPPET') ~= nil then
@@ -6676,19 +6597,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     end
 
     if action == 'ai' then
-        if #squad == 0 then
-            say(player, 'You have no squad mates yet. Try: !squad new Bob WAR')
-            return
-        end
-
-        for _, mate in ipairs(squad) do
-            local role, mode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-            say(player, string.format('%d: %s - role %s, mode %s', mate.slot, mate.name, role, mode))
-            say(player, string.format('     %s', switchSummary(switchesOf(player, mate.id))))
-        end
-
-        say(player, 'Change with: !squad role <slot> <auto|tank|damage|healer|support>   |   !squad mode <slot> <balanced|aggressive|conserve>')
-        say(player, 'Switches: !squad sw <slot> <melee|ranged|ja|magic|all> <on|off>')
+        -- (owner, 2026-12-08) Role, Mode and the switches are gone: say where a mate's behaviour is now
+        say(player, 'What a mate does is its Rule Set in Gambits (/gambits): with none of its own it runs the Stock set of its job. Party roles are set there too; Range, Position and Auto-attack are in the Squads menu.')
         return
     end
 
@@ -6823,6 +6733,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         say(player, SQUAD_CAMPX.rangeLine(player))
         SQUAD_CAMPX.lastRange = SQUAD_CAMPX.lastRange or {}
         SQUAD_CAMPX.lastRange[player:getID()] = SQUAD_CAMPX.rangeLine(player)
+        if SQUAD_CAMPX.fightReady() then -- (2026-12-08, S1) the Fight radius
+            say(player, SQUAD_CAMPX.fightLine(player))
+            SQUAD_CAMPX.lastFight = SQUAD_CAMPX.lastFight or {}
+            SQUAD_CAMPX.lastFight[player:getID()] = SQUAD_CAMPX.fightLine(player)
+        end
+
         say(player, SQUAD_CAMPX.openerLine(player)) -- (2026-12-01) the puller's opener
         SQUAD_CAMPX.lastOpener = SQUAD_CAMPX.lastOpener or {}
         SQUAD_CAMPX.lastOpener[player:getID()] = SQUAD_CAMPX.openerLine(player)
@@ -7279,6 +7195,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 SQUAD_CAMPX.push(player, true) -- (F23: the menu's Pull range follows the command)
             else
                 say(player, string.format('Pull range is %d yalms. Change it with !squad camp range <%d-%d>.', campRange(player), CAMP_RANGE_LIMITS[1], CAMP_RANGE_LIMITS[2]))
+            end
+        elseif what == 'fight' then
+            -- (2026-12-08, owner S1) !squad camp fight <5|10|15|20>: how far from the camp spot the mates fight a monster. A
+            -- small radius keeps the fight on the spot (the monster is let come in); 20 is how it always was.
+            local n = tonumber(arg2 or '')
+            if not SQUAD_CAMPX.fightReady() then
+                say(player, 'Fight radius needs the updated map server.')
+            elseif n and n >= 5 and n <= 20 then
+                player:setCharVar('SQUAD_CAMP_FIGHT', math.floor(n))
+                say(player, string.format('At camp your mates now fight a monster within %d yalms of the camp spot.', math.floor(n)))
+                SQUAD_CAMPX.push(player, true)
+            else
+                say(player, string.format('Fight radius is %d yalms. Change it with !squad camp fight <5-20>.', SQUAD_CAMPX.fightRadius(player)))
             end
         elseif what == 'opener' then
             -- (2026-12-01, Discord Josh / FalconX51) how the puller opens: !squad camp opener <auto|ranged|spell|provoke> [mate slot];
@@ -9349,214 +9278,6 @@ local function family(name)
     return { ai.r.MA, ai.s.HIGHEST, id }
 end
 
------------------------------------
--- Roles and modes (v1.5)
---
--- Every gambit of a squad mate goes through addGambit below. The mate's ROLE decides which kinds of gambit it keeps, and its MODE
--- decides how early it heals and how much mana it holds back. "auto" and "balanced" change nothing at all.
---   tank     keeps Provoke, Sentinel, Holy Circle, Third Eye, Yonin, Flash and its own buffs. Heals only when someone is in real trouble.
---   damage   keeps attacks, nukes, ranged attacks and its own buffs. Heals only when someone is in real trouble.
---   healer   keeps cures, status removal and buffs for the party. Does not nuke, shoot or weaken the enemy.
---   support  keeps buffs, weakening spells, status removal and normal cures. Does not nuke.
---   aggressive heals earlier (+15% HP) and holds nothing back.   conserve heals later (-15% HP) and keeps 40% mana in reserve.
--- A role and a mode are stored on your character (SQUAD_AI_<mate id>), set with !squad role / !squad mode, and read when the mate is called.
------------------------------------
-local EMERGENCY_HP    = { tank = 40, damage = 30 }
-local CONSERVE_MP     = 40
-local MODE_HEAL_SHIFT = { aggressive = 15, conserve = -15 }
-
--- Which kind each spell, spell family and job ability is. Anything not listed counts as 'other' (spells) or 'meleeja' (abilities).
-local CATEGORY_NAMES =
-{
-    family =
-    {
-        heal   = { 'CURE' },
-        buff   = { 'HASTE', 'PHALANX', 'PROTECT', 'PROTECTRA', 'SHELL', 'SHELLRA', 'MARCH', 'VALOR_MINUET', 'UTSUSEMI' },
-        debuff = { 'DIA', 'DISTRACT', 'HOJO', 'KURAYAMI', 'PARALYZE', 'SLOW' },
-        nuke   = { 'BANISH' },
-    },
-    spell =
-    {
-        heal    = { 'CURE' },
-        cleanse = { 'BLINDNA', 'CURSNA', 'ERASE', 'PARALYNA', 'POISONA', 'SILENA', 'STONA', 'VIRUNA' },
-        buff    = { 'ENFIRE', 'REFRESH' },
-        debuff  = { 'FLASH' },
-        nuke    = { 'ASPIR', 'DRAIN', 'STONE' },
-    },
-    ja =
-    {
-        tankja  = { 'PROVOKE', 'SENTINEL', 'HOLY_CIRCLE', 'THIRD_EYE', 'YONIN' },
-        utility = { 'CONVERT', 'CHAKRA' },
-        -- (2026-11-23, krazy: a Corsair set to Support never rolled) a Phantom Roll is a buff for the party, not a melee
-        -- move: every job ability that was not listed counted as "meleeja", which Support and Healer drop
-        buff    = { 'PHANTOM_ROLL', 'CORSAIRS_ROLL', 'CHAOS_ROLL', 'HUNTERS_ROLL', 'FIGHTERS_ROLL', 'MONKS_ROLL', 'HEALERS_ROLL',
-                    'WIZARDS_ROLL', 'WARLOCKS_ROLL', 'ROGUES_ROLL', 'GALLANTS_ROLL', 'BEAST_ROLL', 'CHORAL_ROLL', 'SAMURAI_ROLL',
-                    'NINJA_ROLL', 'DRACHEN_ROLL', 'EVOKERS_ROLL', 'MAGUSS_ROLL', 'PUPPET_ROLL', 'DANCERS_ROLL', 'SCHOLARS_ROLL',
-                    'BOLTERS_ROLL', 'CASTERS_ROLL', 'COURSERS_ROLL', 'BLITZERS_ROLL', 'TACTICIANS_ROLL', 'ALLIES_ROLL', 'MISERS_ROLL',
-                    'COMPANIONS_ROLL', 'AVENGERS_ROLL', 'NATURALISTS_ROLL', 'RUNEISTS_ROLL' },
-    },
-}
-
--- What each role does with each kind: true keeps it, false drops it, 'emergency' keeps it but only for a badly hurt target, 'self' keeps it only on the mate itself
-local ROLE_KEEPS =
-{
-    heal    = { tank = 'emergency', damage = 'emergency', healer = true,  support = true },
-    cleanse = { tank = false,       damage = false,       healer = true,  support = true },
-    buff    = { tank = 'self',      damage = 'self',      healer = true,  support = true },
-    debuff  = { tank = true,        damage = true,        healer = false, support = true },
-    nuke    = { tank = false,       damage = true,        healer = false, support = false },
-    ranged  = { tank = false,       damage = true,        healer = false, support = true },
-    tankja  = { tank = true,        damage = false,       healer = false, support = false },
-    meleeja = { tank = true,        damage = true,        healer = false, support = false },
-}
-
-local categoryIds = nil
-
-local function buildCategoryIds()
-    categoryIds = { family = {}, spell = {}, ja = {} }
-    local sources = { family = xi.magic.spellFamily, spell = xi.magic.spell, ja = xi.ja }
-    for kind, byCategory in pairs(CATEGORY_NAMES) do
-        for category, names in pairs(byCategory) do
-            for _, name in ipairs(names) do
-                local id = sources[kind][name]
-                if id ~= nil then
-                    categoryIds[kind][id] = category
-                end
-            end
-        end
-    end
-end
-
--- The kind of a gambit, from its action
-local function classify(action)
-    if categoryIds == nil then
-        buildCategoryIds()
-    end
-
-    local reaction, selector, id = action[1], action[2], action[3]
-    if reaction == ai.r.JA then
-        return categoryIds.ja[id] or 'meleeja'
-    end
-
-    if reaction == ai.r.RATTACK then
-        return 'ranged'
-    end
-
-    if reaction == ai.r.MA then
-        if selector == ai.s.MB_ELEMENT or (ai.s.BEST_AGAINST_TARGET ~= nil and selector == ai.s.BEST_AGAINST_TARGET)
-            or (ai.s.BEST_AOE_WEAKNESS ~= nil and selector == ai.s.BEST_AOE_WEAKNESS) then
-            return 'nuke'
-        end
-
-        if selector == ai.s.HIGHEST then
-            if id == xi.magic.spellFamily.NONE then
-                return 'nuke'
-            end
-
-            return categoryIds.family[id] or 'other'
-        end
-
-        return categoryIds.spell[id] or 'other'
-    end
-
-    return 'other'
-end
-
--- A condition is { condition, value }, or a pair of those (see both). Changes the "HP below" threshold, wherever it is.
--- (F22, 2026-11-27) a list of conditions may hold up to four; every one is mapped (before: only the first two were kept)
-local function mapHeal(condition, change)
-    if type(condition[1]) == 'table' then
-        local out = {}
-        for i, part in ipairs(condition) do
-            out[i] = mapHeal(part, change)
-        end
-
-        return out
-    end
-
-    if condition[1] == ai.c.HPP_LT then
-        return { ai.c.HPP_LT, change(condition[2]) }
-    end
-
-    return condition
-end
-
--- Adds "mana at least floor%" to a condition, or raises the one it already has. A list of other conditions is left alone.
-local function withMpFloor(condition, floor)
-    if type(condition[1]) == 'table' then
-        local out, raised = {}, false
-        for i, part in ipairs(condition) do
-            if not raised and part[1] == ai.c.MPP_GTE then
-                out[i], raised = { ai.c.MPP_GTE, math.max(part[2], floor) }, true
-            else
-                out[i] = part
-            end
-        end
-
-        return out
-    end
-
-    if condition[1] == ai.c.MPP_GTE then
-        return { ai.c.MPP_GTE, math.max(condition[2], floor) }
-    end
-
-    return { condition, { ai.c.MPP_GTE, floor } }
-end
-
--- One gambit under a role and a mode. Returns keep (true/false) and the possibly changed condition.
-local function behaviorFilter(role, mode, target, condition, action)
-    local category = classify(action)
-    local keeps = ROLE_KEEPS[category] and ROLE_KEEPS[category][role]
-    if keeps == false then
-        return false, condition
-    end
-
-    if keeps == 'self' and target ~= ai.t.SELF then
-        return false, condition
-    end
-
-    if keeps == 'emergency' then
-        local cap = EMERGENCY_HP[role]
-        condition = mapHeal(condition, function(value)
-            return math.min(value, cap)
-        end)
-    end
-
-    if category == 'heal' then
-        local shift = MODE_HEAL_SHIFT[mode]
-        if shift ~= nil then
-            condition = mapHeal(condition, function(value)
-                return math.max(15, math.min(90, value + shift))
-            end)
-        end
-    elseif mode == 'conserve' and action[1] == ai.r.MA and (category == 'buff' or category == 'debuff' or category == 'nuke' or category == 'cleanse') then
-        -- (a job ability costs no mana: a Phantom Roll is never held back for it)
-        condition = withMpFloor(condition, CONSERVE_MP)
-    end
-
-    return true, condition
-end
-
--- Set while a mate's behavior is being built (see squadSpawn). Nil, or "auto" and "balanced", mean no change.
-local activeBehavior = nil
-
--- Ditto for the on/off switches: nil means every kind of action is allowed.
-local activeSwitches = nil
-
--- The switch that guards an action, or nil for actions no switch covers (weapon skills belong to the trust template, not to us).
-local function switchForAction(action)
-    local reaction = action[1]
-    if reaction == ai.r.MA then
-        return 'magic'
-    elseif reaction == ai.r.JA or (ai.r.PACT ~= nil and reaction == ai.r.PACT) then
-        return 'ja' -- (a Blood Pact counts as an ability)
-    elseif reaction == ai.r.RATTACK then
-        return 'ranged'
-    end
-
-    return nil
-end
-
 local function addGambit(mob, target, condition, action, retry)
     if condition == nil or action == nil then
         return
@@ -9575,22 +9296,6 @@ local function addGambit(mob, target, condition, action, retry)
         elseif type(mob:getMaster()) == 'userdata' or type(mob:getMaster()) == 'table' then
             return
         end
-    end
-
-    if activeSwitches ~= nil then
-        local needed = switchForAction(action)
-        if needed ~= nil and not hasBit(activeSwitches, SW_BIT[needed]) then
-            return
-        end
-    end
-
-    if activeBehavior ~= nil and (activeBehavior.role ~= 'auto' or activeBehavior.mode ~= 'balanced') then
-        local keep, adjusted = behaviorFilter(activeBehavior.role, activeBehavior.mode, target, condition, action)
-        if not keep then
-            return
-        end
-
-        condition = adjusted
     end
 
     -- SQUAD_SEAM v2 begin sr_gambit
@@ -10196,6 +9901,12 @@ local function applyRules(mob, rules, isSub)
                     parts[#parts + 1] = { ai.c.ALSO_OUT_OF_COMBAT, 0 }
                 end
 
+                -- (2026-12-08, owner S5) early = true ("Refresh early"): the engine's mark REFRESH_EARLY (always true) makes the
+                -- rule's "status is missing" conditions hold also while the status is about to run out
+                if rule.early == true and ai.c.REFRESH_EARLY ~= nil and okRs and Rs.earlyReady and Rs.earlyReady() then
+                    parts[#parts + 1] = { ai.c.REFRESH_EARLY, 0 }
+                end
+
                 local condition = nil
                 if not broken then
                     -- (an "or" group always goes in a list: addGambit reads a bare one as no condition at all)
@@ -10256,28 +9967,6 @@ local function runPart(mob, jobId, part, isSub)
     end
 end
 
--- A mate's on/off switches, from the number stored on its master
-local function switchesForMob(mob)
-    local master = mob:getMaster()
-    local squadId = mob:getLocalVar('SQUAD_ID')
-    if master == nil or squadId == 0 then
-        return SW_ALL
-    end
-
-    return switchesOf(master, squadId)
-end
-
--- A mate's role and mode, from the number stored on its master
-local function behaviorOf(mob)
-    local master = mob:getMaster()
-    local squadId = mob:getLocalVar('SQUAD_ID')
-    if master == nil or squadId == 0 then
-        return 'auto', 'balanced'
-    end
-
-    return decodeBehavior(master:getCharVar('SQUAD_AI_' .. squadId))
-end
-
 -- Runs when a squad mate spawns: the main job at the main level, then the sub job (if any) at the sub level.
 -- Returns true if we handled it, false to let the template script run.
 local function squadSpawn(mob)
@@ -10307,14 +9996,11 @@ local function squadSpawn(mob)
         return true
     end
 
-    local role, mode = behaviorOf(mob)
     -- SQUAD_SEAM v2 begin sr_spawn
     if type(rawget(_G, 'SQUAD_PROFILE')) == 'table' and type(SQUAD_PROFILE.onSpawn) == 'function' then
         pcall(SQUAD_PROFILE.onSpawn, mob)
     end
     -- SQUAD_SEAM v2 end sr_spawn
-    local switches = switchesForMob(mob)
-    activeBehavior = { role = role, mode = mode }
 
     -- (Gambits v2, milestone 1) a Rule Set chosen for this mate and main job (squad_rulesets.lua) replaces the job
     -- rules of the main AND the sub job, in its own order.
@@ -10322,11 +10008,6 @@ local function squadSpawn(mob)
     -- The built-in lists below run only when there is no Stock set either (squad_default_sets.lua or the module missing).
     local okRs, rulesets = pcall(require, 'modules/custom/lua/squad_rulesets')
     local customSet = okRs and type(rulesets) == 'table' and rulesets.forMob(mob) or nil
-    -- (2026-11-30, the owner; Discord: a PLD with a Rule Set never healed: its magic switch was off while the card said
-    -- "Actions ON") the Rule Set decides what the mate does: the single switches (melee, ranged, ja, magic) are ignored
-    -- under it. All switches off ("Actions OFF") still stops everything, as a pause.
-    switches = SQUAD_SWITCHES.effective(switches, customSet ~= nil)
-    activeSwitches = switches
     mob:setLocalVar('SQUAD_WAKE_RULES', 0) -- (F18) counted again by applyRules; the default job rules have none
     mob:setLocalVar('SQUAD_PACT_RULES', 0) -- (2026-11-30) Blood Pact rules of the set, counted by applyRules
     mob:setLocalVar('SQUAD_PET_RULES', 0)  -- (Gambits-only plan, phase 2c) pet commands of the set, counted by applyRules
@@ -10374,7 +10055,6 @@ local function squadSpawn(mob)
         end
     end)
     if customSet ~= nil then
-        activeBehavior = nil
         profileLevel = mob:getMainLvl()
         applyRules(mob, customSet.rules, false)
         if main.stance then
@@ -10433,7 +10113,7 @@ local function squadSpawn(mob)
 
     -- (job expansion) the party roles chosen with !squad partyrole, for the engine's Tank/Melee/Mage/Ranged targets
     -- (2026-12-06) with no party role chosen, the Squads menu Role tank / healer counts as that party role (squad_jobs.lua)
-    pcall(function() require('modules/custom/lua/squad_jobs').applyRoles(mob, (behaviorOf(mob))) end)
+    pcall(function() require('modules/custom/lua/squad_jobs').applyRoles(mob, 'auto') end)
 
     -- Engage delay the player chose for this mate (!squad delay), in ms for trust_controller.cpp
     local delayMaster = mob:getMaster()
@@ -10470,9 +10150,7 @@ local function squadSpawn(mob)
     -- (owner, 2026-12-07, second round: "unnecessary") the Stock row is gone again, and nothing is added for a mate with a
     -- set (its own or the Stock set): it shoots when a rule of its Rule Set says so. Only a mate with no set at all (no
     -- Stock sets file) still gets the shot here.
-    if rangeYalms ~= nil and rangeYalms > 0 and customSet == nil and ownJob ~= xi.job.RNG and ownJob ~= xi.job.COR
-        and hasBit(switches, SW_BIT.ranged)
-        and (role == 'auto' or ROLE_KEEPS.ranged[role] ~= false) then
+    if rangeYalms ~= nil and rangeYalms > 0 and customSet == nil and ownJob ~= xi.job.RNG and ownJob ~= xi.job.COR then
         local shootCond = cond(ai.c.ALWAYS, 0)
         mob:timer(1500, function(m)
             if m == nil or not m:isAlive() then
@@ -10485,8 +10163,6 @@ local function squadSpawn(mob)
         end)
     end
 
-    activeBehavior = nil
-    activeSwitches = nil
     return true
 end
 
@@ -11163,8 +10839,7 @@ xi.squad.builtinProfileFor = function(mainJob, mainLvl, subJob, subLvl, into)
         end })
     end
 
-    local savedBehavior, savedSwitches, savedLevel = activeBehavior, activeSwitches, profileLevel
-    activeBehavior, activeSwitches = nil, nil
+    local savedLevel = profileLevel
     local ok, err = pcall(function()
         if jobs[mainJob] ~= nil then
             profileLevel = mainLvl
@@ -11178,7 +10853,7 @@ xi.squad.builtinProfileFor = function(mainJob, mainLvl, subJob, subLvl, into)
             runPart(recorder, subJob, 'magic', true)
         end
     end)
-    activeBehavior, activeSwitches, profileLevel = savedBehavior, savedSwitches, savedLevel
+    profileLevel = savedLevel
     if not ok then
         print('[squad] profile for a bot failed: ' .. tostring(err))
     end
@@ -11200,11 +10875,10 @@ xi.squad.profileFromRules = function(level, rules, into)
         end })
     end
 
-    local savedBehavior, savedSwitches, savedLevel = activeBehavior, activeSwitches, profileLevel
-    activeBehavior, activeSwitches = nil, nil
+    local savedLevel = profileLevel
     profileLevel = level or 1
     local ok, err = pcall(applyRules, recorder, rules or {}, false)
-    activeBehavior, activeSwitches, profileLevel = savedBehavior, savedSwitches, savedLevel
+    profileLevel = savedLevel
     if not ok then
         print('[squad] Rule Set for a bot failed: ' .. tostring(err))
     end
@@ -11228,19 +10902,18 @@ xi.squad.BOT_ACTIONS = { delay = true, restfight = true, rf = true,
 -- (review #68 S5) the member records for bots and the player (memberId, extraMembers, botMember, botAway, MEMBER_*) live in
 -- gambits_member.lua, which sets them on xi.squad for these commands and the Gambits editor
 
-xi.squad.skillchainRoles = skillchainRoles
 
 -- For the automatic tests only: does nothing on a real server, where __SQUAD_TEST does not exist
 if rawget(_G, '__SQUAD_TEST') ~= nil then
     __SQUAD_TEST.hooks =
     {
-        jobs = jobs, jobIds = jobIds, jobNames = jobNames, squadSpawn = squadSpawn, runPart = runPart, classify = classify,
-        behaviorFilter = behaviorFilter, applyRules = applyRules, decodeBehavior = decodeBehavior, commandObj = commandObj,
+        jobs = jobs, jobIds = jobIds, jobNames = jobNames, squadSpawn = squadSpawn, runPart = runPart,
+        applyRules = applyRules, decodeBehavior = decodeBehavior, commandObj = commandObj,
         setLevel = function(level) profileLevel = level end, setRules = function(data) rulesData = data end,
         ROLES = ROLES, MODES = MODES, SWITCHES = SWITCHES, SW_BIT = SW_BIT, SW_ALL = SW_ALL,
-        switchesOf = switchesOf, withBit = withBit, switchSummary = switchSummary, switchForAction = switchForAction,
+        switchesOf = switchesOf, withBit = withBit, switchSummary = switchSummary,
         chatFight = chatFight, chatWorld = chatWorld, chatHookPlayer = chatHookPlayer,
-        skillchainRoles = skillchainRoles, ruleCondition = ruleCondition, -- (Gambits WAR/PLD/RDM/WS batch tests)
+        ruleCondition = ruleCondition, -- (Gambits WAR/PLD/RDM/WS batch tests)
         campTick = campTick, camps = camps, -- (community feedback milestone tests: B1, F5-F7)
     }
 end

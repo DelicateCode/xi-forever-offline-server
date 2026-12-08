@@ -79,7 +79,8 @@ check(J.behaviourRoleValue(0, 'tank', 7) == 1, 'a PLD with Role tank: Tank (as b
 check(J.behaviourRoleValue(0, 'healer', 5) == J.roleValue(4 + 16), 'a RDM with Role healer: Mage and Healer')
 check(J.behaviourRoleValue(3, 'tank', 1) == 3, 'a party role chosen with !squad partyrole wins')
 check(J.behaviourRoleValue(0, 'auto', 1) == 0 and J.behaviourRoleValue(0, nil, 1) == 0, 'other Roles: by job, as before')
-check(has(squad, "applyRoles(mob, (behaviorOf(mob)))"), 'the spawn passes the mate\'s Role')
+-- (owner, 2026-12-08) the Squad Role is gone: the spawn passes 'auto', so only the party role of Gambits counts
+check(has(squad, "applyRoles(mob, 'auto')"), 'the spawn passes no Squad Role any more (party roles only)')
 
 -- R2 ------------------------------------------------------------------------------------------------------------------
 -- (owner, 2026-12-07, the sweep) the built-in job lists are gone: these are rows of the Stock sets now

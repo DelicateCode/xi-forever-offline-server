@@ -693,7 +693,15 @@ R.REFUSED_CONDITIONS =
     VAL_URIEL_CHECK = 'it is a special check for one trust and assumes its master is in battle',
     WAKE            = 'it is the engine\'s mark for a rule that may wake a resting mate: set wake = true on the rule instead', -- (F18)
     ALSO_OUT_OF_COMBAT = 'it is the engine\'s mark for a rule that also runs between fights: set ooc = true on the rule instead', -- (2026-12-05)
+    REFRESH_EARLY   = 'it is the engine\'s mark for a rule that recasts before its effect runs out: set early = true on the rule instead', -- (2026-12-08)
 }
+
+-- (2026-12-08, owner S5) early = true: "Refresh early": a rule that casts a spell when a status is missing also casts it when
+-- that status is about to run out (within the spell's cast time + 2 s), so the effect never drops. Only for a spell or family
+-- action. Needs the xi_map that registers SquadRefreshEarlyEngine.
+function R.earlyReady()
+    return type(rawget(_G, 'SquadRefreshEarlyEngine')) == 'function'
+end
 
 -- (2026-12-05, Discord Tetsu / Akiraheaven) ooc = true: "Also out of combat": the rule runs in fights as before AND between
 -- fights (as an "Out of combat" rule does there). Needs the xi_map that registers SquadAlsoOocEngine.
@@ -1253,6 +1261,16 @@ function R.ruleProblems(rule)
             out[#out + 1] = 'ooc must be true or false'
         elseif rule.ooc and not R.alsoOocReady() then
             out[#out + 1] = 'Also out of combat needs the updated map server (xi_map, 2026-12-05)'
+        end
+    end
+
+    if rule.early ~= nil then
+        if type(rule.early) ~= 'boolean' then
+            out[#out + 1] = 'early must be true or false'
+        elseif rule.early and not R.earlyReady() then
+            out[#out + 1] = 'Refresh early needs the updated map server (xi_map, 2026-12-08)'
+        elseif rule.early and not (type(rule.action) == 'table' and (rule.action[1] == 'spell' or rule.action[1] == 'family')) then
+            out[#out + 1] = 'Refresh early is for a rule that casts a spell'
         end
     end
 

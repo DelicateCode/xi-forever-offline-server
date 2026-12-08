@@ -142,6 +142,7 @@ ai.condition =
     SC_PARTNER_READY   = 79, -- (XI: Forever Offline, Gambits-only plan 2b) another party member is ready to close a skillchain
     NOT_IN_MELEE_REACH = 80, -- (XI: Forever Offline, Gambits-only plan) the member is farther from its enemy than its melee reach
     IN_MELEE_REACH     = 81, -- (XI: Forever Offline, Gambits-only plan) ... within its melee reach
+    REFRESH_EARLY      = 82, -- (XI: Forever Offline, 2026-12-08) marks a "Refresh early" rule (early = true): NOT_STATUS is also true when the effect is about to run out
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)

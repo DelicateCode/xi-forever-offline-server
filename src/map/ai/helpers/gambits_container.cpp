@@ -84,6 +84,32 @@ auto HasStatusEffectTier(const CBattleEntity* target, uint32 arg) -> bool
     return found;
 }
 
+// XI: Forever Offline (2026-12-08, "Refresh early"): the effect (and tier) of a status condition is on the target and every
+// copy of it runs out within "within". A permanent effect (no duration) never does.
+auto StatusRunsOutWithin(const CBattleEntity* target, uint32 arg, const timer::duration within) -> bool
+{
+    const auto effect = static_cast<xi::StatusEffect>(arg & 0xFFFF);
+    const auto tier   = static_cast<uint16>(arg >> 16);
+    const auto now    = timer::now();
+    bool       found  = false;
+    bool       lasts  = false;
+    target->StatusEffectContainer->ForEachEffect([&](CStatusEffect& PEffect)
+                                                 {
+                                                     if (PEffect.GetStatusID() != effect || PEffect.isDeleted() || (tier != 0 && PEffect.GetTier() != tier))
+                                                     {
+                                                         return;
+                                                     }
+
+                                                     found               = true;
+                                                     const auto duration = PEffect.GetDuration();
+                                                     if (duration <= timer::duration::zero() || PEffect.GetStartTime() + duration - now > within)
+                                                     {
+                                                         lasts = true;
+                                                     }
+                                                 });
+    return found && !lasts;
+}
+
 // XI: Forever Offline (2026-12-06, Discord PikaFox, R17) "Best Enspell for its weakness" (EN_MOB_WEAKNESS): the Enspell of
 // the element the mate's enemy is weakest to, or nothing. Nothing without an enemy (between fights, in the support pass, the
 // battle target is none: EnSpellAgainstTargetWeakness read its resistances through a null pointer), and nothing while that
@@ -1940,7 +1966,22 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::NOT_STATUS:
             {
-                predicateResults.push_back(!HasStatusEffectTier(triggerTarget, predicate.condition_arg));
+                bool missing = !HasStatusEffectTier(triggerTarget, predicate.condition_arg);
+                // (2026-12-08, "Refresh early") on a rule with that mark: also when the effect is about to run out
+                if (!missing)
+                {
+                    if (const auto window = RefreshEarlyWindow(gambit); window.has_value())
+                    {
+                        missing = StatusRunsOutWithin(triggerTarget, predicate.condition_arg, *window);
+                    }
+                }
+
+                predicateResults.push_back(missing);
+                continue;
+            }
+            case G_CONDITION::REFRESH_EARLY:
+            {
+                predicateResults.push_back(true); // (a mark, read by NOT_STATUS above)
                 continue;
             }
             case G_CONDITION::TIMER:
@@ -3420,6 +3461,49 @@ auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dr
     }
 
     return m_Host->WeaponSkill(wsTarget->entityId(), PWeaponSkill->getID());
+}
+
+// XI: Forever Offline (2026-12-08, "Refresh early"): see gambits_container.h
+auto CGambitsContainer::RefreshEarlyWindow(const Gambit_t& gambit) -> std::optional<timer::duration>
+{
+    bool marked = false;
+    for (const auto& group : gambit.predicate_groups)
+    {
+        for (const auto& predicate : group.predicates)
+        {
+            marked = marked || squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::REFRESH_EARLY);
+        }
+    }
+
+    if (!marked)
+    {
+        return std::nullopt;
+    }
+
+    timer::duration cast = timer::duration::zero();
+    if (!gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::MA)
+    {
+        const auto&    action  = gambit.actions.front();
+        Maybe<SpellID> spellId = std::nullopt;
+        if (action.select == G_SELECT::SPECIFIC)
+        {
+            spellId = static_cast<SpellID>(action.select_arg);
+        }
+        else if (action.select == G_SELECT::HIGHEST && Spells() != nullptr)
+        {
+            spellId = Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
+        }
+
+        if (spellId.has_value())
+        {
+            if (const auto* PSpell = spell::GetSpell(spellId.value()); PSpell != nullptr)
+            {
+                cast = PSpell->getCastTime();
+            }
+        }
+    }
+
+    return cast + 2s;
 }
 
 // XI: Forever Offline (owner, 2026-12-07): do the conditions of this rule hold now, for its own target? Self rules read the

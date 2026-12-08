@@ -715,11 +715,11 @@ private:
         }
     }
 
-    // the weapon skills it can use with the weapons it holds now, the lowest skill first (the engine opens with the last); only
-    // the one the player chose for it (squad_ws.lua SQUAD_WSC_WS, as squad.cpp limitWeaponSkills for a mate) when it can use it
+    // the weapon skills it can use with the weapons it holds now, the lowest skill first (the engine opens with the last).
+    // (2026-12-08) the Weapon Skills settings are gone, so nothing narrows the list to a "chosen" one any more: a weapon skill
+    // rule names one when it should
     void RefreshWeaponSkills(gambits::CGambitsContainer& container) const
     {
-        const auto                 onlyWs = static_cast<uint16>(m_PChar->GetLocalVar("SQUAD_WSC_WS"));
         std::vector<CWeaponSkill*> usable;
         for (uint16 id = 1; id < MAX_WEAPONSKILL_ID; ++id)
         {
@@ -735,17 +735,6 @@ private:
                                  {
                                      return a->getSkillLevel() < b->getSkillLevel();
                                  });
-
-        if (onlyWs != 0 && std::ranges::any_of(usable, [onlyWs](const CWeaponSkill* PWeaponSkill)
-                                               {
-                                                   return PWeaponSkill->getID() == onlyWs;
-                                               }))
-        {
-            std::erase_if(usable, [onlyWs](const CWeaponSkill* PWeaponSkill)
-                          {
-                              return PWeaponSkill->getID() != onlyWs;
-                          });
-        }
 
         container.tp_skills.clear();
         for (const auto* PWeaponSkill : usable)

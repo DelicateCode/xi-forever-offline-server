@@ -750,6 +750,41 @@ auto getSquadWeaponSkillIds(CLuaBaseEntity* mate) -> sol::table
         return out;
     }
 
+    // (2026-12-08, Discord Jaymz: "player WS's not in gambit ws list") a character the gambit engine runs (you with !gambits
+    // on, a bot): the weapon skills it has and can use with the weapons it holds now, the lowest skill first - the same test
+    // the engine makes when it picks one for it (gambit_char_controller.cpp RefreshWeaponSkills). Before, only a called squad
+    // mate was known here, so the editor's list stayed empty for a character.
+    if (auto* PChar = dynamic_cast<CCharEntity*>(mate->GetBaseEntity()); PChar != nullptr)
+    {
+        std::vector<CWeaponSkill*> usable;
+        for (uint16 id = 1; id < MAX_WEAPONSKILL_ID; ++id)
+        {
+            CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(id);
+            if (PWeaponSkill != nullptr && charutils::hasWeaponSkill(PChar, id) && charutils::canUseWeaponSkill(PChar, id))
+            {
+                usable.push_back(PWeaponSkill);
+            }
+        }
+
+        std::ranges::stable_sort(usable, [](const CWeaponSkill* a, const CWeaponSkill* b)
+                                 {
+                                     return a->getSkillLevel() < b->getSkillLevel();
+                                 });
+
+        int charIndex = 1;
+        for (auto* PWeaponSkill : usable)
+        {
+            std::string name = PWeaponSkill->getName(); // (getName is not const in weapon_skill.h)
+            std::replace(name.begin(), name.end(), ' ', '_');
+            auto entry       = ::lua.create_table();
+            entry["id"]      = PWeaponSkill->getID();
+            entry["name"]    = name;
+            out[charIndex++] = entry;
+        }
+
+        return out;
+    }
+
     const auto found = squadWeaponSkills.find(mate->GetBaseEntity()->id);
     if (found == squadWeaponSkills.end())
     {
@@ -2540,6 +2575,10 @@ class SquadModule : public CPPModule
         // (owner, 2026-12-07) marker: weapon skills only by rules (local var SQUAD_WS_BYRULES: no automatic weapon skill for a
         // member whose Rule Set holds no weapon skill row) and the conditions NOT_IN_MELEE_REACH / IN_MELEE_REACH
         ::lua.set_function("SquadWsOnlyRulesEngine", []() -> int32 { return 1; });
+        // (2026-12-08) markers: the camp's fight radius is the player's own (char var SQUAD_CAMP_FIGHT, trust_controller.cpp);
+        // the rule mark REFRESH_EARLY ("Refresh early": a buff rule also fires when the buff is about to run out)
+        ::lua.set_function("SquadCampFightEngine", []() -> int32 { return 1; });
+        ::lua.set_function("SquadRefreshEarlyEngine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
         // squad_ciphers.lua keeps a chosen look for later on an older one
         ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });
