@@ -33,6 +33,10 @@ local EXTRA =
     11966, -- Dream Trousers +1
     11967, -- Dream Pants
     11968, -- Dream Pants +1
+    -- (2026-12-07, Jaymz: "Costumes not going in wardrobe 8") costumes Phoenix's list leaves out
+    12491, -- Onion Cap
+    12619, -- Onion Harness
+    26524, -- Gil Nabber Shirt
 }
 
 local function classicBags()
@@ -66,6 +70,15 @@ local function buildList()
 
     for _, itemId in ipairs(EXTRA) do
         add(itemId)
+    end
+
+    -- (2026-12-07, Jaymz: the Gil Nabber Shirt and Onion Cap would not go in) every costume a casket can give
+    -- (casket_loot_custom.lua, cosmetics) goes in too
+    local okLoot, loot = pcall(require, 'modules/custom/lua/casket_loot_custom')
+    if okLoot and type(loot) == 'table' and type(loot.cosmetics) == 'table' then
+        for _, itemId in ipairs(loot.cosmetics) do
+            add(itemId)
+        end
     end
 
     return allowed, count
