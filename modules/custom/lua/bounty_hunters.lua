@@ -69,32 +69,37 @@ function bounty.applyMob(mob)
     return 0
 end
 
--- every hunter of one zone by the current choice; returns how many went or came
+-- every hunter of one zone by the current choice; returns how many went or came, and how many stay for a fight (off)
 function bounty.applyZone(zoneId)
     local zone = GetZone(zoneId)
     if zone == nil then
-        return 0
+        return 0, 0
     end
 
-    local changed = 0
+    local changed, fighting = 0, 0
     for _, mob in pairs(zone:getMobs()) do
         if mob:getName() == hunterName then
             changed = changed + bounty.applyMob(mob)
+            if bounty.isOff() and mob:isSpawned() and mob:isEngaged() then
+                fighting = fighting + 1
+            end
         end
     end
 
-    return changed
+    return changed, fighting
 end
 
 function bounty.set(isOff)
     off = isOff
     SetServerVariable(offVar, isOff and 1 or 0)
-    local changed = 0
+    local changed, fighting = 0, 0
     for zoneId in pairs(huntersZones) do
-        changed = changed + bounty.applyZone(zoneId)
+        local zoneChanged, zoneFighting = bounty.applyZone(zoneId)
+        changed  = changed + zoneChanged
+        fighting = fighting + zoneFighting
     end
 
-    return changed
+    return changed, fighting
 end
 
 xi.module.registerCommand('bountyhunters', {
@@ -103,8 +108,12 @@ xi.module.registerCommand('bountyhunters', {
         local channel = xi.msg.channel.SYSTEM_3
         word = string.lower(word or '')
         if word == 'off' then
-            local gone = bounty.set(true)
-            player:printToPlayer(string.format('Goblin Bounty Hunters: off (%d removed; one in a fight goes when the fight ends). Saved.', gone), channel)
+            local gone, fighting = bounty.set(true)
+            if fighting > 0 then
+                player:printToPlayer(string.format('Goblin Bounty Hunters: off (%d removed; %d in a fight, gone when the fight ends). Saved.', gone, fighting), channel)
+            else
+                player:printToPlayer(string.format('Goblin Bounty Hunters: off (%d removed). Saved.', gone), channel)
+            end
         elseif word == 'on' then
             local back = bounty.set(false)
             player:printToPlayer(string.format('Goblin Bounty Hunters: on (%d back on their routes). Saved.', back), channel)

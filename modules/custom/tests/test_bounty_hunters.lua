@@ -145,7 +145,7 @@ check(not h3.spawned and h3.noRespawn, 'off: a hunter not out is not brought, no
 check(not h4.spawned and h4.noRespawn, 'off: Korroloka too')
 check(other.spawned and not other.noRespawn, 'off: other goblins untouched')
 check(elsewhere.spawned and not elsewhere.noRespawn, 'off: a hunter outside the six zones untouched')
-check(lastSaid():find('2 removed', 1, true) ~= nil, string.format('off: says how many went (%s)', lastSaid()))
+check(lastSaid():find('2 removed; 1 in a fight', 1, true) ~= nil, string.format('off: says how many went and how many fight (%s)', lastSaid()))
 
 -- the fight ends: the hunter patrols again and goes instead
 h2.engaged = false
@@ -168,6 +168,10 @@ check(xi.bountyHunters.isOff(), 'restart: off read back from the server variable
 call('xi.zones.Valkurm_Dunes.Zone.onInitialize', {})
 call('xi.zones.Korroloka_Tunnel.Zone.onInitialize', {})
 check(not h1.spawned and h1.noRespawn and not h4.spawned, 'restart: the zones start without their hunters')
+
+-- off again with nobody fighting: no fight mentioned
+cmd.onTrigger(player, 'off')
+check(lastSaid():find('(0 removed). Saved.', 1, true) ~= nil, string.format('off with no fight: no fight mentioned (%s)', lastSaid()))
 
 -- 5. on again
 cmd.onTrigger(player, 'on')
