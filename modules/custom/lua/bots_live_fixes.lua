@@ -15,18 +15,32 @@
 -- B21b ammo (2026-12-02, the user: rangers and corsairs need ammo or they are much less effective): no bot code buys
 --   ammunition. Now, on its town gear check, a bot with a bow, crossbow or gun keeps a stack of the best ammo an NPC
 --   sells that fits it (data/bots_ammo.lua: the server takes a ranged weapon off for ammo of another kind), and wears it.
+-- Job tools (2026-12-05): the same restock for the other tools of its job: a ninja tool for each ninjutsu it knows (NIN
+--   main, or sub at 12+), and a Corsair's cards for each Quick Draw of its level.
+-- Job supplies (2026-12-05): a player may let the bots in their party have their consumables (Shihei, ninja tools,
+--   cards, ammo) for free: topped up in the field too, at no gil cost (!bots supplies job free). Bots without a real
+--   player in their party always buy them.
 -- Supplies come before gear: they are bought first, and the gear budget keeps the gil for a restock (GR.reserve).
--- Logs: grep "[bots-live] crate" / "[bots-live] ninjatools" / "[bots-live] ammo".
+-- Logs: grep "[bots-live] crate" / "[bots-live] ninjatools" / "[bots-live] jobtools" / "[bots-live] ammo".
 -----------------------------------
 local L = require('modules/custom/lua/bots_live')
 if L.fixesInstalled then
     return
 end
 
+-- ---- configuration (2026-12-05) -------------------------------------------------------------------------------------
+-- the world default for the bots in a real player's party: 'stocked' (they buy their consumables with their own gil, in
+-- town) or 'free' (topped up at no cost, in the field too). A player overrides it with !bots supplies job free|stocked.
+L.SUPPLY_DEFAULT = L.SUPPLY_DEFAULT or 'stocked'
+L.SUPPLY_VAR = 'BOTS_SUPPLIES'   -- char var on the player: 0 = the world default, 1 = free, 2 = stocked
+L.SUPPLY_FIELD_EVERY = 45        -- seconds between two free top-ups of one bot in the field
+-- -----------------------------------------------------------------------------------------------------------------
+
 L.fixesInstalled = true
 L.FEATURES.crate = L.FEATURES.crate or 'on'
 L.FEATURES.ninjatools = L.FEATURES.ninjatools or 'on'
 L.FEATURES.ammo = L.FEATURES.ammo or 'on'
+L.FEATURES.jobtools = L.FEATURES.jobtools or 'on'
 
 -- ---- B22: wait for the treasure pool after a bot-only battlefield win -----------------------------------------------
 local HOLD = 5 * 60 + 20 -- the pool's 5 minutes, plus a little
@@ -109,6 +123,184 @@ local function npcPrice(id)
 end
 
 L.SHIHEI_LOW = 15 -- (bots_live_jobtalk.lua warns the party below this)
+
+-- ---- job tools (2026-12-05) -----------------------------------------------------------------------------------------
+-- (the user: a ninja or corsair bot should have the tools its job abilities and spells use up) a few of each kind: there
+-- are many kinds, and Shihei (Utsusemi) stays the big stack above
+local TOOL_LOW, TOOL_TO = 10, 24
+local CARD_LOW, CARD_TO = 10, 24
+-- the ninjutsu spell ids (sql/spell_list.sql, skill 39): the tool each one uses is the spell's mpCost column
+local NINJUTSU = {}
+for id = 318, 354 do
+    NINJUTSU[#NINJUTSU + 1] = id
+end
+
+for id = 505, 510 do
+    NINJUTSU[#NINJUTSU + 1] = id
+end
+
+-- every Quick Draw is a Corsair Lv40 ability (sql/abilities.sql); each shot uses its card (corsair.lua
+-- quickDrawDataTable). Trump Cards are left out: they cost far more and cover only a missing card.
+local QUICK_DRAW_LEVEL = 40
+local CARDS = { 'FIRE_CARD', 'ICE_CARD', 'WIND_CARD', 'EARTH_CARD', 'THUNDER_CARD', 'WATER_CARD', 'LIGHT_CARD', 'DARK_CARD' }
+
+-- the tools its job uses besides Shihei: { id, low, to, what } - one per ninja tool of a ninjutsu it knows and can cast
+-- now, and the Quick Draw cards of a Corsair (main job) of level 40+. Looked at again once a minute per bot.
+local toolCache = {}
+function L.jobTools(bot)
+    local key = bot:getID()
+    local c = toolCache[key]
+    if c and os.time() - c.at < 60 then
+        return c.list
+    end
+
+    local list, seen = {}, {}
+    local nin = ninLevel(bot)
+    if nin >= 12 then
+        for _, spellId in ipairs(NINJUTSU) do
+            pcall(function()
+                if not bot:hasSpell(spellId) then
+                    return
+                end
+
+                local sp = GetSpell(spellId)
+                local lvl = tonumber(sp:getLevel(NIN)) or 255
+                local tool = tonumber(sp:getMPCost()) or 0
+                if
+                    lvl > 0 and
+                    lvl <= nin and
+                    tool > 0 and
+                    tool ~= SHIHEI and
+                    not seen[tool]
+                then
+                    seen[tool] = true
+                    list[#list + 1] = { id = tool, low = TOOL_LOW, to = TOOL_TO, what = 'ninja tool' }
+                end
+            end)
+        end
+    end
+
+    if bot:getMainJob() == xi.job.COR and bot:getMainLvl() >= QUICK_DRAW_LEVEL then
+        for _, name in ipairs(CARDS) do
+            local id = xi.item[name]
+            if id and not seen[id] then
+                seen[id] = true
+                list[#list + 1] = { id = id, low = CARD_LOW, to = CARD_TO, what = 'card' }
+            end
+        end
+    end
+
+    toolCache[key] = { at = os.time(), list = list }
+    return list
+end
+
+-- the real player in a bot's party (the party leader when that is a real player, else the first one), or nil
+function L.realLeader(bot)
+    local function real(m)
+        local okI, mid = pcall(function()
+            return m:getID()
+        end)
+        return okI and mid and not ((type(BotIsBot) == 'function' and BotIsBot(mid)) or (mid >= 16000000 and mid < 16777216))
+    end
+
+    local okL, leader = pcall(function()
+        return bot:getPartyLeader()
+    end)
+    if okL and leader and real(leader) then
+        return leader
+    end
+
+    local ok, members = pcall(function()
+        return bot:getParty()
+    end)
+    for _, m in ipairs((ok and members) or {}) do
+        if real(m) then
+            return m
+        end
+    end
+
+    return nil
+end
+
+-- 'free' or 'stocked': how this bot gets its consumables. Free only in a real player's party, by that player's choice
+-- (L.SUPPLY_VAR) or the world default; a bot on its own or with other bots always buys them (the bot economy stays).
+function L.supplyMode(bot)
+    local leader = L.realLeader(bot)
+    if not leader then
+        return 'stocked'
+    end
+
+    local ok, v = pcall(function()
+        return leader:getCharVar(L.SUPPLY_VAR)
+    end)
+    v = ok and tonumber(v) or 0
+    if v == 1 then
+        return 'free'
+    elseif v == 2 then
+        return 'stocked'
+    end
+
+    return L.SUPPLY_DEFAULT == 'free' and 'free' or 'stocked'
+end
+
+-- one consumable: s = { feature, id, label, have, low, to, price, note, equip }. Stocked: below s.low it buys up to s.to,
+-- as many as it can afford keeping KEEP_GIL. Free: below three quarters of s.to it gets the rest at no cost (not at every
+-- missing tool: each addItem makes a new stack, and a top-up after every cast would fill the bag with small ones).
+local function restockItem(bot, s, free)
+    local mode = L.mode(s.feature)
+    local below = free and math.floor(s.to * 3 / 4) or s.low
+    if mode == 'off' or s.have >= below then
+        return
+    end
+
+    local n = s.to - s.have
+    if not free then
+        -- (2026-12-03 review: steps of 10 bought nothing when it could afford fewer) as many as it can afford
+        n = math.min(n, math.floor((bot:getGil() - KEEP_GIL) / s.price))
+    end
+
+    if n <= 0 then
+        L.log(s.feature, string.format('%s has %d %s and cannot afford more (%d gil)', bot:getName(), s.have, s.label, bot:getGil()))
+        return
+    end
+
+    if bot:getFreeSlotsCount() < 1 then
+        return
+    end
+
+    if mode == 'on' then
+        if not free then
+            bot:delGil(n * s.price)
+        end
+
+        bot:addItem(s.id, n)
+        if s.equip and bot:getEquipID(xi.slot.AMMO) == 0 then
+            pcall(function()
+                bot:equipItem(s.id, xi.inv.INVENTORY, xi.slot.AMMO)
+            end)
+        end
+    end
+
+    local verb = free and 'got' or 'bought'
+    L.log(s.feature, string.format('%s %s %d %s for %d gil (had %d%s)', bot:getName(), mode == 'on' and verb or string.format('WOULD %s', verb), n,
+        s.label, free and 0 or n * s.price, s.have, s.note or ''))
+end
+
+-- Shihei, then the other tools of its job (restockItem each)
+local function restockTools(bot, free)
+    local nin = ninLevel(bot)
+    if L.mode('ninjatools') ~= 'off' and nin >= 12 then
+        pcall(restockItem, bot, { feature = 'ninjatools', id = SHIHEI, label = 'Shihei', have = L.carriedCount(bot, SHIHEI), low = KEEP_STACK,
+            to = BUY_TO, price = npcPrice(SHIHEI), note = string.format(', NIN Lv%d', nin) }, free)
+    end
+
+    if L.mode('jobtools') ~= 'off' then
+        for _, t in ipairs(L.jobTools(bot)) do
+            pcall(restockItem, bot, { feature = 'jobtools', id = t.id, label = string.format('x %s %d', t.what, t.id),
+                have = L.carriedCount(bot, t.id), low = t.low, to = t.to, price = npcPrice(t.id) }, free)
+        end
+    end
+end
 
 -- ---- B21b: ammunition ------------------------------------------------------------------------------------------------
 local okA, AMMO = pcall(require, 'modules/custom/lua/bots_ammo')
@@ -256,6 +448,15 @@ function L.keepsSupply(bot, id)
         return L.mode('ninjatools') == 'on' and (ninLevel(bot) >= 12 or playsOrFavors(bot, xi.job.NIN))
     end
 
+    -- (2026-12-05) the other tools of its job (L.jobTools), while it plays the job
+    if L.mode('jobtools') == 'on' then
+        for _, t in ipairs(L.jobTools(bot)) do
+            if t.id == id then
+                return true
+            end
+        end
+    end
+
     if not (AMMO and AMMO.ammo[id]) or L.mode('ammo') ~= 'on' then
         return false
     end
@@ -309,6 +510,11 @@ L.AMMO_MAX_PRICE = L.AMMO_MAX_PRICE or 60
 -- - nil when nothing is low
 -- which: 'shihei' or 'ammo' (2026-12-03 review: the warning about arrows quoted the Shihei need) - nil: the first low
 function L.supplyNeed(bot, which)
+    -- (2026-12-05) with free supplies it needs no gil and no trip to town for them
+    if L.supplyMode(bot) == 'free' then
+        return nil
+    end
+
     local function need(what, have, want, price, skill, sub)
         local spare = math.max(0, bot:getGil() - KEEP_GIL)
         local can = math.min(want, math.floor(spare / price))
@@ -356,6 +562,80 @@ function L.bestAmmo(bot, skill, sub)
     return best, bestPrice
 end
 
+-- ammo for its ranged weapon (restockItem): the best an NPC sells that fits, worn if its ammo slot is empty
+local function restockAmmo(bot, free)
+    if L.mode('ammo') == 'off' then
+        return
+    end
+
+    local have, skill, sub = L.ammoCount(bot)
+    if not have then
+        return
+    end
+
+    local id, price = L.bestAmmo(bot, skill, sub)
+    if not id then
+        if have < AMMO_LOW then
+            L.log('ammo', string.format('%s has %d ammo and no NPC sells ammo for its ranged weapon at its level', bot:getName(), have))
+        end
+
+        return
+    end
+
+    -- (2026-12-03 review: steps of 12 bought nothing when it could afford 11) as many as it can afford, the count
+    -- L.supplyNeed promised (restockItem)
+    restockItem(bot, { feature = 'ammo', id = id, label = string.format('x ammo %d', id), have = have, low = AMMO_LOW, to = AMMO_TO,
+        price = price, equip = true }, free)
+end
+
+-- (2026-12-05) free supplies in the field: a bot in a real player's party that chose them gets its consumables topped
+-- up every L.SUPPLY_FIELD_EVERY seconds wherever it is, not only on a town visit (no ranged weapon is bought here).
+-- Looked at every FIELD_SCAN seconds over the online bots, each bot at most every L.SUPPLY_FIELD_EVERY seconds.
+local FIELD_SCAN = 15
+local lastScan, nextTopUp = 0, {}
+function L.fieldTopUp()
+    if type(BotList) ~= 'function' or os.time() - lastScan < FIELD_SCAN then
+        return
+    end
+
+    lastScan = os.time()
+    for id, row in pairs(BotList() or {}) do
+        if row.online and os.time() >= (nextTopUp[id] or 0) then
+            nextTopUp[id] = os.time() + L.SUPPLY_FIELD_EVERY
+            pcall(function()
+                local bot = GetPlayerByID(id)
+                if bot and L.supplyMode(bot) == 'free' then
+                    pcall(restockTools, bot, true)
+                    pcall(restockAmmo, bot, true)
+                end
+            end)
+        end
+    end
+end
+
+-- !bots supplies [job free|stocked|default]: how the bots in your party get their job consumables (L.SUPPLY_VAR)
+function L.suppliesCommand(player, what, value)
+    what = string.lower(what or '')
+    value = string.lower(value or '')
+    local channel = xi.msg.channel.SYSTEM_3
+    local choice = { free = 1, stocked = 2, default = 0 }
+    if what == 'job' and choice[value] then
+        player:setCharVar(L.SUPPLY_VAR, choice[value])
+    elseif what ~= '' then
+        player:printToPlayer('[Bots] Usage: !bots supplies | !bots supplies job free | stocked | default', channel)
+        return
+    end
+
+    local v = tonumber(player:getCharVar(L.SUPPLY_VAR)) or 0
+    local mode = (v == 1 and 'free') or (v == 2 and 'stocked') or L.SUPPLY_DEFAULT
+    local text = {
+        free = 'the bots in your party get their job consumables (ninja tools, cards, ammo) for free, topped up in the field too.',
+        stocked = 'the bots in your party buy their job consumables (ninja tools, cards, ammo) with their own gil, in town.',
+    }
+    player:printToPlayer(string.format('[Bots] Job supplies: %s%s: %s', mode, v == 0 and ' (world default)' or '', text[mode] or text.stocked), channel)
+    player:printToPlayer('[Bots] Change it with !bots supplies job free | stocked | default. Bots outside your party always buy their own.', channel)
+end
+
 local okG, GR = pcall(require, 'modules/custom/lua/bots_gear')
 if
     okG and
@@ -367,37 +647,10 @@ then
     -- the supplies restock (Shihei, a ranged piece, ammo) on its own (2026-12-03 review): the gear check runs it first,
     -- and bots_live_inventory.lua runs it alone for party bots in town when only the supplies features are on
     local function restockSupplies(bot)
-        local mode = L.mode('ninjatools')
-        if mode ~= 'off' and ninLevel(bot) >= 12 then
-            pcall(function()
-                local have = 0
-                if type(BotInventory) == 'function' then
-                    for _, r in ipairs(BotInventory(bot:getID()) or {}) do
-                        if r.id == SHIHEI then
-                            have = have + (r.qty or 1)
-                        end
-                    end
-                end
-
-                if have < KEEP_STACK then
-                    local price = npcPrice(SHIHEI)
-                    -- (2026-12-03 review: steps of 10 bought nothing when it could afford fewer) as many as it can afford
-                    local n = math.min(BUY_TO - have, math.floor((bot:getGil() - KEEP_GIL) / price))
-
-                    if n > 0 and bot:getFreeSlotsCount() > 0 then
-                        if mode == 'on' then
-                            bot:delGil(n * price)
-                            bot:addItem(SHIHEI, n)
-                        end
-
-                        L.log('ninjatools', string.format('%s %s %d Shihei for %d gil (had %d, NIN Lv%d)', bot:getName(),
-                            mode == 'on' and 'bought' or 'WOULD buy', n, n * price, have, ninLevel(bot)))
-                    elseif n <= 0 then
-                        L.log('ninjatools', string.format('%s has %d Shihei and cannot afford more (%d gil)', bot:getName(), have, bot:getGil()))
-                    end
-                end
-            end)
-        end
+        -- (2026-12-05) Shihei and the other job tools through one table (restockTools); free in a player's party when
+        -- that player chose it (L.supplyMode)
+        local free = L.supplyMode(bot) == 'free'
+        pcall(restockTools, bot, free)
 
         local amode = L.mode('ammo')
         -- (2026-12-03, the user: will bards shop for instruments, rangers for bows?) upstream's shopping lists have no
@@ -477,46 +730,7 @@ then
         end
 
         -- ammo for its ranged weapon: a stack, then worn if its ammo slot is empty
-        local amode = L.mode('ammo')
-        if amode ~= 'off' then
-            pcall(function()
-                local have, skill, sub = L.ammoCount(bot)
-                if not have or have >= AMMO_LOW then
-                    return
-                end
-
-                local id, price = L.bestAmmo(bot, skill, sub)
-                if not id then
-                    L.log('ammo', string.format('%s has %d ammo and no NPC sells ammo for its ranged weapon at its level', bot:getName(), have))
-                    return
-                end
-
-                -- (2026-12-03 review: steps of 12 bought nothing when it could afford 11) as many as it can afford, the
-                -- count L.supplyNeed promised
-                local n = math.min(AMMO_TO - have, math.floor((bot:getGil() - KEEP_GIL) / price))
-
-                if n <= 0 then
-                    L.log('ammo', string.format('%s has %d ammo and cannot afford more (%d gil)', bot:getName(), have, bot:getGil()))
-                    return
-                end
-
-                if bot:getFreeSlotsCount() < 1 then
-                    return
-                end
-
-                if amode == 'on' then
-                    bot:delGil(n * price)
-                    bot:addItem(id, n)
-                    if bot:getEquipID(xi.slot.AMMO) == 0 then
-                        pcall(function()
-                            bot:equipItem(id, xi.inv.INVENTORY, xi.slot.AMMO)
-                        end)
-                    end
-                end
-
-                L.log('ammo', string.format('%s %s %d x ammo %d for %d gil (had %d)', bot:getName(), amode == 'on' and 'bought' or 'WOULD buy', n, id, n * price, have))
-            end)
-        end
+        pcall(restockAmmo, bot, free)
     end
 
     L.restockSupplies = restockSupplies
@@ -559,6 +773,14 @@ then
         -- (its Shihei and ammo, through a job change while Ninja / Ranger / Corsair is a favorite: L.keepsSupply)
         local okS, keeps = pcall(L.keepsSupply, bot, id)
         if okS and keeps then
+            return true
+        end
+
+        -- (2026-12-05) a Corsair die it will use to learn a roll (spells from scrolls on: bots_party.lua P.dieUse)
+        local okD, die = pcall(function()
+            return xi.bots.dieUse(bot, id)
+        end)
+        if okD and die then
             return true
         end
 
@@ -658,7 +880,9 @@ if xi.bots and type(xi.bots.onTick) == 'function' then
             pcall(wrapBindings)
         end
 
+        pcall(L.fieldTopUp) -- (2026-12-05: free supplies for party bots, in the field)
         return onTick(...)
     end)
 end
-L.log('fixes', string.format('installed (crate %s, ninjatools %s, ammo %s)', L.mode('crate'), L.mode('ninjatools'), L.mode('ammo')))
+L.log('fixes', string.format('installed (crate %s, ninjatools %s, jobtools %s, ammo %s, supplies default %s)', L.mode('crate'), L.mode('ninjatools'),
+    L.mode('jobtools'), L.mode('ammo'), L.SUPPLY_DEFAULT))

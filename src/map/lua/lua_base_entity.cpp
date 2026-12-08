@@ -81,6 +81,7 @@
 #include "ai/states/range_state.h"
 #include "ai/states/weaponskill_state.h"
 
+#include "ai/controllers/gambit_char_controller.h"
 #include "ai/controllers/mob_controller.h"
 #include "ai/controllers/trust_controller.h"
 
@@ -16805,8 +16806,9 @@ void CLuaBaseEntity::trustPartyMessage(uint32 message_id) const
 
 auto CLuaBaseEntity::addGambit(uint16 targ, const sol::table& predicates, const sol::table& reactions, const sol::object& retry) -> std::string
 {
-    const auto* PTrust = dynamic_cast<CTrustEntity*>(m_PBaseEntity);
-    if (!PTrust)
+    // XI: Forever Offline (unified gambits): a trust's engine, or a character's while the engine runs it (setGambitsEnabled)
+    auto* PContainer = gambits::ContainerOf(m_PBaseEntity);
+    if (PContainer == nullptr)
     {
         ShowWarning("Invalid Entity calling function (%s).", m_PBaseEntity->getName());
         return {};
@@ -16913,13 +16915,12 @@ auto CLuaBaseEntity::addGambit(uint16 targ, const sol::table& predicates, const 
 
     // Optional
     const uint16 retryDelay = (retry != sol::lua_nil) ? retry.as<uint16>() : 0;
-    const auto*  controller = static_cast<CTrustController*>(PTrust->PAI->GetController());
 
     g.retry_delay     = retryDelay;
     g.target_selector = targetSelector;
-    g.identifier      = controller->m_GambitsContainer->NewGambitIdentifier(g);
+    g.identifier      = PContainer->NewGambitIdentifier(g);
 
-    return controller->m_GambitsContainer->AddGambit(g);
+    return PContainer->AddGambit(g);
 }
 
 /************************************************************************
@@ -16932,16 +16933,14 @@ auto CLuaBaseEntity::addGambit(uint16 targ, const sol::table& predicates, const 
 
 void CLuaBaseEntity::removeGambit(const std::string& id)
 {
-    const auto* PTrust = dynamic_cast<CTrustEntity*>(m_PBaseEntity);
-    if (!PTrust)
+    auto* PContainer = gambits::ContainerOf(m_PBaseEntity);
+    if (PContainer == nullptr)
     {
         ShowWarning("Invalid Entity calling function (%s).", m_PBaseEntity->getName());
         return;
     }
 
-    auto* controller = static_cast<CTrustController*>(PTrust->PAI->GetController());
-
-    controller->m_GambitsContainer->RemoveGambit(id);
+    PContainer->RemoveGambit(id);
 }
 
 /************************************************************************
@@ -16953,16 +16952,14 @@ void CLuaBaseEntity::removeGambit(const std::string& id)
 
 void CLuaBaseEntity::removeAllGambits()
 {
-    const auto* PTrust = dynamic_cast<CTrustEntity*>(m_PBaseEntity);
-    if (!PTrust)
+    auto* PContainer = gambits::ContainerOf(m_PBaseEntity);
+    if (PContainer == nullptr)
     {
         ShowWarning("Invalid Entity calling function (%s).", m_PBaseEntity->getName());
         return;
     }
 
-    auto* controller = static_cast<CTrustController*>(PTrust->PAI->GetController());
-
-    controller->m_GambitsContainer->RemoveAllGambits();
+    PContainer->RemoveAllGambits();
 }
 
 /************************************************************************
@@ -16974,7 +16971,9 @@ void CLuaBaseEntity::removeAllGambits()
 
 void CLuaBaseEntity::setTrustTPSkillSettings(uint16 trigger, uint16 select, const sol::object& value)
 {
-    if (m_PBaseEntity->objtype != TYPE_TRUST)
+    // XI: Forever Offline (unified gambits): a trust, or a character the engine runs
+    auto* PContainer = gambits::ContainerOf(m_PBaseEntity);
+    if (PContainer == nullptr)
     {
         ShowWarning("Invalid Entity calling function (%s).", m_PBaseEntity->getName());
         return;
@@ -16985,12 +16984,91 @@ void CLuaBaseEntity::setTrustTPSkillSettings(uint16 trigger, uint16 select, cons
     // Optional
     uint16 tp_value = (value != sol::lua_nil) ? value.as<uint16>() : 0;
 
-    auto* trust      = static_cast<CTrustEntity*>(m_PBaseEntity);
-    auto* controller = static_cast<CTrustController*>(trust->PAI->GetController());
+    PContainer->tp_trigger = static_cast<G_TP_TRIGGER>(trigger);
+    PContainer->tp_select  = static_cast<G_SELECT>(select);
+    PContainer->tp_value   = tp_value;
+}
 
-    controller->m_GambitsContainer->tp_trigger = static_cast<G_TP_TRIGGER>(trigger);
-    controller->m_GambitsContainer->tp_select  = static_cast<G_SELECT>(select);
-    controller->m_GambitsContainer->tp_value   = tp_value;
+/************************************************************************
+ *  Function: setGambitsEnabled(enabled, leader)
+ *  Purpose : XI: Forever Offline (unified gambits): lets the gambit engine run a character's combat actions (a bot player
+ *          : in a real player's party, or the player), or stops it. The rules go in with addGambit, as for a squad mate.
+ *          : leader: the real player it answers to (the engine's "master": its party, MASTER rules), an entity or a
+ *          : character id; nil = the character itself. Enabling again keeps the rules and only changes the leader.
+ *  Example : bot:setGambitsEnabled(true, player)
+ *  Notes   : The engine's rules are lost when the character zones (a new entity) or is charmed: set them again.
+ ************************************************************************/
+
+void CLuaBaseEntity::setGambitsEnabled(const bool enabled, const sol::object& leader)
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(m_PBaseEntity);
+    if (PChar == nullptr || PChar->PAI == nullptr)
+    {
+        ShowWarning("Invalid Entity calling function (%s).", m_PBaseEntity->getName());
+        return;
+    }
+
+    auto* PCurrent = PChar->PAI->GetController();
+    if (PCurrent == nullptr)
+    {
+        return;
+    }
+
+    // (off: the engine stops in place; the controller is never replaced here, so no script an engine action calls can free it)
+    auto* PController = dynamic_cast<CGambitCharController*>(PCurrent);
+    if (!enabled)
+    {
+        if (PController != nullptr)
+        {
+            PController->SetEnabled(false);
+        }
+
+        return;
+    }
+
+    if (PController == nullptr)
+    {
+        // (only over the plain player controller: never over a charm or a jail)
+        if (typeid(*PCurrent) != typeid(CPlayerController))
+        {
+            return;
+        }
+
+        auto controller = std::make_unique<CGambitCharController>(PChar);
+        controller->CopyStateFrom(static_cast<CPlayerController*>(PCurrent));
+        PController = controller.get();
+        PChar->PAI->SetController(std::move(controller));
+    }
+
+    PController->SetEnabled(true);
+
+    const uint32 leaderId = [&]() -> uint32
+    {
+        if (leader.is<CLuaBaseEntity*>())
+        {
+            return leader.as<CLuaBaseEntity*>()->getID();
+        }
+
+        if (leader.is<uint32>())
+        {
+            return leader.as<uint32>();
+        }
+
+        return 0;
+    }();
+
+    PController->SetLeaderId(leaderId);
+}
+
+/************************************************************************
+ *  Function: getGambitsEnabled()
+ *  Purpose : XI: Forever Offline (unified gambits): true while the gambit engine runs this character (setGambitsEnabled)
+ *  Example : if bot:getGambitsEnabled() then ... end
+ ************************************************************************/
+
+auto CLuaBaseEntity::getGambitsEnabled() -> bool
+{
+    return m_PBaseEntity->objtype == TYPE_PC && gambits::ContainerOf(m_PBaseEntity) != nullptr;
 }
 
 /************************************************************************
@@ -21996,6 +22074,8 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("removeGambit", CLuaBaseEntity::removeGambit);
     SOL_REGISTER("removeAllGambits", CLuaBaseEntity::removeAllGambits);
     SOL_REGISTER("setTrustTPSkillSettings", CLuaBaseEntity::setTrustTPSkillSettings);
+    SOL_REGISTER("setGambitsEnabled", CLuaBaseEntity::setGambitsEnabled);
+    SOL_REGISTER("getGambitsEnabled", CLuaBaseEntity::getGambitsEnabled);
 
     // Mob Entity-Specific
     SOL_REGISTER("setMobLevel", CLuaBaseEntity::setMobLevel);

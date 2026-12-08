@@ -131,6 +131,8 @@ custom/lua/squad_space.lua
 custom/lua/squad_chain.lua
 # Gambits v2: the in-game Squad Rule Set editor's server side (!gsq, GambitsV2 addon); needs custom/lua/squad.lua above
 custom/lua/gambits_squad.lua
+# Unified gambits (2026-12-05): !gambits, the squad mates' gambit engine for your own character (gambits_member.lua: shared with bots)
+custom/lua/gambits_player.lua
 # Jon Tanta (2026-11-21): training dummies (off unless switched on), !idle, Actions ON/OFF, Bard walking
 custom/lua/squad_sandbox.lua
 # (2026-11-30, Tetsu) squad mates wait while you ride a mount and come back when you get off (!squad mount on | off)

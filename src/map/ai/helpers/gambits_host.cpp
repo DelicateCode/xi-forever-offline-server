@@ -24,10 +24,12 @@
 #include "gambits_container.h"
 
 #include "ai/ai_container.h"
+#include "ai/controllers/gambit_char_controller.h"
 #include "ai/controllers/trust_controller.h"
 #include "ai/helpers/pathfind.h"
 #include "entities/char_entity.h"
 #include "entities/trust_entity.h"
+#include "recast_container.h"
 
 namespace gambits
 {
@@ -105,6 +107,16 @@ public:
         return m_PTrust->SpellContainer;
     }
 
+    auto HasAbilityRecast(const uint16 abilityId) const -> bool override
+    {
+        return m_PTrust->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(abilityId), 0s);
+    }
+
+    auto IsAbilityOnRecast(CAbility* PAbility) const -> bool override
+    {
+        return m_PTrust->IsAbilityOnRecast(PAbility);
+    }
+
     auto IsFollowingPath() const -> bool override
     {
         return m_PTrust->PAI->PathFind->IsFollowingPath();
@@ -156,6 +168,26 @@ void Trace(const CBattleEntity* POwner, const char* kind, const uint32 id, const
     ShowInfo(fmt::format("[gambit] {} {} {} -> {} {}", POwner->getName(), kind, id, name, result));
 }
 
+void TraceRefusal(const CBattleEntity* POwner, const char* kind, const uint32 id, const EntityId target, const char* why)
+{
+    if (POwner == nullptr || POwner->GetLocalVar("GAMBIT_TRACE") < 2)
+    {
+        return;
+    }
+
+    const auto* PTarget = target.resolve();
+    const auto  name    = [&]() -> std::string
+    {
+        if (PTarget == nullptr)
+        {
+            return "-";
+        }
+
+        return PTarget->getName();
+    }();
+    ShowInfo(fmt::format("[gambit] {} {} {} -> {} skipped: {}", POwner->getName(), kind, id, name, why));
+}
+
 auto MakeTrustHost(CTrustEntity* PTrust) -> std::unique_ptr<IGambitsHost>
 {
     return std::make_unique<TrustHost>(PTrust);
@@ -177,6 +209,17 @@ auto ContainerOf(CBaseEntity* PEntity) -> CGambitsContainer*
         }
 
         return PController->m_GambitsContainer.get();
+    }
+
+    if (PEntity->objtype == TYPE_PC)
+    {
+        auto* PController = dynamic_cast<CGambitCharController*>(PEntity->PAI->GetController());
+        if (PController == nullptr)
+        {
+            return nullptr;
+        }
+
+        return PController->Gambits();
     }
 
     return nullptr;

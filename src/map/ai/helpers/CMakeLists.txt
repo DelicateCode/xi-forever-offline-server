@@ -9,6 +9,8 @@ target_sources(xi_map_battle PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/gambits_container.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gambits_cast_policy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gambits_cast_policy.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gambits_stepin.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gambits_stepin.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gambits_host.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gambits_host.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gambits_reach.h

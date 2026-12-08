@@ -325,8 +325,10 @@ function G.reply(player, ...)
     end
 
     local line = table.concat(parts, '|')
-    if #line > REPLY_MAX and parts[3] == 'err' and #parts >= 5 then
-        -- an error's last field is text for the player: shortened (data lines are never shortened)
+    local textLast = (parts[3] == 'err' and #parts >= 5) or (parts[3] == 'prob' and #parts >= 4)
+    if #line > REPLY_MAX and textLast then
+        -- an error's or a set problem's last field is text for the player: shortened (data lines are never shortened).
+        -- (2026-12-07) A long problem line was turned into an error, and the addon then never finished loading the list.
         local keep = #parts[#parts] - (#line - REPLY_MAX) - 3
         parts[#parts] = string.sub(parts[#parts], 1, math.max(0, keep)) .. '...'
         line = table.concat(parts, '|')
@@ -1062,6 +1064,15 @@ local function mateOut(player, mateId)
         end
     end
 
+    -- (unified gambits) an engine-run bot of the party, or the player with !gambits on: the character itself
+    if type(xi.squad) == 'table' and type(xi.squad.memberId) == 'function' and type(xi.squad.extraMembers) == 'function' then
+        for _, member in pairs(player:getParty() or {}) do
+            if xi.squad.memberId(member, player) == mateId and member.getGambitsEnabled ~= nil and member:getGambitsEnabled() then
+                return member
+            end
+        end
+    end
+
     return nil
 end
 
@@ -1078,8 +1089,26 @@ local function flags(set, charId)
     return f
 end
 
+-- the squad mates, then (unified gambits) the gambit-engine members: you (slot 99) and the bots of your party
+-- (slot = the bot's character id), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
 local function squadOf(player)
-    return (GetSquad and GetSquad(player:getID())) or {}
+    local list = (GetSquad and GetSquad(player:getID())) or {}
+    -- (review #68 S6) members1: gambits_member.lua is loaded; the member list itself is only sent to an editor that asks
+    if xi and xi.squad and type(xi.squad.extraMembers) == 'function' then
+        local copy = {}
+        for i, m in ipairs(list) do
+            copy[i] = m
+        end
+
+        local okE, extra = pcall(xi.squad.extraMembers, player)
+        for _, m in ipairs(okE and extra or {}) do
+            copy[#copy + 1] = m
+        end
+
+        return copy
+    end
+
+    return list
 end
 
 -- (2026-12-06, Discord Ichirou) a deleted set is no longer anyone's choice: each of this character's mates that had it
@@ -1233,6 +1262,11 @@ function G.capsMore()
         words[#words + 1] = 'noteco1'
     end
 
+    -- (review #68 S6) members1: "mates m1" lists you and your party's bots with a kind and a presence (gambits_member.lua)
+    if type(xi) == 'table' and type(rawget(xi, 'squad')) == 'table' and type(rawget(xi.squad, 'extraMembers')) == 'function' then
+        words[#words + 1] = 'members1'
+    end
+
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
@@ -1250,7 +1284,16 @@ requests.mates = function(player, w)
     local R = rulesets()
     local count = 0
     local liveStore = nil -- (the Rule Set store, read once for this answer)
+    -- (review #68 S6) you and the bots are listed only for an editor that asks ("mates m1", with cap members1): an older
+    -- editor never sees slot 99 or a character-id slot
+    local listed = {}
     for _, mate in ipairs(squadOf(player)) do
+        if w[3] == 'm1' or not (mate.me or mate.bot) then
+            listed[#listed + 1] = mate
+        end
+    end
+
+    for _, mate in ipairs(listed) do
         local level = mate.jobs and mate.jobs[mate.mjob] and mate.jobs[mate.mjob].level or 1
         local subName, subLevel = mate.sjob ~= 0 and jobName(mate.sjob) or '-', '-'
         local okL, main, sub, sl = G.levels(mate, player)
@@ -1270,6 +1313,16 @@ requests.mates = function(player, w)
         end
 
         local trust = mateOut(player, mate.id)
+        -- (review #68 S6, cap members1) what kind of member this is (mate / me / bot) and where it is: a mate out or not,
+        -- you with !gambits on or off, a bot out (engine on), off (engine off) or away (another zone). Fields 18-19, sent
+        -- only to an editor that asked ("mates m1"): an older one gets the line as before.
+        local kind = (mate.me and 'me') or (mate.bot and 'bot') or 'mate'
+        local presence = trust and 'out' or 'off'
+        if kind ~= 'mate' and mate.entity ~= nil then
+            local inZone = mate.entity:getZoneID() == player:getZoneID()
+            presence = (not inZone and 'away') or (mate.entity:getGambitsEnabled() and 'out') or 'off'
+        end
+
         -- (version 10, capability "live") what this mate really runs, by the same rules as the Squads menu's Rules line:
         -- state | why | number of the set running (0 = job rules) | fallback reason | rules left out. Fields 13-17; an
         -- older editor reads fields by position up to 12 and ignores them.
@@ -1281,8 +1334,17 @@ requests.mates = function(player, w)
         end
 
         if live then
+            if w[3] == 'm1' then
+                G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
+                    subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped, kind, presence)
+            else
+                G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
+                    subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped)
+            end
+        elseif w[3] == 'm1' then
+            -- (review #68) without the live fields, an editor that asked still gets kind and presence as fields 18-19
             G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
-                subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped)
+                subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence)
         else
             G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                 subName, chosen, trust and 1 or 0, subLevel)
@@ -1535,6 +1597,11 @@ end
 -- ---------------------------------------------------------------- (version 4) one squad mate's own catalog
 -- The levels a call uses, without Level Sync: squad.lua's levelsFor (exported as xi.squad.levelsFor). ok, main, sub, subLevel
 function G.levels(mate, player)
+    -- (unified gambits) a gambit-engine member: its own levels
+    if mate.entity ~= nil then
+        return true, mate.entity:getMainLvl(), mate.entity:getSubJob(), mate.entity:getSubLvl()
+    end
+
     local levelsFor = xi and xi.squad and xi.squad.levelsFor
     if type(levelsFor) ~= 'function' then
         return false
@@ -1927,6 +1994,10 @@ local function smnMate(player, w)
         G.reply(player, w[2], 'err', 'server', 'the Summoner file is missing on the server')
     elseif mate == nil then
         G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
+    elseif mate.entity ~= nil or mate.me or mate.bot then
+        -- (unified gambits, review #68 S1) you and engine-run bots are real characters: the section's avatar switch would
+        -- dismiss their real avatar (S.release -> despawnPet) and then fail to summon. Their Blood Pacts are Rule Set rows.
+        G.reply(player, w[2], 'err', 'notmate', 'the Summoner section is for squad mates')
     elseif mate.mjob ~= ((xi.job and xi.job.SMN) or 15) then
         G.reply(player, w[2], 'err', 'notsmn', mate.name .. ' is not a Summoner')
     else
@@ -2436,15 +2507,23 @@ requests.prl = function(player, w)
     replyRole(player, w[2], J, nil)
     count = count + 1
     for _, mate in ipairs(squad) do
-        replyRole(player, w[2], J, mate)
-        count = count + 1
+        -- (unified gambits) you are the line above (who 0), not again as the member "me"
+        if not mate.me then
+            replyRole(player, w[2], J, mate)
+            count = count + 1
+        end
     end
 
     -- everyone else in the party now (a dualbox character, another player, their trusts, a trust that is not a squad
     -- mate): read-only, as the engine sees them, so a summary of "who counts as tank" is never missing them
-    local own = {}
+    local own, ownBots = {}, {}
     for _, mate in ipairs(squad) do
-        own[mate.id] = true
+        -- (unified gambits) the engine-run bots listed above by character id, apart: a mate id can equal a character id
+        if mate.bot then
+            ownBots[mate.id] = true
+        else
+            own[mate.id] = true
+        end
     end
 
     local me = call(player, 'getID', -1)
@@ -2456,6 +2535,8 @@ requests.prl = function(player, w)
             local master = call(member, 'getMaster', nil)
             local masterId = master and type(master) ~= 'number' and call(master, 'getID', -3) or -3
             mine = masterId == me and own[call(member, 'getLocalVar', 0, 'SQUAD_ID')] == true
+        else
+            mine = ownBots[memberId] == true
         end
 
         if memberId ~= me and not mine then
@@ -2501,6 +2582,10 @@ requests.prs = function(player, w)
         if mate == nil then
             G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
             return
+        end
+
+        if mate.me then
+            mate = nil -- (unified gambits: the member "me" is you, who 0)
         end
     end
 

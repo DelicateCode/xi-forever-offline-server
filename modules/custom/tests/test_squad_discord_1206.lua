@@ -147,7 +147,8 @@ end
 -- S4 ------------------------------------------------------------------------------------------------------------------
 check(has(spellC, 'std::ranges::stable_sort(order') and has(spellC, 'SPELLFAMILY_THUNDER, SPELLFAMILY_WATER, SPELLFAMILY_BANISH, SPELLFAMILY_NONE'),
     'the elements from the weakest up; dark has no nuke family')
-check(has(spellC, 'const auto divineMain = m_PMob->GetMJob() == xi::Job::WHM || m_PMob->GetMJob() == xi::Job::PLD;') and
+-- (unified gambits) the list's owner: a mob, or a character the gambit engine runs (m_PMob is null for a character)
+check(has(spellC, 'const auto divineMain = m_POwner->GetMJob() == xi::Job::WHM || m_POwner->GetMJob() == xi::Job::PLD;') and
     has(spellC, '(families[index] == SPELLFAMILY_BANISH && !divineMain)'), 'Banish only for a WHM / PLD main job')
 check(not has(spellC, 'GetBestAvailable(SPELLFAMILY_DRAIN)'), 'no Drain as a nuke')
 -- the same choice in Lua: ranks (lower = weaker), known families -> the family cast
@@ -305,13 +306,14 @@ end
 -- R17: "Best Enspell for its weakness" casts only in a fight and only when that element's Enspell is not on
 do
     local gc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
-    local fn = gc:match('auto EnspellForWeakness%(CTrustEntity%* POwner%) %-> Maybe<SpellID>\n{.-\n}\n') or ''
+    -- (unified gambits) the owner is a battle entity and the spell list comes from the engine's host
+    local fn = gc:match('auto EnspellForWeakness%(CBattleEntity%* POwner, CMobSpellContainer%* spells%) %-> Maybe<SpellID>\n{.-\n}\n') or ''
     check(fn ~= '', 'R17: EnspellForWeakness exists')
     check(has(fn, 'if (PEnemy == nullptr') and has(fn, 'return std::nullopt;'), 'R17: no enemy (between fights): no Enspell, no null read')
     check(has(fn, 'HasStatusEffect({ kEnspell[element], kEnspellII[element] })'), 'R17: that element\'s Enspell (I or II) on: nothing')
     check(has(fn, 'SpellID::Enfire_II') and has(fn, 'xi::StatusEffect::EnwaterIi'), 'R17: the II tier counts too')
     local _, direct = gc:gsub('EnSpellAgainstTargetWeakness%(', '')
-    local _, viaHelper = gc:gsub('EnspellForWeakness%(POwner%)', '')
+    local _, viaHelper = gc:gsub('EnspellForWeakness%(POwner, Spells%(%)%)', '')
     check(direct == 1 and viaHelper == 2, 'R17: both places (choice and cast) go through the helper (' .. direct .. ', ' .. viaHelper .. ')')
     local msc = readAll(SERVER .. '/src/map/mob_spell_container.cpp')
     local en = msc:match('auto CMobSpellContainer::EnSpellAgainstTargetWeakness%(.-%-> Maybe<SpellID>\n{.-getMod') or ''

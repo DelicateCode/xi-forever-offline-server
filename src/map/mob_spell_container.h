@@ -32,6 +32,7 @@ class CMobSpellContainer
 {
 public:
     CMobSpellContainer(CMobEntity* PMob);
+    CMobSpellContainer(CBattleEntity* POwner); // XI: Forever Offline (unified gambits): a character's spells
 
     // These methods return a random spell
     auto GetAggroSpell() -> Maybe<SpellID>;                                // -ga spell, dia, bio, paralyze, silence, blind
@@ -84,6 +85,9 @@ public:
     std::vector<SpellID> m_severeList;
 
 private:
-    CMobEntity* m_PMob;
+    auto MobMod(xi::MobMod mod) const -> int32; // the mob mod, 0 for an owner that is not a mob
+
+    CMobEntity*    m_PMob;   // (nullptr when the owner is not a mob)
+    CBattleEntity* m_POwner; // XI: Forever Offline (unified gambits): the owner, a mob or a character
     bool        m_hasSpells{};
 };

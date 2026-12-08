@@ -1114,6 +1114,9 @@ local function campApply(player, trust)
     end
 end
 
+-- (unified gambits, 2026-12-06) an engine-run bot takes the camp the same way (bots.lua, every think): the engine's camp reach
+xi.squad.campApply = campApply
+
 local function campApplyAll(player)
     for _, trust in ipairs(squadTrusts(player)) do
         campApply(player, trust)
@@ -1459,10 +1462,24 @@ end
 -- SQUAD_PULLOPEN_<mate id>: 0 Auto (a pull spell, else a shot), 1 Ranged, 2 Spell, 3 Provoke. What the mate cannot do falls
 -- back to Auto (trust_controller.cpp). squadpanel:pullopen|<the current puller's choice, 0 when you or a bot pull>
 SQUAD_CAMPX.OPENERS = { auto = 0, ranged = 1, spell = 2, provoke = 3 }
+-- (unified AI, B10) the camp's puller the opener commands set: the mate (its mate id), else a bot puller (its character id:
+-- bots_party.lua P.pullOpen reads SQUAD_PULLOPEN_ / SQUAD_PULLSPELL_ by it), else 0
+function SQUAD_CAMPX.pullerId(c)
+    if c == nil then
+        return 0
+    end
+
+    if (c.puller or 0) ~= 0 then
+        return c.puller
+    end
+
+    return c.pullerBot or 0
+end
+
 SQUAD_CAMPX.OPENER_NAMES = { [0] = 'Auto', [1] = 'Ranged', [2] = 'Spell', [3] = 'Provoke' }
 function SQUAD_CAMPX.openerLine(player)
     local c = camps[player:getID()]
-    local who = c and c.puller or 0
+    local who = SQUAD_CAMPX.pullerId(c) -- (a mate puller, or a bot puller: unified AI, B10)
     return string.format('squadpanel:pullopen|%d', who ~= 0 and player:getCharVar('SQUAD_PULLOPEN_' .. who) or 0)
 end
 
@@ -1542,7 +1559,8 @@ end
 
 function SQUAD_CAMPX.pullSpellLine(player)
     local c = camps[player:getID()]
-    local who = c and c.puller or 0
+    -- (a mate puller, or a bot puller: unified AI, B10; SQUAD_CAMPX.pullerId, written out here as this block is also loaded alone)
+    local who = c and ((c.puller or 0) ~= 0 and c.puller or (c.pullerBot or 0)) or 0
     return string.format('squadpanel:pullspell|%d', who ~= 0 and player:getCharVar('SQUAD_PULLSPELL_' .. who) or 0)
 end
 
@@ -1997,7 +2015,15 @@ end
 local function skillchainRoles(player)
     local melee = {}
     local customClosers = 0
-    for _, trust in ipairs(squadTrusts(player)) do
+    -- (unified gambits, 2026-12-05) the bot players the gambit engine runs in this party take a role too, after the mates
+    local members = squadTrusts(player)
+    for _, m in pairs(player:getParty() or {}) do
+        if m:getID() ~= player:getID() and m:getGambitsEnabled() then
+            members[#members + 1] = m
+        end
+    end
+
+    for _, trust in ipairs(members) do
         local ownTp = trust:getLocalVar('SQUAD_WSTP') -- set with !squad ws <slot> <tp>: this mate keeps its own timing
         if trust:isAlive() and trust:getLocalVar('SQUAD_WSC') > 0 then
             -- (Gambits weapon skill settings, squad_ws.lua) a Custom mate keeps its own setting; one that closes still lets a
@@ -2028,7 +2054,12 @@ local function skillchainRoles(player)
             return ar < br
         end
 
-        return a:getLocalVar('SQUAD_ID') < b:getLocalVar('SQUAD_ID')
+        local ai, bi = a:getLocalVar('SQUAD_ID'), b:getLocalVar('SQUAD_ID')
+        if ai == 0 or bi == 0 then
+            return (ai == 0 and a:getID() or ai) < (bi == 0 and b:getID() or bi) -- (a bot's id is far above any mate id)
+        end
+
+        return ai < bi
     end)
 
     for i, trust in ipairs(melee) do
@@ -6363,9 +6394,17 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     -- (Gambits v2, milestone 1) !squad ruleset [slot] [number|off]: a Rule Set per mate and main job (squad_rulesets.lua)
     if action == 'ruleset' or action == 'rulesets' then
+        if (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
+            return
+        end
+
         local okRs, rulesets = pcall(require, 'modules/custom/lua/squad_rulesets')
         if okRs and type(rulesets) == 'table' then
-            rulesets.command(player, squad, arg1, arg2, { say = say, findMate = findMate, jobNames = jobNames })
+            -- (unified gambits) a bot player of your party the gambit engine runs is named instead of a slot
+            local memberOf = function(sq, slot)
+                return findMate(sq, slot) or (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
+            end
+            rulesets.command(player, squad, arg1, arg2, { say = say, findMate = memberOf, jobNames = jobNames })
         else
             say(player, 'Rule Sets are not available: ' .. tostring(rulesets))
         end
@@ -7100,10 +7139,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-12-01, Discord Josh / FalconX51) how the puller opens: !squad camp opener <auto|ranged|spell|provoke> [mate slot];
             -- without a slot, the current puller. Kept per mate (SQUAD_CAMPX.OPENERS).
             local c = camps[charId]
-            local who = tonumber(arg3 or '') or (c and c.puller or 0)
+            local who = tonumber(arg3 or '') or SQUAD_CAMPX.pullerId(c)
             local pick = SQUAD_CAMPX.OPENERS[string.lower(arg2 or '')]
             -- (2026-12-04) !squad camp opener spell <name> [slot]: which spell (also sets the opener to Spell); "spell auto" clears it
-            local spellWords, spellWho = SQUAD_CAMPX.openerSpellArgs({ arg3, arg4, arg5, arg6 }, c and c.puller or 0)
+            local spellWords, spellWho = SQUAD_CAMPX.openerSpellArgs({ arg3, arg4, arg5, arg6 }, SQUAD_CAMPX.pullerId(c))
             if pick == 2 and #spellWords > 0 then
                 who = spellWho
                 local word = string.lower(spellWords[1])
@@ -7559,6 +7598,21 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     end
 
     -- The Squad menu's "Apply now": the mates who are out come back with their new settings (no cooldown)
+    -- (unified gambits) !squad reapply <bot|me|99|100+>: an engine-run member builds its rules again at once (it is not called)
+    if action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
+        return
+    end
+
+    -- (the block keeps its local out of this function's count: squad.lua is at the local limit)
+    if action == 'reapply' and arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) == nil then
+        local rec = (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
+        if rec ~= nil then
+            rec.entity:setLocalVar('GAMBIT_REBUILD', rec.entity:getLocalVar('GAMBIT_REBUILD') + 1)
+            say(player, string.format('%s takes its new settings now.', rec.name))
+            return
+        end
+    end
+
     if action == 'reapply' then
         -- (UI milestone, SV-1) !squad reapply <slot>: only that mate leaves and is called again with its new settings (no
         -- cooldown, like the squad-wide form below, which is unchanged). The others stay out: player:clearTrusts() is not
@@ -8071,6 +8125,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     end
 
     local mate = findMate(squad, tonumber(arg1) or 0)
+    -- (unified gambits, 2026-12-05) a bot player of your party that the gambit engine runs takes these settings by its name, as a
+    -- squad mate does (stored under its character id; its rules are built again by itself: bots_party.lua)
+    if mate == nil and xi.squad.BOT_ACTIONS[action or ''] then
+        if (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
+            return
+        end
+
+        mate = (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
+    end
+
     if mate == nil then
         usage(player)
         return
@@ -8114,7 +8178,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         player:setCharVar('SQUAD_AI_' .. mate.id, (roleIndex - 1) * 10 + (modeIndex - 1))
-        say(player, string.format('%s: role %s, mode %s  (dismiss and call them again to apply)', mate.name, ROLES[roleIndex], MODES[modeIndex]))
+        -- (unified gambits) a gambit-engine member (bot, you) gets its rules again by itself within a few seconds
+        say(player, string.format('%s: role %s, mode %s  (%s)', mate.name, ROLES[roleIndex], MODES[modeIndex],
+            mate.entity and 'applies in a few seconds' or 'dismiss and call them again to apply'))
         if action == 'role' then
             -- (party roles) this Role is not the Gambits party role: say so for "tank" (squad_jobs.lua J.squadRoleHint)
             local okHint, hint = pcall(function()
@@ -8175,7 +8241,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if swNote then
             say(player, swNote)
         end
-        say(player, 'Dismiss and call them again to apply everything else.')
+        say(player, mate.entity and 'Applies in a few seconds.' or 'Dismiss and call them again to apply everything else.')
         return
     end
 
@@ -11139,17 +11205,21 @@ end
 
 -- For the bot players (bots_party.lua): the same job profiles the squad mates use, as a list of gambits
 -- { target, condition, action } for a main job / level and sub job / level. Nothing is spawned or changed.
+-- (unified gambits) into: an object that takes the rules instead of the list (a bot's own gambit engine, bots_party.lua):
+-- its addGambit gets every argument a squad mate's does
 xi.squad = xi.squad or {}
-xi.squad.profileFor = function(mainJob, mainLvl, subJob, subLvl)
-    local recorder = { list = {} }
-    function recorder:addGambit(target, condition, action)
-        self.list[#self.list + 1] = { target = target, condition = condition, action = action }
+xi.squad.profileFor = function(mainJob, mainLvl, subJob, subLvl, into)
+    local recorder = into or { list = {} }
+    if not into then
+        function recorder:addGambit(target, condition, action)
+            self.list[#self.list + 1] = { target = target, condition = condition, action = action }
+        end
+        -- the job profiles also tune the mate itself (setTrustTPSkillSettings and the like): nothing to record for a bot,
+        -- so any other method is a quiet no-op instead of an error that cut the bot's list short
+        setmetatable(recorder, { __index = function()
+            return function() return 0 end
+        end })
     end
-    -- the job profiles also tune the mate itself (setTrustTPSkillSettings and the like): nothing to record for a bot,
-    -- so any other method is a quiet no-op instead of an error that cut the bot's list short
-    setmetatable(recorder, { __index = function()
-        return function() return 0 end
-    end })
 
     local savedBehavior, savedSwitches, savedLevel = activeBehavior, activeSwitches, profileLevel
     activeBehavior, activeSwitches = nil, nil
@@ -11177,14 +11247,16 @@ end
 -- (2026-11-27, the user: "a small bots tab in the squads menu ... so they could use the gambits temporarily while in
 -- the party") A Rule Set's rules as a bot player's gambit list, the same way a squad mate's chosen set is applied
 -- (applyRules), recorded instead of put on a mate. The rules given are already checked for this bot (R.usableRules).
-xi.squad.profileFromRules = function(level, rules)
-    local recorder = { list = {} }
-    function recorder:addGambit(target, condition, action)
-        self.list[#self.list + 1] = { target = target, condition = condition, action = action }
+xi.squad.profileFromRules = function(level, rules, into)
+    local recorder = into or { list = {} }
+    if not into then
+        function recorder:addGambit(target, condition, action)
+            self.list[#self.list + 1] = { target = target, condition = condition, action = action }
+        end
+        setmetatable(recorder, { __index = function()
+            return function() return 0 end
+        end })
     end
-    setmetatable(recorder, { __index = function()
-        return function() return 0 end
-    end })
 
     local savedBehavior, savedSwitches, savedLevel = activeBehavior, activeSwitches, profileLevel
     activeBehavior, activeSwitches = nil, nil
@@ -11197,6 +11269,23 @@ xi.squad.profileFromRules = function(level, rules)
 
     return recorder.list
 end
+
+-- (unified gambits, 2026-12-05) a squad mate's whole rule build (squadSpawn: Rule Set or job rules, Role / Mode, switches,
+-- party roles, managed SA/TA, the ranged rule ...) for another member: bots_party.lua gives a stand-in that answers like a
+-- squad mate (getMaster = its player, SQUAD_ID = its own id) and passes the rules to that member's gambit engine.
+xi.squad.spawnRules = squadSpawn
+-- (unified gambits, review #68 S4) the per-member settings (SQUAD_<name>_<member id> on the player) squadSpawn's rule build
+-- reads: a change to one puts a bot's or the player's rules in again (gambits_member.lua M.settingsKey). Add a new one here.
+xi.squad.MEMBER_SETTING_VARS = { 'SQUAD_AI_', 'SQUAD_SW_', 'SQUAD_DELAY_', 'SQUAD_DELAYSET_', 'SQUAD_RESTFIGHT_', 'SQUAD_RANGE_', 'SQUAD_POS_',
+                                 'SQUAD_WSTP_', 'SQUAD_WS_', 'SQUAD_PROLE_' }
+
+-- (unified gambits) the !squad settings a bot player of your party takes, and the record that stands for it in those commands
+xi.squad.BOT_ACTIONS = { role = true, mode = true, sw = true, switch = true, switches = true, delay = true, restfight = true, rf = true,
+                         range = true, position = true, pos = true }
+-- (review #68 S5) the member records for bots and the player (memberId, extraMembers, botMember, botAway, MEMBER_*) live in
+-- gambits_member.lua, which sets them on xi.squad for these commands and the Gambits editor
+
+xi.squad.skillchainRoles = skillchainRoles
 
 -- For the automatic tests only: does nothing on a real server, where __SQUAD_TEST does not exist
 if rawget(_G, '__SQUAD_TEST') ~= nil then
