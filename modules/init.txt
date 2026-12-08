@@ -179,6 +179,9 @@ custom/lua/starlight_smilebringers.lua
 # Doll Festival (Feb 23 - Mar 14): festival moogles and rice cakes, decorations, the 2007 delivery (!dollpeek checks the decorations)
 custom/lua/doll_festival.lua
 
+# Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
+custom/lua/bounty_hunters.lua
+
 # Goblin Tailor: any race
 custom/lua/rse.lua
 
