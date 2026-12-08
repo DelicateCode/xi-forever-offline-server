@@ -297,6 +297,7 @@ function P.dropIfLeft(bot)
     if lead ~= 0 and lead ~= bot:getID() and not BotIsBot(lead) then
         P.engineStop(bot)
     end
+
     local mark = restored[bot:getID()]
     if mark and not inPartyOf(bot, mark) then
         restored[bot:getID()] = nil      -- (2026-11-30) it left that party: restored again when it next joins
@@ -323,6 +324,7 @@ function P.setTemp(player, bot, num)
             player:setCharVar(Rs.varName(bot:getID(), bot:getMainJob()), 0)
             player:setCharVar(Rs.hashVarName(bot:getID(), bot:getMainJob()), 0)
         end
+
         return true, bot:getName() .. ' is back on its own job rules.'
     end
 
@@ -515,7 +517,9 @@ end
 
 -- true while the gambit engine runs this bot's job (switched on, the leader named and the rules put in here)
 function P.engineDrives(bot, leader)
-    if not P.ENGINE or leader == nil or type(bot.setGambitsEnabled) ~= 'function' or not P.available() then
+    if
+        not P.ENGINE or leader == nil or type(bot.setGambitsEnabled) ~= 'function' or not P.available()
+    then
         return false
     end
 
@@ -532,7 +536,9 @@ function P.engineDrives(bot, leader)
     bot:setLocalVar('GAMBIT_LEADER', leader:getID())
     syncRuleSet(leader, bot)
     -- who opens and who closes a skillchain, mates and engine-run bots of the party together (squad.lua, every few seconds)
-    if type(xi.squad.skillchainRoles) == 'function' and os.time() >= leader:getLocalVar('SQUAD_SC_BOTS_AT') then
+    if
+        type(xi.squad.skillchainRoles) == 'function' and os.time() >= leader:getLocalVar('SQUAD_SC_BOTS_AT')
+    then
         leader:setLocalVar('SQUAD_SC_BOTS_AT', os.time() + 4)
         pcall(xi.squad.skillchainRoles, leader)
     end
@@ -562,12 +568,15 @@ function P.engineDrives(bot, leader)
     bot:addListener('WEAPONSKILL_USE', 'BOT_SC_CALL', function(b, target, skill)
         pcall(P.skillchainCall, b, target, skill)
     end)
+
     return true
 end
 
 local wsNames
 function P.skillchainCall(bot, target, skill)
-    if target == nil or os.time() < bot:getLocalVar('BOT_SC_SAID') or type(BotChat) ~= 'function' then
+    if
+        target == nil or os.time() < bot:getLocalVar('BOT_SC_SAID') or type(BotChat) ~= 'function'
+    then
         return
     end
 
@@ -1153,9 +1162,10 @@ function P.learn(bot)
             end
 
             local a, b = learnLevel(sp, main), learnLevel(sp, sub)
-            return (a ~= nil and a <= mlvl and (not on or a < SCROLL_LEVEL))
-                or (b ~= nil and b <= slvl and (not on or b < SCROLL_LEVEL))
+            return (a ~= nil and a <= mlvl and (not on or a < SCROLL_LEVEL)) or
+                (b ~= nil and b <= slvl and (not on or b < SCROLL_LEVEL))
         end)
+
         if ok and need and not bot:hasSpell(id) then
             pcall(function()
                 bot:addSpell(id, { silentLog = true })
@@ -1337,6 +1347,7 @@ function P.learnScroll(bot, itemId)
         bot:addSpell(itemId - SCROLL_ITEM, { silentLog = true })
         return true
     end)
+
     return ok and used
 end
 
@@ -1395,6 +1406,7 @@ function P.buyScrolls(bot)
 
             return GetItemByID(SCROLL_ITEM + w.id):getBasePrice()
         end)
+
         price = (okP and tonumber(price) and price > 0) and price or (w.lvl * w.lvl * 15)
         price = math.floor(price * 1.5) -- (the auction house asks a bit more than the shop price)
         if bot:getGil() - price >= reserve then
@@ -1482,8 +1494,12 @@ function P.hookBlue(bot, st)
         end
 
         for _, sp in ipairs(SquadBlueSpellsOf(mob) or {}) do
-            if sp.level >= SCROLL_LEVEL and bot:getMainLvl() >= sp.level and not bot:hasSpell(sp.spell)
-                and math.random(100) <= (SQUAD_BLUE_LEARN_CHANCE or 15) then
+            if
+                sp.level >= SCROLL_LEVEL and
+                bot:getMainLvl() >= sp.level and
+                not bot:hasSpell(sp.spell) and
+                math.random(1, 100) <= (SQUAD_BLUE_LEARN_CHANCE or 15)
+            then
                 bot:addSpell(sp.spell, { silentLog = true })
             end
         end
@@ -1503,11 +1519,13 @@ local function carried(bot, want)
     local ok, items = pcall(function()
         return bot:getItems(xi.inv.INVENTORY)
     end)
+
     local best
     for _, item in ipairs((ok and items) or {}) do
         local okI, id, slot = pcall(function()
             return item:getID(), item:getSlotID()
         end)
+
         local score = okI and want(id) or nil
         if score and (best == nil or score > best.score) then
             best = { id = id, slot = slot, score = score }
@@ -1553,7 +1571,9 @@ local function useCarried(bot, best)
 end
 
 function P.upkeep(bot, st, leader)
-    if now() < (st.upkeepAt or 0) or not bot:isAlive() or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5 then
+    if
+        now() < (st.upkeepAt or 0) or not bot:isAlive() or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5
+    then
         return
     end
 
@@ -1592,9 +1612,11 @@ function P.upkeep(bot, st, leader)
                 st.medSince[name] = st.medSince[name] or os.time()
                 local wait = medsMod and name ~= 'DOOM' and os.time() - st.medSince[name] < medsMod.GRACE_SECS and
                     medsMod.healerNear(leader or bot, bot, name)
-                if not wait and useCarried(bot, carried(bot, function(have)
+                local med = not wait and carried(bot, function(have)
                     return have == id and 1 or nil
-                end)) then
+                end)
+
+                if med and useCarried(bot, med) then
                     st.medSince[name] = nil
                     return
                 end
@@ -1605,10 +1627,12 @@ function P.upkeep(bot, st, leader)
     end
 
     -- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
-    if not bot:hasStatusEffect(xi.effect.FOOD) and useCarried(bot, carriedKind(bot, 'food', function(have)
+    local meal = not bot:hasStatusEffect(xi.effect.FOOD) and carriedKind(bot, 'food', function(have)
         local e = consume[have]
         return e and e[1] == 'food' and e[3] or nil
-    end)) then
+    end)
+
+    if meal and useCarried(bot, meal) then
         return
     end
 
@@ -1622,8 +1646,14 @@ P.MANEUVERS = { [0x20] = { 1, 5, 3 }, [0x21] = { 1, 5, 3 }, [0x22] = { 3, 5, 1 }
 function P.maneuvers(bot)
     local pet = bot:getPet()
     local okP, PU = pcall(require, 'modules/custom/lua/squad_puppet')
-    if bot:getMainJob() ~= xi.job.PUP or pet == nil or not pet:isAlive() or not okP or type(PU) ~= 'table' or
-        bot:hasStatusEffect(xi.effect.OVERLOAD) or os.time() < bot:getLocalVar('BOT_PUP_MAN_NEXT')
+    if
+        bot:getMainJob() ~= xi.job.PUP or
+        pet == nil or
+        not pet:isAlive() or
+        not okP or
+        type(PU) ~= 'table' or
+        bot:hasStatusEffect(xi.effect.OVERLOAD) or
+        os.time() < bot:getLocalVar('BOT_PUP_MAN_NEXT')
     then
         return
     end
@@ -1631,6 +1661,7 @@ function P.maneuvers(bot)
     local okF, frame = pcall(function()
         return pet:getAutomatonFrame()
     end)
+
     local wanted = P.MANEUVERS[okF and frame or 0] or P.MANEUVERS[0x20]
     local have = {}
     for e = 1, 8 do
@@ -1646,6 +1677,7 @@ function P.maneuvers(bot)
     local okC, chance = pcall(function()
         return bot:getOverloadChance(e - 1)
     end)
+
     if okC and type(chance) == 'number' and chance > PU.OVERLOAD_CAP then
         bot:setLocalVar('BOT_PUP_MAN_NEXT', os.time() + 3)
         return
@@ -1671,7 +1703,9 @@ function P.act(bot, st, leader, mob)
         P.engineStop(bot)
     end
 
-    if not P.available() or bot:isDead() or now() < (st.partyWait or 0) or now() < (st.partyCheck or 0) then
+    if
+        not P.available() or bot:isDead() or now() < (st.partyWait or 0) or now() < (st.partyCheck or 0)
+    then
         return false
     end
 
@@ -1701,12 +1735,16 @@ function P.act(bot, st, leader, mob)
     end
 
     for _, g in ipairs(profileOf(bot)) do
-        if type(g.action) == 'table' and (g.action[1] == ai.r.MA or g.action[1] == ai.r.JA or (ai.r.RATTACK ~= nil and g.action[1] == ai.r.RATTACK)) then
+        if
+            type(g.action) == 'table' and
+            (g.action[1] == ai.r.MA or g.action[1] == ai.r.JA or (ai.r.RATTACK ~= nil and g.action[1] == ai.r.RATTACK))
+        then
             local list = candidates(bot, g.target, ctx)
             -- for HP conditions: the most hurt first
             table.sort(list, function(a, b)
                 return a:getHPP() < b:getHPP()
             end)
+
             for _, who in ipairs(list) do
                 local subject = who
                 if g.target == ai.t.TRIGGER_SELF_ACTION_TARGET then
@@ -1715,7 +1753,9 @@ function P.act(bot, st, leader, mob)
                     subject, who = ctx.mob, bot
                 end
 
-                if subject and check(g.condition, subject, ctx) and doAction(bot, st, g.action, who) then
+                if
+                    subject and check(g.condition, subject, ctx) and doAction(bot, st, g.action, who)
+                then
                     return true
                 end
             end
@@ -1743,6 +1783,7 @@ local function pullReady(bot, id)
     local okR, onRecast = pcall(function()
         return bot:hasRecast(xi.recast.MAGIC, id)
     end)
+
     return canCast(bot, id) and not (okR and onRecast)
 end
 
@@ -1775,11 +1816,14 @@ local function canShoot(bot)
     local ok, ranged, ammo = pcall(function()
         return bot:getWeaponSkillType(xi.slot.RANGED), bot:getWeaponSkillType(xi.slot.AMMO)
     end)
+
     if not ok then
         return false
     end
 
-    if ranged == xi.skill.THROWING or (ranged == 0 and ammo == xi.skill.THROWING) then
+    if
+        ranged == xi.skill.THROWING or (ranged == 0 and ammo == xi.skill.THROWING)
+    then
         return true
     end
 
@@ -1805,7 +1849,9 @@ function P.pullOpen(bot, leader, mob, p)
     local useSpell = not useProvoke and spell ~= nil and not (choice == 1 and shoot) and (p.casts or 0) < 3
     local useShot = not useProvoke and shoot and not (choice == 2 and spell ~= nil) and (p.shots or 0) < 3
 
-    if (useProvoke and away > 16) or (not useProvoke and not (useSpell and away <= PULL_CAST_RANGE) and not useShot) then
+    if
+        (useProvoke and away > 16) or (not useProvoke and not (useSpell and away <= PULL_CAST_RANGE) and not useShot)
+    then
         return false -- (nothing it can open with from here: closer first; Provoke reaches about 16 yalms)
     end
 
@@ -1820,6 +1866,7 @@ function P.pullOpen(bot, leader, mob, p)
     pcall(function()
         bot:lookAt(mob:getPos())
     end)
+
     p.tryAt = t + PULL_TRY_S
     if useProvoke then
         BotAbility(id, xi.jobAbility.PROVOKE, mob)

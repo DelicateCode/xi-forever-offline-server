@@ -200,12 +200,14 @@ function L.realLeader(bot)
         local okI, mid = pcall(function()
             return m:getID()
         end)
+
         return okI and mid and not ((type(BotIsBot) == 'function' and BotIsBot(mid)) or (mid >= 16000000 and mid < 16777216))
     end
 
     local okL, leader = pcall(function()
         return bot:getPartyLeader()
     end)
+
     if okL and leader and real(leader) then
         return leader
     end
@@ -213,6 +215,7 @@ function L.realLeader(bot)
     local ok, members = pcall(function()
         return bot:getParty()
     end)
+
     for _, m in ipairs((ok and members) or {}) do
         if real(m) then
             return m
@@ -233,6 +236,7 @@ function L.supplyMode(bot)
     local ok, v = pcall(function()
         return leader:getCharVar(L.SUPPLY_VAR)
     end)
+
     v = ok and tonumber(v) or 0
     if v == 1 then
         return 'free'
@@ -780,6 +784,7 @@ then
         local okD, die = pcall(function()
             return xi.bots.dieUse(bot, id)
         end)
+
         if okD and die then
             return true
         end

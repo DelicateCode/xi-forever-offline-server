@@ -72,7 +72,9 @@ local function thiefSpot(bot, target, kind, leader)
     end
 
     local anchor = kind == 2 and target:getTarget() or leader
-    if anchor == nil or not anchor:isAlive() or anchor:getID() == bot:getID() or anchor:getZoneID() ~= bot:getZoneID() then
+    if
+        anchor == nil or not anchor:isAlive() or anchor:getID() == bot:getID() or anchor:getZoneID() ~= bot:getZoneID()
+    then
         return nil
     end
 
@@ -140,6 +142,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             local okR, onRecast = pcall(function()
                 return bot:hasRecast(xi.recast.ABILITY, GetAbility(req):getRecastID())
             end)
+
             if okR and onRecast then
                 bot:setLocalVar('SQUAD_SATA_REQ', 0)
             end
@@ -202,7 +205,9 @@ xi.bots.thiefTurn = function(bot, target, leader)
 
         if want and (bp.x - want.x) ^ 2 + (bp.z - want.z) ^ 2 > 0.6 * 0.6 then
             spot = want
-        elseif taReady and not bot:hasStatusEffect(xi.effect.TRICK_ATTACK) and bot:checkDistance(target) < 4 then
+        elseif
+            taReady and not bot:hasStatusEffect(xi.effect.TRICK_ATTACK) and bot:checkDistance(target) < 4
+        then
             use = xi.jobAbility.TRICK_ATTACK
         end
     else
@@ -216,6 +221,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             thiefSpots[id] = { ja = os.time() }
             BotAbility(id, use, bot)
         end
+
         return true -- (standing where it should: stay put)
     end
 
@@ -373,8 +379,14 @@ xi.bots.fightPause = function(bot, st, leader, target)
         return true
     end
 
-    if threshold <= 0 or mpp >= threshold or now < (st.restFightNext or 0) or xi.bots.isCasting(bot) or bot:checkDistance(leader) > RF.reach or
-        (type(BotFoesOn) == 'function' and BotFoesOn(id) > 0) then
+    if
+        threshold <= 0 or
+        mpp >= threshold or
+        now < (st.restFightNext or 0) or
+        xi.bots.isCasting(bot) or
+        bot:checkDistance(leader) > RF.reach or
+        (type(BotFoesOn) == 'function' and BotFoesOn(id) > 0)
+    then
         return false
     end
 
@@ -408,7 +420,9 @@ xi.bots.casterTurn = function(bot, st, target, keep)
 
     -- a monster on it: stand and cast (the squad mates' rule since 2026-11-18 / 2026-11-28); (2026-12-06) and while it
     -- casts it stays where it is: an area spell lands around the caster where it stands at the end (Protectra after a step-in)
-    if (type(BotFoesOn) == 'function' and BotFoesOn(id) > 0) or xi.bots.isCasting(bot) then
+    if
+        (type(BotFoesOn) == 'function' and BotFoesOn(id) > 0) or xi.bots.isCasting(bot)
+    then
         if BotIsMoving(id) then
             BotStop(id)
         end
@@ -848,7 +862,13 @@ end
 xi.bots.FIGHT_ON_RADIUS = 25
 xi.bots.fightOnTarget = function(bot, leader)
     local f = rawget(_G, 'SquadPartyFoes')
-    if type(f) ~= 'function' or leader:isEngaged() or leader:getCharVar('SQUAD_FIGHT_ON') == 0 or leader:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() or not leader:isAlive() then
+    if
+        type(f) ~= 'function' or
+        leader:isEngaged() or
+        leader:getCharVar('SQUAD_FIGHT_ON') == 0 or
+        leader:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() or
+        not leader:isAlive()
+    then
         return nil
     end
 
@@ -860,7 +880,12 @@ xi.bots.fightOnTarget = function(bot, leader)
         return nil
     end
 
-    if now and now:isAlive() and now:getObjType() == xi.objType.MOB and leader:checkDistance(now) <= xi.bots.FIGHT_ON_RADIUS then
+    if
+        now and
+        now:isAlive() and
+        now:getObjType() == xi.objType.MOB and
+        leader:checkDistance(now) <= xi.bots.FIGHT_ON_RADIUS
+    then
         return now
     end
 
@@ -909,6 +934,7 @@ xi.bots.deathLine = function(bot, st)
             math.max(1, #party), tostring(bot:getGambitsEnabled()), n > 0 and math.floor(hp / n) or 0,
             st.hunt and 'hunting' or (st.task and 'task' or 'other')))
     end)
+
     if not ok then
         print(string.format('[bots] death line for %s failed: %s', bot:getName(), tostring(err)))
     end
@@ -917,7 +943,9 @@ end
 xi.bots.rideAlong = function(bot, leader)
     local riding = leader:hasStatusEffect(xi.effect.MOUNTED)
     local on = bot:hasStatusEffect(xi.effect.MOUNTED)
-    if riding and not on and bot:isAlive() and not bot:isEngaged() and bot:getAnimation() == xi.animation.NONE then
+    if
+        riding and not on and bot:isAlive() and not bot:isEngaged() and bot:getAnimation() == xi.animation.NONE
+    then
         bot:addStatusEffect(xi.effect.MOUNTED, { power = xi.mount.CHOCOBO, duration = 1800, origin = bot, silent = true })
     elseif on and (not riding or bot:isEngaged() or leader:isEngaged()) then
         bot:delStatusEffect(xi.effect.MOUNTED)
@@ -1072,7 +1100,9 @@ local function campPullTurn(bot, st, leader, c)
     end
 
     if p.phase == 'go' then
-        if mob:isEngaged() and not (mob:getTarget() and mob:getTarget():getID() == id) then
+        if
+            mob:isEngaged() and not (mob:getTarget() and mob:getTarget():getID() == id)
+        then
             st.pull, st.pullNext = nil, t + 5 -- (someone else got it)
             return false
         end
@@ -1100,6 +1130,7 @@ local function campPullTurn(bot, st, leader, c)
             pcall(function()
                 bot:lookAt(mob:getPos())
             end)
+
             if t >= (p.shotAt or 0) then
                 p.shotAt = t + 4
                 BotShoot(id, mob)
@@ -1481,7 +1512,9 @@ think = function(bot, token)
         return -- (out pulling for the camp)
     end
 
-    if leader and leader:getZoneID() == bot:getZoneID() and bot:getGambitsEnabled() then
+    if
+        leader and leader:getZoneID() == bot:getZoneID() and bot:getGambitsEnabled()
+    then
         -- (2026-12-06, parity audit gap 8) the camp (or none) on the bot, as squad.lua campApply puts it on a mate: the
         -- engine's camp reach (InCampOrRoaming) reads it
         if type(xi.squad.campApply) == 'function' then
@@ -1518,14 +1551,18 @@ think = function(bot, token)
             target = leader:isEngaged() and leader:getTarget() or nil
             -- (2026-12-06, parity audit gap 9) !squad engage normal (TrustEngageType 2): it joins after your first action on
             -- the monster (its enmity on you), as the mates wait for your first swing
-            if target and bot:getGambitsEnabled() and leader:getCharVar('TrustEngageType') == 2 and not bot:isEngaged() then
+            if
+                target and bot:getGambitsEnabled() and leader:getCharVar('TrustEngageType') == 2 and not bot:isEngaged()
+            then
                 local okE, acted = pcall(function()
                     return target:getCE(leader) + target:getVE(leader) > 0
                 end)
+
                 if okE and not acted then
                     target = nil
                 end
             end
+
             -- (2026-12-06, parity audit gaps 1 and 6) you are not fighting: your !squad attack order, else (!squad fighton) a
             -- monster fighting the party near you, as a squad mate takes them (CTrustController OrderedTarget / FightOnTarget)
             if target == nil and bot:getGambitsEnabled() then
@@ -1538,7 +1575,12 @@ think = function(bot, token)
         -- (a thief opener is left out: the chain wait's Thief step, squadThfPrime, is a trust's; its managed Sneak / Trick
         -- Attack holds its weapon skill already)
         local thief = bot:getMainJob() == xi.job.THF or bot:getSubJob() == xi.job.THF
-        if not thief and bot:getGambitsEnabled() and type(SQUAD_CHAIN) == 'table' and type(SQUAD_CHAIN.tick) == 'function' then
+        if
+            not thief and
+            bot:getGambitsEnabled() and
+            type(SQUAD_CHAIN) == 'table' and
+            type(SQUAD_CHAIN.tick) == 'function'
+        then
             pcall(SQUAD_CHAIN.tick, bot, leader, target, target ~= nil and target:isAlive() and bot:isEngaged(), os.time())
         end
 
@@ -1604,7 +1646,9 @@ think = function(bot, token)
                 -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate)
                 if bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
                     BotFollow(id, leader, 2.5)
-                elseif not xi.bots.thiefTurn(bot, target, leader) and not xi.bots.flankTurn(bot, target, MELEE_STOP) then
+                elseif
+                    not xi.bots.thiefTurn(bot, target, leader) and not xi.bots.flankTurn(bot, target, MELEE_STOP)
+                then
                     BotFollow(id, target, MELEE_STOP)
                 end
                 -- the server only lets a character swing at (or weapon skill) something it faces
@@ -1685,7 +1729,12 @@ think = function(bot, token)
                     local restOn = not (xi.squad and xi.squad.campRestOn) or xi.squad.campRestOn(leader)
                     local low = bot:getHPP() < 80 or (bot:getMaxMP() > 0 and bot:getMPP() < 75)
                     -- (2026-11-22, K-Andy) with you at camp too: full or not, it sits while you /heal
-                    if restOn and (leaderRests or (low and not full)) and not st.resting and (st.requestUntil or 0) <= os.time() then
+                    if
+                        restOn and
+                        (leaderRests or (low and not full)) and
+                        not st.resting and
+                        (st.requestUntil or 0) <= os.time()
+                    then
                         st.resting = true
                         BotStop(id)
                         BotHeal(id, true)
@@ -2958,6 +3007,7 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
                 if partyPlay.optOf then
                     role, range = partyPlay.optOf(m)
                 end
+
                 if panel then
                     player:printToPlayer(string.format('squadpanel:botopt|%s|%d|%d', m:getName(), role, range))
                     player:printToPlayer(string.format('squadpanel:botp|%s|%s|%d|%s|%d|%d|%s', m:getName(), main, m:getMainLvl(), sub,
@@ -2976,6 +3026,7 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
                     player:printToPlayer(string.format('squadpanel:bots|%s|%d|%s', main, set.num, string.sub(tostring(set.name), 1, 40)))
                 end
             end
+
             player:printToPlayer(string.format('squadpanel:botend|%d', count))
         elseif count == 0 then
             tell(player, 'No bot players in your party. Invite one (/tell <Name> join my party), then !bots party.')
@@ -3005,6 +3056,7 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
         local ok, withTrusts = pcall(function()
             return #player:getPartyWithTrusts() > #player:getParty()
         end)
+
         if bot:getPartySize() > 1 then
             tell(player, bot:getName() .. ' is already in a party.')
             return
@@ -3043,7 +3095,9 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
         end
 
         chat(bot, 0, table.concat({ a2 or '', a3 or '' }, ' '))
-    elseif action == 'supplies' and xi.botsLive and type(xi.botsLive.suppliesCommand) == 'function' then
+    elseif
+        action == 'supplies' and xi.botsLive and type(xi.botsLive.suppliesCommand) == 'function'
+    then
         -- (2026-12-05) free or bought job consumables for the bots in your party (bots_live_fixes.lua)
         xi.botsLive.suppliesCommand(player, a1, a2)
     else
@@ -3085,10 +3139,16 @@ local function requestCanCast(bot, spellId)
         return false, 'unknown'
     end
 
-    local okL, mainLvl = pcall(function() return sp:getLevel(bot:getMainJob()) end)
-    local okS2, subLvl = pcall(function() return sp:getLevel(bot:getSubJob()) end)
+    local okL, mainLvl = pcall(function()
+        return sp:getLevel(bot:getMainJob())
+    end)
+
+    local okS2, subLvl = pcall(function()
+        return sp:getLevel(bot:getSubJob())
+    end)
+
     local usable = (okL and mainLvl and mainLvl > 0 and mainLvl <= bot:getMainLvl()) or
-                   (okS2 and subLvl and subLvl > 0 and subLvl <= bot:getSubLvl())
+        (okS2 and subLvl and subLvl > 0 and subLvl <= bot:getSubLvl())
     if not usable then
         return false, 'job'
     end
@@ -3196,7 +3256,9 @@ local function requestRun(run)
             run.rescanned = true
             local again, names = {}, {}
             for _, m in pairs(caster:getPartyWithTrusts() or {}) do
-                if m:isAlive() and m:getZoneID() == caster:getZoneID() and not m:hasStatusEffect(run.effect) then
+                if
+                    m:isAlive() and m:getZoneID() == caster:getZoneID() and not m:hasStatusEffect(run.effect)
+                then
                     again[#again + 1] = m:getID()
                     names[#names + 1] = m:getName()
                 end
@@ -3235,7 +3297,9 @@ local function requestRun(run)
         return
     end
 
-    if xi.bots.isCasting(caster) or caster:hasRecast(xi.recast.MAGIC, run.spellId) then
+    if
+        xi.bots.isCasting(caster) or caster:hasRecast(xi.recast.MAGIC, run.spellId)
+    then
         stepTo(500, run.index, run.tries)
         return
     end
@@ -3307,6 +3371,7 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
         caster:timer(1500, function()
             requestArea(casterId, playerId, spellId, spellName, started, attempt)
         end)
+
         return
     end
 
@@ -3315,7 +3380,9 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
     local fighting = player:isEngaged() or caster:isEngaged()
     local outside = {}
     for _, m in pairs(player:getPartyWithTrusts() or {}) do
-        if m:isAlive() and m:getZoneID() == caster:getZoneID() and caster:checkDistance(m) > radius then
+        if
+            m:isAlive() and m:getZoneID() == caster:getZoneID() and caster:checkDistance(m) > radius
+        then
             outside[#outside + 1] = string.format('%s %.0f', m:getName(), caster:checkDistance(m))
             -- (a bot of the party that sat down stays put in its formation: it stands up to gather)
             local mst = state[m:getID()]
@@ -3338,6 +3405,7 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
         caster:timer(1000, function()
             requestArea(casterId, playerId, spellId, spellName, started, attempt)
         end)
+
         return
     end
 
@@ -3348,6 +3416,7 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
         caster:timer(500, function()
             requestArea(casterId, playerId, spellId, spellName, started, attempt)
         end)
+
         return
     end
 
@@ -3365,6 +3434,7 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
     if fighting and #outside > 0 then
         chat(caster, 4, string.format('%s here, out of reach: %s', spellName, table.concat(outside, ', ')))
     end
+
     local effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil
     caster:timer(3500, function(b)
         -- (it landed on the caster at least, or it is tried again, twice at most)
@@ -3387,7 +3457,9 @@ local function spellRequest(player, text)
     local words = {}
     -- (v0.3.3, G10) apostrophes disappear, the way the squad mates read a line ("Mage's Ballad" is MAGES_BALLAD; before it was the key MAGE'S_BALLAD)
     local lowered, wordPattern = string.lower(text or ''), "[%a']+"
-    if xi.squad ~= nil and xi.squad.requestsOn ~= nil and xi.squad.requestsOn(player) then
+    if
+        xi.squad ~= nil and xi.squad.requestsOn ~= nil and xi.squad.requestsOn(player)
+    then
         lowered, wordPattern = lowered:gsub("'", ''), '%a+'
     end
 
@@ -3451,7 +3523,11 @@ local function spellRequest(player, text)
 
     -- (v0.3.3, G1/G16) a squad mate took this request (or the same one is on its way): one answerer, one cast
     local squad = xi.squad
-    if squad ~= nil and squad.requestTaken ~= nil and squad.requestTaken(player, spellId, target) then
+    if
+        squad ~= nil and
+        squad.requestTaken ~= nil and
+        squad.requestTaken(player, spellId, target)
+    then
         return true
     end
 
@@ -3460,10 +3536,17 @@ local function spellRequest(player, text)
     -- (v0.3.3, G9) a Raise goes on someone who is knocked out. "raise" with nobody named means the first fallen member of your party; a standing
     -- target is no Raise. Before the bot said "sure, raise coming" and cast it at you standing there.
     local kind = type(SquadSpellKind) == 'function' and SquadSpellKind(spellId) or ''
-    if kind == 'dead' and squad ~= nil and squad.requestsOn ~= nil and squad.requestsOn(player) then
+    if
+        kind == 'dead' and squad ~= nil and squad.requestsOn ~= nil and squad.requestsOn(player)
+    then
         if target == player and player:isAlive() then
             for _, member in pairs(player:getParty() or {}) do
-                if target == player and member:getObjType() == xi.objType.PC and member:isDead() and member:getZoneID() == player:getZoneID() then
+                if
+                    target == player and
+                    member:getObjType() == xi.objType.PC and
+                    member:isDead() and
+                    member:getZoneID() == player:getZoneID()
+                then
                     target = member
                 end
             end
@@ -3482,7 +3565,9 @@ local function spellRequest(player, text)
 
     -- (v0.3.3, G6) a spell that only works on its caster (Warp, Escape, Reraise, Utsusemi) cannot be put on you: no "sure, warp coming" and a cast the
     -- server refuses. A bot you named says so; a general request stays quiet like any request nobody can do.
-    if kind == 'self' and squad ~= nil and squad.requestsOn ~= nil and squad.requestsOn(player) then
+    if
+        kind == 'self' and squad ~= nil and squad.requestsOn ~= nil and squad.requestsOn(player)
+    then
         if asked then
             asked:timer(math.random(800, 1600), function(b)
                 chat(b, 4, spellName .. ' only works on myself')
@@ -3514,6 +3599,7 @@ local function spellRequest(player, text)
         far:timer(math.random(700, 1500), function(b)
             chat(b, 4, 'on my way, ' .. spellName .. ' in a moment')
         end)
+
         local playerId, targetId, targetName = player:getID(), target:getID(), target:getID() == player:getID() and 'you' or target:getName()
         far:timer(5000, function(b)
             -- (2026-12-06 review) looked up again: a handle kept in a timer can outlive its entity (a zone, a dismissed mate)
@@ -3543,7 +3629,14 @@ local function spellRequest(player, text)
 
     -- (v0.3.3, G11; extras: !sqreq more on) one price for a Teleport: a bot white mage that you shout for asks for gil, and the same Teleport asked in
     -- party chat was free. Asked in party chat it now costs what the shout would have, paid when it casts.
-    if squad ~= nil and squad.requestsMore ~= nil and squad.requestsMore(player) and teleOk and tele ~= nil and tele.priceForSpell ~= nil then
+    if
+        squad ~= nil and
+        squad.requestsMore ~= nil and
+        squad.requestsMore(player) and
+        teleOk and
+        tele ~= nil and
+        tele.priceForSpell ~= nil
+    then
         local fee, crag = tele.priceForSpell(spellId)
         if fee ~= nil then
             if player:getGil() < fee then
@@ -3578,6 +3671,7 @@ local function spellRequest(player, text)
         caster:timer(math.random(700, 1500), function(b)
             chat(b, 4, string.format('sure, %s for everyone near me', spellName))
         end)
+
         local casterId, playerId = caster:getID(), player:getID()
         requestBegin(casterId, function()
             local c = GetPlayerByID(casterId)
@@ -3596,7 +3690,9 @@ local function spellRequest(player, text)
         -- one cast per member, the asker first, worked down one at a time (requestRun)
         local list = { player }
         for _, member in pairs(player:getPartyWithTrusts() or {}) do
-            if member:getID() ~= player:getID() and member:isAlive() and member:getZoneID() == player:getZoneID() then
+            if
+                member:getID() ~= player:getID() and member:isAlive() and member:getZoneID() == player:getZoneID()
+            then
                 list[#list + 1] = member
             end
         end
@@ -3614,9 +3710,13 @@ local function spellRequest(player, text)
         caster:timer(math.random(700, 1500), function(b)
             chat(b, 4, 'sure, ' .. spellName .. ' on everyone')
         end)
+
         local okS, spell = pcall(GetSpell, spellId)
-        local run = { casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = queue,
-                      index = 1, tries = 0, effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil }
+        local run =
+        {
+            casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = queue,
+            index = 1, tries = 0, effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil,
+        }
         requestBegin(run.casterId, function()
             local c = GetPlayerByID(run.casterId)
             if c then
@@ -3635,9 +3735,14 @@ local function spellRequest(player, text)
     caster:timer(math.random(700, 1500), function(b)
         chat(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
     end)
+
     local okS, spell = pcall(GetSpell, spellId)
-    local run = { casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = { target:getID() },
-                  index = 1, tries = 0, rescanned = true, effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil }
+    local run =
+    {
+        casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = { target:getID() },
+        index = 1, tries = 0, rescanned = true,
+        effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil,
+    }
     requestBegin(run.casterId, function()
         local c = GetPlayerByID(run.casterId)
         if c then
@@ -3670,7 +3775,12 @@ local function abilityRequest(player, text)
 
     local bots, named = {}, nil
     for _, member in pairs(player:getParty() or {}) do
-        if member:getObjType() == xi.objType.PC and BotIsBot(member:getID()) and member:isAlive() and member:getZoneID() == player:getZoneID() then
+        if
+            member:getObjType() == xi.objType.PC and
+            BotIsBot(member:getID()) and
+            member:isAlive() and
+            member:getZoneID() == player:getZoneID()
+        then
             bots[#bots + 1] = member
             if string.lower(member:getName()) == words[1] then
                 named = member
@@ -3712,12 +3822,14 @@ local function abilityRequest(player, text)
             local okR, onRecast = pcall(function()
                 return bot:hasRecast(xi.recast.ABILITY, ability:getRecastID())
             end)
+
             -- (BotAbility aims an enemy-only ability at the monster the bot fights; anything else goes on the bot itself)
             local ready = not (okR and onRecast)
             if ready and BotAbility(bot:getID(), id, bot) then
                 bot:timer(math.random(600, 1200), function(b)
                     chat(b, 4, 'ok')
                 end)
+
                 return true
             end
         end
@@ -3727,6 +3839,7 @@ local function abilityRequest(player, text)
         named:timer(math.random(800, 1600), function(b)
             chat(b, 4, "can't do that right now")
         end)
+
         return true
     end
 

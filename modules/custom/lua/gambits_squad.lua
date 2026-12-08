@@ -1080,9 +1080,17 @@ local function mateOut(player, mateId)
     end
 
     -- (unified gambits) an engine-run bot of the party, or the player with !gambits on: the character itself
-    if type(xi.squad) == 'table' and type(xi.squad.memberId) == 'function' and type(xi.squad.extraMembers) == 'function' then
+    if
+        type(xi.squad) == 'table' and
+        type(xi.squad.memberId) == 'function' and
+        type(xi.squad.extraMembers) == 'function'
+    then
         for _, member in pairs(player:getParty() or {}) do
-            if xi.squad.memberId(member, player) == mateId and member.getGambitsEnabled ~= nil and member:getGambitsEnabled() then
+            if
+                xi.squad.memberId(member, player) == mateId and
+                member.getGambitsEnabled ~= nil and
+                member:getGambitsEnabled()
+            then
                 return member
             end
         end
@@ -1097,7 +1105,7 @@ end
 
 local function flags(set, charId)
     local f = set.owner == nil and 'm' or (set.owner == charId and 'o' or 'x')
-    if set.readonly == true then
+    if set.readonly then
         f = f .. 'r'
     end
 
@@ -1283,7 +1291,11 @@ function G.capsMore()
     end
 
     -- (review #68 S6) members1: "mates m1" lists you and your party's bots with a kind and a presence (gambits_member.lua)
-    if type(xi) == 'table' and type(rawget(xi, 'squad')) == 'table' and type(rawget(xi.squad, 'extraMembers')) == 'function' then
+    if
+        type(xi) == 'table' and
+        type(rawget(xi, 'squad')) == 'table' and
+        type(rawget(xi.squad, 'extraMembers')) == 'function'
+    then
         words[#words + 1] = 'members1'
     end
 
@@ -1646,6 +1658,7 @@ requests.cat = function(player, w)
 
             return a.name < b.name
         end)
+
         for _, row in ipairs(rows) do
             lists.s[#lists.s + 1] = string.format('%s:%d%s', row.name, row.level, row.main and '' or 's')
         end

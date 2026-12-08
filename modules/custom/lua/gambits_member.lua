@@ -31,8 +31,11 @@ xi.squad.memberRecord = function(entity, slot, isMe) -- (a field: squad.lua is a
         jobs[entity:getSubJob()] = { level = entity:getSubLvl(), exp = 0 }
     end
 
-    return { id = isMe and xi.squad.MEMBER_ID_ME or entity:getID(), slot = slot, name = entity:getName(), mjob = entity:getMainJob(), sjob = entity:getSubJob(), jobs = jobs,
-             bot = not isMe, me = isMe, entity = entity }
+    return
+    {
+        id = isMe and xi.squad.MEMBER_ID_ME or entity:getID(), slot = slot, name = entity:getName(),
+        mjob = entity:getMainJob(), sjob = entity:getSubJob(), jobs = jobs, bot = not isMe, me = isMe, entity = entity,
+    }
 end
 
 -- the bot players of the player's party and the player: { record, ... } (the Gambits editor lists them after the mates)
@@ -53,6 +56,7 @@ xi.squad.extraMembers = function(player)
     table.sort(bots, function(a, b)
         return a:getID() < b:getID()
     end)
+
     for _, m in ipairs(bots) do
         out[#out + 1] = xi.squad.memberRecord(m, m:getID(), false)
     end
@@ -68,7 +72,9 @@ xi.squad.botMember = function(player, name)
 
     local key = string.lower(tostring(name))
     for _, rec in ipairs(xi.squad.extraMembers(player)) do
-        if tostring(rec.slot) == key or (not rec.me and string.lower(rec.name) == key) or (rec.me and key == 'me') then
+        if
+            tostring(rec.slot) == key or (not rec.me and string.lower(rec.name) == key) or (rec.me and key == 'me')
+        then
             return rec
         end
     end
@@ -79,7 +85,12 @@ end
 -- a command named a bot (its slot, the character id) that is not in the player's party: says so, and true (nothing is stored)
 xi.squad.botAway = function(player, arg)
     local id = tonumber(arg or '')
-    if id == nil or id < xi.squad.MEMBER_SLOT_BOTS or not (BotIsBot and BotIsBot(id)) or xi.squad.botMember(player, id) ~= nil then
+    if
+        id == nil or
+        id < xi.squad.MEMBER_SLOT_BOTS or
+        not (BotIsBot and BotIsBot(id)) or
+        xi.squad.botMember(player, id) ~= nil
+    then
         return false
     end
 
@@ -199,6 +210,7 @@ function M.proxy(bot, leader)
             return 0
         end
     end })
+
     return proxy
 end
 
@@ -217,10 +229,12 @@ local function itemSlot(bot, itemId)
     local ok, items = pcall(function()
         return bot:getItems(xi.inv.INVENTORY)
     end)
+
     for _, item in ipairs((ok and items) or {}) do
         local okI, id, slot = pcall(function()
             return item:getID(), item:getSlotID()
         end)
+
         if okI and id == itemId and slot then
             return slot
         end
@@ -257,6 +271,7 @@ M.BOT_LISTENERS =
                 end
             end
         end)
+
         bot:setLocalVar('SQUAD_ITEM_USED', used and 1 or 0)
     end,
 
@@ -289,7 +304,12 @@ M.BOT_LISTENERS =
                 bot:setLocalVar('BOT_PACT_SWAP_AT', os.time() + 30)
                 local spell = xi.magic.spell[avatar]
                 local scrolls = xi.bots and xi.bots.scrollsOn and xi.bots.scrollsOn()
-                if xi.petId[avatar] and spell and (not scrolls or bot:hasSpell(spell)) and (GetSpell(spell):getLevel(xi.job.SMN) or 255) <= bot:getMainLvl() then
+                if
+                    xi.petId[avatar] and
+                    spell and
+                    (not scrolls or bot:hasSpell(spell)) and
+                    (GetSpell(spell):getLevel(xi.job.SMN) or 255) <= bot:getMainLvl()
+                then
                     bot:despawnPet()
                     bot:spawnPet(xi.petId[avatar])
                 end
@@ -303,6 +323,7 @@ M.BOT_LISTENERS =
 
             accepted = BotAbility(bot:getID(), abilityId, aim) == true
         end)
+
         bot:setLocalVar('SQUAD_PACT_ACCEPTED', accepted and 1 or 0)
     end,
 }
@@ -323,6 +344,7 @@ function M.target(bot)
             return 0
         end
     end })
+
     return into
 end
 
@@ -380,6 +402,7 @@ function M.install(member, leader)
 
         xi.squad.profileFor(member:getMainJob(), member:getMainLvl(), member:getSubJob(), member:getSubLvl(), M.target(member))
     end)
+
     if not ok then
         print(string.format('[gambits] rules for %s failed: %s', member:getName(), tostring(err)))
     end
