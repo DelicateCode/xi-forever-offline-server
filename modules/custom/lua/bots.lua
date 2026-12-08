@@ -1433,7 +1433,11 @@ think = function(bot, token)
             if os.time() >= st.raiseSeen then
                 st.raiseSeen = nil
                 if BotAcceptRaise(id) then
+                    -- (2026-12-08) it is up again: the next tick goes on as alive. Falling through reached the Home Point
+                    -- timer below with deadAt cleared, the arithmetic failed and the bot's brain stopped for good
                     st.deadAt, st.deadWait = nil, nil
+                    schedule(bot, token)
+                    return
                 end
             end
         else
