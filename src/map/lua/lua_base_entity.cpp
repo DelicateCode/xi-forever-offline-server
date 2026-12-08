@@ -146,6 +146,7 @@
 #include "packets/s2c/0x063_miscdata_job_points.h"
 #include "packets/s2c/0x063_miscdata_merits.h"
 #include "packets/s2c/0x063_miscdata_monstrosity.h"
+#include "packets/s2c/0x08c_merit.h"
 #include "packets/s2c/0x069_chocobo_racing.h"
 #include "packets/s2c/0x075_battlefield.h"
 #include "packets/s2c/0x077_entity_vis.h"
@@ -9971,6 +9972,104 @@ auto CLuaBaseEntity::getMeritCount() -> uint8
     }
 
     return 0;
+}
+
+/************************************************************************
+ *  Function: getMeritUpgrade(merit)
+ *  Purpose : XI: Forever Offline (2026-12-07, krazy, Phenomffxi, Art-Machine): one merit's upgrades for !merits
+ *  Example : player:getMeritUpgrade(xi.merit.MAX_HP) -> { count = 8, max = 15, next = 3, group = 8 } or nil
+ *  Notes   : group = upgrades bought in the merit's whole group (category)
+ ************************************************************************/
+
+auto CLuaBaseEntity::getMeritUpgrade(uint16 merit) -> sol::object
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(m_PBaseEntity);
+    if (PChar == nullptr || PChar->PMeritPoints == nullptr || !PChar->PMeritPoints->IsMeritExist(static_cast<xi::Merit>(merit)))
+    {
+        return sol::lua_nil;
+    }
+
+    const Merit_t* PMerit = PChar->PMeritPoints->GetMerit(static_cast<xi::Merit>(merit));
+    if (PMerit == nullptr)
+    {
+        return sol::lua_nil;
+    }
+
+    auto table     = lua.create_table();
+    table["count"] = PMerit->count;
+    table["max"]   = PMerit->upgrade;
+    table["next"]  = PMerit->next;
+    table["group"] = PChar->PMeritPoints->GetMeritCountInSameCategory(static_cast<xi::Merit>(merit));
+    return table;
+}
+
+/************************************************************************
+ *  Function: raiseMerit(merit, lower)
+ *  Purpose : XI: Forever Offline (2026-12-07, krazy, Phenomffxi, Art-Machine): raise (or lower) one merit the way the
+ *            merit menu's + and - do (packet 0x0BE EditMode). With Expanded merit caps on, the game's own menu greys
+ *            the + out at the era's limit, so !merits sends the raise from the chat line instead. The server's own
+ *            checks decide (merit points, the merit's maximum, the group's limit), as for the menu.
+ *  Example : player:raiseMerit(xi.merit.MAX_HP) -> the merit's upgrade count afterwards (-1: no such merit)
+ ************************************************************************/
+
+auto CLuaBaseEntity::raiseMerit(uint16 merit, sol::object const& lower) -> int16
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(m_PBaseEntity);
+    if (PChar == nullptr || PChar->PMeritPoints == nullptr || !PChar->PMeritPoints->IsMeritExist(static_cast<xi::Merit>(merit)))
+    {
+        return -1;
+    }
+
+    const auto     meritId = static_cast<xi::Merit>(merit);
+    const Merit_t* PMerit  = PChar->PMeritPoints->GetMerit(meritId);
+    if (PMerit == nullptr)
+    {
+        return -1;
+    }
+
+    const bool    down   = lower.is<bool>() && lower.as<bool>();
+    const uint8   before = PMerit->count;
+    if (down)
+    {
+        PChar->PMeritPoints->LowerMerit(meritId);
+    }
+    else
+    {
+        PChar->PMeritPoints->RaiseMerit(meritId);
+    }
+
+    if (PMerit->count == before)
+    {
+        return PMerit->count; // nothing changed: no message, nothing to save
+    }
+
+    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, merit >> 1, PMerit->count, down ? xi::MsgBasic::MeritDecrease : xi::MsgBasic::MeritIncrease);
+    PChar->pushPacket<GP_SERV_COMMAND_MISCDATA::MERITS>(PChar);
+    PChar->pushPacket<GP_SERV_COMMAND_MISCDATA::MONSTROSITY1>(PChar);
+    PChar->pushPacket<GP_SERV_COMMAND_MISCDATA::MONSTROSITY2>(PChar);
+    PChar->pushPacket<GP_SERV_COMMAND_MERIT>(PChar, meritId);
+
+    charutils::SaveCharExp(PChar, PChar->GetMJob());
+    PChar->PMeritPoints->SaveMeritPoints(PChar->id);
+
+    charutils::BuildingCharSkillsTable(PChar);
+    charutils::CalculateStats(PChar);
+    charutils::CheckValidEquipment(PChar);
+    charutils::BuildingCharAbilityTable(PChar);
+    charutils::BuildingCharTraitsTable(PChar);
+
+    PChar->UpdateHealth();
+    PChar->addHP(PChar->GetMaxHP());
+    PChar->addMP(PChar->GetMaxMP());
+    PChar->pushPacket<CCharStatusPacket>(PChar);
+    PChar->pushPacket<GP_SERV_COMMAND_CLISTATUS>(PChar);
+    PChar->pushPacket<GP_SERV_COMMAND_CLISTATUS2>(PChar);
+    PChar->pushPacket<GP_SERV_COMMAND_ABIL_RECAST>(PChar);
+    PChar->pushPacket<GP_SERV_COMMAND_COMMAND_DATA>(PChar);
+    charutils::SendExtendedJobPackets(PChar);
+    PChar->pushPacket<CCharSyncPacket>(PChar);
+
+    return PMerit->count;
 }
 
 /************************************************************************
@@ -21689,6 +21788,8 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("getMerit", CLuaBaseEntity::getMerit);
     SOL_REGISTER("getMeritCount", CLuaBaseEntity::getMeritCount);
     SOL_REGISTER("setMerits", CLuaBaseEntity::setMerits);
+    SOL_REGISTER("getMeritUpgrade", CLuaBaseEntity::getMeritUpgrade);
+    SOL_REGISTER("raiseMerit", CLuaBaseEntity::raiseMerit);
 
     SOL_REGISTER("getSpentJobPoints", CLuaBaseEntity::getSpentJobPoints);
     SOL_REGISTER("getJobPointLevel", CLuaBaseEntity::getJobPointLevel);

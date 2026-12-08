@@ -500,6 +500,8 @@ public:
     auto getMerit(uint16 merit) -> int32;
     auto getMeritCount() -> uint8;
     void setMerits(uint8 numPoints);
+    auto getMeritUpgrade(uint16 merit) -> sol::object;                 // XI: Forever Offline (2026-12-07) !merits
+    auto raiseMerit(uint16 merit, sol::object const& lower) -> int16; // XI: Forever Offline (2026-12-07) !merits
 
     auto getSpentJobPoints() -> uint16;
     auto getJobPointLevel(uint16 jpType) -> uint8;
