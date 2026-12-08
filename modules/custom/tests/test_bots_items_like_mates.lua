@@ -166,6 +166,9 @@ b = entity({ id = 1007, mpp = 50, bag = { orange } })
 check(turn(b, { resting = true }) == nil, 'resting: no juice (an item would stand it up)')
 b = entity({ id = 1008, job = xi.job.WAR, maxMp = 0, mpp = 0, bag = { orange } })
 check(turn(b) == nil, 'no MP at all: no juice')
+b = entity({ id = 1013, mpp = 50, engaged = false, bag = { orange } })
+used = {}
+check(P.juice(b, {}) and used[1] == orange, 'before it sits down to rest (bots.lua asks P.juice): drinks')
 
 -- 3. food in a fight, not out of it
 b = entity({ id = 1009, job = xi.job.WAR, maxMp = 0, bag = { food } })

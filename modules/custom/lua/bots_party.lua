@@ -1570,6 +1570,22 @@ local function useCarried(bot, best)
     return used
 end
 
+-- a juice: MP below the mate's mark (squad_juice.lua MP_BELOW), no Refresh on, not resting (an item use would stand it up);
+-- the one with the most MP it carries. True when it drank. Also asked by bots.lua before the bot sits down to rest, as a mate
+-- drinks when its MP runs low.
+function P.juice(bot, st)
+    local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
+    local drink = okJ and type(juice) == 'table' and not st.resting and bot:getMaxMP() > 0 and
+        bot:getMPP() < juice.MP_BELOW and not bot:hasStatusEffect(xi.effect.REFRESH) and
+        os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') >= 5 and
+        carriedKind(bot, 'juice', function(have)
+            local info = juice.items[have]
+            return info and info.power * info.duration or nil
+        end)
+
+    return drink and useCarried(bot, drink) or false
+end
+
 function P.upkeep(bot, st, leader)
     if
         now() < (st.upkeepAt or 0) or not bot:isAlive() or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5
@@ -1579,16 +1595,7 @@ function P.upkeep(bot, st, leader)
 
     st.upkeepAt = now() + P.UPKEEP_EVERY
 
-    -- a juice: MP below the mate's mark, no Refresh on, not resting (an item use would stand it up); the most MP it carries
-    local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
-    local drink = okJ and type(juice) == 'table' and not st.resting and bot:getMaxMP() > 0 and
-        bot:getMPP() < juice.MP_BELOW and not bot:hasStatusEffect(xi.effect.REFRESH) and
-        carriedKind(bot, 'juice', function(have)
-            local info = juice.items[have]
-            return info and info.power * info.duration or nil
-        end)
-
-    if drink and useCarried(bot, drink) then
+    if P.juice(bot, st) then
         return
     end
 

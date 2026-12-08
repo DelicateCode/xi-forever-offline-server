@@ -1698,6 +1698,17 @@ think = function(bot, token)
             local onRequest = (st.requestUntil or 0) > os.time()
             local wantRest = not camp and not onRequest and (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
                 and bot:checkDistance(leader) < 10
+            -- (2026-12-08, items like mates) a juice first when its MP is low, as a mate drinks one; it sits once the drink is down
+            if
+                wantRest and
+                not st.resting and
+                partyPlay and
+                partyPlay.engineDrives(bot, leader) and
+                (partyPlay.juice(bot, st) or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 3)
+            then
+                wantRest = false
+            end
+
             if wantRest and not st.resting then
                 st.resting = true
                 BotStop(id)
