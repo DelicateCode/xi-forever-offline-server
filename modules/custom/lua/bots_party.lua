@@ -536,9 +536,7 @@ function P.engineDrives(bot, leader)
     bot:setLocalVar('GAMBIT_LEADER', leader:getID())
     syncRuleSet(leader, bot)
     -- who opens and who closes a skillchain, mates and engine-run bots of the party together (squad.lua, every few seconds)
-    if
-        type(xi.squad.skillchainRoles) == 'function' and os.time() >= leader:getLocalVar('SQUAD_SC_BOTS_AT')
-    then
+    if type(xi.squad.skillchainRoles) == 'function' and os.time() >= leader:getLocalVar('SQUAD_SC_BOTS_AT') then
         leader:setLocalVar('SQUAD_SC_BOTS_AT', os.time() + 4)
         pcall(xi.squad.skillchainRoles, leader)
     end
