@@ -28,6 +28,7 @@
 #include "ai/helpers/gambits_cast_policy.h"
 #include "ai/helpers/gambits_container.h"
 #include "ai/helpers/gambits_host.h"
+#include "ai/helpers/gambits_reach.h"
 #include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/states/magic_state.h"
@@ -199,8 +200,12 @@ public:
             PTarget = m_PChar;
         }
 
+        // (2026-12-09 audit) on a copy, as a squad mate's (CTrustController::Ability) and a player's (CAbilityState): a check
+        // such as samurai.checkThirdEye changes the recast with ability:setRecast, which on the global ability shortened that
+        // ability's recast for everyone on the server on every rule pass
+        CAbility     checked(*PAbility);
         CBaseEntity* PMsgTarget = m_PChar;
-        if (luautils::OnAbilityCheck(m_PChar, PTarget, PAbility, &PMsgTarget) != 0)
+        if (luautils::OnAbilityCheck(m_PChar, PTarget, &checked, &PMsgTarget) != 0)
         {
             gambits::TraceRefusal(m_PChar, "ja", abilityid, target, "the ability's own check (weapon, pet, ...)");
             return false;
@@ -671,7 +676,19 @@ private:
             return nullptr;
         }
 
-        if (distance(m_PChar->loc.p, PTarget->loc.p) > PSpell->getRange() + PTarget->modelHitboxSize + m_PChar->modelHitboxSize)
+        // (2026-12-09 audit) the reach CMagicState::CanCastSpell allows this caster: the squad's for an engine-run bot
+        // (gambits_reach.h SquadSpellRange), so a cure the engine chose for a member 20-26 yalms away is not refused here
+        const float spellRange = [&]
+        {
+            if (battleutils::PlaysBySquadRules(m_PChar))
+            {
+                return gambits::reach::SquadSpellRange(PSpell->getRange());
+            }
+
+            return PSpell->getRange();
+        }();
+
+        if (distance(m_PChar->loc.p, PTarget->loc.p) > spellRange + PTarget->modelHitboxSize + m_PChar->modelHitboxSize)
         {
             return "out of reach";
         }
