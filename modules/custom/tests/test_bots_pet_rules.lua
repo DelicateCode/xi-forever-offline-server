@@ -396,8 +396,11 @@ check(Pets.command(b, C.CALL + petRule.WHICH_STEP * 105) == false, 'SMN Call: sp
 b = bot({ job = xi.job.SMN, lvl = 30, target = enemy, spells = { [291] = true } })
 check(Pets.command(b, C.CALL + petRule.WHICH_STEP * 105) == true, 'SMN Call: spells from scrolls, the pact won: Garuda')
 scrolls = false
+-- (2026-12-09) a Rule Set's Call needs only the summon's MP, as a squad Summoner's (the 50% reserve is the bot's own choice)
 b = bot({ job = xi.job.SMN, lvl = 30, mp = 100, maxMp = 500 })
-check(Pets.command(b, C.CALL) == false and #b.spawned == 0, 'SMN Call: too little MP')
+check(Pets.command(b, C.CALL) == true and #b.spawned == 1, 'SMN Call by a rule at 20% MP: called, as a squad Summoner')
+b = bot({ job = xi.job.SMN, lvl = 30, mp = 3, maxMp = 500 })
+check(Pets.command(b, C.CALL) == false and #b.spawned == 0, 'SMN Call: less MP than the summon costs: none')
 
 -- 5. Fight, Heel, Release
 b = bot({ job = xi.job.DRG, pet = pet({}), target = enemy })

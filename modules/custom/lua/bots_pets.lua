@@ -262,7 +262,9 @@ end
 -- calls its pet now (which: the jug pet or avatar a rule names; target: the enemy, for a Summoner's choice). A Summoner pays
 -- the summon's MP, as a squad Summoner does (squad_summoner.lua S.summon). Returns true when the pet came out; false and a
 -- wait in seconds when it could not (nil: try again soon).
-local function callPet(bot, which, target)
+-- byRule: a Rule Set's Call (2026-12-09 test: a Titan rule waited minutes for MP) - as for a squad Summoner, only the
+-- summon's own MP is needed then; the bot's own choice to call keeps SUMMON_MPP in reserve
+local function callPet(bot, which, target, byRule)
     local job, lvl = bot:getMainJob(), bot:getMainLvl()
     local petId, cost
     if job == DRG then
@@ -274,7 +276,7 @@ local function callPet(bot, which, target)
             petId = data.jugByName(which, lvl)
         end
     elseif job == SMN then
-        if bot:getMaxMP() == 0 or bot:getMPP() < SUMMON_MPP then
+        if bot:getMaxMP() == 0 or (not byRule and bot:getMPP() < SUMMON_MPP) then
             return false
         end
 
@@ -400,7 +402,7 @@ function Pets.command(bot, command)
     end
 
     if command == commands.CALL then
-        return pet == nil and callPet(bot, which, target) == true
+        return pet == nil and callPet(bot, which, target, true) == true
     elseif command == commands.FIGHT then
         if pet == nil or target == nil then
             return false
