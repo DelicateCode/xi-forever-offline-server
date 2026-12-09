@@ -479,9 +479,8 @@ local function read(path)
 end
 check(not read('/modules/custom/lua/gambits_member.lua'):find('squad_ws', 1, true), 'gambits_member.lua: no squad_ws.lua')
 check(not read('/modules/custom/lua/bots_party.lua'):find('xi.squad.skillchainRoles', 1, true), 'bots_party.lua: no skillchain roles call')
-local squad = read('/modules/custom/lua/squad.lua')
-local roles = squad:match('local function skillchainRoles%(player%)(.-)\nend\n')
-check(roles ~= nil and not roles:find('getGambitsEnabled', 1, true), 'squad.lua skillchainRoles: mates only')
+-- (#69 removed the skillchain roles: weapon skill rules open and close skillchains, for mates and engine-run bots alike)
+check(not read('/modules/custom/lua/squad.lua'):find('local function skillchainRoles', 1, true), 'squad.lua: no skillchain roles')
 
 print = io.write
 io.write(string.format('test_bots_pet_rules: %d passed, %d failed\n', passed, failed))
