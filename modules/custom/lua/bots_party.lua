@@ -1842,4 +1842,9 @@ end
 -- for the tests
 P._check = check
 
+-- (2026-12-09) a bot party's party roles and its few rule changes (bots_gambit_roles.lua; a party with a real player: as it is)
+pcall(function()
+    require('modules/custom/lua/bots_gambit_roles').hook(P)
+end)
+
 return P
