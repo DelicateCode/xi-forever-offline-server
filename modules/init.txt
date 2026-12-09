@@ -231,6 +231,7 @@ custom/lua/skateboard.lua
 custom/lua/forever_ring.lua
 # The tutorial (Alaune / Gulldago / Selele) our way: no Records of Eminence or Trust steps, the Forever Ring at the end
 custom/lua/tutorial_forever.lua
+custom/lua/psoxja_caps.lua
 # Stringcutter (23030) and Carbuncle's Crescent (23031): standalone weapons, the game files from the kit's weapons/ (launcher)
 custom/sql/hurami_standalone_weapons.sql
 # Ferrywake (23032): bamboo fishing polearm, a Ventures find; ForeverPole (23033): purple fishing polearm, Fishing +1, free fishing image support
