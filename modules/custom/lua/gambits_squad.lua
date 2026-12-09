@@ -106,9 +106,14 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (2026-11-30, cap pact1) p = pact: a Blood Pact of a squad Summoner's avatar, NAME = the pact (squad_summoner.lua S.PACTS)
 -- (2026-12-03, cap healer1) e = enweak: the Enspell of the enemy's weakest element, on the mate itself, without a NAME
 -- (2026-12-03, cap item1) i = item: "Use item" on the mate itself, NAME = the item (squad_item_rule.lua: ECHO_DROPS, ORANGE_JUICE ...)
-local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item' }
-local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+-- (Gambits-only plan, cap pet1) t = pet: a pet command of the mate itself, NAME = the command (CALL, FIGHT, HEEL, REWARD, REPAIR,
+-- RELEASE, MANEUVER; squad_pet_rule.lua)
+-- (Gambits-only plan, cap ws1) w = ws: a weapon skill on the mate's enemy, NAME = BEST or the weapon skill (xi.weaponskill)
+local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
+                       t = 'pet', w = 'ws' }
+local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
+                       pet = 't', ws = 'w' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -483,8 +488,9 @@ end
 -- any of these is always sent with all 16 fields: an older server refuses the field count, an older addon shows it as
 -- "?" (read-only), so neither runs nor edits it without what it does not understand.
 -- (2026-12-01) ".T": the one the mate's enemy is attacking (ENEMY_TARGET); an older server refuses the rule
-G.SUBJECT_SUFFIX = { S = 'SELF', E = 'ENEMY', T = 'ENEMY_TARGET' }
-G.SUFFIX_OF = { SELF = 'S', ENEMY = 'E', ENEMY_TARGET = 'T' }
+-- (Gambits-only plan, cap pet1) ".P": the mate's own pet (PET); an older server refuses the rule
+G.SUBJECT_SUFFIX = { S = 'SELF', E = 'ENEMY', T = 'ENEMY_TARGET', P = 'PET' }
+G.SUFFIX_OF = { SELF = 'S', ENEMY = 'E', ENEMY_TARGET = 'T', PET = 'P' }
 
 local function condOf(name, arg)
     if name == nil or name == '' then
@@ -492,7 +498,7 @@ local function condOf(name, arg)
     end
 
     -- (2026-12-01) ".O" after the subject letter (or alone): joined to the condition before it by "or" (orPrev)
-    local base, suffix, orMark = string.match(name, '^([A-Z][A-Z0-9_]*)%.([SET]?)(O?)$')
+    local base, suffix, orMark = string.match(name, '^([A-Z][A-Z0-9_]*)%.([SETP]?)(O?)$')
     if base ~= nil and suffix == '' and orMark == '' then
         base, suffix, orMark = nil, nil, nil -- ("NAME.": not a condition this server knows; refused as an unknown name)
     end
@@ -528,7 +534,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e or i'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t or w'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -651,7 +657,8 @@ function G.decodeRule(text, index)
         end
 
         -- (2026-12-05) FLAGS may also hold "o" = Also out of combat ("w", "o", "wo")
-        if f[16] ~= '' and f[16] ~= 'w' and f[16] ~= 'o' and f[16] ~= 'wo' then
+        -- (w, o, e in that order, each at most once; e = Refresh early, 2026-12-08)
+        if string.match(f[16], '^w?o?e?$') == nil then
             return nil, 'rule ' .. index .. ': unknown flags ' .. f[16]
         end
 
@@ -663,6 +670,7 @@ function G.decodeRule(text, index)
         Rs.setConds(rule, list)
         rule.wake = string.find(f[16], 'w', 1, true) ~= nil or nil
         rule.ooc = string.find(f[16], 'o', 1, true) ~= nil or nil
+        rule.early = string.find(f[16], 'e', 1, true) ~= nil or nil -- (2026-12-08) Refresh early
     end
 
     return rule
@@ -672,7 +680,7 @@ end
 -- exactly (a table argument, a field this version does not know, a fraction, an odd value): the addon then shows the
 -- rule as "?" and keeps it read-only, so nothing is ever lost by an edit.
 local RULE_KEYS = { id = true, on = true, target = true, cond = true, cond2 = true, action = true, retry = true, level = true,
-                    include = true, exclude = true, conds = true, wake = true, ooc = true } -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
+                    include = true, exclude = true, conds = true, wake = true, ooc = true, early = true } -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
 function G.encodeRule(rule, index)
     if type(rule) ~= 'table' or type(rule.action) ~= 'table' or (type(rule.cond) ~= 'table' and type(rule.conds) ~= 'table') then
         return nil
@@ -689,7 +697,8 @@ function G.encodeRule(rule, index)
         return nil
     end
 
-    if (rule.wake ~= nil and type(rule.wake) ~= 'boolean') or (rule.ooc ~= nil and type(rule.ooc) ~= 'boolean') then
+    if (rule.wake ~= nil and type(rule.wake) ~= 'boolean') or (rule.ooc ~= nil and type(rule.ooc) ~= 'boolean')
+        or (rule.early ~= nil and type(rule.early) ~= 'boolean') then
         return nil
     end
 
@@ -739,7 +748,7 @@ function G.encodeRule(rule, index)
         return nil
     end
 
-    local conds, long = {}, type(rule.conds) == 'table' or rule.wake == true or rule.ooc == true
+    local conds, long = {}, type(rule.conds) == 'table' or rule.wake == true or rule.ooc == true or rule.early == true
     for i = 1, 4 do
         local c = list[i]
         if c ~= nil then
@@ -834,7 +843,7 @@ function G.encodeRule(rule, index)
         fields[10], fields[11] = level, id
         fields[12], fields[13] = conds[3] and conds[3][1] or '', conds[3] and conds[3][2] or ''
         fields[14], fields[15] = conds[4] and conds[4][1] or '', conds[4] and conds[4][2] or ''
-        fields[16] = (rule.wake == true and 'w' or '') .. (rule.ooc == true and 'o' or '')
+        fields[16] = (rule.wake == true and 'w' or '') .. (rule.ooc == true and 'o' or '') .. (rule.early == true and 'e' or '')
         return table.concat(fields, ',')
     end
 
@@ -849,10 +858,16 @@ function G.encodeRule(rule, index)
     return table.concat(fields, ',')
 end
 -- part 1 header "num,rev,JOB,rules,name" -> table or nil + why
+-- (r79's Gambits 0.4.22 sent a 6th field, A / N, for "normal attacks" on the set; that setting is the mate's own now, so
+-- the field is accepted and not read)
 function G.decodeHeader(text)
     local f = splitPlain(text, ',')
-    if #f ~= 5 then
+    if #f ~= 5 and #f ~= 6 then
         return nil, 'the header needs 5 fields'
+    end
+
+    if f[6] ~= nil and f[6] ~= 'A' and f[6] ~= 'N' then
+        return nil, 'the header has a bad setting'
     end
 
     local num, count = tonumber(f[1]), tonumber(f[4])
@@ -1256,6 +1271,11 @@ function G.capsMore()
         words[#words + 1] = 'ooc1'
     end
 
+    -- (2026-12-08, owner S5) early1: the rule flag "e" = Refresh early (Rule Set early = true)
+    if R ~= nil and type(R.earlyReady) == 'function' and R.earlyReady() then
+        words[#words + 1] = 'early1'
+    end
+
     -- (2026-12-06) noteco1: the condition NOT_ENEMY_ECOSYSTEM (Enemy ecosystem "is not") and the role HEALER in a role target's
     -- include / exclude ("MELEE.HEALER", "CASTER-HEALER"); the target HEALER may have them too
     if R ~= nil and type(R.notEcoReady) == 'function' and R.notEcoReady() then
@@ -1265,6 +1285,40 @@ function G.capsMore()
     -- (review #68 S6) members1: "mates m1" lists you and your party's bots with a kind and a presence (gambits_member.lua)
     if type(xi) == 'table' and type(rawget(xi, 'squad')) == 'table' and type(rawget(xi.squad, 'extraMembers')) == 'function' then
         words[#words + 1] = 'members1'
+    end
+
+    -- (Gambits-only plan, phase 2) stock1: a member with no Rule Set of its own runs the Stock set of its job (squad_default_sets.lua;
+    -- the live name of the "job" state is that set's name); Role, Mode and the switches are gone
+    if R ~= nil and type(R.stockSet) == 'function' and R.stockSet('WAR') ~= nil then
+        words[#words + 1] = 'stock1'
+    end
+
+    -- (Gambits-only plan, phase 2c) pet1: the action "pet" (kind t), the subject PET (".P") and the pet conditions
+    if R ~= nil and type(R.petReady) == 'function' and R.petReady() then
+        words[#words + 1] = 'pet1'
+    end
+
+    -- (Gambits-only plan, phase 2b) ws1: the action "ws" (kind w) and the condition SC_PARTNER_READY
+    if R ~= nil and type(R.wsReady) == 'function' and R.wsReady() then
+        words[#words + 1] = 'ws1'
+    end
+
+    -- (owner, 2026-12-07) stock2: the Stock sets hold the ranged attack of a mate at a range as a rule, and a Summoner with a
+    -- set uses a Blood Pact only by a rule (the built-in Rage / Ward choice is gone: mode Auto = Rules only)
+    -- (owner, 2026-12-07) petname1: a pet command may name its jug pet / avatar / maneuver ("CALL__GARUDA", R.petArg)
+    if R ~= nil and type(R.petArg) == 'function' and type(R.petReady) == 'function' and R.petReady() then
+        words[#words + 1] = 'petname1'
+    end
+
+    -- (r79 also sent setopt1, a set's own "normal attacks" setting; gone: it is the mate's setting in the Squads menu)
+    if R ~= nil and type(R.stockSet) == 'function' and type(R.wsOnlyReady) == 'function' and R.stockSet('WAR') ~= nil then
+        words[#words + 1] = 'stock2'
+    end
+
+    -- (owner, 2026-12-07) wsonly1: weapon skills only by rules (a set without a weapon skill rule uses none) and the conditions
+    -- NOT_IN_MELEE_REACH / IN_MELEE_REACH
+    if R ~= nil and type(R.wsOnlyReady) == 'function' and R.wsOnlyReady() and type(R.stockSet) == 'function' and R.stockSet('WAR') ~= nil then
+        words[#words + 1] = 'wsonly1'
     end
 
     return #words > 0 and table.concat(words, ',') or '-'
@@ -1423,7 +1477,9 @@ end
 -- (2026-11-29) withEco: the addon reads the ecosystem argument (o) of ENEMY_ECOSYSTEM (catm "jmfso")
 -- (2026-12-03) withHealer: the addon knows the target HEALER, the Healer role conditions and the immunity argument (i) of
 -- IMMUNE_TO / NOT_IMMUNE_TO (catm "jmfsoh"); offered with this map server (R.healerReady)
-local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer)
+-- (Gambits-only plan) withGo: the addon knows pet rows and weapon skill rows (catm "jmfsohg"): the pet conditions and
+-- SC_PARTNER_READY are offered, with this map server (R.petReady / R.wsReady)
+local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo)
     local engineOk = R.engineReady == nil or R.engineReady()
     local healerOk = withHealer and R.healerReady ~= nil and R.healerReady()
     local engine2Ok = R.engine2Ready == nil or R.engine2Ready()
@@ -1463,7 +1519,10 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             or (R.LOGIC_NAMES ~= nil and R.LOGIC_NAMES[name] and not (withV12 and R.logicReady ~= nil and R.logicReady()))
             or (R.HEALER_NAMES ~= nil and R.HEALER_NAMES[name] and not healerOk)
             -- (2026-12-05) takes physical / magic damage: with the editor that knows the immunity conditions and this map server
-            or (R.DMGTAKE_NAMES ~= nil and R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady ~= nil and R.dmgTakeReady())) then
+            or (R.DMGTAKE_NAMES ~= nil and R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady ~= nil and R.dmgTakeReady()))
+            or (R.PET_COND_NAMES ~= nil and R.PET_COND_NAMES[name] and not (withGo and R.petReady ~= nil and R.petReady()))
+            or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
+            or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady())) then
             -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server; 2026-11-30: the roll conditions too;
             -- 2026-12-01: lucky / not lucky and the role conditions too)
         elseif spec == 'ja' then
@@ -1759,11 +1818,14 @@ requests.catm = function(player, w)
     -- "j" (version 5) / "jm" (version 6) / "jmf" (version 11) / "jmfs" (version 12): which argument kinds the addon reads
     -- (2026-11-29) "jmfso": as jmfs, and the addon reads the ecosystem argument (o) of ENEMY_ECOSYSTEM
     -- (2026-12-03) "jmfsoh": as jmfso, and the addon knows the Healer role, the target HEALER and the immunity argument (i)
+    -- (Gambits-only plan) "jmfsohg": as jmfsoh, and the addon knows pet rows and weapon skill rows
     local flags = w[4] or ''
-    local v12 = flags == 'jmfs' or flags == 'jmfso' or flags == 'jmfsoh'
+    local go = flags == 'jmfsohg'
+    local healer = flags == 'jmfsoh' or go
+    local v12 = flags == 'jmfs' or flags == 'jmfso' or healer
     local v11 = flags == 'jmf' or v12
-    local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or flags == 'jmfsoh',
-        flags == 'jmfsoh')
+    local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or healer,
+        healer, go)
     lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel)
     replyCatalog(player, w[2], lists, CATM_KINDS)
@@ -1814,11 +1876,6 @@ requests.chk = function(player, w)
 end
 
 -- ---------------------------------------------------------------- (version 5) weapon skill settings (squad_ws.lua)
-local function wsSettings()
-    local ok, W = pcall(require, 'modules/custom/lua/squad_ws')
-    return ok and type(W) == 'table' and W or nil
-end
-
 local function mateInSlot(player, slotText)
     local slot = tonumber(slotText or '')
     for _, m in ipairs(squadOf(player)) do
@@ -1830,51 +1887,42 @@ local function mateInSlot(player, slotText)
     return nil
 end
 
--- the wsg answer for one mate: GSQ|n|ws|slot|JOB|src|ctl|mode|tp|ws|ltp|lws|out|usable|applied|eng, GSQ|n|end|1
-local function replyWs(player, id, W, mate)
-    local trust = mateOut(player, mate.id)
-    local job = trust and trust:getMainJob() or mate.mjob
-    local s = W.resolve(player, mate.id, job)
-    local wsId = W.effectiveWs(s)
-    local usable = '-'
-    if trust and wsId > 0 then
-        local u = W.isUsable(trust, wsId)
-        usable = u == true and 1 or (u == false and 0 or '-')
-    end
-
-    local applied = W.applied(player, mate, trust)
-    G.reply(player, id, 'ws', mate.slot, jobName(job), ({ custom = 'c', default = 'd', legacy = 'l' })[s.source],
-        s.noEngine and 1 or s.control, s.mode, s.tp, s.ws, s.legacyTp, s.legacyWs, trust and 1 or 0, usable,
-        applied == nil and '-' or (applied and 1 or 0), W.engineReady() and 1 or 0)
-    G.reply(player, id, 'end', 1)
+-- (owner, 2026-12-07, the sweep) the Weapon Skills settings are gone (Control, Mode, TP, the chosen weapon skill; the file
+-- squad_ws.lua): when a member uses a weapon skill, and which one, are the weapon skill rules of its Rule Set. The three
+-- requests of the old panel answer that; "wsl" (the weapon skills a called member can use now) stays, for the editor's
+-- "Weapon skill: <name>" rule.
+local function wsGone(player, w)
+    G.reply(player, w[2], 'err', 'gone', 'the Weapon Skills settings are gone: a weapon skill rule in the Rule Set says when and which')
 end
 
-requests.wsg = function(player, w)
-    local W, mate = wsSettings(), mateInSlot(player, w[3])
-    if W == nil then
-        G.reply(player, w[2], 'err', 'server', 'the weapon skill settings file is missing on the server')
-    elseif mate == nil then
-        G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
-    else
-        replyWs(player, w[2], W, mate)
-    end
-end
+requests.wsg = wsGone
+requests.wss = wsGone
+requests.wsa = wsGone
 
+-- the ids and names of the weapon skills a called member can use now (nil: this map server cannot list them)
+local function usableWeaponSkills(trust)
+    local fn = rawget(_G, 'GetSquadWeaponSkillIds')
+    if trust == nil or type(fn) ~= 'function' then
+        return nil
+    end
+
+    local ok, list = pcall(fn, trust)
+    return (ok and type(list) == 'table') and list or nil
+end
 -- the weapon skill names a reply carries: letters, digits and _ only ("Tachi: Enpi" -> Tachi_Enpi)
 function G.wsWireName(name)
     return (string.gsub(string.gsub(tostring(name or ''), ' ', '_'), '[^%w_]', ''))
 end
 
 requests.wsl = function(player, w)
-    local W, mate = wsSettings(), mateInSlot(player, w[3])
-    if W == nil or mate == nil then
-        G.reply(player, w[2], 'err', W == nil and 'server' or 'missing', W == nil and 'the weapon skill settings file is missing on the server'
-            or 'no squad mate in that slot')
+    local mate = mateInSlot(player, w[3])
+    if mate == nil then
+        G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
         return
     end
 
     local trust = mateOut(player, mate.id)
-    local list = trust and W.usableIds(trust)
+    local list = trust and usableWeaponSkills(trust)
     if trust == nil then
         G.reply(player, w[2], 'err', 'notout', 'call the squad mate first; its weapon skills depend on what it holds now')
         return
@@ -1906,70 +1954,6 @@ requests.wsl = function(player, w)
 
     flush()
     G.reply(player, w[2], 'end', lines, #list)
-end
-
-requests.wss = function(player, w)
-    local W, mate = wsSettings(), mateInSlot(player, w[3])
-    if W == nil or mate == nil then
-        G.reply(player, w[2], 'err', W == nil and 'server' or 'missing', W == nil and 'the weapon skill settings file is missing on the server'
-            or 'no squad mate in that slot')
-        return
-    end
-
-    local s = { control = tonumber(w[4] or ''), mode = tonumber(w[5] or ''), tp = tonumber(w[6] or ''), ws = tonumber(w[7] or '') }
-    local value, why = W.encode(s)
-    if value == nil then
-        G.reply(player, w[2], 'err', 'badreq', why)
-        return
-    end
-
-    if s.control == 1 and not W.engineReady() then
-        G.reply(player, w[2], 'err', 'engine', 'Custom weapon skills need the updated map server (xi_map)')
-        return
-    end
-
-    if s.ws > 0 then
-        local known = xi and rawget(xi, 'weaponskill')
-        local found = type(known) ~= 'table'
-        for _, v in pairs(type(known) == 'table' and known or {}) do
-            found = found or v == s.ws
-        end
-
-        if not found then
-            G.reply(player, w[2], 'err', 'badreq', 'unknown weapon skill ' .. s.ws)
-            return
-        end
-
-        -- a called mate: the new choice must be one it can use now (a saved choice that stops being usable is kept)
-        local trust = mateOut(player, mate.id)
-        local current = W.resolve(player, mate.id, trust and trust:getMainJob() or mate.mjob)
-        if trust and s.ws ~= current.ws and W.isUsable(trust, s.ws) == false then
-            G.reply(player, w[2], 'err', 'notusable', mate.name .. ' cannot use that weapon skill now')
-            return
-        end
-    end
-
-    local trust = mateOut(player, mate.id)
-    player:setCharVar(W.varName(mate.id, trust and trust:getMainJob() or mate.mjob), value)
-    replyWs(player, w[2], W, mate)
-end
-
-requests.wsa = function(player, w)
-    local W, mate = wsSettings(), mateInSlot(player, w[3])
-    if W == nil or mate == nil then
-        G.reply(player, w[2], 'err', W == nil and 'server' or 'missing', W == nil and 'the weapon skill settings file is missing on the server'
-            or 'no squad mate in that slot')
-        return
-    end
-
-    local trust = mateOut(player, mate.id)
-    if trust == nil then
-        G.reply(player, w[2], 'err', 'notout', 'not called: the saved setting applies when the mate is called')
-        return
-    end
-
-    W.liveApply(player, mate, trust)
-    replyWs(player, w[2], W, mate)
 end
 
 -- ---------------------------------------------------------------- (F13, capability "smn") the Summoner section

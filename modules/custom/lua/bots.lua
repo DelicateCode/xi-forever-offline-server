@@ -1490,7 +1490,8 @@ think = function(bot, token)
         -- (2026-12-06, parity audit gap 9) Actions OFF for this bot (every switch off: SQUAD_IDLE, squad_actions.lua): it stops
         -- following, engaging and keeping its range, as a mate does; it lets go of a fight you are not in
         -- (the switch value is the truth, as squad_actions.lua reads it for a mate: SQUAD_SW_<its id> = 1 is "all off")
-        if bot:getLocalVar('SQUAD_IDLE') == 1 or tonumber(leader:getCharVar(string.format('SQUAD_SW_%d', id))) == 1 then
+        -- (Gambits-only plan, N4) the switches are gone: only SQUAD_IDLE (the idle rest) stops it now
+        if bot:getLocalVar('SQUAD_IDLE') == 1 then
             if bot:isEngaged() and not leader:isEngaged() then
                 BotAttackOff(id)
             end

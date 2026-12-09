@@ -276,9 +276,11 @@ do
     player.own[8453] = true     -- Attuner, unlocked on your own automaton
     fresh()
     check(#PU.record(player, mate).attach == 2, 'what your own character has unlocked counts too')
-    player.vars['SQUAD_AI_12'] = 10 -- role tank (no look needed: a new Role is a new preset at once)
+    -- (Gambits-only plan, N4) the Squads menu Role is gone: a stored Role tank changes nothing (the preset is chosen with
+    -- !squad puppet <slot> preset tank)
+    player.vars['SQUAD_AI_12'] = 10
     rec = PU.record(player, mate)
-    check(rec.preset == 'tank' and rec.rolePreset == 'tank' and table.concat(rec.maneuvers, ',') == '1,4,7', 'role tank: the tank preset and its maneuvers')
+    check(rec.preset == 'melee' and rec.rolePreset == 'melee' and PU.roleOf(player, 12) == 'auto', 'N4: a stored Role tank no longer picks the tank preset')
     allGear = true
     fresh()
     rec = PU.record(player, mate)
@@ -476,17 +478,19 @@ do
     clock = clock + 4; PU.tick(player, trust)
     check(trust.used[4] == 145, 'chance 20%: Thunder again')
     trust.effects[304] = 0
-    player.vars['SQUAD_SW_12'] = 1 + 1 + 2 + 8 -- every switch but ja
+    -- (Gambits-only plan, N4) the switches are gone: a stored "job abilities off" no longer stops a maneuver
+    player.vars['SQUAD_SW_12'] = 1 + 1 + 2 + 8 -- (was: every switch but ja)
     clock = clock + 11; PU.tick(player, trust)
-    check(#trust.used == 4, 'job abilities switched off for her: no maneuver')
+    check(trust.used[5] == 145, 'N4: a stored "job abilities off" is not read: Thunder again')
     player.vars['SQUAD_SW_12'] = nil
+    trust.effects[304] = 0
     trust.effects[xi.effect.OVERLOAD] = 1
     clock = clock + 11; PU.tick(player, trust)
-    check(#trust.used == 4, 'overloaded: no maneuver')
+    check(#trust.used == 5, 'overloaded: no maneuver')
     trust.effects[xi.effect.OVERLOAD] = nil
     trust.vars.SQUAD_IDLE = 1
     clock = clock + 11; PU.tick(player, trust)
-    check(#trust.used == 4, 'stopped by you: no maneuver')
+    check(#trust.used == 5, 'stopped by you: no maneuver')
     trust.vars.SQUAD_IDLE = 0
 
     trust.pet.hpp = 30

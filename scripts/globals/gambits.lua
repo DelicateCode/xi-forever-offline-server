@@ -135,11 +135,19 @@ ai.condition =
     MAGIC_TAKES        = 72, -- (XI: Forever Offline, 2026-12-05) the target takes magic damage (not fully immune)
     ALSO_OUT_OF_COMBAT = 73, -- (XI: Forever Offline, 2026-12-05) marks an "Also out of combat" rule (ooc = true): it runs between fights too
     NOT_ENEMY_ECOSYSTEM = 74, -- (XI: Forever Offline, 2026-12-06) the enemy is NOT of this ecosystem ("not undead -> Drain")
+    HAS_PET            = 75, -- (XI: Forever Offline, Gambits-only plan 2c) the target (the mate itself) has a living pet out
+    NOT_HAS_PET        = 76, -- (XI: Forever Offline, Gambits-only plan 2c) ... has no pet out
+    PET_FIGHTS_ENEMY   = 77, -- (XI: Forever Offline, Gambits-only plan 2c) ... its pet is fighting its enemy
+    NOT_PET_FIGHTS_ENEMY = 78, -- (XI: Forever Offline, Gambits-only plan 2c) ... its pet is out but not on its enemy
+    SC_PARTNER_READY   = 79, -- (XI: Forever Offline, Gambits-only plan 2b) another party member is ready to close a skillchain
+    NOT_IN_MELEE_REACH = 80, -- (XI: Forever Offline, Gambits-only plan) the member is farther from its enemy than its melee reach
+    IN_MELEE_REACH     = 81, -- (XI: Forever Offline, Gambits-only plan) ... within its melee reach
+    REFRESH_EARLY      = 82, -- (XI: Forever Offline, 2026-12-08) marks a "Refresh early" rule (early = true): NOT_STATUS is also true when the effect is about to run out
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)
 ai.SUBJECT_STEP = 0x1000
-ai.subject = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3 }
+ai.subject = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3, PET = 4 } -- (PET: Gambits-only plan 2c, the mate's own pet)
 ai.c = ai.condition
 
 -- Reaction
@@ -154,7 +162,10 @@ ai.reaction =
     ANIM_STRING = 6,
     PACT        = 7, -- (XI: Forever Offline, 2026-11-30) a Blood Pact of a squad Summoner's avatar (squad_pact_rule.h)
     ITEM        = 8, -- (XI: Forever Offline, 2026-12-03) "Use item": a squad mate uses an item on itself (squad_item_rule.lua)
+    PET         = 9, -- (XI: Forever Offline, Gambits-only plan 2c) a pet command of a squad mate (squad_pet_rule.lua)
 }
+-- (XI: Forever Offline, Gambits-only plan 2c) the pet commands of ai.r.PET (the action's argument)
+ai.pet = { CALL = 1, FIGHT = 2, HEEL = 3, REWARD = 4, REPAIR = 5, RELEASE = 6, MANEUVER = 7 }
 ai.r = ai.reaction
 
 -- Select

@@ -1,6 +1,6 @@
--- (2026-11-30, the owner; Discord: a PLD with a Rule Set never healed: its magic switch was off while the card said
--- "Actions ON") under a Rule Set the single action switches are ignored; all off still pauses. squad.lua SQUAD_SWITCHES,
--- run from the file itself.
+-- (owner, 2026-12-08) the action switches, "Melee off" and the "all off" pause are gone for good: nothing in squad.lua reads
+-- a switch any more. (2026-11-30: this file tested SQUAD_SWITCHES.effective, the rule "under a Rule Set the single
+-- switches are ignored"; with the Stock sets every member has a set, and the code went.)
 --   luajit test_squad_switches_ruleset.lua <server root>
 local ROOT = assert(arg[1], 'usage: test_squad_switches_ruleset.lua <server root>')
 local passed, failed = 0, 0
@@ -9,27 +9,16 @@ local f = assert(io.open(ROOT .. '/modules/custom/lua/squad.lua', 'rb'))
 local src = f:read('*a')
 f:close()
 
-local a = assert(src:find('SQUAD_SWITCHES = SQUAD_SWITCHES or {}', 1, true))
-local b = assert(src:find('\nlocal commandObj', a, true))
-SW_ALL = 15
-assert((loadstring or load)(src:sub(a, b), '=squad.lua SQUAD_SWITCHES'))()
-local E, N = SQUAD_SWITCHES.effective, SQUAD_SWITCHES.note
-
--- bits: melee 1, ranged 2, ja 4, magic 8
-check(E(15 - 8, true) == 15, 'Rule Set, magic off: ignored (all on)')
-check(E(15 - 1, true) == 15, 'Rule Set, melee off: ignored')
-check(E(0, true) == 0, 'Rule Set, all off: still the pause')
-check(E(15 - 8, false) == 7, 'job rules, magic off: counts as before')
-check(E(0, false) == 0, 'job rules, all off: as before')
-check(E(15, true) == 15 and E(15, false) == 15, 'all on: all on')
-
-check(N(15 - 8, true) ~= nil, 'note when single switches are ignored')
-check(N(15, true) == nil and N(0, true) == nil and N(7, false) == nil, 'no note when nothing is ignored')
-
--- the spawn uses it before the rules are built, and the sw command for a live mate
-check(src:find('switches = SQUAD_SWITCHES.effective(switches, customSet ~= nil)', 1, true) ~= nil, 'squadSpawn applies it')
-check(src:find("SQUAD_SWITCHES.effective(mask, live ~= nil and live:getLocalVar('SQUAD_RS_LIVE') ~= 0)", 1, true) ~= nil,
-    '!squad sw: melee off on a live mate under a set is ignored too')
+check(src:find('SQUAD_SWITCHES.effective', 1, true) == nil and src:find('SQUAD_SWITCHES.note', 1, true) == nil,
+    'the "switches under a Rule Set" helpers are gone')
+check(src:find('activeSwitches', 1, true) == nil and src:find('switchForAction', 1, true) == nil and src:find('switchesForMob', 1, true) == nil,
+    'no rule is dropped by a switch while a mate\'s rules are built')
+check(src:find('activeBehavior', 1, true) == nil and src:find('behaviorFilter', 1, true) == nil and src:find('ROLE_KEEPS', 1, true) == nil,
+    'no rule is dropped or changed by a Role or a Mode')
+check(src:find("if action == 'sw' or action == 'switch' or action == 'switches' then", 1, true) ~= nil
+    and src:find("if action == 'role' or action == 'mode' then", 1, true) ~= nil, '!squad sw, !squad role and !squad mode still answer (that they are gone)')
+check(src:find('function SQUAD_SWITCHES.stockSets()', 1, true) ~= nil and src:find('function SQUAD_SWITCHES.autoAttack(choice, jobId)', 1, true) ~= nil
+    and src:find('function SQUAD_SWITCHES.wsByRules()', 1, true) ~= nil, 'what is left under that name: the Stock sets, auto-attack and weapon-skills-by-rules answers')
 
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

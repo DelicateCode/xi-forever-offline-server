@@ -56,8 +56,15 @@ R.JOB_IDS =
 -- (needs R.healerReady's map server)
 -- (2026-12-03, squad bags step 5, D14) item = { 'item', NAME }: "Use item" on the mate itself (squad_item_rule.lua; target SELF;
 -- needs R.itemReady's map server)
+-- (Gambits-only plan, phase 2c) pet = { 'pet', COMMAND }: a pet command of the mate itself (R.PET_COMMANDS: CALL, FIGHT, HEEL,
+-- REWARD, REPAIR, RELEASE, MANEUVER; target SELF; a Beastmaster, Dragoon or Puppetmaster set; squad_pet_rule.lua carries it
+-- out by the game's rules; needs R.petReady's map server)
+-- (Gambits-only plan, phase 2b) ws = { 'ws', NAME }: a weapon skill - 'BEST' (the closer that forms the best skillchain when
+-- one is open, else its opening pick) or one by name (xi.weaponskill: SAVAGE_BLADE ...), used on its enemy; the conditions
+-- say when (TP, a skillchain to close, a partner ready to close). Needs R.wsReady's map server. A set with a weapon skill
+-- rule decides every weapon skill of the mate: the automatic ones (skillchain roles, the weapon skill settings) stop.
 local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
-                       pact = true, enweak = false, item = true }
+                       pact = true, enweak = false, item = true, pet = true, ws = true }
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -72,12 +79,160 @@ R.MAX_BURST_TIER = 6
 -----------------------------------
 R.MAX_CONDS = 4
 -- (2026-12-01) ENEMY_TARGET: the one the mate's enemy is attacking (needs R.roleCondReady)
-R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3 }
+-- (Gambits-only plan, phase 2c) PET: the mate's own pet ("Its pet: HP below 50%"); false with no pet out (needs R.petReady)
+R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3, PET = 4 }
 R.SUBJECT_STEP = 0x1000
 -- conditions that do not read a subject (a subject on them would mean nothing)
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
                   PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, ENEMY_ECOSYSTEM = true,
-                  OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true }
+                  OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true, SC_PARTNER_READY = true,
+                  NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true }
+
+-- (Gambits-only plan, phase 2c / 2b) true when xi_map has the pet rows (squad.cpp registers SquadPetRuleEngine) / the weapon
+-- skill rows (SquadWsRuleEngine)
+R.PET_COND_NAMES = { HAS_PET = true, NOT_HAS_PET = true, PET_FIGHTS_ENEMY = true, NOT_PET_FIGHTS_ENEMY = true }
+function R.petReady()
+    return type(rawget(_G, 'SquadPetRuleEngine')) == 'function'
+end
+
+function R.wsReady()
+    return type(rawget(_G, 'SquadWsRuleEngine')) == 'function'
+end
+
+-- (owner, 2026-12-07: weapon skills only by rules) true when xi_map uses no automatic weapon skill for a member whose Rule
+-- Set holds no weapon skill row (local var SQUAD_WS_BYRULES) and has the conditions NOT_IN_MELEE_REACH / IN_MELEE_REACH
+-- (squad.cpp registers SquadWsOnlyRulesEngine)
+R.REACH_NAMES = { NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true }
+function R.wsOnlyReady()
+    return type(rawget(_G, 'SquadWsOnlyRulesEngine')) == 'function'
+end
+
+-- (owner, 2026-12-07, second round) normal attacks are NOT a setting of a Rule Set (r79 had set.attack): they are the
+-- mate's own setting in the Squads menu (!squad autoattack). A set saved on r79 may still carry attack = ...; it is not read.
+
+-- the pet commands (gambits.lua ai.pet) and the jobs that have each: a Beastmaster's jug pet, a Dragoon's wyvern (it only
+-- comes and goes), a Puppetmaster's automaton. A Summoner's avatar is not one of them: its Blood Pact rules and Summoner
+-- settings call and release it.
+R.PET_COMMANDS = { CALL = 1, FIGHT = 2, HEEL = 3, REWARD = 4, REPAIR = 5, RELEASE = 6, MANEUVER = 7 }
+R.PET_COMMAND_ORDER = { 'CALL', 'FIGHT', 'HEEL', 'REWARD', 'REPAIR', 'RELEASE', 'MANEUVER' }
+R.PET_JOBS = {
+    [9]  = { CALL = true, FIGHT = true, HEEL = true, REWARD = true, RELEASE = true },
+    [14] = { CALL = true, RELEASE = true },
+    -- (pets wholly in Gambits) a Summoner's avatar: call the one of its Summoner settings, send it at the enemy, call it
+    -- back, release it. With a pet command in its set, the settings no longer call, send or release it by themselves.
+    [15] = { CALL = true, FIGHT = true, HEEL = true, RELEASE = true },
+    [18] = { CALL = true, FIGHT = true, HEEL = true, REPAIR = true, RELEASE = true, MANEUVER = true },
+}
+
+-- (owner, 2026-12-07: which pet, which maneuver) a pet command may name what it is for: "CALL__TIGER_FAMILIAR" (a
+-- Beastmaster's jug pet), "CALL__GARUDA" (a Summoner's avatar), "MANEUVER__LIGHT" (a Puppetmaster's maneuver). Without a
+-- name: the jug of its level / the avatar of its Summoner settings / the next missing maneuver of its puppet setup.
+-- The engine gets command + 16 * index (R.petArg): jug pets 1.., avatars 101.., maneuvers 1-8.
+R.PET_JUG_NAMES = { 'COURIER_CARRIE', 'HARE_FAMILIAR', 'SHEEP_FAMILIAR', 'CRAB_FAMILIAR', 'TIGER_FAMILIAR', 'FLOWERPOT_BILL', 'FLYTRAP_FAMILIAR',
+                    'LIZARD_FAMILIAR', 'MAYFLY_FAMILIAR', 'EFT_FAMILIAR', 'BEETLE_FAMILIAR', 'ANTLION_FAMILIAR', 'MITE_FAMILIAR', 'KEENEARED_STEFFI',
+                    'LULLABY_MELODIA', 'FLOWERPOT_BEN', 'SABER_SIRAVARDE', 'SHELLBUSTER_OROB', 'COLDBLOOD_COMO', 'VORACIOUS_AUDREY', 'AMBUSHER_ALLIE',
+                    'PANZER_GALAHAD', 'LIFEDRINKER_LARS', 'CHOPSUEY_CHUCKY', 'AMIGO_SABOTENDER' } -- (pets_data.lua D.jugList, the same order)
+R.PET_AVATAR_NAMES = { 'CARBUNCLE', 'IFRIT', 'TITAN', 'LEVIATHAN', 'GARUDA', 'SHIVA', 'RAMUH', 'FENRIR' } -- (squad_summoner.lua S.AVATARS)
+R.PET_MANEUVER_NAMES = { 'FIRE', 'ICE', 'WIND', 'EARTH', 'THUNDER', 'WATER', 'LIGHT', 'DARK' }           -- (squad_puppet.lua PU.ELEMENTS)
+R.PET_AVATAR_BASE = 100
+R.PET_WHICH_STEP = 16
+
+-- "CALL__GARUDA" -> 'CALL', 'GARUDA'; "CALL" -> 'CALL', nil
+function R.petSplit(name)
+    if type(name) ~= 'string' then
+        return name, nil
+    end
+
+    local cmd, which = string.match(name, '^(%u+)__([%u%d_]+)$')
+    if cmd ~= nil then
+        return cmd, which
+    end
+
+    return name, nil
+end
+
+local function indexOf(list, value)
+    for i, v in ipairs(list) do
+        if v == value then
+            return i
+        end
+    end
+
+    return nil
+end
+
+-- the index a named choice has for the engine, and the job (number) it belongs to; nil when the command takes no such name
+function R.petWhich(cmd, which)
+    if cmd == 'CALL' then
+        local jug = indexOf(R.PET_JUG_NAMES, which)
+        if jug then
+            return jug, 9
+        end
+
+        local avatar = indexOf(R.PET_AVATAR_NAMES, which)
+        if avatar then
+            return R.PET_AVATAR_BASE + avatar, 15
+        end
+    elseif cmd == 'MANEUVER' then
+        local e = indexOf(R.PET_MANEUVER_NAMES, which)
+        if e then
+            return e, 18
+        end
+    end
+
+    return nil
+end
+
+-- the number the engine carries for a pet command: command, or command + 16 * index for a named one; nil = unknown
+function R.petArg(name)
+    local cmd, which = R.petSplit(name)
+    local id = R.PET_COMMANDS[cmd]
+    if id == nil then
+        return nil
+    elseif which == nil then
+        return id
+    end
+
+    local index = R.petWhich(cmd, which)
+    return index and (id + R.PET_WHICH_STEP * index) or nil
+end
+
+function R.petProblem(name, target)
+    local cmd, which = R.petSplit(name)
+    if R.PET_COMMANDS[cmd] == nil then
+        return 'unknown pet command ' .. tostring(name) .. ' (CALL, FIGHT, HEEL, REWARD, REPAIR, RELEASE or MANEUVER)'
+    elseif which ~= nil and R.petWhich(cmd, which) == nil then
+        return string.format('%s takes no "%s": a jug pet or an avatar for CALL, an element for MANEUVER', cmd, which)
+    elseif not R.petReady() then
+        return 'pet commands need the updated map server (xi_map, Gambits-only plan)'
+    elseif target ~= 'SELF' then
+        return 'a pet command is the mate\'s own: its target must be SELF'
+    end
+
+    return nil
+end
+
+-- a weapon skill by name: its id, or nil. 'BEST' is 0 (the engine picks).
+function R.wsId(name)
+    if name == 'BEST' then
+        return 0
+    end
+
+    local ids = type(xi) == 'table' and rawget(xi, 'weaponskill') or nil
+    return type(ids) == 'table' and ids[name] or nil
+end
+
+function R.wsProblem(name, target)
+    if not R.wsReady() then
+        return 'weapon skill rules need the updated map server (xi_map, Gambits-only plan)'
+    elseif target ~= 'SELF' and target ~= 'TARGET' then
+        return 'a weapon skill rule goes on the mate\'s enemy: its target must be SELF or TARGET'
+    elseif name ~= 'BEST' and type(xi) == 'table' and type(rawget(xi, 'weaponskill')) == 'table' and R.wsId(name) == nil then
+        return 'unknown weapon skill ' .. tostring(name)
+    end
+
+    return nil
+end
 
 -- (F22 / F20 / F21 / F10 / F18) true when xi_map has the feedback batch's engine (squad.cpp registers SquadCondSubjectEngine)
 function R.subjectReady()
@@ -243,6 +398,15 @@ R.CONDITIONS =
     --               fighting the party there (not the ones only standing near), e.g. { hp_above = 30, cmp = 'AT_LEAST', count = 3 }
     PARTY_COUNT = 'pcount',
     ENEMY_COUNT = 'ecount',
+    -- (Gambits-only plan, phase 2c) the subject (the mate itself) has / has no living pet out; its pet is / is not fighting
+    -- the mate's enemy (NOT_ only with a pet out and an enemy to send it at). R.petReady
+    HAS_PET = 'none', NOT_HAS_PET = 'none', PET_FIGHTS_ENEMY = 'none', NOT_PET_FIGHTS_ENEMY = 'none',
+    -- (Gambits-only plan, phase 2b) another party member is ready to close a skillchain the mate opens now (1000 TP, near the
+    -- enemy, a weapon skill; a player counts with the TP). R.wsReady
+    SC_PARTNER_READY = 'none',
+    -- (ranged attacks as a Stock row) the member stands farther from its enemy than its melee reach / within it; false with
+    -- no enemy. "Enemy: I am out of melee reach -> Ranged attack". R.wsOnlyReady
+    NOT_IN_MELEE_REACH = 'none', IN_MELEE_REACH = 'none',
 }
 
 -- (F2) the comparisons of a count, as the engine numbers them (squad_threat.h CountMatches)
@@ -529,7 +693,15 @@ R.REFUSED_CONDITIONS =
     VAL_URIEL_CHECK = 'it is a special check for one trust and assumes its master is in battle',
     WAKE            = 'it is the engine\'s mark for a rule that may wake a resting mate: set wake = true on the rule instead', -- (F18)
     ALSO_OUT_OF_COMBAT = 'it is the engine\'s mark for a rule that also runs between fights: set ooc = true on the rule instead', -- (2026-12-05)
+    REFRESH_EARLY   = 'it is the engine\'s mark for a rule that recasts before its effect runs out: set early = true on the rule instead', -- (2026-12-08)
 }
+
+-- (2026-12-08, owner S5) early = true: "Refresh early": a rule that casts a spell when a status is missing also casts it when
+-- that status is about to run out (within the spell's cast time + 2 s), so the effect never drops. Only for a spell or family
+-- action. Needs the xi_map that registers SquadRefreshEarlyEngine.
+function R.earlyReady()
+    return type(rawget(_G, 'SquadRefreshEarlyEngine')) == 'function'
+end
 
 -- (2026-12-05, Discord Tetsu / Akiraheaven) ooc = true: "Also out of combat": the rule runs in fights as before AND between
 -- fights (as an "Out of combat" rule does there). Needs the xi_map that registers SquadAlsoOocEngine.
@@ -618,6 +790,18 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, 2026-12-05)'
     end
 
+    if R.PET_COND_NAMES[name] and not R.petReady() then
+        return name .. ' needs the updated map server (xi_map, Gambits-only plan: pets)'
+    end
+
+    if name == 'SC_PARTNER_READY' and not R.wsReady() then
+        return name .. ' needs the updated map server (xi_map, Gambits-only plan: weapon skills)'
+    end
+
+    if R.REACH_NAMES[name] and not R.wsOnlyReady() then
+        return name .. ' needs the updated map server (xi_map, Gambits-only plan: melee reach)'
+    end
+
     -- (F22) the subject: only the keys 1, 2, of and (2026-12-01) orPrev
     for k in pairs(cond) do
         if k ~= 1 and k ~= 2 and k ~= 'of' and k ~= 'orPrev' then
@@ -646,6 +830,10 @@ local function conditionProblem(cond)
 
         if cond.of == 'ENEMY_TARGET' and not R.roleCondReady() then
             return 'a condition about ENEMY_TARGET needs the updated map server (xi_map, 2026-12-01)'
+        end
+
+        if cond.of == 'PET' and not R.petReady() then
+            return 'a condition about PET needs the updated map server (xi_map, Gambits-only plan: pets)'
         end
 
         if cond.of ~= 'TARGET' then
@@ -1076,10 +1264,38 @@ function R.ruleProblems(rule)
         end
     end
 
+    if rule.early ~= nil then
+        if type(rule.early) ~= 'boolean' then
+            out[#out + 1] = 'early must be true or false'
+        elseif rule.early and not R.earlyReady() then
+            out[#out + 1] = 'Refresh early needs the updated map server (xi_map, 2026-12-08)'
+        elseif rule.early and not (type(rule.action) == 'table' and (rule.action[1] == 'spell' or rule.action[1] == 'family')) then
+            out[#out + 1] = 'Refresh early is for a rule that casts a spell'
+        end
+    end
+
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact|item, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak|enweak }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak|enweak }'
+    elseif action[1] == 'pet' then
+        problem = 'action pet needs a NAME'
+        if isName(action[2]) then
+            problem = R.petProblem(action[2], rule.target)
+        end
+
+        if problem then
+            out[#out + 1] = problem
+        end
+    elseif action[1] == 'ws' then
+        problem = 'action ws needs a NAME (BEST or a weapon skill)'
+        if isName(action[2]) then
+            problem = R.wsProblem(action[2], rule.target)
+        end
+
+        if problem then
+            out[#out + 1] = problem
+        end
     elseif action[1] == 'item' then
         problem = R.itemProblem(action[2], rule.target)
         if problem then
@@ -1151,6 +1367,7 @@ function R.setProblems(set)
         out[#out + 1] = 'readonly must be true or false'
     end
 
+
     if type(set.rules) ~= 'table' or #set.rules == 0 then
         out[#out + 1] = 'rules must list at least one rule'
     elseif #set.rules > R.MAX_RULES then
@@ -1165,6 +1382,20 @@ function R.setProblems(set)
             -- (2026-11-30) a Blood Pact belongs to a Summoner's set
             if type(rule) == 'table' and type(rule.action) == 'table' and rule.action[1] == 'pact' and set.job ~= 'SMN' then
                 out[#out + 1] = string.format('rule %d: a Blood Pact rule needs a Summoner (SMN) set', i)
+            end
+
+            -- (Gambits-only plan, phase 2c) a pet command belongs to a job with that pet
+            if type(rule) == 'table' and type(rule.action) == 'table' and rule.action[1] == 'pet' then
+                local jobPets = R.PET_JOBS[R.JOB_IDS[set.job] or 0]
+                local petCmd, petWhich = R.petSplit(rule.action[2])
+                local _, whichJob = R.petWhich(petCmd, petWhich)
+                if jobPets == nil then
+                    out[#out + 1] = string.format('rule %d: a pet command needs a Beastmaster, Dragoon, Summoner or Puppetmaster set', i)
+                elseif R.PET_COMMANDS[petCmd] ~= nil and not jobPets[petCmd] then
+                    out[#out + 1] = string.format('rule %d: %s has no pet command %s', i, set.job, tostring(petCmd))
+                elseif whichJob ~= nil and whichJob ~= R.JOB_IDS[set.job] then
+                    out[#out + 1] = string.format('rule %d: %s is not a choice for a %s', i, tostring(petWhich), set.job)
+                end
             end
 
             if type(rule) == 'table' then
@@ -1364,6 +1595,24 @@ function R.unusableReason(rule, m)
         if m.level < need then
             return string.format('%s needs level %d', name, need)
         end
+    elseif kind == 'pet' then
+        -- (Gambits-only plan, phase 2c) its main job has that pet command, and the map server runs pet rows
+        local jobPets = R.PET_JOBS[m.job or 0]
+        local petCmd, petWhich = R.petSplit(name)
+        local _, whichJob = R.petWhich(petCmd, petWhich)
+        if whichJob ~= nil and whichJob ~= m.job then
+            return string.format('%s is not a choice for its main job', tostring(petWhich))
+        elseif jobPets == nil or not jobPets[petCmd] then
+            return string.format('%s is not a pet command of its main job', tostring(name))
+        elseif not R.petReady() then
+            return 'pet commands need the updated map server (xi_map)'
+        end
+    elseif kind == 'ws' then
+        if not R.wsReady() then
+            return 'weapon skill rules need the updated map server (xi_map)'
+        elseif R.wsId(name) == nil then
+            return 'unknown weapon skill ' .. tostring(name)
+        end
     end
 
     return nil
@@ -1445,6 +1694,7 @@ function R.markLive(mob, master, mateId, jobId, set, fb, dropped)
     end
 
     mob:setLocalVar('SQUAD_RS_MARK', 1)
+    mob:setLocalVar('SQUAD_RS_STOCK', 0) -- (R.forMob sets it to 1 when the Stock set of the job is put in)
     mob:setLocalVar('SQUAD_RS_LIVE', set and set.num or 0)
     mob:setLocalVar('SQUAD_RS_LIVEH', set and R.idHash(set.id) or 0)
     mob:setLocalVar('SQUAD_RS_LIVEF', set and R.fingerprint(set) or 0)
@@ -1509,6 +1759,12 @@ function R.liveStatus(player, mate, trust, store)
     if s.live > 0 then
         liveSet = findByHash(store, trust:getLocalVar('SQUAD_RS_LIVEH'))
         s.liveName = liveSet and liveSet.name or '?'
+    elseif trust:getLocalVar('SQUAD_RS_STOCK') == 1 then
+        -- (Gambits-only plan, phase 2) no set of its own: the Stock set of its job runs (the state stays 'job' / 'fallback'
+        -- for older menus; the name tells a newer one what "job rules" are now)
+        s.stock = true
+        local stock = R.stockSet(s.liveJob)
+        s.liveName = stock and stock.name or ('Stock ' .. R.jobName(s.liveJob))
     end
 
     local pending = nil
@@ -1558,8 +1814,88 @@ function R.panelLine(player, mate, trust, store, jobName)
         clean(s.selName), s.fb, s.dropped, s.liveJob ~= 0 and clean(jobName and jobName(s.liveJob) or R.jobName(s.liveJob)) or '-'), s
 end
 
--- squad.lua calls this while a mate spawns. Returns the set to apply (with only the usable rules) or nil for the
--- mate's normal job rules.
+-- ---------------------------------------------------------------- the default (Stock) Rule Set of a job
+-- (Gambits-only plan, phase 2) squad_default_sets.lua holds one Rule Set per main job, made from the Gambits editor's Stock
+-- starters (kit dev/gambits-v2-squad/make_squad_default_sets.lua): what a member runs when no Rule Set is chosen for it.
+-- Returns { num = 0, id = 'stock.WAR', name = 'Stock Warrior', job = 'WAR', stock = true, rules = { ... } } or nil (no file,
+-- no set for that job). A rule this server cannot read (an older map server) is left out and logged once; a set is never
+-- refused as a whole, so one unknown row cannot take the job's whole behaviour away. Read again at every call, like the
+-- saved sets, so a changed file applies with Apply now.
+R.DEFAULTS_MODULE = 'modules/custom/lua/squad_default_sets'
+R.DEFAULTS_FORMAT = 'xifo-default-sets'
+local lastStockProblems = ''
+function R.stockSet(jobId)
+    local job = type(jobId) == 'number' and R.jobName(jobId) or jobId
+    if R.JOB_IDS[job] == nil then
+        return nil
+    end
+
+    package.loaded[R.DEFAULTS_MODULE] = nil
+    local ok, data = pcall(require, R.DEFAULTS_MODULE)
+    package.loaded[R.DEFAULTS_MODULE] = nil
+    if not ok or type(data) ~= 'table' or data.format ~= R.DEFAULTS_FORMAT or type(data.sets) ~= 'table' then
+        local text = 'squad_default_sets.lua could not be read: ' .. tostring(ok and 'not a default-sets file' or data)
+        if text ~= lastStockProblems then
+            print('[squad] Rule Sets: ' .. text)
+            lastStockProblems = text
+        end
+
+        return nil
+    end
+
+    local entry = data.sets[job]
+    if type(entry) ~= 'table' or type(entry.rules) ~= 'table' then
+        return nil
+    end
+
+    local set = { format = R.SET_FORMAT, version = R.VERSION, num = 0, id = 'stock.' .. job, name = entry.name or ('Stock ' .. job),
+                  job = job, stock = true, readonly = true, smnSettings = entry.smnSettings, rules = {} }
+
+    local problems = {}
+    for i, rule in ipairs(entry.rules) do
+        local why = R.ruleProblems(rule)
+        if #why == 0 and type(rule.action) == 'table' and rule.action[1] == 'pact' and job ~= 'SMN' then
+            why = { 'a Blood Pact rule needs a Summoner (SMN) set' }
+        end
+
+        if #why == 0 and type(rule.action) == 'table' and rule.action[1] == 'pet'
+            and not (R.PET_JOBS[R.JOB_IDS[job]] or {})[(R.petSplit(rule.action[2]))] then
+            why = { job .. ' has no pet command ' .. tostring(rule.action[2]) }
+        end
+
+        if #why == 0 then
+            set.rules[#set.rules + 1] = rule
+        else
+            problems[#problems + 1] = string.format('%s rule %d left out: %s', set.name, i, table.concat(why, '; '))
+        end
+    end
+
+    local text = table.concat(problems, '\n')
+    if text ~= '' and text ~= lastStockProblems then
+        print('[squad] Rule Sets: ' .. string.gsub(text, '\n', '\n[squad] Rule Sets: '))
+        lastStockProblems = text
+    end
+
+    return set
+end
+
+-- The Stock set of a member's main job with only the rules it can use now (level, sub job, abilities): set, dropped count;
+-- nil when the job has no Stock set. The set may hold no rule at all (a Beastmaster without a sub job): the member then
+-- only fights, and the built-in lists are still not used.
+function R.stockFor(m)
+    local stock = R.stockSet(m.job)
+    if stock == nil then
+        return nil, 0
+    end
+
+    local usable, dropped = R.usableRules(stock, m)
+    stock.rules = usable
+    return stock, #dropped
+end
+
+-- squad.lua calls this while a mate spawns. Returns the set to apply (with only the usable rules): the Rule Set chosen for
+-- the mate, else the Stock set of its main job (set.stock = true). nil only when there is no Stock set either (the file
+-- is missing): the built-in job rules then run, as before.
 function R.forMob(mob)
     local master = mob:getMaster()
     local mateId = mob:getLocalVar('SQUAD_ID')
@@ -1568,33 +1904,42 @@ function R.forMob(mob)
     end
 
     local jobId = mob:getMainJob()
-    local set, reason = R.resolve(master, mateId, jobId)
-    if set == nil then
-        if reason ~= nil then
-            tell(master, string.format('Squad: the Rule Set chosen for your %s squad mate is %s, so it uses its job rules. See !squad ruleset.',
-                R.jobName(jobId), reason == 'replaced' and 'now a different set' or 'no longer usable'))
-        end
-
-        R.markLive(mob, master, mateId, jobId, nil, reason == 'replaced' and R.LIVE_FB.REPLACED
-            or (reason ~= nil and R.LIVE_FB.GONE or R.LIVE_FB.NONE), 0)
-        return nil
-    end
-
     -- owner = the player whose merits count for merit abilities (U13)
     local m = { job = jobId, level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
                 owner = master }
+    local function stock(fb, droppedOfChosen)
+        local set, dropped = R.stockFor(m)
+        -- (2026-12-08) the Stock set's own left-out rows are not counted as "skipped": it holds rows for several sub jobs and
+        -- levels by design (/NIN, /WAR, /THF ...), so every mate would carry a "(2 rules skipped)" warning in the Squads
+        -- menu for rows that were never meant for it. Rows of a set the player chose still count (droppedOfChosen).
+        R.markLive(mob, master, mateId, jobId, nil, fb, droppedOfChosen or 0)
+        mob:setLocalVar('SQUAD_RS_STOCK', set and 1 or 0)
+        return set
+    end
+
+    local set, reason = R.resolve(master, mateId, jobId)
+    if set == nil then
+        if reason ~= nil then
+            tell(master, string.format('Squad: the Rule Set chosen for your %s squad mate is %s, so it uses the Stock set. See !squad ruleset.',
+                R.jobName(jobId), reason == 'replaced' and 'now a different set' or 'no longer usable'))
+        end
+
+        return stock(reason == 'replaced' and R.LIVE_FB.REPLACED or (reason ~= nil and R.LIVE_FB.GONE or R.LIVE_FB.NONE))
+    end
+
     local usable, dropped = R.usableRules(set, m)
     for _, d in ipairs(dropped) do
         print(string.format('[squad] Rule Sets: mate %d, set %s rule %d left out this call: %s', mateId, set.id, d[1], d[2]))
     end
 
     if #usable == 0 then
-        print(string.format('[squad] Rule Sets: mate %d, set %s has no rule it can use; its job rules are used', mateId, set.id))
-        tell(master, string.format('Squad: Rule Set %d (%s) has no rule your %s squad mate can use at level %d, so it uses its job rules.',
+        print(string.format('[squad] Rule Sets: mate %d, set %s has no rule it can use; the Stock set is used', mateId, set.id))
+        tell(master, string.format('Squad: Rule Set %d (%s) has no rule your %s squad mate can use at level %d, so it uses the Stock set.',
             set.num, set.name, R.jobName(jobId), m.level))
-        R.markLive(mob, master, mateId, jobId, nil, R.LIVE_FB.UNUSABLE, #dropped)
-        return nil
+        return stock(R.LIVE_FB.UNUSABLE, #dropped)
     end
+
+    mob:setLocalVar('SQUAD_RS_STOCK', 0)
 
     R.markLive(mob, master, mateId, jobId, set, R.LIVE_FB.NONE, #dropped)
     if #dropped == 0 then

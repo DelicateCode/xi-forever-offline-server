@@ -70,7 +70,8 @@ check(has(trustC, 'if (AttackedByAnyFoe(POwner, PTarget))'), 'D4 dropped: a mate
 -- D6 ------------------------------------------------------------------------------------------------------------------
 check(has(squad, 'SQUAD_MELEE_OFF_YALMS = 15'), 'D6: 15 yalms')
 local _, offUses = squad:gsub('setMobMod%(xi%.mobMod%.TRUST_DISTANCE, SQUAD_MELEE_OFF_YALMS%)', '')
-check(offUses == 2, 'D6: both melee-off places use it, got ' .. offUses)
+-- (owner, 2026-12-07) the call no longer moves a mate with attacks off (Range alone decides); the other place is the dead !squad sw branch
+check(offUses == 0, 'D6: nothing moves a mate for attacks off any more (the old !squad sw body is gone too), got ' .. offUses)
 check(not squad:find('== 0 then\n%s*[%w:]+setMobMod%(xi%.mobMod%.TRUST_DISTANCE, xi%.trust%.movementType%.MID_RANGE%)'),
     'D6: no melee-off MID_RANGE (6 yalms) left (the Bard\'s own job default stays)')
 check(has(space, 'S.cure   = 23'), 'healer cure-reach step-in follows the new reach (23)')

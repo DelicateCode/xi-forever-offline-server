@@ -84,6 +84,32 @@ auto HasStatusEffectTier(const CBattleEntity* target, uint32 arg) -> bool
     return found;
 }
 
+// XI: Forever Offline (2026-12-08, "Refresh early"): the effect (and tier) of a status condition is on the target and every
+// copy of it runs out within "within". A permanent effect (no duration) never does.
+auto StatusRunsOutWithin(const CBattleEntity* target, uint32 arg, const timer::duration within) -> bool
+{
+    const auto effect = static_cast<xi::StatusEffect>(arg & 0xFFFF);
+    const auto tier   = static_cast<uint16>(arg >> 16);
+    const auto now    = timer::now();
+    bool       found  = false;
+    bool       lasts  = false;
+    target->StatusEffectContainer->ForEachEffect([&](CStatusEffect& PEffect)
+                                                 {
+                                                     if (PEffect.GetStatusID() != effect || PEffect.isDeleted() || (tier != 0 && PEffect.GetTier() != tier))
+                                                     {
+                                                         return;
+                                                     }
+
+                                                     found               = true;
+                                                     const auto duration = PEffect.GetDuration();
+                                                     if (duration <= timer::duration::zero() || PEffect.GetStartTime() + duration - now > within)
+                                                     {
+                                                         lasts = true;
+                                                     }
+                                                 });
+    return found && !lasts;
+}
+
 // XI: Forever Offline (2026-12-06, Discord PikaFox, R17) "Best Enspell for its weakness" (EN_MOB_WEAKNESS): the Enspell of
 // the element the mate's enemy is weakest to, or nothing. Nothing without an enemy (between fights, in the support pass, the
 // battle target is none: EnSpellAgainstTargetWeakness read its resistances through a null pointer), and nothing while that
@@ -238,7 +264,9 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
         magic += action.reaction == G_REACTION::MA ? 1 : 0;
         // (2026-11-30) a Blood Pact counts as an ability: an "Out of combat" pact rule (a Ward between fights) runs there too
         // (2026-12-03) so does "Use item" (a juice before the next pull)
-        abilities += (action.reaction == G_REACTION::JA || action.reaction == G_REACTION::PACT || action.reaction == G_REACTION::ITEM) ? 1 : 0;
+        // (Gambits-only plan, phase 2c) so does a pet command (the automaton is called between fights)
+        abilities += (action.reaction == G_REACTION::JA || action.reaction == G_REACTION::PACT || action.reaction == G_REACTION::ITEM ||
+                      action.reaction == G_REACTION::PET) ? 1 : 0;
     }
 
     const auto target  = static_cast<uint16_t>(gambit.target_selector);
@@ -455,6 +483,7 @@ auto CGambitsContainer::AddGambit(const Gambit_t& gambit) -> std::string
         stored.role_exclude    = static_cast<uint8>(((raw >> 12) & 0x0F) | ((raw & 0x80) != 0 ? 16 : 0));
     }
     gambits.emplace_back(std::move(stored));
+    m_wsRuleFlags = -1;
     return gambits.back().identifier;
 }
 
@@ -465,6 +494,7 @@ void CGambitsContainer::RemoveGambit(const std::string& id)
                   {
                       return gambit.identifier == id;
                   });
+    m_wsRuleFlags = -1;
 
     const auto prefix = fmt::format("{}:", id);
     std::erase_if(m_timerConditionLastTrigger, [&](const auto& kv)
@@ -476,6 +506,7 @@ void CGambitsContainer::RemoveGambit(const std::string& id)
 void CGambitsContainer::RemoveAllGambits()
 {
     gambits.clear();
+    m_wsRuleFlags = -1;
     m_timerConditionLastTrigger.clear();
     m_AreaGuard.Clear();
     m_sataFollowUp    = false; // (XI: Forever Offline: a new set of rules starts without a pending weapon skill)
@@ -542,6 +573,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // weapon skill is tried on every tick until it goes or the window closes, not on the rules' 2-3 s cadence. Only the
     // weapon skill: the rules keep their cadence. Armed only for squad mates whose Rule Set pairs the two.
     // (B3b: none of this out of combat: the support pass below runs only the support rules)
+    // (2026-12-08) the normal attacks paused for a paired Sneak/Trick Attack come back once its weapon skill is no longer
+    // pending, and in any case after sata::AttackPauseMs
+    ResumeAttacksAfterSata(tick);
+
     if (m_sataFollowUp && !supportOnly)
     {
         const bool hasEffect = POwner->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SneakAttack, xi::StatusEffect::TrickAttack });
@@ -555,16 +590,26 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         switch (sata::NextFollowUp(true, tick > m_sataFollowUpUntil, locked, hasEffect, static_cast<uint16>(POwner->health.tp)))
         {
             case sata::FollowUp::TryWeaponSkill:
-                if (TryTrustSkill())
+                // (2026-12-08, Discord Tetsu) Sneak Attack + Trick Attack: the other of the two first, when it can be used
+                // now; the weapon skill then follows that one (this same case, a moment later)
+                if (TryStackSata(tick))
+                {
+                    co_return;
+                }
+
+                // (owner, 2026-12-07) weapon skills by rules: the first weapon skill rule that holds now, not the old settings
+                if (WeaponSkillsByRules() ? RuleWeaponSkillNow(true) : TryTrustSkill())
                 {
                     WithdrawSataAfterWeaponSkill(POwner->GetBattleTarget()); // (R: only if the effect is not on)
                     m_sataFollowUp = false;
+                    ResumeAttacksAfterSata(tick); // (the weapon skill state is entered: the next swing comes after it)
                     m_lastAction   = tick + static_cast<std::chrono::milliseconds>(xirand::GetRandomNumber(2000, 3000));
                     co_return;
                 }
                 break; // (not yet: range, target ...; the usual cadence below may still act this tick)
             case sata::FollowUp::Expire:
                 m_sataFollowUp = false;
+                ResumeAttacksAfterSata(tick);
                 // (2026-11-23, final batch I-C fallback) the effect is not there (paralyzed, or a hit used it): the closing
                 // weapon skill is tried now, not on the next rules pass, so a late use that fails still closes in time
                 // (closer openings only: At TP and other paired uses keep the rules pass, as before)
@@ -634,7 +679,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     }
 
     // XI: Forever Offline: a script can hold the stock weapon skills (trust_hold.h); the gambits below still run
-    if (!supportOnly && !tpRuleHold && POwner->health.tp >= 1000 && !controller->ScriptHolds(trust_hold::HoldWeaponSkill) && TryTrustSkill())
+    // XI: Forever Offline (Gambits-only plan, phase 2b): with weapon skill rows in its rules, the rules decide (below)
+    // (owner, 2026-12-07: weapon skills only by rules) also with a Rule Set that holds no weapon skill row: it then uses none
+    if (!supportOnly && !tpRuleHold && POwner->health.tp >= 1000 && !WeaponSkillsByRules() &&
+        !controller->ScriptHolds(trust_hold::HoldWeaponSkill) && TryTrustSkill())
     {
         WithdrawSataAfterWeaponSkill(POwner->GetBattleTarget()); // (2026-11-23, final batch R)
         co_return;
@@ -1177,6 +1225,23 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     canExecute[i] = false;
                 }
             }
+            else if (action.reaction == G_REACTION::PET)
+            {
+                // (Gambits-only plan, phase 2c) a pet command: only a member the squad rules run for, and only on itself
+                if (!squadMate || target != POwner)
+                {
+                    canExecute[i] = false;
+                }
+            }
+            else if (action.reaction == G_REACTION::WS)
+            {
+                // (Gambits-only plan, phase 2b) a weapon skill row: in a fight only, with the TP and a weapon skill to use
+                if (supportOnly || POwner->health.tp < 1000 || tp_skills.empty() || POwner->GetBattleTarget() == nullptr ||
+                    controller->ScriptHolds(trust_hold::HoldWeaponSkill))
+                {
+                    canExecute[i] = false;
+                }
+            }
             else if (action.reaction == G_REACTION::MS)
             {
                 if (action.select == G_SELECT::SPECIFIC)
@@ -1561,6 +1626,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                             m_sataUsedAbility   = abilityId; // (final batch I-C: its last tick; taken after the state was entered)
                             m_sataUsedAt        = timer::now();
                             m_sataReqAbility    = 0;
+                            m_sataStackTried    = false;     // (2026-12-08: the other of the two may follow it)
+                            PauseAttacksForSata(tick);
                         }
                     }
                 }
@@ -1700,6 +1767,26 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 POwner->PAI->EventHandler.triggerListener("SQUAD_ITEM_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex);
                 executedAnyAction = POwner->GetLocalVar("SQUAD_ITEM_USED") != 0 || executedAnyAction;
             }
+            else if (action.reaction == G_REACTION::PET)
+            {
+                // (Gambits-only plan, phase 2c) ask squad_pet_rule.lua to carry the pet command out; it answers in
+                // SQUAD_PET_DONE at once (1 = done: the rule's wait starts; 0 = not now: no pet to call, on recast ...)
+                const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
+                POwner->SetLocalVar("SQUAD_PET_DONE", 0);
+                POwner->PAI->EventHandler.triggerListener("SQUAD_PET_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex);
+                executedAnyAction = POwner->GetLocalVar("SQUAD_PET_DONE") != 0 || executedAnyAction;
+            }
+            else if (action.reaction == G_REACTION::WS)
+            {
+                // (Gambits-only plan, phase 2b) the rule's conditions said when; pick the weapon skill and use it
+                const bool usedSkill = TryRuleWeaponSkill(action);
+                if (usedSkill)
+                {
+                    WithdrawSataAfterWeaponSkill(POwner->GetBattleTarget());
+                }
+
+                executedAnyAction = usedSkill || executedAnyAction;
+            }
             else if (action.reaction == G_REACTION::MS)
             {
                 if (action.select == G_SELECT::SPECIFIC)
@@ -1837,6 +1924,11 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             namespace cs            = squad::condsubject;
             const auto     subject  = cs::SubjectOf(raw);
             CBattleEntity* PSubject = subject == cs::Subject::Self ? static_cast<CBattleEntity*>(POwner) : POwner->GetBattleTarget();
+            if (subject == cs::Subject::Pet)
+            {
+                // (Gambits-only plan, phase 2c) the mate's own pet; none out: no subject, the condition is false
+                PSubject = POwner->PPet;
+            }
             if (subject == cs::Subject::EnemyTarget)
             {
                 // (2026-12-01, Discord Neet / Jaymz) whom the mate's enemy is attacking: the enemy's own battle target
@@ -1892,7 +1984,22 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::NOT_STATUS:
             {
-                predicateResults.push_back(!HasStatusEffectTier(triggerTarget, predicate.condition_arg));
+                bool missing = !HasStatusEffectTier(triggerTarget, predicate.condition_arg);
+                // (2026-12-08, "Refresh early") on a rule with that mark: also when the effect is about to run out
+                if (!missing)
+                {
+                    if (const auto window = RefreshEarlyWindow(gambit); window.has_value())
+                    {
+                        missing = StatusRunsOutWithin(triggerTarget, predicate.condition_arg, *window);
+                    }
+                }
+
+                predicateResults.push_back(missing);
+                continue;
+            }
+            case G_CONDITION::REFRESH_EARLY:
+            {
+                predicateResults.push_back(true); // (a mark, read by NOT_STATUS above)
                 continue;
             }
             case G_CONDITION::TIMER:
@@ -2211,6 +2318,48 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
 
                 const bool mine = PTop != nullptr && PTop->targid == POwner->targid;
                 predicateResults.push_back(PTop != nullptr && (predicate.condition == G_CONDITION::HAS_TOP_ENMITY ? mine : !mine));
+                continue;
+            }
+            case G_CONDITION::HAS_PET:
+            case G_CONDITION::NOT_HAS_PET:
+            {
+                // (Gambits-only plan, phase 2c) a living pet of the subject is out
+                const auto* PPet = triggerTarget->PPet;
+                const bool  has  = PPet != nullptr && !PPet->isDead();
+                predicateResults.push_back(predicate.condition == G_CONDITION::HAS_PET ? has : !has);
+                continue;
+            }
+            case G_CONDITION::PET_FIGHTS_ENEMY:
+            case G_CONDITION::NOT_PET_FIGHTS_ENEMY:
+            {
+                // (Gambits-only plan, phase 2c) the subject's pet is / is not fighting the subject's enemy; both false without a
+                // pet or without an enemy
+                const auto* PPet   = triggerTarget->PPet;
+                const auto* PFoe   = triggerTarget->GetBattleTarget();
+                const bool  both   = PPet != nullptr && !PPet->isDead() && PFoe != nullptr && !PFoe->isDead();
+                const bool  fights = both && PPet->GetBattleTarget() == PFoe;
+                predicateResults.push_back(both && (predicate.condition == G_CONDITION::PET_FIGHTS_ENEMY ? fights : !fights));
+                continue;
+            }
+            case G_CONDITION::SC_PARTNER_READY:
+            {
+                // (Gambits-only plan, phase 2b) another party member is ready to close what this member opens now
+                predicateResults.push_back(PotentialCloserReady(POwner->GetBattleTarget()));
+                continue;
+            }
+            case G_CONDITION::NOT_IN_MELEE_REACH:
+            case G_CONDITION::IN_MELEE_REACH:
+            {
+                // (ranged attacks as a Stock row) this member and its enemy: farther apart than its melee reach, or within it
+                const auto* PFoe = POwner->GetBattleTarget();
+                if (PFoe == nullptr || PFoe->isDead())
+                {
+                    predicateResults.push_back(false);
+                    continue;
+                }
+
+                const bool inReach = distance(POwner->loc.p, PFoe->loc.p) <= POwner->GetMeleeRange(PFoe);
+                predicateResults.push_back(predicate.condition == G_CONDITION::IN_MELEE_REACH ? inReach : !inReach);
                 continue;
             }
             case G_CONDITION::SC_AVAILABLE:
@@ -3091,6 +3240,17 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             }
 
             const auto& other = *POther;
+            // (Gambits-only plan, phase 2b) a member whose rules hold weapon skill rows closes by its rules: with the TP and a
+            // weapon skill it counts, whatever its old trigger says
+            // (weapon skills only by rules) a member with a Rule Set and no weapon skill row uses none, so it closes nothing
+            if (other.WeaponSkillsByRules())
+            {
+                // (2026-12-08, the owner) and only with a row that closes ("a skillchain is open"): a member that uses its
+                // weapon skill by itself is not a partner
+                ready = other.HasClosingWeaponSkillRule() && !other.tp_skills.empty();
+                return;
+            }
+
             if (other.tp_skills.empty() || other.tp_trigger == G_TP_TRIGGER::OPENER || other.tp_trigger == G_TP_TRIGGER::OPEN_AT_TP)
             {
                 return;
@@ -3222,10 +3382,272 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
     return controller->WeaponSkill(wsTarget->entityId(), PWeaponSkill->getID());
 }
 
+// XI: Forever Offline (Gambits-only plan, phase 2b): do the rules hold a weapon skill row?
+auto CGambitsContainer::HasWeaponSkillRules() const -> bool
+{
+    return (WsRuleFlags() & 1) != 0;
+}
+
+// (2026-12-08, audit P2) see the header: one walk through the rules per change of the list
+auto CGambitsContainer::WsRuleFlags() const -> int8
+{
+    if (m_wsRuleFlags >= 0)
+    {
+        return m_wsRuleFlags;
+    }
+
+    int8 flags = 0;
+    for (const auto& gambit : gambits)
+    {
+        for (const auto& action : gambit.actions)
+        {
+            if (action.reaction == G_REACTION::WS)
+            {
+                flags |= 1;
+            }
+        }
+
+        // (a row that closes: its first action is a weapon skill and it asks for an open skillchain, on any subject)
+        if (!gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::WS)
+        {
+            for (const auto& group : gambit.predicate_groups)
+            {
+                for (const auto& predicate : group.predicates)
+                {
+                    if (squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::SC_AVAILABLE))
+                    {
+                        flags |= 2;
+                    }
+                }
+            }
+        }
+    }
+
+    m_wsRuleFlags = flags;
+    return flags;
+}
+
+// XI: Forever Offline (2026-12-08, the owner): do the rules hold a weapon skill row that closes a skillchain - one with the
+// condition "a skillchain is open" (SC_AVAILABLE, on any subject)? A member whose weapon skill rows only say "TP >= 1000"
+// (it uses its weapon skill by itself) is nobody's partner: its TP no longer makes another member open.
+auto CGambitsContainer::HasClosingWeaponSkillRule() const -> bool
+{
+    return (WsRuleFlags() & 2) != 0;
+}
+
+// XI: Forever Offline (owner, 2026-12-07: weapon skills only by rules)
+auto CGambitsContainer::WeaponSkillsByRules() const -> bool
+{
+    return HasWeaponSkillRules() || POwner->GetLocalVar("SQUAD_WS_BYRULES") != 0;
+}
+
+// XI: Forever Offline (Gambits-only plan, phase 2b): a weapon skill as a Rule Set row. The rule's conditions decided when
+// (its TP, a skillchain to close, a partner ready to close an opening); this only picks the weapon skill and uses it:
+//   SPECIFIC with a weapon skill id: that one, when the member has it now;
+//   otherwise the engine's HIGHEST, as the weapon skill settings pick (TrySettingsTrustSkill): the closer that forms the
+//   best skillchain when the enemy has a skillchain effect, else the opening pick.
+// A squad Thief preparing Sneak / Trick Attack keeps its TP for a moment (HoldWeaponSkill), as on the automatic path.
+auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dryRun, const bool ignoreHold) -> bool
+{
+    auto* target = POwner->GetBattleTarget();
+    if (target == nullptr || tp_skills.empty() || POwner->health.tp < 1000 || (!ignoreHold && HoldWeaponSkill(target)))
+    {
+        return false;
+    }
+
+    Maybe<TrustSkill_t> chosen_skill;
+    if (action.select == G_SELECT::SPECIFIC && action.select_arg != 0)
+    {
+        for (const auto& skill : tp_skills)
+        {
+            if (skill.skill_type == G_REACTION::WS && skill.skill_id == action.select_arg)
+            {
+                chosen_skill = skill;
+            }
+        }
+    }
+    else
+    {
+        if (auto* PSCEffect = target->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain); PSCEffect != nullptr)
+        {
+            std::list<xi::SkillchainType> resonanceProperties = resonanceOf(PSCEffect);
+            xi::SkillchainType            chosen_skillchain   = xi::SkillchainType::None;
+            for (const auto& skill : tp_skills)
+            {
+                std::list<xi::SkillchainType> skillProperties;
+                skillProperties.emplace_back((xi::SkillchainType)skill.primary);
+                skillProperties.emplace_back((xi::SkillchainType)skill.secondary);
+                skillProperties.emplace_back((xi::SkillchainType)skill.tertiary);
+                if (xi::SkillchainType possible_skillchain = battleutils::FormSkillchain(resonanceProperties, skillProperties);
+                    possible_skillchain != xi::SkillchainType::None && possible_skillchain >= chosen_skillchain &&
+                    AreaWeaponSkillOk(skill, target))
+                {
+                    chosen_skill      = skill;
+                    chosen_skillchain = possible_skillchain;
+                }
+            }
+        }
+
+        if (!chosen_skill)
+        {
+            chosen_skill = OpeningWeaponSkill(target);
+        }
+    }
+
+    if (!chosen_skill || chosen_skill->skill_type != G_REACTION::WS)
+    {
+        return false;
+    }
+
+    CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(chosen_skill->skill_id);
+    if (PWeaponSkill == nullptr)
+    {
+        return false;
+    }
+
+    auto* wsTarget = (chosen_skill->valid_targets & xi::TargetType::Self) != xi::TargetType::None ? static_cast<CBattleEntity*>(POwner) : target;
+    if (wsTarget != POwner && !InWeaponSkillRange(PWeaponSkill, wsTarget))
+    {
+        return false; // too far: keep the TP, the rule tries again on the next pass
+    }
+
+    if (dryRun)
+    {
+        return true;
+    }
+
+    return m_Host->WeaponSkill(wsTarget->entityId(), PWeaponSkill->getID());
+}
+
+// XI: Forever Offline (2026-12-08, "Refresh early"): see gambits_container.h
+auto CGambitsContainer::RefreshEarlyWindow(const Gambit_t& gambit) -> std::optional<timer::duration>
+{
+    bool marked = false;
+    for (const auto& group : gambit.predicate_groups)
+    {
+        for (const auto& predicate : group.predicates)
+        {
+            marked = marked || squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::REFRESH_EARLY);
+        }
+    }
+
+    if (!marked)
+    {
+        return std::nullopt;
+    }
+
+    timer::duration cast = timer::duration::zero();
+    if (!gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::MA)
+    {
+        const auto&    action  = gambit.actions.front();
+        Maybe<SpellID> spellId = std::nullopt;
+        if (action.select == G_SELECT::SPECIFIC)
+        {
+            spellId = static_cast<SpellID>(action.select_arg);
+        }
+        else if (action.select == G_SELECT::HIGHEST && Spells() != nullptr)
+        {
+            spellId = Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
+        }
+
+        if (spellId.has_value())
+        {
+            if (const auto* PSpell = spell::GetSpell(spellId.value()); PSpell != nullptr)
+            {
+                cast = PSpell->getCastTime();
+            }
+        }
+    }
+
+    return cast + 2s;
+}
+
+// XI: Forever Offline (owner, 2026-12-07): do the conditions of this rule hold now, for its own target? Self rules read the
+// member, Enemy rules its battle target; rules for other targets are not judged here (false).
+auto CGambitsContainer::GambitConditionsHold(Gambit_t& gambit) -> bool
+{
+    CBattleEntity* PTrigger = nullptr;
+    if (gambit.target_selector == G_TARGET::SELF || gambit.target_selector == G_TARGET::TRIGGER_SELF_ACTION_TARGET)
+    {
+        PTrigger = POwner;
+    }
+    else if (gambit.target_selector == G_TARGET::TARGET)
+    {
+        PTrigger = POwner->GetBattleTarget();
+    }
+
+    if (PTrigger == nullptr || PTrigger->isDead())
+    {
+        return false;
+    }
+
+    bool all = true;
+    for (size_t groupIndex = 0; groupIndex < gambit.predicate_groups.size() && all; ++groupIndex)
+    {
+        all = CheckTrigger(PTrigger, gambit, groupIndex, gambit.predicate_groups[groupIndex]);
+    }
+
+    return all;
+}
+
+// XI: Forever Offline (owner, 2026-12-07): the weapon skill rules in their order, outside the rules pass - for the squad
+// SA/TA pairing (would the weapon skill go now? use it right after Sneak / Trick Attack). The weapon skill hold itself is
+// not asked again here (it is what asks).
+auto CGambitsContainer::RuleWeaponSkillNow(const bool fire) -> bool
+{
+    const auto now = timer::now();
+    for (auto& gambit : gambits)
+    {
+        if (gambit.actions.empty() || gambit.actions.front().reaction != G_REACTION::WS ||
+            now < gambit.last_used + std::chrono::seconds(gambit.retry_delay) || !GambitConditionsHold(gambit))
+        {
+            continue;
+        }
+
+        if (TryRuleWeaponSkill(gambit.actions.front(), !fire, true))
+        {
+            if (fire)
+            {
+                gambit.last_used = now;
+            }
+
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// XI: Forever Offline (owner, 2026-12-07): a rule that uses this job ability could act now by its conditions
+auto CGambitsContainer::AbilityRuleHolds(const uint16 abilityId) -> bool
+{
+    for (auto& gambit : gambits)
+    {
+        if (gambit.actions.empty())
+        {
+            continue;
+        }
+
+        const auto& action = gambit.actions.front();
+        if (action.reaction == G_REACTION::JA && action.select == G_SELECT::SPECIFIC && action.select_arg == abilityId && GambitConditionsHold(gambit))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // XI: Forever Offline (2026-11-23, gambits_sata.h): would the weapon skill go now if it were not held for Sneak/Trick
 // Attack? The real path in dry-run mode, so the two can never disagree. Needs 1000 TP, as Tick asks before it tries.
 auto CGambitsContainer::WeaponSkillWouldFire() -> bool
 {
+    // (owner, 2026-12-07) weapon skills by rules: the weapon skill rules say whether one would go now
+    if (WeaponSkillsByRules())
+    {
+        return POwner->health.tp >= 1000 && RuleWeaponSkillNow(false);
+    }
+
     return POwner->health.tp >= 1000 && TryTrustSkill(true);
 }
 
@@ -3810,8 +4232,10 @@ auto CGambitsContainer::HoldWeaponSkill(CBattleEntity* target) -> bool
     auto ready = [&](ABILITY id)
     {
         const auto* PAbility = ability::GetAbility(id);
+        // (owner, 2026-12-07) weapon skills by rules: only an ability a rule could use now is waited for (a Trick Attack
+        // rule that needs a tank in the party does not hold the weapon skill 8 s when there is none)
         return PAbility != nullptr && ability::CanLearnAbility(POwner, id) &&
-               !m_Host->HasAbilityRecast(id);
+               !m_Host->HasAbilityRecast(id) && (!WeaponSkillsByRules() || AbilityRuleHolds(static_cast<uint16>(id)));
     };
 
     // (2026-11-23) only when the weapon skill would really go now: a closer still waiting for its window or its TP, or an
@@ -3899,7 +4323,82 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
     m_sataUsedAbility   = ability;
     m_sataUsedAt        = timer::now();
     m_sataReqAbility    = 0;
+    m_sataStackTried    = true; // (a closer's opening: one ability at most, the close comes first)
+    PauseAttacksForSata(tick);
     return true;
+}
+
+// XI: Forever Offline (2026-12-08, Discord Tetsu "Squad: SATA Bug" / the owner; gambits_sata.h MayStack): a paired Sneak or
+// Trick Attack was used and its animation is over - the tick the weapon skill would start. If the mate's set also has a rule
+// for the other of the two whose conditions hold now, and it is ready, it is used first, the same way (a completed ability
+// state may be replaced); the follow-up then waits for it and starts the weapon skill with both effects on. One try per
+// weapon skill. Returns true when the second ability was used.
+auto CGambitsContainer::TryStackSata(const timer::time_point tick) -> bool
+{
+    auto* target = POwner->GetBattleTarget();
+    if (m_sataStackTried || target == nullptr || (m_sataUsedAbility != ABILITY_SNEAK_ATTACK && m_sataUsedAbility != ABILITY_TRICK_ATTACK))
+    {
+        return false;
+    }
+
+    const uint16 other       = m_sataUsedAbility == ABILITY_SNEAK_ATTACK ? ABILITY_TRICK_ATTACK : ABILITY_SNEAK_ATTACK;
+    const auto   otherEffect = other == ABILITY_SNEAK_ATTACK ? xi::StatusEffect::SneakAttack : xi::StatusEffect::TrickAttack;
+    const auto*  PAbility    = ability::GetAbility(other);
+    // (as squad_jobs.lua J.thiefManaged for a position-free mate: melee reach; Trick Attack needs the enemy to fight someone)
+    const bool inReach = distance(POwner->loc.p, target->loc.p) < 4.0f && (other != ABILITY_TRICK_ATTACK || target->GetBattleTarget() != nullptr);
+    if (PAbility == nullptr ||
+        !sata::MayStack(battleutils::IsSquadPositionFree(POwner), false, CloserOpening(target).has_value(),
+                        POwner->StatusEffectContainer->HasStatusEffect(otherEffect), ability::CanLearnAbility(POwner, static_cast<ABILITY>(other)),
+                        m_Host->HasAbilityRecast(other), AbilityRuleHolds(other), inReach, static_cast<uint16>(POwner->health.tp)))
+    {
+        return false;
+    }
+
+    m_sataStackTried = true; // (one try: refused or not, the weapon skill is next)
+    if (!m_Host->Ability(POwner->entityId(), other))
+    {
+        return false;
+    }
+
+    m_sataFollowUpUntil = tick + std::chrono::milliseconds(sata::FollowUpWindowMs);
+    m_sataUsedAbility   = other;
+    m_sataUsedAt        = timer::now();
+    return true;
+}
+
+// XI: Forever Offline (2026-12-08, the owner: "can we keep an auto attack from eating them?"): from a paired Sneak/Trick
+// Attack until its weapon skill has gone, the mate does not swing (CBattleEntity::CanAttack reads the controller's switch),
+// so nothing but the weapon skill can use the effect. What the switch was before (the mate's own Attack setting) comes back
+// afterwards; never paused longer than sata::AttackPauseMs.
+void CGambitsContainer::PauseAttacksForSata(const timer::time_point tick)
+{
+    auto* PController = POwner->PAI->GetController();
+    if (PController == nullptr)
+    {
+        return;
+    }
+
+    if (!m_sataPaused)
+    {
+        m_sataPausedWas  = PController->IsAutoAttackEnabled();
+        m_sataPaused     = true;
+        m_sataPauseUntil = tick + std::chrono::milliseconds(sata::AttackPauseMs);
+        PController->SetAutoAttackEnabled(false);
+    }
+}
+
+void CGambitsContainer::ResumeAttacksAfterSata(const timer::time_point tick)
+{
+    if (!sata::AttackPauseOver(m_sataPaused, m_sataFollowUp, tick > m_sataPauseUntil))
+    {
+        return;
+    }
+
+    m_sataPaused = false;
+    if (auto* PController = POwner->PAI->GetController(); PController != nullptr)
+    {
+        PController->SetAutoAttackEnabled(m_sataPausedWas);
+    }
 }
 
 // XI: Forever Offline (2026-11-23, final batch I-C, gambits_sata.h AbilityEndsThisTick): the paired Sneak/Trick Attack used

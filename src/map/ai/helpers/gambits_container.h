@@ -198,6 +198,27 @@ enum class G_CONDITION : uint16
     // XI: Forever Offline (2026-12-06, the owner: Stock DRK "Drain, not on undead") the enemy is NOT of this ecosystem, the
     // opposite of ENEMY_ECOSYSTEM (the same enemy). False with no enemy, as ENEMY_ECOSYSTEM.
     NOT_ENEMY_ECOSYSTEM = 74,
+    // XI: Forever Offline (Gambits-only plan, phase 2c: pets as Rule Set rows) the target (the mate itself: Self) has / has no
+    // living pet out (jug pet, wyvern, avatar, automaton). "Self: has no pet -> Call".
+    HAS_PET     = 75,
+    NOT_HAS_PET = 76,
+    // ... its pet is / is not fighting the enemy the target fights. NOT_ is true only with a pet out and an enemy to send it
+    // at ("Self: its pet is not on its enemy -> Fight"); both are false without a pet or without an enemy.
+    PET_FIGHTS_ENEMY     = 77,
+    NOT_PET_FIGHTS_ENEMY = 78,
+    // XI: Forever Offline (Gambits-only plan, phase 2b: weapon skills as Rule Set rows) another party member is ready to close
+    // a skillchain this member opens now (PotentialCloserReady: alive, near the enemy, 1000 TP, and weapon skill rules or a
+    // setting that closes; a player counts with the TP). "Self: TP >= 1000 + a partner can close -> Weapon skill".
+    SC_PARTNER_READY = 79,
+    // XI: Forever Offline (Gambits-only plan: ranged attacks as a Stock row) this member stands farther from its enemy than
+    // its melee reach / within it. Both false without an enemy. "Enemy: I am out of melee reach -> Ranged attack" (a mate set
+    // to a range with a bow shoots; one that fights up close does not).
+    NOT_IN_MELEE_REACH = 80,
+    IN_MELEE_REACH     = 81,
+    // XI: Forever Offline (2026-12-08, Discord blitz: "refresh a buff before it wears off") always true: it marks a "Refresh
+    // early" rule (Rule Set early = true). On such a rule a NOT_STATUS condition is also true when the effect is on but runs
+    // out within the cast time of the rule's spell + 2 s, so a song, roll or Haste is renewed before it drops.
+    REFRESH_EARLY = 82,
 };
 
 enum class G_REACTION : uint16
@@ -216,6 +237,11 @@ enum class G_REACTION : uint16
     // a juice). argument = the item id. The engine asks squad_item_rule.lua (listener SQUAD_ITEM_REQUEST), which takes it out
     // of the mate's bag (level 3) or what was traded to it (levels 1-2) and answers in SQUAD_ITEM_USED.
     ITEM = 8,
+    // XI: Forever Offline (Gambits-only plan, phase 2c): a pet command of a squad mate (argument: 1 call, 2 fight, 3 heel,
+    // 4 reward, 5 repair, 6 release, 7 maneuver). Squad pets are the squad's own (SquadSpawnPet), not the job abilities, so the
+    // engine asks squad_pet_rule.lua (listener SQUAD_PET_REQUEST), which carries it out by the game's rules (a jug from the
+    // bag, the automaton's build, recasts) and answers in SQUAD_PET_DONE.
+    PET = 9,
 };
 
 enum class G_SELECT : uint16
@@ -448,6 +474,21 @@ public:
     // (cures, -na, Raise, status fixes) act. Set by the controller every combat tick.
     bool OutOfPlace = false;
 
+    // XI: Forever Offline (Gambits-only plan, phase 2b): the rules hold a weapon skill row (G_REACTION::WS). Then the rules
+    // decide when a weapon skill is used: the automatic one before the rules (tp_trigger) is not tried.
+    auto HasWeaponSkillRules() const -> bool;
+    // (2026-12-08, the owner: "Y having TP must not make X open") one of those rows closes: it asks for an open skillchain
+    // (SC_AVAILABLE). Only such a member is a partner for another member's opening (PotentialCloserReady).
+    auto HasClosingWeaponSkillRule() const -> bool;
+    // (2026-12-08, audit P2) both answers are worked out once per rule list (they were a walk through the list at every
+    // call, several times a rules pass and once per party member for "a partner is ready"): bit 0 a weapon skill row,
+    // bit 1 one that closes; -1 = not worked out since the list last changed (AddGambit, RemoveGambit, RemoveAllGambits)
+    auto WsRuleFlags() const -> int8;
+    mutable int8 m_wsRuleFlags{ -1 };
+    // XI: Forever Offline (owner, 2026-12-07: weapon skills only by rules) true when this member's weapon skills come only from
+    // its rules: it has weapon skill rows, or its Rule Set was applied as "rules only" (local var SQUAD_WS_BYRULES, squad.lua)
+    auto WeaponSkillsByRules() const -> bool;
+
     // TODO: make private
     std::vector<TrustSkill_t> tp_skills;
     G_TP_TRIGGER              tp_trigger{};
@@ -459,6 +500,21 @@ private:
     auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool;
     auto TryTrustSkill(bool dryRun = false) -> bool;                            // (dryRun: XI: Forever Offline, gambits_sata.h)
     auto TrySettingsTrustSkill(CBattleEntity* target, bool dryRun = false) -> bool; // the OPEN_AT_TP .. AT_TP triggers
+    // XI: Forever Offline (Gambits-only plan, phase 2b): a weapon skill as a Rule Set row (G_REACTION::WS)
+    auto TryRuleWeaponSkill(const Action_t& action, bool dryRun = false, bool ignoreHold = false) -> bool;
+    // XI: Forever Offline (owner, 2026-12-07: a squad Thief's Sneak / Trick Attack with a rule weapon skill) the squad SA/TA
+    // pairing (gambits_sata.h) for a member whose weapon skills come by rules:
+    //   GambitConditionsHold  the conditions of one rule hold now for its own target (Self, or the member's enemy)
+    //   RuleWeaponSkillNow    the first weapon skill rule, in order, whose wait is over and whose conditions hold: would it
+    //                         go now (fire = false), or use it (fire = true; the rule's wait starts)
+    //   AbilityRuleHolds      a rule that uses this job ability has its conditions met now
+    auto GambitConditionsHold(Gambit_t& gambit) -> bool;
+    // XI: Forever Offline (2026-12-08, "Refresh early"): how long before a buff runs out a rule marked REFRESH_EARLY may renew
+    // it - the cast time of the rule's spell (the one it names, or the best of its family now) + 2 s; nothing for a rule
+    // without the mark
+    auto RefreshEarlyWindow(const Gambit_t& gambit) -> std::optional<timer::duration>;
+    auto RuleWeaponSkillNow(bool fire) -> bool;
+    auto AbilityRuleHolds(uint16 abilityId) -> bool;
     auto TpRuleReady(timer::time_point tick) -> bool;                           // XI: Forever Offline (2026-12-04, squad_tp_rule.h)
     auto WeaponSkillWouldFire() -> bool;                                        // XI: Forever Offline: squad SA/TA pairing
     auto CloserOpening(const CBattleEntity* target) const -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
@@ -487,6 +543,10 @@ private:
     auto TryUseSataWhenReady(timer::time_point tick, bool busy) -> bool;                       // I-B
     auto SataAbilityEndsThisTick(timer::time_point tick) const -> bool;                        // I-C
     void WithdrawSataAfterWeaponSkill(const CBattleEntity* target);                            // R
+    // (2026-12-08) Sneak Attack + Trick Attack together, and no swing between a paired ability and its weapon skill
+    auto TryStackSata(timer::time_point tick) -> bool;
+    void PauseAttacksForSata(timer::time_point tick);
+    void ResumeAttacksAfterSata(timer::time_point tick);
     // XI: Forever Offline (2026-11-30, squad_reaction.h): the mate's target is casting / readying a move / using an ability
     // and the mate has a rule that reacts to that: run the rules on this tick (every tick until the mate acts), not at the
     // next 2-3 s pass. busy: the mate is in an action state now
@@ -518,6 +578,12 @@ private:
     // (final batch, I-C) the paired ability that was used and when (taken right after the use: at or after the state's entry)
     uint16            m_sataUsedAbility{ 0 };
     timer::time_point m_sataUsedAt{};
+    // (2026-12-08) the other of the two was tried for this weapon skill; the normal attacks are paused (what they were
+    // before, and the latest moment they come back)
+    bool              m_sataStackTried{ false };
+    bool              m_sataPaused{ false };
+    bool              m_sataPausedWas{ true };
+    timer::time_point m_sataPauseUntil{};
 
     HashMap<std::string, timer::time_point> m_timerConditionLastTrigger;
 

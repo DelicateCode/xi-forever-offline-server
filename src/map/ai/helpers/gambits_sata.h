@@ -193,4 +193,32 @@ inline auto WithdrawAfterWeaponSkill(const bool managed, const uint32_t pending,
     return managed && pending != 0 && pending == requestedFor && sameOpening && ready == pending && !effectOn;
 }
 
+// ---------------------------------------------------------------- (2026-12-08, Discord Tetsu / the owner) SA + TA together
+// Sneak Attack AND Trick Attack before the weapon skill. After the first paired ability, on the tick its animation is over
+// (the tick the weapon skill would otherwise start), the OTHER of the two is used when it can be; the weapon skill follows
+// it the same way. One try per weapon skill; when it cannot go, the weapon skill goes with the one effect, as before.
+//   positionFree   a squad mate with main.SQUAD_POSITION_FREE_ABILITIES (with the era's positions the two places differ:
+//                  behind the enemy, behind the tank - no stacking there)
+//   tried          the second ability was already tried for this weapon skill
+//   closerOpening  a skillchain opening this mate closes is on the target: the close comes first, one ability at most
+//   otherEffectOn  the other ability's effect is already on; otherKnown the mate has it at its level; otherOnRecast
+//   otherRuleHolds a rule of the mate's set that uses the other ability has its conditions met now
+//   inReach        in melee reach of the enemy (and, for Trick Attack, the enemy is fighting someone)
+inline auto MayStack(const bool positionFree, const bool tried, const bool closerOpening, const bool otherEffectOn, const bool otherKnown,
+                     const bool otherOnRecast, const bool otherRuleHolds, const bool inReach, const uint16_t tp) -> bool
+{
+    return positionFree && !tried && !closerOpening && !otherEffectOn && otherKnown && !otherOnRecast && otherRuleHolds && inReach && tp >= 1000;
+}
+
+// The mate's normal attacks are paused from the paired ability's use until the weapon skill has gone (or the follow-up
+// ended), so a swing cannot use the effect up before the weapon skill. Never longer than this, whatever happens: two
+// abilities (2 s animation each) plus the ticks between and after them.
+constexpr uint32_t AttackPauseMs = 6500;
+
+// paused: the pause is on; followUp: a paired ability's weapon skill is still pending; pastLimit: AttackPauseMs is over
+inline auto AttackPauseOver(const bool paused, const bool followUp, const bool pastLimit) -> bool
+{
+    return paused && (!followUp || pastLimit);
+}
+
 } // namespace gambits::sata

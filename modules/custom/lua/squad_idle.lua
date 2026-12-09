@@ -39,7 +39,16 @@ local function apply(player, on)
             end
         elseif e:getLocalVar('SQUAD_IDLE') ~= 0 then
             e:setLocalVar('SQUAD_IDLE', 0)
-            pcall(function() e:setAutoAttackEnabled(true) end)
+            -- (2026-12-08, audit A2) back to what the mate's own Attack setting says (!squad autoattack: on, off, or by its
+            -- job), not always "on": a Black Mage or a mate with Attack off started to swing after !idle off
+            local on = true
+            pcall(function()
+                local sw = rawget(_G, 'SQUAD_SWITCHES')
+                if type(sw) == 'table' and type(sw.autoAttack) == 'function' then
+                    on = sw.autoAttack(player:getCharVar('SQUAD_AUTOATK_' .. e:getLocalVar('SQUAD_ID')), e:getMainJob()) ~= false
+                end
+            end)
+            pcall(function() e:setAutoAttackEnabled(on) end)
         end
     end
 end

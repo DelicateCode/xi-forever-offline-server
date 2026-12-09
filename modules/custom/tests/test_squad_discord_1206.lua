@@ -79,19 +79,23 @@ check(J.behaviourRoleValue(0, 'tank', 7) == 1, 'a PLD with Role tank: Tank (as b
 check(J.behaviourRoleValue(0, 'healer', 5) == J.roleValue(4 + 16), 'a RDM with Role healer: Mage and Healer')
 check(J.behaviourRoleValue(3, 'tank', 1) == 3, 'a party role chosen with !squad partyrole wins')
 check(J.behaviourRoleValue(0, 'auto', 1) == 0 and J.behaviourRoleValue(0, nil, 1) == 0, 'other Roles: by job, as before')
-check(has(squad, "applyRoles(mob, (behaviorOf(mob)))"), 'the spawn passes the mate\'s Role')
+-- (owner, 2026-12-08) the Squad Role is gone: the spawn passes 'auto', so only the party role of Gambits counts
+check(has(squad, "applyRoles(mob, 'auto')"), 'the spawn passes no Squad Role any more (party roles only)')
 
 -- R2 ------------------------------------------------------------------------------------------------------------------
-local nin = squad:sub(assert(squad:find('jobs[jobIds.NIN] =', 1, true)), assert(squad:find('jobs[jobIds.DRG] =', 1, true)))
-check(has(nin, 'magic = function(mob, isSub)') and has(nin, "if not isSub then\n            addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'BLINDNESS'), family('KURAYAMI'), 30)"),
-    'Kurayami / Hojo only for a Ninja main job')
-check(nin:find("family%('UTSUSEMI'%)%)\n") ~= nil, 'Utsusemi stays for a /NIN')
+-- (owner, 2026-12-07, the sweep) the built-in job lists are gone: these are rows of the Stock sets now
+local stockSets = readAll(SERVER .. '/modules/custom/lua/squad_default_sets.lua')
+local nin = stockSets:sub(assert(stockSets:find('NIN = {', 1, true)), assert(stockSets:find('DRG = {', 1, true)))
+local _, kurayamiRows = stockSets:gsub("action = { 'family', 'KURAYAMI' }", '')
+check(has(nin, "action = { 'family', 'KURAYAMI' }") and kurayamiRows == 1, 'Kurayami only in the Stock Ninja')
+check(has(stockSets:sub(assert(stockSets:find('WAR = {', 1, true)), assert(stockSets:find('MNK = {', 1, true))), "action = { 'family', 'UTSUSEMI' }"), 'Utsusemi stays for a /NIN (a row of the other Stock sets)')
 check(has(squad, "puller:setLocalVar('SQUAD_MONOMI_AT', now + 20)"), 'Monomi before pulls stays (the owner: no switch)')
 
 -- R4 ------------------------------------------------------------------------------------------------------------------
 local brd = squad:sub(assert(squad:find('jobs[jobIds.BRD] =', 1, true)), assert(squad:find('-- Ranger: Sharpshot 20', 1, true)))
 check(not has(brd, 'setAutoAttackEnabled(false)') and not has(brd, 'setMobMod(xi.mobMod.TRUST_DISTANCE'), 'the Bard: no 6-yalm stance, auto-attack stays on')
-check(has(squad, 'mob:setMobMod(xi.mobMod.TRUST_DISTANCE, SQUAD_MELEE_OFF_YALMS)'), 'Melee off still stands it at 15 yalms')
+-- (owner, 2026-12-07) Melee off is gone, and Auto-attack off never moves a mate: Range alone decides where it stands
+check(not has(squad, 'mob:setMobMod(xi.mobMod.TRUST_DISTANCE, SQUAD_MELEE_OFF_YALMS)'), 'no stand-back at 15 yalms at the call any more (Range alone decides the distance)')
 
 -- R6 ------------------------------------------------------------------------------------------------------------------
 check(has(squad, "function SQUAD_CAMPX.othersMp(player)") and has(squad, "player:getCharVar('SQUAD_CAMP_OTHERS_MP')"), 'Others MP stored as value + 1')
@@ -166,12 +170,13 @@ check(pick({ 0, 0, 0, 0, 0, 0, -3, 0 }, all, true) == 'BANISH', 'WHM main vs lig
 check(pick({ 0, 0, 0, 0, -2, -1, 0, 0 }, { FIRE = true, WATER = true }, false) == 'WATER', 'no Thunder yet: the next weakest, Water')
 
 -- S6 / S7 -------------------------------------------------------------------------------------------------------------
-check(has(squad, "elseif job ~= xi.job.PLD and decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id)) ~= 'tank'\n            and canDual() then"),
-    'a second weapon for every mate that can dual wield (not PLD, not Role tank)')
+-- (Gambits-only plan, N9) the party role Tank, not the Squads menu Role (which is gone)
+check(has(squad, "elseif job ~= xi.job.PLD and not SQUAD_SWITCHES.partyTank(player, mate.id, job)\n            and canDual() then"),
+    'a second weapon for every mate that can dual wield (not PLD, not the party role Tank)')
 check(not has(squad, 'elseif job == 13 and lvl >= 10 then'), 'not only a Ninja main job')
-local whm = squad:sub(assert(squad:find('jobs[jobIds.WHM] =', 1, true)), assert(squad:find('jobs[jobIds.BLM] =', 1, true)))
-check(not has(whm, "spell('FLASH')"), 'no Flash in the White Mage job rules')
-check(has(squad, "addGambit(mob, ai.t.TARGET, cond(ai.c.NOT_STATUS, 'FLASH'), spell('FLASH'))"), 'the Paladin keeps Flash')
+local whm = stockSets:sub(assert(stockSets:find('WHM = {', 1, true)), assert(stockSets:find('BLM = {', 1, true)))
+check(not has(whm, "'FLASH'"), 'no Flash in the Stock White Mage')
+check(has(stockSets:sub(assert(stockSets:find('PLD = {', 1, true)), assert(stockSets:find('DRK = {', 1, true))), "action = { 'spell', 'FLASH' }"), 'the Paladin keeps Flash')
 
 -- R11 (blitz's Option 1) ----------------------------------------------------------------------------------------------
 -- the real squadAutoEquip, cut out of squad.lua and run on stand-ins (as test_squad_covered_slots.lua)
@@ -192,6 +197,8 @@ do
     function squadGearIsRare() return false end
     function SetSquadEquip(_, _, slot, item) SET[slot] = item end
     function decodeBehavior() return 'auto' end
+    PARTY_TANK = false
+    SQUAD_SWITCHES = { partyTank = function() return PARTY_TANK end }
     SQUAD_TWO_HANDED = { [4] = true, [10] = true }
     SQUAD_SHELVED_GEAR, SQUAD_GEAR_SCORE, SQUAD_RARE = {}, nil, {}
     xi.squad, xi.job = {}, { PLD = 7 }
@@ -260,6 +267,7 @@ do
     check(o[0] == 700 and o[1] == nil, 'R19: no shield to wear: Sub is left empty (not a second axe the final check drops)')
     o = syncJob(1, axes, { [0] = 700, [1] = 701 }, 19, true)
     check(o[1] == 701, 'R19: with Dual Wield at the synced levels (/NIN 10+) the second axe stays')
+
     -- NIN 10 synced to 9 (no Dual Wield) / kept at 10 with a Sub axe above the level
     o = syncJob(13, { [700] = item(19, MAIN + SUB, 5), [702] = item(9, MAIN + SUB, 5), [711] = { valid = true, level = 5, jobs = 0xFFFFFF, slot = SUB, skill = 0, shield = 1 } }, { [0] = 702, [1] = 700 }, 9, false)
     check(o[0] == 702 and o[1] == 711, 'R19: a Ninja synced to 9 takes a shield in Sub')

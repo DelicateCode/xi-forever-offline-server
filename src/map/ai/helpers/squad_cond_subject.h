@@ -30,6 +30,9 @@ enum class Subject : uint16_t
     // (2026-12-01, Discord Neet / Jaymz) the one the mate's enemy is attacking (the enemy's battle target):
     // "Its enemy's target: is a Mage -> Provoke". An older xi_map treats 3 as unknown: the condition is false.
     EnemyTarget = 3,
+    // (Gambits-only plan, phase 2c) the mate's own pet (jug pet, wyvern, avatar, automaton): "Its pet: HP below 50% -> Reward".
+    // No pet out: the condition is false. An older xi_map treats 4 as unknown: the condition is false.
+    Pet = 4,
 };
 
 inline constexpr uint16_t SubjectStep = 0x1000; // condition id + subject * SubjectStep
@@ -43,13 +46,13 @@ constexpr auto BaseOf(uint16_t raw) -> uint16_t
 constexpr auto SubjectOf(uint16_t raw) -> Subject
 {
     const auto s = static_cast<uint16_t>(raw / SubjectStep);
-    return s == 1 ? Subject::Self : (s == 2 ? Subject::Enemy : (s == 3 ? Subject::EnemyTarget : Subject::Target));
+    return s == 1 ? Subject::Self : (s == 2 ? Subject::Enemy : (s == 3 ? Subject::EnemyTarget : (s == 4 ? Subject::Pet : Subject::Target)));
 }
 
-// true for a subject bit pattern this engine does not know (4 and up): such a condition is false
+// true for a subject bit pattern this engine does not know (5 and up): such a condition is false
 constexpr auto UnknownSubject(uint16_t raw) -> bool
 {
-    return raw / SubjectStep > 3;
+    return raw / SubjectStep > 4;
 }
 
 constexpr auto Encode(uint16_t base, Subject subject) -> uint16_t

@@ -166,6 +166,12 @@ function P.setOpt(player, bot, key, value)
         return false, bot:getName() .. ' is not in your party.'
     end
 
+    -- (Gambits-only plan, owner 2026-12-07: roles only in Gambits) a bot's role is its party role in the Gambits editor
+    -- (SQUAD tab, Party roles), the same as a squad mate's; "!bots set <Name> role" no longer sets one
+    if key == 'role' then
+        return false, 'A bot\'s role is set in Gambits now: SQUAD tab, Party roles.'
+    end
+
     local names = key == 'role' and P.ROLE_NAMES or (key == 'range' and P.RANGE_NAMES) or nil
     if not names or names[value] == nil then
         return false, 'Usage: !bots set <Name> role auto|tank|melee|mage|ranged   or   !bots set <Name> range job|melee|mid|far'
@@ -378,13 +384,10 @@ function P.restore(bot, player)
         local v = packed - 1
         local role, range = math.floor(v / 10), v % 10
         if P.ROLE_NAMES[role] ~= nil and P.RANGE_NAMES[range] ~= nil then
+            -- (roles only in Gambits) a role saved with the old "!bots set role" is not put back: the party role chosen
+            -- in Gambits (or the bot's job) counts
+            role = 0
             opts[id] = { owner = player:getID(), role = role, range = range }
-            pcall(function()
-                bot:setLocalVar('SQUAD_ROLE', role)
-            end)
-            if role ~= 0 then
-                said[#said + 1] = 'the ' .. P.ROLE_NAMES[role] .. ' role'
-            end
             if range ~= 0 then
                 said[#said + 1] = P.RANGE_NAMES[range] .. ' range'
             end

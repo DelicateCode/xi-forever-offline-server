@@ -45,9 +45,10 @@ local function setOff(e, off)
     e:setLocalVar('SQUAD_ACT_OFF', off and 1 or 0)
 end
 
--- the truth is the stock switch value: "Actions OFF" = all four switches off (stored as mask + 1, so 1). Nothing else is remembered.
+-- (Gambits-only plan, N4, the owner 2026-12-07) "Actions OFF" (every switch off) is gone with the switches, with nothing in
+-- its place: a stored SQUAD_SW_ is no longer read, and a mate stopped by it before is released at its next pass.
 local function isOff(player, e)
-    return tonumber(player:getCharVar('SQUAD_SW_' .. e:getLocalVar('SQUAD_ID'))) == 1
+    return false
 end
 
 local function bardCheck(player, list)

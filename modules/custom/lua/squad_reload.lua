@@ -70,7 +70,7 @@ R.groups =
 R.data =
 {
     'squad_config', 'squad_equipment', 'squad_dialogue', 'squad_food', 'squad_rules_data', 'squad_starter_gear',
-    'squad_ws', 'squad_ja_jobs_data', 'squad_spell_jobs_data', 'squad_ability_rules', 'squad_copy_items',
+    'squad_ja_jobs_data', 'squad_spell_jobs_data', 'squad_ability_rules', 'squad_copy_items',
     'squad_rulesets', 'squad_rulesets_data', 'squad_talk_data', 'squad_moves_data', 'squad_moves_user', 'pets_data',
     'squad_jobs', 'squad_item_names',
     -- v0.3.x: required by squad.lua (squad_meals when it loads, squad_shell when a linkshell line comes) and the request words

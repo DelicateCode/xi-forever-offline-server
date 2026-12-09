@@ -234,6 +234,8 @@ function J.analyse(mob, rules)
     local uses, songs, songIds, limited = {}, { fam = {}, spell = {} }, familyIds(), false
     local rolls, rollsLimited = {}, false
     local managed, hold = false, false
+    local okT, isThief = pcall(function() return mob:getMainJob() == 6 or mob:getSubJob() == 6 end)
+    isThief = (not okT) or isThief == true -- (a caller that cannot say its jobs: as before, the rule decides)
     local okL, level = pcall(function() return mob:getMainLvl() end)
     level = okL and tonumber(level) or 99
     for _, rule in ipairs(rules) do
@@ -250,7 +252,9 @@ function J.analyse(mob, rules)
                         rollsLimited = true
                     end
                 end
-                if rule.action[2] == 'SNEAK_ATTACK' or rule.action[2] == 'TRICK_ATTACK' then
+                -- (2026-12-08) only for a Thief by main or sub job: the Stock sets of the melee jobs hold the two rows for a
+                -- /THF, and a mate without that sub job never gets them (they are left out when it is called)
+                if (rule.action[2] == 'SNEAK_ATTACK' or rule.action[2] == 'TRICK_ATTACK') and isThief then
                     managed = true
                     hold = hold or hasTpCondition(rule)
                 end

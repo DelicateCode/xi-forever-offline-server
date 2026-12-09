@@ -131,8 +131,9 @@ function M.proxy(bot, leader)
     end
 
     function proxy:setLocalVar(key, value)
-        -- (no squad party role chosen for it: the role from !bots set / the Bots tab stays)
-        if key == 'SQUAD_ID' or (key == 'SQUAD_ROLE' and value == 0) then
+        -- (Gambits-only plan: roles only in Gambits) the party role chosen in Gambits is the bot's role, "by job" (0) too:
+        -- there is no second role from !bots set any more
+        if key == 'SQUAD_ID' then
             return
         end
 
