@@ -70,7 +70,7 @@ class HardcoreWardrobe : public CPPModule
         PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, static_cast<xi::Container>(packet->Category1), packet->ItemIndex1);
         PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
         PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3,
-                                                    "Mog Wardrobe 8 is your cosmetic wardrobe: only costumes and event gear can be stored in it.");
+                                                    "Mog Wardrobe 8 is your cosmetic wardrobe: only costumes, event gear and gear with an enchantment (Exp rings, warp rings...) can be stored in it.");
         return true;
     }
 };

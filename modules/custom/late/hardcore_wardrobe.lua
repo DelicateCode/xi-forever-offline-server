@@ -81,6 +81,20 @@ local function buildList()
         end
     end
 
+    -- (2026-12-08, Hurami: "usable items in the wardrobe ... without having to put it back into your inventory (example xp
+    -- rings)") every piece of gear with an enchantment goes in too: Exp rings and bands, warp rings, teleport earrings...
+    -- Worn from Wardrobe 8 it is used from the Items menu or with /item, as the costumes already are.
+    if type(GetReadOnlyItem) == 'function' and type(xi.item) == 'table' and xi.itemType then
+        for _, itemId in pairs(xi.item) do
+            if type(itemId) == 'number' and not allowed[itemId] then
+                local item = GetReadOnlyItem(itemId)
+                if item and item:isType(xi.itemType.ARMOR) and item:getCurrentCharges() > 0 then   -- (all gear counts as USABLE; an enchantment has charges)
+                    add(itemId)
+                end
+            end
+        end
+    end
+
     return allowed, count
 end
 
