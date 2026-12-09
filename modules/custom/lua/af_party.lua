@@ -115,8 +115,14 @@ local function standIn(player, mate)
 end
 
 -- The original check first. Only if it fails is it asked again for each mate.
+local WRAPPED = setmetatable({}, { __mode = 'k' }) -- (2026-12-08) checks made here, so a second pass never wraps twice
 local function wrapCheck(original)
-    return function(player, ...)
+    if WRAPPED[original] then
+        return original
+    end
+
+    local wrapped
+    wrapped = function(player, ...)
         local ok, result = pcall(original, player, ...)
         if ok and result then
             return result
@@ -131,6 +137,8 @@ local function wrapCheck(original)
 
         return ok and result or false
     end
+    WRAPPED[wrapped] = true
+    return wrapped
 end
 
 -----------------------------------
@@ -245,14 +253,16 @@ local function wrapTriggers(quest, job, label, events)
                 for npcName, entry in pairs(zone) do
                     if events and (npcName == 'onEventFinish' or npcName == 'onEventUpdate') and type(entry) == 'table' then
                         for csid, handler in pairs(entry) do
-                            if type(handler) == 'function' then
+                            if type(handler) == 'function' and not WRAPPED[handler] then
                                 entry[csid] = withMateJob(handler, job, label)
+                                WRAPPED[entry[csid]] = true
                             end
                         end
                     elseif type(npcName) == 'string' and type(entry) == 'table' then
                         for _, handler in ipairs({ 'onTrigger', 'onTrade' }) do
-                            if type(rawget(entry, handler)) == 'function' then
+                            if type(rawget(entry, handler)) == 'function' and not WRAPPED[entry[handler]] then
                                 entry[handler] = withMateJob(entry[handler], job, label)
+                                WRAPPED[entry[handler]] = true
                             end
                         end
                     end
@@ -273,9 +283,12 @@ for _, row in ipairs(LEGACY_NPCS) do
     end
 end
 
-m:addOverride('xi.server.onServerStart', function()
-    super()
-
+-- (2026-12-08, mir1000: RNG AF1 and RDM AF2 did not start with the mate's job) every artifact quest gets the mate's job.
+-- Run at server start, and again by late/zz_af_party_again.lua after the late modules: a late module that loads a
+-- fresh copy of a quest (quest_waits.lua: Enveloped in Darkness, Yomi Okuri, A Thief in Norg ...) and drops the older
+-- copies would otherwise leave a copy without it. Checks already done here are left as they are.
+xi.afParty = xi.afParty or {}
+function xi.afParty.wrapAll(tag)
     local wrapped, failed = 0, 0
     for _, path in ipairs(questList) do
         local ok = pcall(function()
@@ -317,7 +330,12 @@ m:addOverride('xi.server.onServerStart', function()
         end
     end
 
-    print(string.format('[af_party] a party mate\'s job now counts for %d artifact quests and %d quest NPCs (%d could not be changed)', wrapped, #LEGACY_NPCS, failed))
+    print(string.format('[af_party] %sa party mate\'s job now counts for %d artifact quests and %d quest NPCs (%d could not be changed)', tag or '', wrapped, #LEGACY_NPCS, failed))
+end
+
+m:addOverride('xi.server.onServerStart', function()
+    super()
+    xi.afParty.wrapAll()
 end)
 
 return m
