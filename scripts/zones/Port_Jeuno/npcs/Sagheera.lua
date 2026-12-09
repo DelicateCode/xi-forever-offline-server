@@ -348,7 +348,13 @@ entity.onTrade = function(player, npc, trade)
         if tradedCombo > 0 then
             player:confirmTrade()
             player:setCharVar('AFupgrade', tradedCombo)
-            player:setCharVar('AFupgradeDay', NextConquestTally()) -- Phoenix: ready after the next weekly conquest tally (upstream uses next Vanadiel midnight)
+            -- Phoenix: ready after the next weekly conquest tally (upstream uses next Vanadiel midnight)
+            -- (XI: Forever Offline, 2026-12-08, Phenomffxi) RULES > Comforts "Shorter AF and relic armor +1 wait": the next midnight
+            if (xi.settings.main.AF_UPGRADE_MIDNIGHT or 0) == 1 then
+                player:setCharVar('AFupgradeDay', getVanaMidnight())
+            else
+                player:setCharVar('AFupgradeDay', NextConquestTally())
+            end
             player:startEvent(312)
         end
     end
