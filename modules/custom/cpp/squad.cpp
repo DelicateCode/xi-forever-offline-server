@@ -1061,8 +1061,12 @@ auto squadScrollSpell(const uint32 itemId) -> sol::object
         return sol::lua_nil;
     }
 
+    // (2026-12-09, Discord Jaymz "smn elementals unlearnable by squad") the spirit pacts (fire_spirit_pact ... dark_spirit_pact,
+    // items 4896-4903 = spells 288-295) are the Summoner's scrolls but have no "scroll" in their name, so a trade was not
+    // even recognised. They count too now; squad.lua squadLearnScroll answers for them.
     const CItem* PItem = xi::items::lookup(static_cast<uint16>(itemId));
-    if (PItem == nullptr || PItem->getName().find("scroll") == std::string::npos)
+    if (PItem == nullptr ||
+        (PItem->getName().find("scroll") == std::string::npos && PItem->getName().find("spirit_pact") == std::string::npos))
     {
         return sol::lua_nil;
     }

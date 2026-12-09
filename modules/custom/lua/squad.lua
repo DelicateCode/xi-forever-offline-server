@@ -1577,11 +1577,38 @@ function SQUAD_CAMPX.linksLine(player)
     return string.format('squadpanel:camplinks|%d', SQUAD_CAMPX.linkAvoid(player))
 end
 
--- the number of other living, unengaged monsters within `yalms` of pos (squadLinkPool's list)
+-- (2026-12-09, Discord Jaymz "Squad puller link setting": avoidlinks refused a Tonberry because a Hover Tank stood near it)
+-- the monsters that can link with mob, as a set of ids: the members of its link party. The map server puts monsters that
+-- link in one party (zone_entities.cpp: the same family with links on, or the same sublink / superlink) and links only
+-- inside it (mob_controller.cpp). A monster that links with nothing is alone in it. nil when it cannot be read.
+function SQUAD_CAMPX.linkIds(mob)
+    local ok, party = pcall(function()
+        return mob:getParty()
+    end)
+    if not ok or type(party) ~= 'table' then
+        return nil
+    end
+
+    local ids, own = {}, mob:getID()
+    for _, member in ipairs(party) do
+        local okId, memberId = pcall(function()
+            return member:getID()
+        end)
+        if okId and memberId ~= own then
+            ids[memberId] = true
+        end
+    end
+
+    return ids
+end
+
+-- the number of other living, unengaged monsters within `yalms` of pos (squadLinkPool's list) that can link with mob
+-- (2026-12-09: only those of its link party; before, any monster counted. Unknown party: any monster, as before)
 function SQUAD_CAMPX.neighbours(pool, mob, pos, yalms)
     local n, id = 0, mob:getID()
+    local links = SQUAD_CAMPX.linkIds(mob)
     for _, o in ipairs(pool) do
-        if o.id ~= id then
+        if o.id ~= id and (links == nil or links[o.id]) then
             local dx, dz = o.x - pos.x, o.z - pos.z
             if dx * dx + dz * dz <= yalms * yalms then
                 n = n + 1
@@ -5056,6 +5083,14 @@ function squadLearnScroll(owner, tell, itemId, takeOne)
     end
 
     local name = prettySpellName and prettySpellName(sc.name) or sc.name
+    -- (2026-12-09, Discord Jaymz "smn elementals unlearnable by squad") the spirit pacts (Fire Spirit 288 ... Dark Spirit 295)
+    -- are recognised now (squad.cpp squadScrollSpell), but a squad Summoner calls only the avatars so far: say so and keep
+    -- the pact, instead of "comes by itself" for a spirit no mate would call
+    if sc.spell >= 288 and sc.spell <= 295 then
+        tell(string.format('Your squad\'s Summoners call only the avatars for now, not %s. Keep the pact: nothing was taken.', name))
+        return true
+    end
+
     if not squadScrollsOn(owner) then
         tell(string.format('Your squad learns %s by itself (spells come automatically on this world).', name))
         return true
@@ -5115,6 +5150,27 @@ local REST_FIRST_SEC = 10   -- the game makes you wait 20 seconds; mates are a l
 local REST_EVERY_SEC = 10
 local REST_HP_PERCENT = 10  -- of their max HP per tick
 local REST_MP_PERCENT = 10  -- of their max MP per tick
+
+-- (2026-12-09, Discord "Rest healing recovery issues": a mate's rest never grew and ignored food, gear and Clear Mind)
+-- what one rest tick gives: the old amount (10% of the max, never less than a player of that level) stays the floor,
+-- and on top comes what a resting player gets more (scripts/effects/healing.lua): +1 HP and +1 MP (x (1 + Clear Mind))
+-- for every tick after the first, plus the HPHEAL / MPHEAL of its food and gear. tick: 1 for the first tick sitting.
+SQUAD_REST = SQUAD_REST or {}
+function SQUAD_REST.amounts(mob, tick)
+    local lvl = mob:getMainLvl()
+    local grow = math.max(0, (tick or 1) - 1)
+    local function mod(name)
+        local ok, v = pcall(function()
+            return mob:getMod(xi.mod[name])
+        end)
+        return ok and type(v) == 'number' and math.max(v, 0) or 0
+    end
+
+    local hp = math.max(10 + lvl, math.floor(mob:getMaxHP() * REST_HP_PERCENT / 100)) + grow + mod('HPHEAL')
+    local mp = math.max(12 + math.floor(lvl / 2), math.floor(mob:getMaxMP() * REST_MP_PERCENT / 100)) +
+        grow * (1 + mod('CLEAR_MIND')) + mod('MPHEAL')
+    return hp, mp
+end
 
 -- your camp, if it is in the zone you are in
 local function campHere(player)
@@ -5316,6 +5372,7 @@ function SQUAD_F18.tick(mob, master, campHere)
             local idle = not okA or action == 16 or action == 1 or action == 0
             if idle and now - mob:getLocalVar('SQUAD_REST_WOKE') >= SQUAD_F18.RESIT_SEC then
                 mob:setLocalVar('SQUAD_REST_FIGHT_ON', 1)
+                mob:setLocalVar('SQUAD_REST_TICKS', 0)
                 mob:setLocalVar('SQUAD_REST_AT', now + SQUAD_F18.FIRST_SEC)
                 mob:setAnimation(xi.animation.HEALING)
                 print(string.format('[squad] %s rests again after its Wake to act rule', mob:getPacketName()))
@@ -5327,13 +5384,16 @@ function SQUAD_F18.tick(mob, master, campHere)
 
         if now >= mob:getLocalVar('SQUAD_REST_AT') then
             mob:setLocalVar('SQUAD_REST_AT', now + SQUAD_F18.EVERY_SEC)
-            local lvl = mob:getMainLvl()
+            -- (2026-12-09) the same amounts as resting out of a fight (SQUAD_REST.amounts: grows per tick, food and gear)
+            local ticks = mob:getLocalVar('SQUAD_REST_TICKS') + 1
+            mob:setLocalVar('SQUAD_REST_TICKS', math.min(ticks, 600))
+            local hp, mpGain = SQUAD_REST.amounts(mob, ticks)
             if mob:getHP() < mob:getMaxHP() then
-                mob:addHP(math.max(10 + lvl, math.floor(mob:getMaxHP() * 10 / 100)))
+                mob:addHP(hp)
             end
 
             if maxMp > 0 and mob:getMP() < maxMp then
-                mob:addMP(math.max(12 + math.floor(lvl / 2), math.floor(maxMp * 10 / 100)))
+                mob:addMP(mpGain)
             end
         end
 
@@ -5367,6 +5427,7 @@ function SQUAD_F18.tick(mob, master, campHere)
 
     mob:setLocalVar('SQUAD_REST_FIGHT_ON', 1)
     mob:setLocalVar('SQUAD_REST_WOKE', 0)
+    mob:setLocalVar('SQUAD_REST_TICKS', 0)
     mob:setLocalVar('SQUAD_REST_AT', now + SQUAD_F18.FIRST_SEC)
     mob:setLocalVar('SQUAD_RF_HP', mob:getHP())
     mob:setLocalVar('SQUAD_RF_X', math.floor((p.x + 1000) * 100))
@@ -5931,6 +5992,7 @@ restTick = function(mob)
 
         mob:setAnimation(xi.animation.HEALING)
         mob:setLocalVar('SQUAD_REST_AT', now + REST_FIRST_SEC)
+        mob:setLocalVar('SQUAD_REST_TICKS', 0)
         return
     end
 
@@ -5939,15 +6001,14 @@ restTick = function(mob)
     end
 
     mob:setLocalVar('SQUAD_REST_AT', now + REST_EVERY_SEC)
-    -- 10% of the max, but never less than a resting player of that level gets (a low-level mate has little MP,
-    -- and 10% of 20 MP was 2 a tick)
-    local lvl = mob:getMainLvl()
+    local hp, mp = SQUAD_REST.amounts(mob, mob:getLocalVar('SQUAD_REST_TICKS') + 1)
+    mob:setLocalVar('SQUAD_REST_TICKS', math.min(mob:getLocalVar('SQUAD_REST_TICKS') + 1, 600))
     if mob:getHP() < mob:getMaxHP() then
-        mob:addHP(math.max(10 + lvl, math.floor(mob:getMaxHP() * REST_HP_PERCENT / 100)))
+        mob:addHP(hp)
     end
 
     if mob:getMaxMP() > 0 and mob:getMP() < mob:getMaxMP() then
-        mob:addMP(math.max(12 + math.floor(lvl / 2), math.floor(mob:getMaxMP() * REST_MP_PERCENT / 100)))
+        mob:addMP(mp)
     end
 end
 
@@ -7294,7 +7355,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
             local v = SQUAD_CAMPX.linkAvoid(player)
             say(player, v > 0
-                and string.format('Avoid links: the puller never goes for a monster with another one within %d yalms of it. Fewer monsters qualify, so pulls can come slower (!squad camp avoidlinks off).', v)
+                and string.format('Avoid links: the puller never goes for a monster with another one that links with it within %d yalms. Fewer monsters qualify, so pulls can come slower (!squad camp avoidlinks off).', v)
                 or 'Avoid links: off. The puller prefers a monster standing alone, but takes one with neighbours when nothing else is close (!squad camp avoidlinks <yalms> to never do that).')
             SQUAD_CAMPX.push(player, true)
         elseif what == 'levels' then

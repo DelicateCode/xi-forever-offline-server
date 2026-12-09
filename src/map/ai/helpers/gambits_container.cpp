@@ -2171,9 +2171,11 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // (2026-11-30, the owner: after Call all, the WHM came out first and cast Protectra before the others were
                 // there, then again for each one) not while the squad is still coming out: squad.lua's callMate sets
                 // SQUAD_SETTLE_UNTIL on you (epoch seconds) a few seconds past each mate's arrival
+                // XI: Forever Offline (2026-12-09, Discord Jaymz "Gambits: Parsing list wrong") nor while the party fights: a mate
+                // called while the others fight and you have no weapon out stood and cast Protect before it joined in
                 auto*      PMaster  = Master();
                 const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
-                predicateResults.push_back(!settling && !POwner->PAI->IsEngaged() && (PMaster == nullptr || !PMaster->PAI->IsEngaged()));
+                predicateResults.push_back(!settling && !PartyFighting());
                 continue;
             }
             case G_CONDITION::ERASABLE:
@@ -2222,7 +2224,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // (2026-12-05) "Also out of combat": always true in a fight. Between fights (the out-of-combat pass) it waits,
                 // as OUT_OF_COMBAT does, while the squad is still coming out (SQUAD_SETTLE_UNTIL, squad.lua callMate)
                 auto*      PMaster  = Master();
-                const bool fighting = POwner->PAI->IsEngaged() || (PMaster != nullptr && PMaster->PAI->IsEngaged());
+                const bool fighting = PartyFighting(); // (2026-12-09: the party, as OUT_OF_COMBAT above)
                 const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
                 predicateResults.push_back(fighting || !settling);
                 continue;
@@ -2364,8 +2366,27 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::SC_AVAILABLE:
             {
+                // XI: Forever Offline (2026-12-09, Discord Jaymz "squad ws to fast", the owner: continue formed chains) an opening
+                // (tier 0) or a formed level 1-2 skillchain that a weapon skill can still continue, once it is 3 s old (the
+                // server's own rule, battleutils.cpp: earlier, a weapon skill only opens anew). Light / Darkness (tier 3+) end it.
+                // A formed chain counts only when one of the owner's weapon skills continues it: a weapon skill that does not would
+                // replace it with a new opening and take the Magic Burst window away from the mages.
                 auto* PSCEffect = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
-                predicateResults.push_back(PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() == 0);
+                bool  open      = PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() <= 2;
+                if (open && PSCEffect->GetTier() > 0)
+                {
+                    const std::list<xi::SkillchainType> resonance = resonanceOf(PSCEffect);
+                    open = std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
+                                               {
+                                                   const std::list<xi::SkillchainType> properties = { static_cast<xi::SkillchainType>(skill.primary),
+                                                                                                      static_cast<xi::SkillchainType>(skill.secondary),
+                                                                                                      static_cast<xi::SkillchainType>(skill.tertiary) };
+                                                   return skill.skill_type == G_REACTION::WS &&
+                                                          battleutils::FormSkillchain(resonance, properties) != xi::SkillchainType::None;
+                                               });
+                }
+
+                predicateResults.push_back(open);
                 continue;
             }
             case G_CONDITION::NOT_SC_AVAILABLE:
@@ -3105,6 +3126,11 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
                 {
                     return false;
                 }
+
+                if (SkillchainTooFresh(target))
+                {
+                    return false; // (2026-12-09) lands 3 s after the last one at the earliest, or it would not chain
+                }
             }
 
             if (dryRun)
@@ -3373,6 +3399,11 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
         return false; // too far: keep the TP and try again next tick (also at 3000 TP)
     }
 
+    if (wsTarget != POwner && SkillchainTooFresh(wsTarget))
+    {
+        return false; // (2026-12-09) lands 3 s after the last one at the earliest, or it would not chain
+    }
+
     if (dryRun)
     {
         return true;
@@ -3509,6 +3540,11 @@ auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dr
     if (wsTarget != POwner && !InWeaponSkillRange(PWeaponSkill, wsTarget))
     {
         return false; // too far: keep the TP, the rule tries again on the next pass
+    }
+
+    if (wsTarget != POwner && SkillchainTooFresh(wsTarget))
+    {
+        return false; // (2026-12-09) lands 3 s after the last one at the earliest, or it would not chain
     }
 
     if (dryRun)
@@ -4439,6 +4475,62 @@ void CGambitsContainer::WithdrawSataAfterWeaponSkill(const CBattleEntity* target
         POwner->SetLocalVar("SQUAD_SATA_READY", 0); // (the squad sets READY again from the request on its next tick anyway)
     }
     m_sataReqAbility = 0;
+}
+
+// XI: Forever Offline (2026-12-09, Discord Jaymz "squad ws to fast": SAM under Meikyo Shisui, 4 Enpi at once, 1-2 skillchains)
+// a weapon skill on a target whose skillchain effect (an opening or a formed chain) is under 3 s old neither closes nor
+// continues it (battleutils.cpp: start + 3 s < now), it opens anew and the chain is lost. A squad mate (or a character run
+// by the engine) waits for those 3 s and keeps its TP; the rules try again on the next pass, well inside the 10 s window.
+auto CGambitsContainer::SkillchainTooFresh(const CBattleEntity* PTarget) const -> bool
+{
+    if (PTarget == nullptr || !m_Host->SquadRules())
+    {
+        return false;
+    }
+
+    auto* PSCEffect = PTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
+    return PSCEffect != nullptr && PSCEffect->GetStartTime() + 3s >= timer::now();
+}
+
+// XI: Forever Offline (2026-12-09, Discord Jaymz "Gambits: Parsing list wrong"): "out of combat" was "the owner and the player
+// are not engaged", so a mate called while the party fought and the player had no weapon out ran its Out of combat rules
+// (Protect) first. Now the owner's side counts: the owner, the player, the player's party and the player's mates.
+auto CGambitsContainer::PartyFighting() const -> bool
+{
+    if (POwner->PAI->IsEngaged())
+    {
+        return true;
+    }
+
+    auto* PMaster = Master();
+    if (PMaster == nullptr)
+    {
+        return false;
+    }
+
+    if (PMaster->PAI->IsEngaged())
+    {
+        return true;
+    }
+
+    for (auto* PMate : PMaster->PTrusts)
+    {
+        if (PMate != nullptr && PMate != POwner && PMate->isAlive() && PMate->PAI->IsEngaged())
+        {
+            return true;
+        }
+    }
+
+    bool fighting = false;
+    PMaster->ForParty([&](CBattleEntity* PMember) {
+        if (!fighting && PMember != nullptr && PMember != PMaster && PMember->isAlive() && PMember->loc.zone == PMaster->loc.zone &&
+            PMember->PAI->IsEngaged())
+        {
+            fighting = true;
+        }
+    });
+
+    return fighting;
 }
 
 } // namespace gambits
