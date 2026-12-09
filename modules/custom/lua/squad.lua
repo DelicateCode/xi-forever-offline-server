@@ -433,7 +433,7 @@ do -- (2026-11-23, Frost, Syfin) squad mates drink the juices you trade them (sq
     end
 
     -- (2026-12-03, step 2) level 3: gear only out of the mate's own bag (squad_bag_gear.lua). Reached as xi.squad.bagGear.
-    -- Its install wraps GetSquad / SetSquadEquip, which hand out and save the level-3 outfit at level 3 only.
+    -- (2026-12-09, B2) the outfit is squad_equip at every level; its install only undoes the wrapper of before.
     if xi.squad.bags then
         local okGear, gearModule = pcall(require, 'modules/custom/lua/squad_bag_gear')
         xi.squad.bagGear = okGear and type(gearModule) == 'table' and gearModule or false
@@ -2738,6 +2738,7 @@ local function ensureStarterGear(player, mate)
     -- (2026-12-03, D21) level 3: the starter gear once per mate, as real items in its bag (nothing is unlocked)
     if xi.squad.bagGear and xi.squad.bagGear.on(player) then
         if xi.squad.bagGear.starter(player, mate, starterGearFor(mate.mjob, jobLevel(mate, mate.mjob))) > 0 then
+            -- (2026-12-09, B2) written into squad_equip: read it back from there
             mate.equip = xi.squad.bagGear.outfits(player, mate.id)
             say(player, string.format('%s got its starter gear, in its own bag.', mate.name))
         end
