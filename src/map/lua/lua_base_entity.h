@@ -502,8 +502,6 @@ public:
     void setMerits(uint8 numPoints);
     auto getMeritUpgrade(uint16 merit) -> sol::object;                 // XI: Forever Offline (2026-12-07) !merits
     auto raiseMerit(uint16 merit, sol::object const& lower) -> int16; // XI: Forever Offline (2026-12-07) !merits
-    auto findUsableItem(uint16 itemId) -> sol::object;                 // XI: Forever Offline (2026-12-08) !use
-    auto useItemAt(uint8 container, uint8 slot) -> std::string;       // XI: Forever Offline (2026-12-08) !use
 
     auto getSpentJobPoints() -> uint16;
     auto getJobPointLevel(uint16 jpType) -> uint8;

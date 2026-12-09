@@ -76,7 +76,6 @@ local TOPICS =
         '!dropsub  Randomized only: take your support job off (Mog House or a Nomad Moogle)',
         '!deliverybox  everything waiting in your delivery box at once',
         '!merits up <name> [n]  |  !merits down <name>  |  !merits <name>  raise past the era limits with Expanded merit caps (Mog House)',
-        '!use <name>  use an Exp ring, warp ring... straight from your Mog Wardrobes (it is put on, then used when ready)',
         '!betagifts  any Forever gift you are missing (shirt, patch, track pants, gloves)',
         '!skip <nation | rank | fame | zilart | promy | cop | toau | all> [yes]  skip story steps (not Hardcore)',
     } },
