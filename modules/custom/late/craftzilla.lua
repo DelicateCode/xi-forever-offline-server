@@ -35,7 +35,7 @@ xi.craftzilla = xi.craftzilla or {}
 local CZ = xi.craftzilla
 
 local SKILL0   = 49                -- xi.skill.WOODWORKING; the eight crafts follow it
-local CARRIED  = { 0, 5, 6, 7 }    -- inventory, Mog Satchel, Mog Sack, Mog Case
+local CARRIED  = { 0, 5, 6, 7, 1, 2, 4, 9 }    -- inventory, Mog Satchel, Mog Sack, Mog Case; then (2026-12-08, FalconX51) Mog Safe, Storage, Mog Locker, Mog Safe 2
 local COOLDOWN = 29                -- seconds between two crafts (the window's 30, less a second for the way here)
 local NEXT_VAR = '[CZ]next'
 
