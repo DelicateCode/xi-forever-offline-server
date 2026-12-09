@@ -3247,7 +3247,8 @@ local REQUEST_REACH = 18
 local REQUEST_FAMILY_EFFECT = { [10] = 'PROTECT', [11] = 'SHELL', [13] = 'HASTE', [28] = 'REGEN', [29] = 'REFRESH', [39] = 'PROTECT',
     [40] = 'SHELL' }
 
--- run = { casterId, playerId, spellId, spellName, queue = { member ids }, index, tries, check = the member to verify }
+-- run = { casterId, playerId, spellId, spellName, queue = { member ids }, index, tries, check = the member to verify,
+--         dead = the members it goes on are knocked out (a Raise) }
 local function requestRun(run)
     local caster = GetPlayerByID(run.casterId)
     local st = caster and state[run.casterId]
@@ -3297,8 +3298,9 @@ local function requestRun(run)
     st.requestUntil = os.time() + 12
     caster:setLocalVar('GAMBIT_REQUEST_UNTIL', st.requestUntil) -- (its own gambit rules wait meanwhile)
     local m = xi.bots.partyMember(run.playerId, run.queue[run.index])
-    if m == nil or not m:isAlive() or m:getZoneID() ~= caster:getZoneID() then
-        requestLog('%s by %s: skips member %d (gone, knocked out or in another area)', run.spellName, caster:getName(), run.queue[run.index])
+    if m == nil or m:isDead() ~= (run.dead == true) or m:getZoneID() ~= caster:getZoneID() then
+        requestLog('%s by %s: skips member %d (gone, %s or in another area)', run.spellName, caster:getName(), run.queue[run.index],
+            run.dead and 'up again' or 'knocked out')
         stepTo(200, run.index + 1, 0)
         return
     end
@@ -3757,6 +3759,8 @@ local function spellRequest(player, text)
         casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = { target:getID() },
         index = 1, tries = 0, rescanned = true,
         effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil,
+        -- (2026-12-09 test: "raise Mayaya" was taken, then Mayaya skipped as knocked out) a Raise goes on a fallen member
+        dead = target:isDead(),
     }
     requestBegin(run.casterId, function()
         local c = GetPlayerByID(run.casterId)
