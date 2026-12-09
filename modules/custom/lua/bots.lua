@@ -3298,9 +3298,19 @@ local function requestRun(run)
     st.requestUntil = os.time() + 12
     caster:setLocalVar('GAMBIT_REQUEST_UNTIL', st.requestUntil) -- (its own gambit rules wait meanwhile)
     local m = xi.bots.partyMember(run.playerId, run.queue[run.index])
-    if m == nil or m:isDead() ~= (run.dead == true) or m:getZoneID() ~= caster:getZoneID() then
-        requestLog('%s by %s: skips member %d (gone, %s or in another area)', run.spellName, caster:getName(), run.queue[run.index],
-            run.dead and 'up again' or 'knocked out')
+    if run.dead and m ~= nil and not m:isDead() then
+        requestLog('%s by %s on %s: up again', run.spellName, caster:getName(), m:getName()) -- (raised: done with this one)
+        stepTo(200, run.index + 1, 0)
+        return
+    end
+
+    local wantDead = run.dead and m ~= nil and m:isDead()
+    if
+        m == nil or
+        (not wantDead and not m:isAlive()) or
+        m:getZoneID() ~= caster:getZoneID()
+    then
+        requestLog('%s by %s: skips member %d (gone, knocked out or in another area)', run.spellName, caster:getName(), run.queue[run.index])
         stepTo(200, run.index + 1, 0)
         return
     end
