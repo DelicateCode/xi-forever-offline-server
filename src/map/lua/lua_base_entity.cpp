@@ -68,6 +68,7 @@
 #include "zone.h"
 
 #include "ai/ai_container.h"
+#include "universal_container.h" // XI: Forever Offline (2026-12-08) useItemAt
 
 #include "ai/states/ability_state.h"
 #include "ai/states/attack_state.h"
@@ -9972,6 +9973,153 @@ auto CLuaBaseEntity::getMeritCount() -> uint8
     }
 
     return 0;
+}
+
+/************************************************************************
+ *  Function: findUsableItem(itemId)
+ *  Purpose : XI: Forever Offline (2026-12-08, Hurami: use an Exp ring straight from the Mog Wardrobe): where a usable
+ *            item is, in the inventory or any wardrobe, an equipped copy first
+ *  Example : player:findUsableItem(xi.item.ECHAD_RING) -> { container = 8, slot = 3, equipment = true, equipped = 14,
+ *            equipSlot = 14, wait = 12, charges = 7 } or nil (wait: seconds before it can be used; equipped: the
+ *            equipment slot it is worn in, or nil)
+ ************************************************************************/
+
+auto CLuaBaseEntity::findUsableItem(uint16 itemId) -> sol::object
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(m_PBaseEntity);
+    if (PChar == nullptr)
+    {
+        return sol::lua_nil;
+    }
+
+    static const xi::Container places[] = { xi::Container::Inventory, xi::Container::Wardrobe, xi::Container::Wardrobe2,
+                                            xi::Container::Wardrobe3, xi::Container::Wardrobe4, xi::Container::Wardrobe5,
+                                            xi::Container::Wardrobe6, xi::Container::Wardrobe7, xi::Container::Wardrobe8 };
+    std::optional<sol::table> best;
+    for (const auto place : places)
+    {
+        auto* PStorage = PChar->getStorage(place);
+        if (PStorage == nullptr)
+        {
+            continue;
+        }
+        for (uint8 slot = 1; slot <= PStorage->GetSize(); ++slot)
+        {
+            auto* PUsable = dynamic_cast<CItemUsable*>(PStorage->GetItem(slot));
+            if (PUsable == nullptr || PUsable->getID() != itemId || !PUsable->isType(ITEM_USABLE))
+            {
+                continue;
+            }
+            const bool           isEquipment = PUsable->isType(ITEM_EQUIPMENT) || PUsable->isType(ITEM_WEAPON);
+            std::optional<uint8> worn;
+            for (uint8 eq = 0; eq < 16; ++eq)
+            {
+                auto where = PChar->equipLocation(eq);
+                if (where && where->Container == place && where->Slot == slot)
+                {
+                    worn = eq;
+                    break;
+                }
+            }
+            if (!isEquipment && PUsable->isBusy())
+            {
+                continue; // (in a trade, a bazaar...)
+            }
+            sol::table info   = lua.create_table();
+            info["container"] = static_cast<uint8>(place);
+            info["slot"]      = slot;
+            info["equipment"] = isEquipment;
+            if (worn)
+            {
+                info["equipped"] = *worn;
+            }
+            info["equipSlot"] = isEquipment ? static_cast<CItemEquipment*>(PUsable)->getSlotType() : 0;
+            info["wait"]      = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(PUsable->getReuseTime()).count());
+            info["charges"]   = PUsable->getCurrentCharges();
+            if (!isEquipment || worn)
+            {
+                return info; // ready to go as it is: take this one
+            }
+            if (!best)
+            {
+                best = info;
+            }
+        }
+    }
+    if (best)
+    {
+        return *best;
+    }
+    return sol::lua_nil;
+}
+
+/************************************************************************
+ *  Function: useItemAt(container, slot)
+ *  Purpose : XI: Forever Offline (2026-12-08) !use: equips usable equipment that is not worn (in its own slot, from
+ *            whichever bag it is in), or uses the item when it is ready, as the item menu would
+ *  Returns : "equipped", "used", "wait", or why not ("mog house", "busy", "no charges", "none", "blocked")
+ ************************************************************************/
+
+auto CLuaBaseEntity::useItemAt(uint8 container, uint8 slot) -> std::string
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(m_PBaseEntity);
+    if (PChar == nullptr)
+    {
+        return "none";
+    }
+    if (PChar->inMogHouse())
+    {
+        return "mog house";
+    }
+    if (PChar->isInEvent())
+    {
+        return "busy";
+    }
+    auto* PStorage = PChar->getStorage(static_cast<xi::Container>(container));
+    auto* PUsable  = PStorage ? dynamic_cast<CItemUsable*>(PStorage->GetItem(slot)) : nullptr;
+    if (PUsable == nullptr || !PUsable->isType(ITEM_USABLE))
+    {
+        return "none";
+    }
+    if (PUsable->isType(ITEM_EQUIPMENT) || PUsable->isType(ITEM_WEAPON))
+    {
+        bool worn = false;
+        for (uint8 eq = 0; eq < 16; ++eq)
+        {
+            auto where = PChar->equipLocation(eq);
+            if (where && static_cast<uint8>(where->Container) == container && where->Slot == slot)
+            {
+                worn = true;
+                break;
+            }
+        }
+        if (!worn)
+        {
+            const uint8 equipSlot = static_cast<CItemEquipment*>(PUsable)->getSlotType();
+            if (PChar->m_EquipBlock & (1 << equipSlot))
+            {
+                return "blocked";
+            }
+            charutils::EquipItem(PChar, slot, equipSlot, static_cast<xi::Container>(container)); // as the equip packet (0x050)
+            luautils::CheckForGearSet(PChar);
+            PChar->UpdateHealth();
+            PChar->retriggerLatents = true;
+            return "equipped";
+        }
+    }
+    if (PUsable->getCurrentCharges() == 0)
+    {
+        return "no charges";
+    }
+    if (PUsable->getReuseTime() > timer::duration::zero())
+    {
+        return "wait";
+    }
+    if (PChar->UContainer->GetType() == UCONTAINER_USEITEM)
+    {
+        return "busy";
+    }
+    return PChar->PAI->UseItem(EntityId(PChar), container, slot) ? "used" : "busy";
 }
 
 /************************************************************************
@@ -21790,6 +21938,8 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("setMerits", CLuaBaseEntity::setMerits);
     SOL_REGISTER("getMeritUpgrade", CLuaBaseEntity::getMeritUpgrade);
     SOL_REGISTER("raiseMerit", CLuaBaseEntity::raiseMerit);
+    SOL_REGISTER("findUsableItem", CLuaBaseEntity::findUsableItem);
+    SOL_REGISTER("useItemAt", CLuaBaseEntity::useItemAt);
 
     SOL_REGISTER("getSpentJobPoints", CLuaBaseEntity::getSpentJobPoints);
     SOL_REGISTER("getJobPointLevel", CLuaBaseEntity::getJobPointLevel);
