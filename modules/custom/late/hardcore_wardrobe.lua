@@ -25,6 +25,10 @@ local EXTRA =
     25725, -- Forever Beta Shirt
     23869, -- Forever Gloves (2026-11-28, Saru: they would not go in on Steel)
     25723, -- FOXI Polo (2026-12-01)
+    -- (2026-12-09, Jaymz: "Costume weapons don't go in 8") the Forever weapons, damage-1 look weapons from Ventures
+    23030, -- Stringcutter
+    23031, -- Carbuncle's Crescent
+    23032, -- Ferrywake
     -- (2026-12-03, Penta: "Dream trousers wont go in Wardrobe 8") the Starlight Celebration pieces our event gives
     -- (starlight_smilebringers.lua) that came after the era, so Phoenix's list does not have them
     10382, -- Dream Mittens
