@@ -43,6 +43,7 @@
 #include "ai/states/range_state.h"
 #include "ai/states/weaponskill_state.h"
 #include "enmity_container.h"
+#include "lua/luautils.h"
 #include "notoriety_container.h"
 #include "recast_container.h"
 #include "spell.h"
@@ -1138,6 +1139,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             else if (action.select == G_SELECT::BEST_AOE_WEAKNESS)
             {
                 return BestAoeAgainstWeakness(resolvedTarget); // (2026-11-29) the -ga of the target's weakness
+            }
+            else if (action.select == G_SELECT::SQUAD_PICK)
+            {
+                return SquadPickSpell(resolvedTarget, action.select_arg); // (2026-12-09) Cure to fit, Remove ailment
             }
 
             return std::nullopt;
@@ -4362,6 +4367,36 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
     m_sataStackTried    = true; // (a closer's opening: one ability at most, the close comes first)
     PauseAttacksForSata(tick);
     return true;
+}
+
+// XI: Forever Offline (2026-12-09, Discord blitz: Smart Heal, Smart Status Removal): the spell of a "Cure to fit" or "Remove
+// ailment" rule. The choice is made in Lua, where the cure formula and the ailment table are (squad_smart.lua):
+// xi.squad.smartSpell(member, target, arg, n) gives the n-th candidate spell id, best first, 0 when there are no more. The
+// first one the member can cast now (known, MP, recast: GetAvailable) is the rule's spell; none means the rule does not act
+// and the next rule is tried. At most MaxCandidates questions, only when the rule's conditions already hold.
+auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) -> Maybe<SpellID>
+{
+    constexpr uint32 MaxCandidates = 12;
+    if (target == nullptr || Spells() == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    for (uint32 n = 1; n <= MaxCandidates; ++n)
+    {
+        const auto id = luautils::callGlobal<uint32>("xi.squad.smartSpell", POwner, target, arg, n);
+        if (id == 0 || id > 0xFFFF)
+        {
+            break;
+        }
+
+        if (const auto available = Spells()->GetAvailable(static_cast<SpellID>(id)); available.has_value())
+        {
+            return available;
+        }
+    }
+
+    return std::nullopt;
 }
 
 // XI: Forever Offline (2026-12-08, Discord Tetsu "Squad: SATA Bug" / the owner; gambits_sata.h MayStack): a paired Sneak or

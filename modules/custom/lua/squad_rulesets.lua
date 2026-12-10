@@ -63,8 +63,13 @@ R.JOB_IDS =
 -- one is open, else its opening pick) or one by name (xi.weaponskill: SAVAGE_BLADE ...), used on its enemy; the conditions
 -- say when (TP, a skillchain to close, a partner ready to close). Needs R.wsReady's map server. A set with a weapon skill
 -- rule decides every weapon skill of the mate: the automatic ones (skillchain roles, the weapon skill settings) stop.
+-- (2026-12-09, Discord blitz) curefit = { 'curefit' }: the Cure tier that fits what the target is missing; cleanse =
+-- { 'cleanse', mask }: the spell that removes one of the ticked ailments the target has (squad_smart.lua S.AILMENTS:
+-- 1 Petrification, 2 Sleep, 4 Silence, 8 Paralysis, 16 Doom / Curse, 32 Blindness, 64 Poison, 128 Disease, 256 the rest
+-- by Erase). Both need R.smartReady's map server.
 local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
-                       pact = true, enweak = false, item = true, pet = true, ws = true }
+                       pact = true, enweak = false, item = true, pet = true, ws = true, curefit = false, cleanse = 'mask',
+                       erase = 'emask' } -- (2026-12-10) erase = { 'erase', mask }: Erase for the ticked erasable effects (squad_smart.lua S.ERASABLES, 1-32767)
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -699,6 +704,11 @@ R.REFUSED_CONDITIONS =
 -- (2026-12-08, owner S5) early = true: "Refresh early": a rule that casts a spell when a status is missing also casts it when
 -- that status is about to run out (within the spell's cast time + 2 s), so the effect never drops. Only for a spell or family
 -- action. Needs the xi_map that registers SquadRefreshEarlyEngine.
+-- (2026-12-09, Discord blitz) the actions curefit and cleanse: the engine's SQUAD_PICK asks squad_smart.lua for the spell
+function R.smartReady()
+    return type(rawget(_G, 'SquadSmartPickEngine')) == 'function'
+end
+
 function R.earlyReady()
     return type(rawget(_G, 'SquadRefreshEarlyEngine')) == 'function'
 end
@@ -1277,7 +1287,7 @@ function R.ruleProblems(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak|enweak }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects } or { ranged|nuke|burst|gaweak|enweak|curefit }'
     elseif action[1] == 'pet' then
         problem = 'action pet needs a NAME'
         if isName(action[2]) then
@@ -1300,6 +1310,18 @@ function R.ruleProblems(rule)
         problem = R.itemProblem(action[2], rule.target)
         if problem then
             out[#out + 1] = problem
+        end
+    elseif action[1] == 'erase' then
+        if not R.smartReady() then
+            out[#out + 1] = 'Erase (with ticks) needs the updated map server (xi_map, 2026-12-09)'
+        elseif not isWhole(action[2], 1, 32767) then
+            out[#out + 1] = 'erase needs its effects as a number 1-32767 (squad_smart.lua S.ERASABLES)'
+        end
+    elseif (action[1] == 'curefit' or action[1] == 'cleanse') and not R.smartReady() then
+        out[#out + 1] = (action[1] == 'curefit' and 'Cure to fit' or 'Remove ailment') .. ' needs the updated map server (xi_map, 2026-12-09)'
+    elseif named == 'mask' then
+        if not isWhole(action[2], 1, 511) then
+            out[#out + 1] = 'cleanse needs its ailments as a number 1-511 (1 Petrification, 2 Sleep, 4 Silence, 8 Paralysis, 16 Doom / Curse, 32 Blindness, 64 Poison, 128 Disease, 256 the rest)'
         end
     elseif action[1] == 'gaweak' and not R.ecosystemReady() then
         out[#out + 1] = 'the -ga nuke against the weakness needs the updated map server (xi_map, 2026-11-29)'

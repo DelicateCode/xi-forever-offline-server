@@ -267,6 +267,7 @@ enum class G_SELECT : uint16
     RUNE_DAY            = 18,
     RANDOM_ANIMATION    = 19,
     BEST_AOE_WEAKNESS   = 20, // XI: Forever Offline (2026-11-29): the best -ga nuke of the enemy's weakest element (BestAoeAgainstWeakness)
+    SQUAD_PICK          = 21, // XI: Forever Offline (2026-12-09): Lua picks the spell when the rule fires (SquadPickSpell; squad_smart.lua)
 };
 
 enum class G_TP_TRIGGER : uint16
@@ -543,6 +544,9 @@ private:
     auto PickAdds(float reach, bool allowAsleep = false, bool ignoreHolds = false) -> std::vector<CBattleEntity*>; // eligible adds, nearest first
     HashMap<uint32, squad::addtarget::Tries> m_AddTries;        // (F21) this caster's tries per add (the resist backoff)
     auto EstimatedCastTime(CSpell* PSpell) const -> timer::duration;
+    // XI: Forever Offline (2026-12-09, Discord blitz): "Cure to fit" and "Remove ailment". Asks Lua (xi.squad.smartSpell,
+    // squad_smart.lua) for the candidates in order and returns the first one this member can cast now, or nothing
+    auto SquadPickSpell(CBattleEntity* target, uint32 arg) -> Maybe<SpellID>;
     auto HoldWeaponSkill(CBattleEntity* target) -> bool; // XI: Forever Offline (job expansion): squad SA/TA before a WS
     // XI: Forever Offline (2026-11-23, final batch, gambits_sata.h)
     auto SataOpeningStart(const CBattleEntity* target) const -> std::optional<timer::time_point>; // a tier-0 opening's start
