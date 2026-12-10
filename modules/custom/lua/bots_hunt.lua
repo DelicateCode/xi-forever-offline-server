@@ -50,6 +50,14 @@ local STUCK_PLACE   = 3     -- camps in a row it could not walk to: boxed in, pu
 local PARTY_MIN_LVL = 10
 local GR_AMMO_LOW   = 8     -- rounds: under this a puller hands the pull on (bots_gear.lua AMMO_LOW)
 local PARTY_SPAN    = 3     -- levels: a bot party (no Level Sync) takes bots this close to the first one picked
+-- (2026-12-09, Meli: "when they form a party, they should always be plus or minus 3 levels differences") PARTY_SPAN let
+-- the members be 3 under and 3 over the first one: 6 apart (the 12:01 session: half the party kills by parties 4-7 levels
+-- apart). Now its highest and lowest members are PARTY_SPREAD apart at most; after SPREAD_WAIT s of looking,
+-- PARTY_SPREAD_WIDE (still better than Level Sync, which comes after SYNC_AFTER). (Fields of H: this file's main chunk
+-- is at Lua's 200 locals.)
+H.PARTY_SPREAD      = 3
+H.PARTY_SPREAD_WIDE = 5
+H.SPREAD_WAIT       = 90
 local PARTY_CHECK   = 20    -- seconds between two "does anyone form a party?" checks
 -- Level Sync (Phoenix rules: the levels in the party within 10 of each other, the target 10+, gear is not synced):
 -- about this share of bot parties are formed that way, synced to their lowest member, as players did
@@ -683,9 +691,27 @@ local CHECK_FLOOR   = 3 -- a party never hunts easier than "decent challenge" (l
 -- So: never more than LEVEL_CAP levels over the weakest member, never easier than decent challenge (its /check), and
 -- among those the lowest monsters first, then the nearest. (Was: very tough / incredibly tough first for six.)
 local LEVEL_CAP = { [6] = 6, [5] = 5, [4] = 4, [3] = 2 }
-local function levelRange(lvl, party)
+-- (2026-12-09, Meli: "It makes no sense for a level 11, with 5 other level 14 for example, to still fight lizards or
+-- hares when they could fight higher levels") the server gives a party its exp by its HIGHEST member's level
+-- (charutils DistributeExperiencePoints: a monster "too weak" to that member gives nobody exp), and the 12:01 session's
+-- parties took 66% of their kills under their highest member's level. So a party of 3+ (no Level Sync) takes:
+--  * exp: decent challenge or harder to its HIGHEST member (CHECK_FLOOR, its /check);
+--  * safety: at most GUARD_CAP over its GUARD, the lower of its tank and its healer (they take the hits and the hate),
+--    and at most LOW_CAP over its weakest member (it stays back). LEVEL_CAP over the weakest member was the rule before.
+-- (2026-12-09, the 14:44 session, with the guard +6 / weakest +8 of the first try: 20.7 kills and 12.2 deaths an hour per
+-- party, was 27.2 and 7.7; bot deaths per 10 pulls 1-5 up to the guard +2, 9.7 at +3, 12.5 at +4, 19.3 at +5, and 14-23
+-- at the weakest +5 and over; Warrior tanks 67% of the party deaths. Meli: "lower the caps") for six: guard +3, weakest +5.
+-- A party so spread out that nothing fits both (its cap under its highest member's level - 2): the weakest member's
+-- /check again, as before (`relax`).
+H.GUARD_CAP = { [6] = 3, [5] = 2, [4] = 1, [3] = 0 } -- (fields: the main chunk is at 200 locals)
+H.LOW_CAP   = { [6] = 5, [5] = 4, [4] = 3, [3] = 2 }
+local function levelRange(lvl, party, pl)
     if party then
         local n = math.max(3, math.min(6, type(party) == 'number' and party or 3))
+        if pl then
+            return math.max(1, lvl - 3), pl.cap
+        end
+
         return math.max(1, lvl - 3), lvl + LEVEL_CAP[n]
     end
 
@@ -696,14 +722,30 @@ H.levelRange = levelRange
 
 -- how well a monster fits a party of `size` (`lvl`: its lowest member's level): nil too tough or too easy, else its
 -- levels over the weakest member (lower first: the lowest monsters are taken first)
-local function partyFit(probe, mob, size, lvl)
+local function partyFit(probe, mob, size, lvl, levels)
     local n = math.max(3, math.min(6, size))
     local okL, pl = pcall(function()
         return probe:getMainLvl()
     end)
     local low = (okL and type(pl) == 'number') and math.min(lvl, pl) or lvl
     local d = mob:getMainLvl() - low
-    if d > LEVEL_CAP[n] then
+    if levels then
+        -- (2026-12-09) exp by the highest member, safety by the guard and the weakest member (H.partyLevels)
+        if mob:getMainLvl() > levels.cap then
+            return nil
+        end
+
+        local okH, ch = pcall(function()
+            return levels.highE:checkDifficulty(mob)
+        end)
+        if okH and type(ch) == 'number' then
+            if ch >= CHECK_FLOOR then
+                return d
+            elseif not levels.relax then
+                return nil
+            end
+        end
+    elseif d > LEVEL_CAP[n] then
         return nil
     end
 
@@ -722,6 +764,49 @@ local function partyFit(probe, mob, size, lvl)
 end
 
 H.partyFit = partyFit
+
+-- (2026-12-09) a party's levels for partyFit / levelRange: nil for fewer than 3 standing, or a Level Sync party (it
+-- fights at its synced level, as before). { low, high, highE, guard, cap, relax }
+function H.partyLevels(party, h)
+    if not party or (h and h.sync) then
+        return nil
+    end
+
+    local low, high, highE, tank, tankRank, heal, healRank
+    local n = 0
+    for _, m in ipairs(party) do
+        local ok, alive, lv = pcall(function()
+            return m:isAlive(), m:getMainLvl()
+        end)
+        if ok and alive and type(lv) == 'number' then
+            n = n + 1
+            low = math.min(low or lv, lv)
+            if not high or lv > high then
+                high, highE = lv, m
+            end
+
+            local okJ, j = pcall(jobOf, m)
+            local tr = okJ and TANK_JOBS[j]
+            if tr and (not tank or tr < tankRank or (tr == tankRank and lv > tank)) then
+                tank, tankRank = lv, tr
+            end
+
+            local hr = okJ and HEAL_JOBS[j]
+            if hr and (not heal or hr < healRank or (hr == healRank and lv > heal)) then
+                heal, healRank = lv, hr
+            end
+        end
+    end
+
+    if n < 3 then
+        return nil
+    end
+
+    local size = math.min(6, n)
+    local guard = math.min(tank or low, heal or tank or low)
+    local cap = math.min(guard + H.GUARD_CAP[size], low + H.LOW_CAP[size])
+    return { low = low, high = high, highE = highE, guard = guard, cap = cap, relax = cap < high - 2 }
+end
 
 local function partiesIn(zoneId)
     local n = 0
@@ -810,7 +895,7 @@ H.partyArea = partyArea
 -- (2026-12-06) a zone and a camp for a party: the drawn zone; no camp there (none safe from strong roamers, no
 -- monsters it would pull, no room): the next draw among the band's zones not tried yet; then its usual zone.
 -- Returns zoneId, camp, chance, parties there (chance nil: its usual camp) - camp nil: nowhere
-function H.partyCamp(huntLvl, size, probe, avoid)
+function H.partyCamp(huntLvl, size, probe, avoid, levels)
     local tried = {}
     if avoid then
         tried[avoid] = true -- (2026-12-06: a party leaving a zone it could not pull in goes to another one)
@@ -823,7 +908,7 @@ function H.partyCamp(huntLvl, size, probe, avoid)
         end
 
         tried[zoneId] = true
-        local camp = H.findCamp(zoneId, huntLvl, size, probe)
+        local camp = H.findCamp(zoneId, huntLvl, size, probe, nil, nil, levels)
         if camp then
             return zoneId, camp, chance, there
         end
@@ -831,7 +916,7 @@ function H.partyCamp(huntLvl, size, probe, avoid)
 
     local main = mainArea(huntLvl)
     if not tried[main] then
-        local camp = H.findCamp(main, huntLvl, size, probe)
+        local camp = H.findCamp(main, huntLvl, size, probe, nil, nil, levels)
         if camp then
             return main, camp, nil, nil
         end
@@ -885,14 +970,14 @@ end
 -- within NEAR_CAMP of it first (a camp a party can walk to); none there: anywhere, as before
 local NEAR_CAMP = 120 -- (2026-12-05: was 200; a party walked across half of Valkurm to it)
 
-local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
+local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
     local zone = GetZone(zoneId)
     if not zone then
         return nil
     end
 
     local players = realPlayersIn(zone)
-    local lo, hi = levelRange(lvl, partyLvl)
+    local lo, hi = levelRange(lvl, partyLvl, partyLvl and levels or nil)
     local others = otherCamps or campsIn(zoneId)
     local space = partyLvl and PARTY_SPACE or SOLO_SPACE
 
@@ -937,7 +1022,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
     if partyLvl and type(probe) ~= 'number' and probe ~= nil and #candidates > 0 then
         local fit = {}
         for _, m in ipairs(candidates) do
-            local okF, f = pcall(partyFit, probe, m, type(partyLvl) == 'number' and partyLvl or 3, lvl)
+            local okF, f = pcall(partyFit, probe, m, type(partyLvl) == 'number' and partyLvl or 3, lvl, levels)
             if okF and f ~= nil then
                 fit[#fit + 1] = m
             end
@@ -950,6 +1035,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
     -- (2026-12-05, 22:28: "why none of the parties [are] fighting Snipper and Beach Pugil and Damselfly?" - Valkurm's
     -- hares and lizards were always the lowest, so every camp was by them. "Yes, mix them in") 4 times in 10 the camp
     -- goes by tougher monsters the party can still take: a level drawn among those above the lowest group, +-1 around it
+    local why = { fit = #candidates } -- (2026-12-09: the CAMP line's "why this spot", H.noteCamp)
     if partyLvl and #candidates > 0 then
         local low = 999
         for _, m in ipairs(candidates) do
@@ -957,6 +1043,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
         end
 
         local from, to = low, low + 2
+        why.low, why.draw = low, 'lowest'
         if math.random() < 0.4 then
             local higher = {}
             for _, m in ipairs(candidates) do
@@ -968,9 +1055,11 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
             if #higher > 0 then
                 local at = higher[math.random(#higher)]
                 from, to = at - 1, at + 1
+                why.draw = 'higher'
             end
         end
 
+        why.from, why.to = from, to
         local lowest = {}
         for _, m in ipairs(candidates) do
             if m:getMainLvl() >= from and m:getMainLvl() <= to then
@@ -1036,7 +1125,9 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
             return nil
         end
 
-        local mp = pick(candidates):getPos()
+        local anchor = pick(candidates)
+        local mp = anchor:getPos()
+        why.tries = (why.tries or 0) + 1
         for _ = 1, 6 do
             local a = math.random() * 2 * math.pi
             local r = 12 + math.random() * 10
@@ -1046,6 +1137,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
                 local gap = room(camp)
                 local risk = senses and #senses.campRisk(camp, mobs, probe or lvl) or 0
                 if risk == 0 and gap >= space then
+                    H.noteCamp(zoneId, camp, why, anchor, gap, risk, space, true)
                     return camp
                 end
 
@@ -1053,15 +1145,54 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
                 local score = (gap >= space and 0 or 1000) + risk * 100 - math.min(gap, space)
                 if not best or score < bestScore then
                     best, bestScore = camp, score
+                    why.bestAnchor, why.bestGap, why.bestRisk = anchor, gap, risk
                 end
             end
         end
+    end
+
+    if best then
+        H.noteCamp(zoneId, best, why, why.bestAnchor, why.bestGap, why.bestRisk, space, false)
     end
 
     return best
 end
 
 H.findCamp = findCamp
+
+-- (2026-12-09, Meli: "why it chooses this camp spot exactly") the last camps findCamp chose, with why, for the combat log's
+-- CAMP line (it matches a camp by its spot). Steps 3-4 (the camp table) replace this with the camp's own name and reasons.
+-- Cost: one small record per camp chosen.
+H.campWhy = {}
+function H.noteCamp(zoneId, camp, why, anchor, gap, risk, space, clean)
+    pcall(function()
+        local parts = {}
+        if anchor then
+            parts[#parts + 1] = string.format('beside %s Lv%d', anchor:getName(), anchor:getMainLvl())
+        end
+
+        if why.draw == 'higher' then
+            parts[#parts + 1] = string.format('the 4-in-10 draw for tougher ones: Lv%d-%d (the lowest it fits: Lv%d)', why.from, why.to, why.low)
+        elseif why.draw == 'lowest' then
+            parts[#parts + 1] = string.format('the lowest it fits: Lv%d-%d', why.from, why.to)
+        end
+
+        parts[#parts + 1] = string.format('%d monsters fit it in the zone', why.fit or 0)
+        parts[#parts + 1] = string.format('%d %s', why.tries or 1, (why.tries or 1) == 1 and 'try' or 'tries')
+        if clean then
+            parts[#parts + 1] = string.format('%d+ yalms from other camps, no aggressive monster near', space)
+        else
+            parts[#parts + 1] = string.format('no clear spot: the best one, %d yalms from the nearest camp (wanted %d), %d aggressive near',
+                math.floor(gap or 0), space, risk or 0)
+        end
+
+        local list = H.campWhy
+        list[#list + 1] = { at = os.time(), zone = zoneId, x = camp.x, z = camp.z, text = table.concat(parts, ', ') }
+        if #list > 60 then
+            table.remove(list, 1)
+        end
+    end)
+end
 
 -- goes out hunting now (alone); returns true when it is on its way (it zones)
 function H.start(bot, st, minutes)
@@ -1721,7 +1852,7 @@ local function deathLoopTurn(bot, h, party, t)
         local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
         local camp
         for _ = 1, 8 do
-            local c = findCamp(h.zone, lvl, #party >= 3 and #party, probe)
+            local c = findCamp(h.zone, lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h))
             if c and d2(c, old) >= DEATH_AWAY * DEATH_AWAY then
                 camp = c
                 break
@@ -1853,7 +1984,7 @@ local function campDanger(bot, h, party, t)
     end
 
     local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
-    local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party or nil, probe, nil, bot:getPos())
+    local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party or nil, probe, nil, bot:getPos(), H.partyLevels(party, h))
     if not camp or d2(camp, threat:getPos()) <= d2(h.camp, threat:getPos()) then
         return false -- (nowhere better: it stays, and fights what comes)
     end
@@ -2883,9 +3014,9 @@ function H.noWayEscape(bot, st, h)
     h.noWayMoves = (h.noWayMoves or 0) + 1
     local camp
     if h.noWayMoves == 1 then
-        camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos())
+        camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos(), H.partyLevels(party, h))
     elseif h.noWayMoves == 2 then
-        camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe)
+        camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h))
     end
 
     if camp then
@@ -2901,10 +3032,10 @@ function H.noWayEscape(bot, st, h)
         return nil
     end
 
-    local zoneId, newCamp = H.partyCamp(lvl, #party, probe, bot:getZoneID())
+    local zoneId, newCamp = H.partyCamp(lvl, #party, probe, bot:getZoneID(), H.partyLevels(party, h))
     if not zoneId then
         -- (no other zone of its band has a camp for it: a camp anywhere here, and the count starts over)
-        camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe)
+        camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h))
         if camp then
             h.camp = camp
         end
@@ -3556,7 +3687,7 @@ function H.think(bot, st)
             local probe = senses and senses.probe(party)
             local walkable
             for _ = 1, 6 do
-                local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos())
+                local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos(), H.partyLevels(party, h))
                 if camp and H.moveTo(bot:getID(), camp.x, camp.y, camp.z) then
                     walkable = camp
                     break
@@ -3580,7 +3711,7 @@ function H.think(bot, st)
                 return
             end
 
-            local camp = walkable or findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos()) or h.camp
+            local camp = walkable or findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos(), H.partyLevels(party, h)) or h.camp
             camp = grounded(bot:getZone(), camp)
             print(string.format("[bots] %s's party is boxed in (no way out on the walking map, %d tries): it is put at a new camp",
                 bot:getName(), h.stuckTries))
@@ -3623,7 +3754,8 @@ function H.think(bot, st)
         lvl = math.min(lvl, sizeProbe:getMainLvl())
     end
 
-    local lo, hi = levelRange(lvl, #party >= 3 and #party)
+    local levels = sizeProbe and H.partyLevels(party, h) or nil
+    local lo, hi = levelRange(lvl, #party >= 3 and #party, levels)
 
     local players = realPlayersIn(zone)
     local mobs = mobsOf(zone)
@@ -3639,7 +3771,7 @@ function H.think(bot, st)
             if dc <= reach * reach and not (h.skip and (h.skip[mob:getID()] or 0) > t) and freeMob(mob, bot, players, partyIds) then
                 local fit = 0
                 if sizeProbe then
-                    fit = partyFit(sizeProbe, mob, #party, lvl)
+                    fit = partyFit(sizeProbe, mob, #party, lvl, levels)
                 end
 
                 if fit then
@@ -3736,8 +3868,16 @@ function H.think(bot, st)
                 return (sizeProbe or bot):checkDifficulty(best)
             end)
             local CHECK = { [0] = 'too weak', 'incredibly easy prey', 'easy prey', 'decent challenge', 'even match', 'tough', 'very tough', 'incredibly tough' }
-            print(string.format('[bots] %s pulls %s Lv%d (%s, party of %d%s)', bot:getName(), best:getName(), best:getMainLvl(),
-                okC and CHECK[c] or '?', #party, bestWay and #bestWay > 1 and ', around an aggressive one' or ''))
+            local hiText = ''
+            if levels and levels.highE ~= (sizeProbe or bot) then
+                local okH, ch = pcall(function()
+                    return levels.highE:checkDifficulty(best)
+                end)
+                hiText = okH and CHECK[ch] and string.format(', %s to its highest Lv%d', CHECK[ch], levels.high) or ''
+            end
+
+            print(string.format('[bots] %s pulls %s Lv%d (%s, party of %d%s%s)', bot:getName(), best:getName(), best:getMainLvl(),
+                okC and CHECK[c] or '?', #party, hiText, bestWay and #bestWay > 1 and ', around an aggressive one' or ''))
         end
         -- the detours of its way (not the monster's own spot, the way's last point): out in order, back the other way
         h.route, h.routeBack = nil, nil
@@ -3803,7 +3943,7 @@ function H.think(bot, st)
             h.risky = nil
         end
 
-        local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos())
+        local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos(), H.partyLevels(party, h))
         -- (2026-12-05, 18:00: two bots, each hunting alone, "standing in tunnel without doing anything":
         -- a new camp nearby every 24 s, the same corner, the same monsters that link) 3 camps in a row whose monsters
         -- would all link or bring adds: a party takes a camp anywhere in the zone; a bot alone ends this hunt (its next one may be elsewhere)
@@ -3816,7 +3956,7 @@ function H.think(bot, st)
                 return stopHunt(bot, st, true)
             end
 
-            camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe) or camp
+            camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h)) or camp
             print(string.format("[bots] %s's party finds nothing to fight around here: a camp elsewhere in the zone", bot:getName()))
             wasRisky = true -- (said: no second line below)
         end
@@ -3901,7 +4041,8 @@ local function chooseMembers(first, pool, need, target)
             if not used[b:getID()] then
                 local j = jobOf(b)
                 local r = (role == 'tank' and TANK_JOBS[j]) or (role == 'healer' and HEAL_JOBS[j]) or (role == 'damage' and roleOf(b) == 'damage' and 1)
-                if r and (not rank or r < rank) then
+                -- (2026-12-09) the same job for the tank or the healer: the higher level (the monsters go by them)
+                if r and (not rank or r < rank or (r == rank and role ~= 'damage' and b:getMainLvl() > found:getMainLvl())) then
                     found, rank = b, r
                 end
             end
@@ -3996,6 +4137,16 @@ local function topUp(free, t)
             if size < full and not realPlayerIn(party) then
                 local base = lh.huntLvl or leader:getMainLvl()
                 local lo, hi = base - PARTY_SPAN, base + PARTY_SPAN
+                -- (2026-12-09) not wider than PARTY_SPREAD_WIDE with the members it has (was: 3 under to 3 over its hunting level)
+                local pLo, pHi
+                for _, m in ipairs(party) do
+                    pLo, pHi = math.min(pLo or m:getMainLvl(), m:getMainLvl()), math.max(pHi or m:getMainLvl(), m:getMainLvl())
+                end
+
+                if pLo then
+                    lo, hi = pHi - H.PARTY_SPREAD, pLo + H.PARTY_SPREAD
+                end
+
                 if lh.sync then
                     lo, hi = base, base + SYNC_SPAN -- (a sync party: anyone from its synced level up)
                 end
@@ -4152,7 +4303,18 @@ formParty = function(leader, free, t)
     local need = partyNeed(lvl, waited)
     local target = H.partySize(lvl)
     local sync = false
-    local members = chooseMembers(leader, poolIn(lvl - PARTY_SPAN, lvl + PARTY_SPAN), need, target)
+    -- (2026-12-09) a window of PARTY_SPREAD levels around the first bot (it a level from the bottom first, then the others);
+    -- after SPREAD_WAIT s of looking, PARTY_SPREAD_WIDE
+    local members
+    local spread = waited >= H.SPREAD_WAIT and H.PARTY_SPREAD_WIDE or H.PARTY_SPREAD
+    local offsets = spread == H.PARTY_SPREAD and { 1, 2, 0, 3 } or { 2, 3, 1, 4, 0, 5 }
+    for _, off in ipairs(offsets) do
+        local lo = lvl - off
+        members = chooseMembers(leader, poolIn(lo, lo + spread), need, target)
+        if members then
+            break
+        end
+    end
     if not members and BotLevelSync ~= nil and lvl >= PARTY_MIN_LVL and waited >= SYNC_AFTER then
         -- (no party at all within PARTY_SPAN: a smaller one there still takes in more between fights, topUp)
         local lo = math.max(PARTY_MIN_LVL, lvl - rnd(0, SYNC_SPAN))
@@ -4182,7 +4344,12 @@ formParty = function(leader, free, t)
     end
 
     local huntLvl = lowest:getMainLvl()
-    local zoneId, camp, chance, there = H.partyCamp(huntLvl, #members + 1, lowest)
+    local all = { leader }
+    for _, m in ipairs(members) do
+        all[#all + 1] = m
+    end
+
+    local zoneId, camp, chance, there = H.partyCamp(huntLvl, #members + 1, lowest, nil, not sync and H.partyLevels(all) or nil)
 
     if not camp then
         return false
