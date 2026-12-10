@@ -31,6 +31,7 @@
 #include "squad_roll_pick.h"
 #include "squad_threat.h"
 #include "squad_tp_rule.h"
+#include "squad_weakness.h"
 #include "trust_enmity_target.h"
 
 #include "ability.h"
@@ -2180,7 +2181,8 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // called while the others fight and you have no weapon out stood and cast Protect before it joined in
                 auto*      PMaster  = Master();
                 const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
-                predicateResults.push_back(!settling && !PartyFighting());
+                // (2026-12-10, Discord Jaymz) nor in a town: nothing to prepare for there (the owner: no switch)
+                predicateResults.push_back(!settling && !PartyFighting() && !InTown());
                 continue;
             }
             case G_CONDITION::ERASABLE:
@@ -2224,6 +2226,59 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(triggerTarget->objtype != TYPE_MOB || const_cast<CBattleEntity*>(triggerTarget)->getMod(mod) > -10000);
                 continue;
             }
+            case G_CONDITION::UNDER_TWO_HOUR:
+            {
+                // (2026-12-10, Discord Phenomffxi) the effect of a 2-hour ability is on the subject (squad_weakness.h)
+                bool on = false;
+                for (const auto id : squad::weakness::TwoHourEffects)
+                {
+                    on = on || triggerTarget->StatusEffectContainer->HasStatusEffect(static_cast<xi::StatusEffect>(id));
+                }
+
+                predicateResults.push_back(on);
+                continue;
+            }
+            case G_CONDITION::WEAK_TO:
+            case G_CONDITION::RESISTS_TO:
+            {
+                // (2026-12-10, Discord arioch) the monster's family data for one damage type (squad_weakness.h)
+                static const std::array<xi::Mod, 4> physical = { xi::Mod::SLASH_SDT, xi::Mod::PIERCE_SDT, xi::Mod::IMPACT_SDT, xi::Mod::HTH_SDT };
+                static const std::array<xi::Mod, 8> elementSdt = {
+                    xi::Mod::FIRE_SDT, xi::Mod::ICE_SDT, xi::Mod::WIND_SDT, xi::Mod::EARTH_SDT,
+                    xi::Mod::THUNDER_SDT, xi::Mod::WATER_SDT, xi::Mod::LIGHT_SDT, xi::Mod::DARK_SDT,
+                };
+                static const std::array<xi::Mod, 8> elementRank = {
+                    xi::Mod::FIRE_RES_RANK, xi::Mod::ICE_RES_RANK, xi::Mod::WIND_RES_RANK, xi::Mod::EARTH_RES_RANK,
+                    xi::Mod::THUNDER_RES_RANK, xi::Mod::WATER_RES_RANK, xi::Mod::LIGHT_RES_RANK, xi::Mod::DARK_RES_RANK,
+                };
+
+                auto*        PMob = const_cast<CBattleEntity*>(triggerTarget);
+                const uint32 type = predicate.condition_arg & 0xFFFF;
+                int32        sdt  = 0;
+                int32        rank = 0;
+                bool         ok   = PMob->objtype == TYPE_MOB;
+                if (type >= 1 && type <= 4)
+                {
+                    sdt = PMob->getMod(physical[type - 1]);
+                }
+                else if (type == 5)
+                {
+                    sdt = PMob->getMod(xi::Mod::UDMGMAGIC);
+                }
+                else if (type >= 6 && type <= 13)
+                {
+                    sdt  = PMob->getMod(elementSdt[type - 6]);
+                    rank = PMob->getMod(elementRank[type - 6]);
+                }
+                else
+                {
+                    ok = false;
+                }
+
+                const bool hit = predicate.condition == G_CONDITION::WEAK_TO ? squad::weakness::IsWeak(sdt, rank) : squad::weakness::Resists(sdt, rank);
+                predicateResults.push_back(ok && hit);
+                continue;
+            }
             case G_CONDITION::ALSO_OUT_OF_COMBAT:
             {
                 // (2026-12-05) "Also out of combat": always true in a fight. Between fights (the out-of-combat pass) it waits,
@@ -2231,7 +2286,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 auto*      PMaster  = Master();
                 const bool fighting = PartyFighting(); // (2026-12-09: the party, as OUT_OF_COMBAT above)
                 const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
-                predicateResults.push_back(fighting || !settling);
+                predicateResults.push_back(fighting || (!settling && !InTown())); // (2026-12-10) not in a town between fights
                 continue;
             }
             case G_CONDITION::ROLL_BELOW:
@@ -4168,6 +4223,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
     int32           bestKind   = 0; // (1 = elemental magic, 0 = Ninjutsu: the magic comes first at the same resistance)
     uint16          bestId     = 0;
     timer::duration bestCast   = 0s;
+    bool            bestNuke   = true;
     for (const auto element : elements)
     {
         const auto entry = std::ranges::find_if(families, [&](const auto& e) { return e.first == element; });
@@ -4207,8 +4263,10 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
                 const int32 kind    = PSpell->getSkillType() == xi::SkillType::Ninjutsu ? 0 : 1;
                 const auto  castMs  = std::chrono::duration_cast<std::chrono::milliseconds>(cast).count();
                 const auto  bestMs  = std::chrono::duration_cast<std::chrono::milliseconds>(bestCast).count();
-                const bool  better  = !best.has_value() ||
-                                     squad::burst::Better({ resist, kind, spellId, castMs }, { bestResist, bestKind, bestId, bestMs });
+                // (2026-12-10, Discord Drekster) Banish, Holy and Drain only when no real nuke of the window fits
+                const bool nuke   = family != SPELLFAMILY_BANISH && family != SPELLFAMILY_HOLY && family != SPELLFAMILY_DRAIN;
+                const bool better = !best.has_value() ||
+                                    squad::burst::Better({ resist, kind, spellId, castMs, nuke }, { bestResist, bestKind, bestId, bestMs, bestNuke });
                 if (better)
                 {
                     best       = id;
@@ -4216,6 +4274,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
                     bestKind   = kind;
                     bestId     = spellId;
                     bestCast   = cast;
+                    bestNuke   = nuke;
                 }
             }
         }
@@ -4566,6 +4625,12 @@ auto CGambitsContainer::PartyFighting() const -> bool
     });
 
     return fighting;
+}
+
+auto CGambitsContainer::InTown() const -> bool
+{
+    const auto* PZone = POwner->loc.zone;
+    return PZone != nullptr && POwner->PInstance == nullptr && (PZone->GetTypeMask() & xi::ZoneType::City) != xi::ZoneType::Unknown;
 }
 
 } // namespace gambits

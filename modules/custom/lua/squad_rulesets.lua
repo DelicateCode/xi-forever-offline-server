@@ -412,7 +412,20 @@ R.CONDITIONS =
     -- (ranged attacks as a Stock row) the member stands farther from its enemy than its melee reach / within it; false with
     -- no enemy. "Enemy: I am out of melee reach -> Ranged attack". R.wsOnlyReady
     NOT_IN_MELEE_REACH = 'none', IN_MELEE_REACH = 'none',
+    -- (2026-12-10, Discord Phenomffxi) the subject has the effect of a 2-hour ability on: "Enemy: is under a 2-hour -> Stun".
+    -- (Discord arioch) the subject (a monster) takes more / less of a damage type: { 'WEAK_TO', 'SLASHING' } (R.WEAKNESS_TYPES),
+    -- from its family's data; many families have none, then both are false. R.suggestReady
+    UNDER_TWO_HOUR = 'none', WEAK_TO = 'dmgtype', RESISTS_TO = 'dmgtype',
 }
+
+-- (2026-12-10) the damage types of WEAK_TO / RESISTS_TO, as the engine numbers them (squad_weakness.h Type)
+R.WEAKNESS_TYPES = { SLASHING = 1, PIERCING = 2, BLUNT = 3, HAND_TO_HAND = 4, MAGIC = 5, FIRE = 6, ICE = 7, WIND = 8,
+                     EARTH = 9, THUNDER = 10, WATER = 11, LIGHT = 12, DARK = 13 }
+R.SUGGEST_NAMES = { UNDER_TWO_HOUR = true, WEAK_TO = true, RESISTS_TO = true }
+-- true when xi_map has them (squad.cpp registers SquadSuggest1210Engine; also the town rule and "Behind the tank")
+function R.suggestReady()
+    return type(rawget(_G, 'SquadSuggest1210Engine')) == 'function'
+end
 
 -- (F2) the comparisons of a count, as the engine numbers them (squad_threat.h CountMatches)
 R.COUNT_CMP = { AT_LEAST = 0, EXACTLY = 1, AT_MOST = 2, MORE_THAN = 3, FEWER_THAN = 4 }
@@ -804,6 +817,10 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, Gambits-only plan: pets)'
     end
 
+    if R.SUGGEST_NAMES[name] and not R.suggestReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-10)'
+    end
+
     if name == 'SC_PARTNER_READY' and not R.wsReady() then
         return name .. ' needs the updated map server (xi_map, Gambits-only plan: weapon skills)'
     end
@@ -970,6 +987,10 @@ local function conditionProblem(cond)
 
         if known('immunity', arg.immunity) == false or (type(xi) == 'table' and type(rawget(xi, 'immunity')) == 'table' and arg.immunity == 'NONE') then
             return 'unknown immunity ' .. arg.immunity
+        end
+    elseif spec == 'dmgtype' then -- (2026-12-10)
+        if type(arg) ~= 'string' or R.WEAKNESS_TYPES[arg] == nil then
+            return name .. ' needs a damage type: SLASHING, PIERCING, BLUNT, HAND_TO_HAND, MAGIC or an element (FIRE ... DARK)'
         end
     elseif spec == 'family' then
         if type(arg) ~= 'table' or not isName(arg.family) then

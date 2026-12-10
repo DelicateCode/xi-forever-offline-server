@@ -2660,6 +2660,9 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadSataStackEngine", []() -> int32 { return 1; });
         // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
         ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
+        // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat
+        // rules quiet in towns (CGambitsContainer::InTown) and the position "Behind the tank" (squad_position.h BehindTank)
+        ::lua.set_function("SquadSuggest1210Engine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
         // squad_ciphers.lua keeps a chosen look for later on an older one
         ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });

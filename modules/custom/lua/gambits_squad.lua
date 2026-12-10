@@ -1316,6 +1316,12 @@ function G.capsMore()
         words[#words + 1] = 'smart2' -- (2026-12-10) the action "erase" (kind z, NAME = the ticked erasable effects)
     end
 
+    -- (2026-12-10, Discord #suggestions) sugg1: the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (argument a damage type name:
+    -- SLASHING ... DARK, R.WEAKNESS_TYPES) and the mate position "tank" (Behind the tank)
+    if R ~= nil and type(R.suggestReady) == 'function' and R.suggestReady() then
+        words[#words + 1] = 'sugg1'
+    end
+
     -- (2026-12-08, owner S5) early1: the rule flag "e" = Refresh early (Rule Set early = true)
     if R ~= nil and type(R.earlyReady) == 'function' and R.earlyReady() then
         words[#words + 1] = 'early1'
@@ -1571,7 +1577,9 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             or (R.DMGTAKE_NAMES ~= nil and R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady ~= nil and R.dmgTakeReady()))
             or (R.PET_COND_NAMES ~= nil and R.PET_COND_NAMES[name] and not (withGo and R.petReady ~= nil and R.petReady()))
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
-            or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady())) then
+            or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady()))
+            -- (2026-12-10) the 2-hour and weakness conditions: with an editor of the immunity conditions and this map server
+            or (R.SUGGEST_NAMES ~= nil and R.SUGGEST_NAMES[name] and not (healerOk and R.suggestReady ~= nil and R.suggestReady())) then
             -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server; 2026-11-30: the roll conditions too;
             -- 2026-12-01: lucky / not lucky and the role conditions too)
         elseif spec == 'ja' then
@@ -1601,6 +1609,8 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             if healerOk then
                 lists.c[#lists.c + 1] = name .. ':i' -- (2026-12-03) i = an immunity name (xi.immunity: SLOW, BLIND ...)
             end
+        elseif spec == 'dmgtype' then
+            lists.c[#lists.c + 1] = name .. ':k' -- (2026-12-10) k = a damage type name (R.WEAKNESS_TYPES: SLASHING ... DARK)
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
         end

@@ -53,3 +53,16 @@ TEST_CASE("burst pick: within Ninjutsu the higher tier, then the faster cast", "
     CHECK(Better(Candidate{ 0, 0, 321, 1000 }, ni)); // same spell, faster
     CHECK_FALSE(Better(ni, ni));
 }
+
+TEST_CASE("burst pick: Banish, Holy and Drain only when no nuke fits", "[squad][burst]")
+{
+    // (2026-12-10, Discord Drekster) Fusion: the monster resists fire more than light, still Fire III over Banish II
+    constexpr Candidate fire3{ 2, 1, 146, 2000, true };
+    constexpr Candidate banish2{ -1, 1, 29, 1500, false };
+    static_assert(Better(fire3, banish2));
+    CHECK(Better(fire3, banish2));
+    CHECK_FALSE(Better(banish2, fire3));
+    // with no nuke, the better of the others as before
+    constexpr Candidate banish{ -1, 1, 28, 1000, false };
+    CHECK(Better(banish2, banish));
+}

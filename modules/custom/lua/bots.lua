@@ -110,6 +110,44 @@ local function thiefMove(bot, spot)
     end
 end
 
+-- (2026-12-10, Discord Frost; the owner: bots too) !squad position <bot> tank: as a squad mate (squad_position.h
+-- BehindTankSpot), the bot stands on the line from the monster through the one it attacks, beyond it: a caster at its
+-- distance (at least 1.5 yalms past the tank), a melee bot at its swing's distance on the tank's side. False (its usual
+-- place) when the monster is on this bot, on nobody, or on someone over 18 yalms away.
+xi.bots.behindTankSpot = function(tp, kp, radius, melee)
+    local dx, dz = kp.x - tp.x, kp.z - tp.z
+    local d = math.sqrt(dx * dx + dz * dz)
+    if d < 0.1 or d > 18 then
+        return nil
+    end
+
+    local r = melee and radius or math.max(radius, d + 1.5)
+    return { x = tp.x + dx * r / d, y = kp.y, z = tp.z + dz * r / d }
+end
+
+xi.bots.behindTankTurn = function(bot, target, radius, melee)
+    if bot:getLocalVar('SQUAD_POSITION') ~= 4 or not bot:getGambitsEnabled() or type(BotMoveTo) ~= 'function' then
+        return false
+    end
+
+    local tank = target:getTarget()
+    if tank == nil or tank:getID() == bot:getID() or not tank:isAlive() or tank:getZoneID() ~= bot:getZoneID() then
+        return false
+    end
+
+    local spot = xi.bots.behindTankSpot(target:getPos(), tank:getPos(), radius, melee)
+    if spot == nil then
+        return false
+    end
+
+    if xi.bots.isCasting(bot) then
+        return true -- (it keeps its spot while it casts)
+    end
+
+    thiefMove(bot, spot)
+    return true
+end
+
 xi.bots.thiefTurn = function(bot, target, leader)
     if type(BotMoveTo) ~= 'function' or type(BotAbility) ~= 'function' or target == nil or not target:isAlive() then
         return false
@@ -1634,6 +1672,9 @@ think = function(bot, token)
                         xi.bots.stepIn(bot, leader) -- (stepping in for an area spell of its own: Protectra ...)
                     elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
                         BotFollow(id, leader, 2.5) -- (unified gambits: !squad position <bot> withyou)
+                    elseif xi.bots.behindTankTurn(bot, target, (partyPlay.standOff and partyPlay.standOff(bot)) or
+                        (xi.bots.CASTER.rows[bot:getMainJob()] or xi.bots.CASTER.default)[1], false) then
+                        -- (2026-12-10) !squad position <bot> tank: behind the tank, on the line from the monster
                     else
                         xi.bots.casterTurn(bot, st, target, partyPlay.standOff and partyPlay.standOff(bot))
                     end
@@ -1650,6 +1691,8 @@ think = function(bot, token)
                 -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate)
                 if bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
                     BotFollow(id, leader, 2.5)
+                elseif xi.bots.behindTankTurn(bot, target, MELEE_STOP, true) then
+                    -- (2026-12-10) !squad position <bot> tank: at the tank's side, so the monster does not turn for it
                 elseif
                     not xi.bots.thiefTurn(bot, target, leader) and not xi.bots.flankTurn(bot, target, MELEE_STOP)
                 then

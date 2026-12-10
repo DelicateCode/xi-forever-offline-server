@@ -6703,7 +6703,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- !squad food <slot> [auto]: choose what that mate eats (squad_meals.lua)
         if food.meals and arg1 ~= nil and arg1 ~= '' then
-            local handled = food.meals.command(player, GetSquad(player:getID()) or {}, arg1, arg2,
+            -- (2026-12-10) !squad food forget <food>: the food's name may be several words
+            local rest = arg2
+            if string.lower(arg1) == 'forget' and arg3 ~= nil then
+                rest = table.concat({ arg2, arg3, arg4 or '', arg5 or '' }, ' ')
+            end
+
+            local handled = food.meals.command(player, GetSquad(player:getID()) or {}, arg1, rest,
                 { food = food, say = say, trusts = squadTrusts(player) })
             if handled then
                 return
@@ -7009,6 +7015,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             .. ',autoattack'
             -- wsrules = weapon skills only by rules: !squad ws is gone (servermenu 1.64 hides the WS at row)
             .. (SQUAD_SWITCHES.wsByRules() and ',wsrules' or ''))
+        -- (2026-12-10, Discord #suggestions) the cap2 line is full too: cap3 (servermenu 1.68+ reads it, an older menu ignores it).
+        -- behindtank = !squad position <slot> tank; foodforget = !squad food forget and the Forget button (Food tab);
+        -- perjob = Range / Attack / Position / Rest kept per job
+        say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob')
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -9153,16 +9163,22 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- Stored as SQUAD_POS_<id> (0 normal, 1 behind, 2 ta) and given to the mate as its local var SQUAD_POSITION when it
         -- is called; a mate that is out takes it at once. The trust controller places it (squad_position.h).
         --   withyou: (2026-12-03, Discord Phenomffxi) next to you in a fight, not by the monster (Fafnir's breath, spike fields)
-        local choices = { normal = 0, behind = 1, back = 1, ta = 2, partner = 2, withyou = 3, you = 3, me = 3 }
-        local words   = { [0] = 'normal', 'behind', 'ta', 'withyou' }
+        --   tank:    (2026-12-10, Discord Frost) behind the tank: on the line from the monster through the one it attacks, beyond
+        --            it (a caster that takes the hate makes the monster turn only a little)
+        local choices = { normal = 0, behind = 1, back = 1, ta = 2, partner = 2, withyou = 3, you = 3, me = 3, tank = 4, behindtank = 4 }
+        local words   = { [0] = 'normal', 'behind', 'ta', 'withyou', 'tank' }
         local said    = string.lower(arg2 or '')
         local choice  = choices[said]
         if choice == 3 and rawget(_G, 'SquadHealerEngine') == nil then
             say(player, 'With you needs the updated map server.')
             return
         end
+        if choice == 4 and rawget(_G, 'SquadSuggest1210Engine') == nil then
+            say(player, 'Behind the tank needs the updated map server.')
+            return
+        end
         if choice == nil then
-            say(player, string.format('%s: position %s. !squad position <slot> normal | behind | ta | withyou', mate.name,
+            say(player, string.format('%s: position %s. !squad position <slot> normal | behind | ta | withyou | tank', mate.name,
                 words[player:getCharVar('SQUAD_POS_' .. mate.id)] or 'normal'))
             -- (2026-11-25) what a mate that is out does right now (local vars SQUAD_POS_STATE / SQUAD_POS_ARC, set by the
             -- trust controller each fight tick; squad_position.h State)
@@ -9177,6 +9193,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     [5] = 'at its usual place: from behind the monster the tank would be out of a heal\'s reach',
                     [6] = 'placed by its Thief abilities right now (Sneak / Trick Attack)',
                     [7] = 'next to you',
+                    [8] = 'behind the tank, on the line from the monster through it',
+                    [9] = 'at its usual place: the monster attacks nobody else it could stand behind',
                 })[st] or 'not placed right now (not in a fight, or its job does not move in fights)'
                 say(player, string.format('Now: %s.', now))
             end
@@ -9190,7 +9208,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
         say(player, string.format('%s %s.', mate.name, ({ [0] = 'stands where its job usually stands',
             'stands behind the monster in a fight', 'stands right behind the monster, on your side of it, in a fight (your Trick Attack partner: stand behind the monster)',
-            'stays next to you in a fight, not by the monster (a melee mate only swings when the monster is in its reach from there)' })[choice]))
+            'stays next to you in a fight, not by the monster (a melee mate only swings when the monster is in its reach from there)',
+            'stands behind the tank in a fight, on the line from the monster through it: if it pulls the hate, the monster turns only a little (best with Range close)' })[choice]))
         if rawget(_G, 'SquadPositionEngine') == nil then
             say(player, '(This map server does not place mates by it yet: the choice is kept for when it does.)')
         end
@@ -9816,6 +9835,19 @@ local function ruleCondition(spec, isSub)
         end
 
         return { id, jaId }
+    end
+
+    -- (2026-12-10, Discord arioch) WEAK_TO / RESISTS_TO name a damage type: the engine wants its number (R.WEAKNESS_TYPES)
+    if spec[1] == 'WEAK_TO' or spec[1] == 'RESISTS_TO' then
+        local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local typeId = okR and type(R) == 'table' and R.WEAKNESS_TYPES and R.suggestReady and R.suggestReady()
+            and R.WEAKNESS_TYPES[spec[2]] or nil
+        if typeId == nil then
+            print(string.format('[squad] %s needs a damage type and the updated map server - rule skipped', spec[1]))
+            return nil
+        end
+
+        return { id, typeId }
     end
 
     -- (job expansion) MOD_LT: { mod = 'UTSUSEMI', below = 2 } -> the engine's packed argument (squad_rulesets.lua R.modArg)

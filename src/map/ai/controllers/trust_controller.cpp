@@ -1617,7 +1617,8 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
 auto CTrustController::UsesPosition() const -> bool
 {
     const auto mode = POwner->GetLocalVar("SQUAD_POSITION");
-    return mode == squad::position::Behind || mode == squad::position::TaPartner || mode == squad::position::WithYou;
+    return mode == squad::position::Behind || mode == squad::position::TaPartner || mode == squad::position::WithYou ||
+           mode == squad::position::BehindTank;
 }
 
 // FFXI Offline squad: the position the player chose for this mate (!squad position, squad_position.h). Returns true
@@ -1679,6 +1680,55 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
             POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateEnemyOnIt);
             return true;
         }
+    }
+
+    // (2026-12-10, Discord Frost) Behind the tank: on the line from the enemy through the one it attacks, beyond that one
+    if (POwner->GetLocalVar("SQUAD_POSITION") == sp::BehindTank)
+    {
+        const CBattleEntity* PTank = PTarget->GetBattleTarget();
+        if (PTank == nullptr || PTank == POwner || !PTank->isAlive() || distance(PTank->loc.p, PTarget->loc.p) > sp::TankReach)
+        {
+            POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateNoTank);
+            return false;
+        }
+
+        int index = 0;
+        for (auto* PMate : PMaster->PTrusts)
+        {
+            if (PMate == POwner)
+            {
+                break;
+            }
+            index += (PMate != nullptr && PMate->GetLocalVar("SQUAD_POSITION") == sp::BehindTank && PMate->GetBattleTarget() == PTarget) ? 1 : 0;
+        }
+
+        const auto spot = sp::BehindTankSpot(PTarget->loc.p.x, PTarget->loc.p.z, PTank->loc.p.x, PTank->loc.p.z, radius, melee, index);
+        if (!spot.has_value())
+        {
+            POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateNoTank);
+            return false;
+        }
+
+        m_PositionPlaced = true;
+        POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateBehindTank);
+
+        const auto   nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
+        const uint32 last   = POwner->GetLocalVar("SQUAD_POS_AT");
+        const float  since  = last == 0 ? 1000.0f : static_cast<float>(nowSec - last);
+        const float  away   = sp::Distance({ POwner->loc.p.x, POwner->loc.p.z }, { spot->x, spot->z });
+        if (sp::ShouldMove(away, melee ? sp::MeleeSlack : sp::RangedSlack, since))
+        {
+            position_t goal = PTarget->loc.p;
+            goal.x          = spot->x;
+            goal.z          = spot->z;
+            POwner->SetLocalVar("SQUAD_POS_AT", nowSec);
+            if (!POwner->PAI->PathFind->PathTo(goal, PATHFLAG_RUN))
+            {
+                POwner->PAI->PathFind->StepToOnMesh(goal, true);
+            }
+        }
+
+        return true;
     }
 
     const sp::Point enemy{ PTarget->loc.p.x, PTarget->loc.p.z };

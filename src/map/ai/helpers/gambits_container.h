@@ -219,6 +219,15 @@ enum class G_CONDITION : uint16
     // early" rule (Rule Set early = true). On such a rule a NOT_STATUS condition is also true when the effect is on but runs
     // out within the cast time of the rule's spell + 2 s, so a song, roll or Haste is renewed before it drops.
     REFRESH_EARLY = 82,
+    // XI: Forever Offline (2026-12-10, Discord Phenomffxi "Gambit - Enemy 2hr") the subject has the effect of a 2-hour ability on
+    // (Mighty Strikes, Hundred Fists, Manafont, Chainspell, Perfect Dodge, Invincible, Blood Weapon, Soul Voice, Eagle Eye
+    // Shot, Meikyo Shisui, Astral Flow, Spirit Surge, Azure Lore, Overdrive, Trance): "Enemy: is under a 2-hour -> Stun".
+    UNDER_TWO_HOUR = 83,
+    // XI: Forever Offline (2026-12-10, Discord arioch "Gambits for weakness types") the subject (a monster) takes more / less
+    // of a damage type than normal; argument = squad::weakness::Type (1 slashing ... 13 dark). From its family's data (the
+    // *_SDT mods, UDMGMAGIC, and the elemental resistance rank). Not a monster: both false.
+    WEAK_TO    = 84,
+    RESISTS_TO = 85,
 };
 
 enum class G_REACTION : uint16
@@ -468,6 +477,9 @@ public:
     // XI: Forever Offline (2026-12-09, Discord Jaymz): the owner's side is in a fight: the owner, the player, a party member
     // or one of the player's mates is engaged (OUT_OF_COMBAT / ALSO_OUT_OF_COMBAT read it; before, only owner and player)
     auto PartyFighting() const -> bool;
+    // XI: Forever Offline (2026-12-10, Discord Jaymz "out of combat gambits fire in town"): the owner stands in a town (a zone
+    // whose type has City: no fights there), so OUT_OF_COMBAT and ALSO_OUT_OF_COMBAT are false between fights
+    auto InTown() const -> bool;
     // XI: Forever Offline (2026-12-09, Discord Jaymz): the target's skillchain effect is under 3 s old, so a squad mate's weapon
     // skill now would open anew instead of closing or continuing it (it waits)
     auto SkillchainTooFresh(const CBattleEntity* PTarget) const -> bool;
