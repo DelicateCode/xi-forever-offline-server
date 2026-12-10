@@ -75,7 +75,7 @@ end
 
 -- 1. the Stock Warrior: Berserk not as the tank, Defender after its Provoke rules
 local war = R.stockSet('WAR').rules
-local done = B.adjust(war)
+local done = B.adjust(war, JOB.WAR)
 local _, bz = find(war, 'BERSERK')
 check(bz and has(bz, 'NOT_IN_ROLE_TANK') and has(bz, 'NOT_STATUS'), '1. Warrior: Berserk keeps "not Berserk" and gets "not the tank"')
 local di, def = find(war, 'DEFENDER')
@@ -87,22 +87,39 @@ check(table.concat(done, ', '):find('Berserk not as the tank', 1, true) ~= nil, 
 
 -- 2. the Stock Red Mage: the healer's cure below 75% before its own (below 50%)
 local rdm = R.stockSet('RDM').rules
-B.adjust(rdm)
+B.adjust(rdm, JOB.RDM)
 local ci, cure = find(rdm, 'CURE')
 check(cure and cure.id == 'bot1' and has(cure, 'IN_ROLE_HEALER') and cure.conds[1][2] == 75 and cure.target == 'PARTY', '2. Red Mage: "as the healer, cure below 75%" first', cure and cure.id)
 check(rdm[ci + 1].cond and rdm[ci + 1].cond[2] == 50, '2. Red Mage: its own "below 50%" right after')
+local allOoc, nCure = true, 0
+for _, r in ipairs(rdm) do
+    if r.action[2] == 'CURE' then nCure = nCure + 1; allOoc = allOoc and r.ooc == true end
+end
+check(nCure >= 2 and allOoc, '2. Red Mage: every HP cure also while it stands back (ooc)', nCure)
+check(find(rdm, 'DEFENDER') == nil, '2. Red Mage: no Defender rule (it is never the tank)')
 
 -- 3. the Stock White Mage cures below 75% already: no second cure rule
 local whm = R.stockSet('WHM').rules
 local n0 = #whm
-B.adjust(whm)
+local wdone = table.concat(B.adjust(whm, JOB.WHM), ', ')
 local extra = 0
 for _, r in ipairs(whm) do if r.id == 'bot1' then extra = extra + 1 end end
-check(extra == 0 and #whm == n0 + 1, '3. White Mage: no healer rule added (only the tank\'s Defender, which it never uses)', #whm - n0)
+check(extra == 0 and #whm == n0, '3. White Mage: no rule added (no healer rule, no Defender)', #whm - n0)
+local hpOoc, sleepOoc = 0, false
+for _, r in ipairs(whm) do
+    if r.action[2] == 'CURE' then
+        if r.cond and r.cond[1] == 'HPP_LT' then hpOoc = hpOoc + (r.ooc == true and 1 or 0) end
+        if r.conds and r.conds[1][1] == 'STATUS' then sleepOoc = r.ooc == true end
+    end
+end
+check(hpOoc == 2 and not sleepOoc, '3. White Mage: its 2 HP cures run while it stands back; the sleep cure as it was', hpOoc)
+check(wdone:find('HP cures also while it stands back', 1, true) and not wdone:find('Defender', 1, true), '3. White Mage: the changes named', wdone)
+local wdef = table.concat(B.adjust(R.stockSet('WAR').rules, JOB.WAR), ', ')
+check(wdef:find('Defender as the tank (Warrior Lv25+)', 1, true) and not wdef:find('HP cures', 1, true), '3. Warrior: Defender named, no cure change', wdef)
 
 -- 4. the Stock Thief: Steal and Mug wait 60 s
 local thf = R.stockSet('THF').rules
-B.adjust(thf)
+B.adjust(thf, JOB.THF)
 local _, st = find(thf, 'STEAL')
 local _, mug = find(thf, 'MUG')
 check(st and st.retry == 60 and mug and mug.retry == 60, '4. Thief: Steal and Mug every 60 s at most')
