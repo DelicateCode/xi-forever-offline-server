@@ -10,8 +10,9 @@
 --  * free: no other party camps within SPOT_TAKEN yalms of it, no real player within CAMP_SPACE + 20 (you and your party
 --    keep the zone to yourselves, as before);
 --  * safe: no aggressive monster around it SAFE_OVER+ levels over the party's guard, those of the night counted at night;
---    a spot whose own monsters are aggressive (AGGRO_SPOT+ of them) only for a party whose guard outlevels them
---    (the 14:21 session: Gusgen's 8 aggressive Skeletons Lv15-17 killed a Lv11-14 party 229 times);
+--    a spot whose own monsters are aggressive (AGGRO_SPOT+ of them) only for a party that outlevels them, its guard and
+--    its lowest member (the 14:21 session: Gusgen's 8 aggressive Skeletons Lv15-17 killed a Lv11-14 party 229 times;
+--    the 15:53 one: a Lv13-16 party, guard Lv16, sat there 9 minutes with no pull: the hunt pulls no linking pack);
 --  * alive: at least MIN_FIT of its monsters up now that the party would pull (the 14:21 session: spots with 1-2 of them
 --    sent parties off again after one pull);
 --  * not blocked: BLOCK_DEATHS deaths at a spot within BLOCK_WINDOW s block it for BLOCK_FOR s (H.onCampDeath);
@@ -28,6 +29,7 @@ C.PLAYER_NEAR = 80 -- yalms: a real player this close keeps the spot (CAMP_SPACE
 C.SAFE_OVER = 6    -- an aggressive monster this many levels over the guard near the spot: not this spot
 C.EXP_UNDER = 2    -- the spot's highest monster at least the party's highest level - this (about "decent challenge")
 C.AGGRO_SPOT = 3   -- a spot with this many aggressive monsters of its own: only when its highest is under the guard + 2
+                   -- and at most the lowest member + 1
 C.MIN_FIT = 3      -- monsters of the spot up now that the party would pull, at least
 C.BLOCK_DEATHS, C.BLOCK_WINDOW, C.BLOCK_FOR = 4, 600, 1800
 C.STANDARD_W = 3   -- a Standard camp's weight (Alternate: 1)
@@ -63,21 +65,22 @@ end
 -- the party's window: lowest useful monster level (for exp) and highest (safety); its guard (the lower of tank and healer)
 function C.window(H, lvl, partyLvl, levels)
     if levels then
-        return levels.high - C.EXP_UNDER, levels.cap, levels.guard, levels.high
+        return levels.high - C.EXP_UNDER, levels.cap, levels.guard, levels.high, levels.low or levels.guard
     end
 
     local lo, hi = H.levelRange(lvl, partyLvl)
-    return lo, hi, lvl, lvl
+    return lo, hi, lvl, lvl, lvl
 end
 
 -- whether a spot fits, is free and safe; returns its weight (nil: not this spot)
 function C.spotWeight(camp, spot, win, others, players, time)
     local lo, hi, guard, high = win[1], win[2], win[3], win[4]
+    local low = win[5] or guard
     if spot.hi < lo or spot.lo > hi then
         return nil
     end
 
-    if (spot.aggro or 0) >= C.AGGRO_SPOT and spot.hi >= guard + 2 then
+    if (spot.aggro or 0) >= C.AGGRO_SPOT and (spot.hi >= guard + 2 or spot.hi > low + 1) then
         return nil -- (its own monsters come at the party in a pack)
     end
 
@@ -115,8 +118,8 @@ end
 
 -- the spots of one zone (zoneId) or all zones (nil) that fit, with their weights
 function C.choices(H, zoneId, lvl, partyLvl, levels, otherCamps, avoid)
-    local lo, hi, guard, high = C.window(H, lvl, partyLvl, levels)
-    local win = { lo, hi, guard, high }
+    local lo, hi, guard, high, low = C.window(H, lvl, partyLvl, levels)
+    local win = { lo, hi, guard, high, low }
     local time = C.timeNow()
     local out, total = {}, 0
     local othersOf, playersOf = {}, {}
