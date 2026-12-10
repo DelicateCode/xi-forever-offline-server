@@ -16,7 +16,11 @@
 --     - Berserk only when it is not the tank (NOT_IN_ROLE_TANK);
 --     - the tank uses Defender when it is off (a rule the build leaves out when the bot cannot use Defender);
 --     - a member with the role Healer cures the party below 75% HP (before the set's own cure rules);
---     - Steal and Mug wait 60 s after each use (the rule's retry).
+--     - Steal and Mug wait 60 s after each use (the rule's retry);
+--     - its HP cures also run while it stands back (ooc = true, "Also out of combat"): the engine runs only the support rules
+--       of a member that is not engaged, and "party HP below N -> Cure" is not one, so a White or Red Mage hanging back never
+--       cured (2026-12-10 session: 64 of 118 White Mages in bot parties cast no cure in an hour; a tank died at 18% HP next
+--       to its White Mage with full MP).
 -- One engine, the same rule language; nothing here runs per tick: only when a bot's rules are put in.
 -----------------------------------
 local B = {}
@@ -151,8 +155,24 @@ local function addCond(rule, c)
     rule.conds, rule.cond, rule.cond2 = list, nil, nil
 end
 
--- the changes to a set's rules (a fresh copy from R.stockSet: changed in place). Returns what was changed (words), or {}
-function B.adjust(rules)
+-- an HP cure rule: "HP below N -> Cure" (the Stock sets' party and self cures; not the cure that wakes a sleeper)
+local function isHpCure(rule)
+    if type(rule.action) ~= 'table' or rule.action[2] ~= 'CURE' then
+        return false
+    end
+
+    for _, c in ipairs(condsOf(rule)) do
+        if c[1] == 'HPP_LT' then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- the changes to a set's rules (a fresh copy from R.stockSet: changed in place). Returns what was changed (words), or {}.
+-- jobId (optional): the set's job; the tank's Defender rule only for a job that can be the tank (B.TANK_JOBS)
+function B.adjust(rules, jobId)
     local done = {}
     local seen = {}
     local function note(word)
@@ -202,12 +222,21 @@ function B.adjust(rules)
         end
     end
 
+    -- (2026-12-10) the HP cures run while it stands back too: the engine's support pass, as the mark "Also out of combat"
+    for _, rule in ipairs(rules) do
+        if isHpCure(rule) and rule.ooc ~= true then
+            rule.ooc = true
+            note('HP cures also while it stands back')
+        end
+    end
+
     -- the tank's Defender, right after its Provoke rules (or at the end)
-    if not hasDefender then
+    local canTank = jobId == nil or B.TANK_JOBS[jobId] ~= nil
+    if not hasDefender and canTank then
         local at = lastProvoke and (lastProvoke + 1) or (#rules + 1)
         table.insert(rules, at, { id = 'bot2', on = true, target = 'SELF',
             conds = { { 'IN_ROLE_TANK' }, { 'NOT_STATUS', 'DEFENDER' } }, action = { 'ja', 'DEFENDER' } })
-        note('Defender as the tank (Warrior Lv25+)')
+        note(jobId == 1 and 'Defender as the tank (Warrior Lv25+)' or 'Defender as the tank (with Defender)')
     end
 
     return done
@@ -226,7 +255,12 @@ function B.wrapStock(R)
     R.stockSet = function(...)
         local set = stockSet(...)
         if active and type(set) == 'table' and type(set.rules) == 'table' then
-            local ok, done = pcall(B.adjust, set.rules)
+            local jobId = ...
+            if type(jobId) == 'string' and type(R.JOB_IDS) == 'table' then
+                jobId = R.JOB_IDS[jobId]
+            end
+
+            local ok, done = pcall(B.adjust, set.rules, type(jobId) == 'number' and jobId or nil)
             if ok then
                 for _, w in ipairs(done) do
                     active.done[w] = true
