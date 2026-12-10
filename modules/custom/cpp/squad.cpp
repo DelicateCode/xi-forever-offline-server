@@ -2583,17 +2583,19 @@ class SquadModule : public CPPModule
         // actually has usable weapon skills: Lhu Mhakaracca (the first BST trust) points at a skill list
         // with no rows, while Aamr has axe weapon skills, so without this a squad BST would get TP settings
         // with no skills behind them. The subquery counts real rows because a non-zero list id can be empty.
-        const auto rset = db::preparedStmt("SELECT sl.spellid AS spellid, mp.mJob AS mjob, mp.name AS name, "
+        // (XI: Forever Offline, 2026-12-10) LandSandBoat dropped the spell_list table (spells come from data/spells.yaml
+        // now): a trust's pool is its spell id + 5000, and the trust pools are 5896-6019 (the 122 trust spells 896-1019;
+        // 6040 is the Luopan), so mob_pools alone gives the same rows the spell_list join did, before and after.
+        const auto rset = db::preparedStmt("SELECT mp.poolid AS poolid, mp.mJob AS mjob, mp.name AS name, "
                                            "mp.skill_list_id AS skill_list_id, "
                                            "(SELECT COUNT(*) FROM mob_skill_lists msl WHERE msl.skill_list_id = mp.skill_list_id) AS skill_count "
-                                           "FROM spell_list sl INNER JOIN mob_pools mp ON mp.poolid = sl.spellid + 5000 "
-                                           "WHERE sl.spellid >= 896 ORDER BY sl.spellid");
+                                           "FROM mob_pools mp WHERE mp.poolid BETWEEN 5896 AND 6039 ORDER BY mp.poolid");
 
         std::map<int, uint16> templateSkillCounts;
 
         FOR_DB_MULTIPLE_RESULTS(rset)
         {
-            const auto spellId    = rset->get<uint32>("spellid");
+            const auto spellId    = rset->get<uint32>("poolid") - 5000;
             const auto job        = static_cast<int>(rset->get<uint8>("mjob"));
             const auto name       = rset->get<std::string>("name");
             const auto skillCount = rset->get<uint16>("skill_count");
