@@ -328,6 +328,20 @@ do
     local gs2 = readAll(ROOT .. '/modules/custom/lua/gambits_squad.lua') or ''
     check(gs2:find("z = 'erase'", 1, true) ~= nil and gs2:find("erase = 'z'", 1, true) ~= nil and gs2:find("words[#words + 1] = 'smart2'", 1, true) ~= nil,
         'the editor protocol: kind z, cap smart2')
+    -- (2026-12-10, Discord blitz: "Preferred List is not available for player gambits") the list for a character the engine runs
+    local cc = readAll(ROOT .. '/src/map/ai/controllers/gambit_char_controller.cpp') or ''
+    check(cpp:find('if (auto* PChar = mate != nullptr ? dynamic_cast<CCharEntity*>(mate->GetBaseEntity()) : nullptr; PChar != nullptr)', 1, true) ~= nil
+        and cpp:find('PChar->SetLocalVar("SQUAD_WSP_REV", PChar->GetLocalVar("SQUAD_WSP_REV") + 1);', 1, true) ~= nil
+        and cpp:find('::lua.set_function("SquadPreferWeaponSkillsChar"', 1, true) ~= nil,
+        'SquadPreferWeaponSkills takes a character: the list on it, the counter up, the marker')
+    check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"));', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
+        and cc:find('if (!listed.empty())', 1, true) ~= nil,
+        'the character controller builds its weapon skills again when the list changes, the most preferred last, all of them when none is usable')
+    local gmem = readAll(ROOT .. '/modules/custom/lua/gambits_member.lua') or ''
+    check(gmem:find('P.apply(leader, member, M.memberId(member, leader), member:getMainJob())', 1, true) ~= nil,
+        'gambits_member.lua puts the list on the character when its rules go in')
+    check(sq:find("if type(mob) ~= 'userdata' or prefOwner == nil or prefId == 0", 1, true) ~= nil, 'squad.lua leaves a character\'s proxy to gambits_member.lua')
+    check(gs2:find("words[#words + 1] = 'wspref2'", 1, true) ~= nil, 'the editor protocol: cap wspref2')
     local ds = readAll(ROOT .. '/modules/custom/lua/squad_default_sets.lua') or ''
     check(ds:find("target = 'SELF', conds = { { 'MB_AVAILABLE', of = 'ENEMY' } }, action = { 'ja', 'ELEMENTAL_SEAL' }", 1, true) ~= nil,
         'Stock BLM: the Elemental Seal row reads the enemy\'s skillchain (it read the mate\'s own)')

@@ -1307,6 +1307,10 @@ function G.capsMore()
         local okP, Pw = pcall(require, 'modules/custom/lua/squad_ws_pref')
         if okP and type(Pw) == 'table' and Pw.engineReady() then
             words[#words + 1] = 'wspref1'
+            -- (2026-12-10) wspref2: the list also works for you (!gambits) and for bots (this map server narrows a character's list)
+            if type(rawget(_G, 'SquadPreferWeaponSkillsChar')) == 'function' then
+                words[#words + 1] = 'wspref2'
+            end
         end
     end
 

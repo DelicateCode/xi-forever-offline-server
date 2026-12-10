@@ -10294,7 +10294,9 @@ local function squadSpawn(mob)
         -- the listed ones. None of them usable now: the list is not applied, and the player is told once per call.
         pcall(function()
             local prefOwner, prefId = mob:getMaster(), mob:getLocalVar('SQUAD_ID')
-            if prefOwner == nil or prefId == 0 or prefOwner:getObjType() ~= xi.objType.PC then
+            -- (2026-12-10) only a called mate here: a character's rule build comes through a proxy table (gambits_member.lua
+            -- install), which puts the list on the character itself
+            if type(mob) ~= 'userdata' or prefOwner == nil or prefId == 0 or prefOwner:getObjType() ~= xi.objType.PC then
                 return
             end
 

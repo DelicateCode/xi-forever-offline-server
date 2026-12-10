@@ -344,4 +344,23 @@ constexpr auto HoldsWhileHated(const int32_t mode, const bool enemyOnIt, const f
     return enemyOnIt && (mode == Behind || mode == TaPartner || mode == BehindTank) && distance <= reach;
 }
 
+// (2026-12-10, Discord Jaymz: "mate is set to not be in melee and they draw agro they run away from the mob") a mate that
+// keeps a distance stands still while a monster attacks it, but went back out to its distance one second after the monster
+// looked at anyone else - straight away from it, the full 15-20 yalms. With hate going back and forth between the tank and
+// a healer that was a mate running from the monster on every flip. Now it keeps its place until nothing has attacked it for
+// HoldAfterHateMs. It still walks IN when the monster is beyond its distance (it must reach it to cast).
+// wasAttacked: a monster had it as its target at some point; sinceMs: how long ago; distance: to the enemy; amount: the
+// distance it keeps; tolerance: how far that may drift.
+inline constexpr int64_t HoldAfterHateMs = 6000;
+constexpr auto HoldsAfterHate(const bool wasAttacked, const int64_t sinceMs, const float distance, const float amount, const float tolerance) -> bool
+{
+    return wasAttacked && sinceMs >= 0 && sinceMs < HoldAfterHateMs && distance <= amount + tolerance;
+}
+static_assert(HoldsAfterHate(true, 1000, 3.0f, 20.0f, 4.0f), "one second after the hate moved, the monster next to it: it stays");
+static_assert(HoldsAfterHate(true, 5999, 3.0f, 20.0f, 4.0f), "still within the six seconds");
+static_assert(!HoldsAfterHate(true, 6000, 3.0f, 20.0f, 4.0f), "six quiet seconds: it goes back out");
+static_assert(!HoldsAfterHate(false, 0, 3.0f, 20.0f, 4.0f), "never attacked: as before");
+static_assert(!HoldsAfterHate(true, 1000, 25.0f, 20.0f, 4.0f), "the monster is beyond its distance: it walks in");
+static_assert(HoldsAfterHate(true, 1000, 24.0f, 20.0f, 4.0f), "within the tolerance: it stays");
+
 } // namespace squad::position
