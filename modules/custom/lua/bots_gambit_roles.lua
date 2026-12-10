@@ -195,7 +195,8 @@ function B.adjust(rules)
     if firstHeal then
         table.insert(rules, firstHeal, { id = 'bot1', on = true, target = 'PARTY',
             conds = { { 'HPP_LT', B.HEAL_BELOW }, { 'IN_ROLE_HEALER', of = 'SELF' } }, action = { 'family', 'CURE' } })
-        note('cures below 75% as the healer')
+        -- (no percent sign: the server's log reads a printed line as a format, and drops it - 2026-12-10, 51 lines lost)
+        note('cures below 75 pct as the healer')
         if lastProvoke and lastProvoke >= firstHeal then
             lastProvoke = lastProvoke + 1
         end
@@ -206,7 +207,7 @@ function B.adjust(rules)
         local at = lastProvoke and (lastProvoke + 1) or (#rules + 1)
         table.insert(rules, at, { id = 'bot2', on = true, target = 'SELF',
             conds = { { 'IN_ROLE_TANK' }, { 'NOT_STATUS', 'DEFENDER' } }, action = { 'ja', 'DEFENDER' } })
-        note('Defender as the tank')
+        note('Defender as the tank (Warrior Lv25+)')
     end
 
     return done
@@ -260,12 +261,12 @@ function B.wrapInstall(GM)
         local done = active.done
         active = nil
 
-        -- the party role, after the rule build (it sets the role from the leader's squad settings: none for a bot)
+        -- the party roles, after the rule build. (2026-12-10, the 08:33 session: 8 tanks used Berserk 3 s after they got
+        -- the role) the build sets the role of the member AND of its leader from the leader's squad settings (squad_jobs.lua
+        -- applyRoles: none for a bot, so 0), so each member's build put the leader back to "by job": every member's role
+        -- is set again here (6 at most)
         local role = B.roleIn(member, party)
-        pcall(function()
-            local J = require('modules/custom/lua/squad_jobs')
-            member:setLocalVar('SQUAD_ROLE', B.roleValue(J, member:getMainJob(), role))
-        end)
+        B.setRoles(party)
 
         local words = {}
         for w in pairs(done) do
@@ -287,6 +288,19 @@ function B.wrapInstall(GM)
         return result
     end
     GM.botRolesWrapped = true
+end
+
+-- every member's role in a bot party (after a rule build, which resets the leader's)
+function B.setRoles(party)
+    pcall(function()
+        local J = require('modules/custom/lua/squad_jobs')
+        for _, m in ipairs(party) do
+            local want = B.roleValue(J, m:getMainJob(), B.roleIn(m, party))
+            if m:getLocalVar('SQUAD_ROLE') ~= want then
+                m:setLocalVar('SQUAD_ROLE', want)
+            end
+        end
+    end)
 end
 
 -- the party role again every ROLE_EVERY s while the engine runs the bot (P.engineDrives, bots_party.lua): the tank or the

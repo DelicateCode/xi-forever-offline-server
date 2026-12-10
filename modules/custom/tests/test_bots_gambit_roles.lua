@@ -32,6 +32,7 @@ local seenRules
 local GM = {}
 function GM.install(member, leader)
     member:setLocalVar('SQUAD_ROLE', 0) -- (the build sets the role from the leader's squad settings: none for a bot)
+    leader:setLocalVar('SQUAD_ROLE', 0) -- (squad_jobs.lua applyRoles: the leader's own too)
     seenRules = R.stockSet(member.jobName).rules
     return true
 end
@@ -134,6 +135,10 @@ check(find(seenRules, 'DEFENDER') ~= nil and pld.vars.SQUAD_ROLE == 1, '6. a bot
 GM.install(r15, pld)
 check(r15.vars.SQUAD_ROLE == 36 and select(2, find(seenRules, 'CURE')).id == 'bot1', '6. its Red Mage: healer, the 75% cure')
 check(printed[#printed]:find('Reddy: a bot party, its healer; bot rule changes:', 1, true) ~= nil, '6. a [gambits] line says it', printed[#printed])
+check(pld.vars.SQUAD_ROLE == 1, '6. the leader (the tank) keeps its role after another member\'s build (2026-12-10)', pld.vars.SQUAD_ROLE)
+local pct = false
+for _, l in ipairs(printed) do pct = pct or l:find('%', 1, true) ~= nil end
+check(not pct, '6. no percent sign in a printed line (the server log would drop it)')
 local me = char(99, 'Meli', 'WHM', 20, false)
 local mine = { me, w16 }
 w16.party, me.party = mine, mine
