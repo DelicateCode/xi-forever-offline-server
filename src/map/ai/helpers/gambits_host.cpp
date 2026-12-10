@@ -47,7 +47,7 @@ public:
     {
     }
 
-    auto Cast(const EntityId target, const SpellID spellid) -> bool override
+    auto Cast(const EntityId target, const xi::Spell spellid) -> bool override
     {
         const bool ok = Controller()->Cast(target, spellid);
         Trace(m_PTrust, "ma", static_cast<uint32>(spellid), target, ok);

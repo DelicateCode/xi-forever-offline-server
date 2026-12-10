@@ -10429,20 +10429,20 @@ local m = Module:new('squad')
 -- Every trust script, because a squad mate can spawn from any of them. Normal trusts (no SQUAD_ID) are left exactly as they were.
 local templates =
 {
-   'aaev', 'aagk', 'aahm', 'aamr', 'aatt', 'abenzio', 'abquhbah', 'adelheid', 'ajido-marujido', 'aldo', 'aldo_uc',
+   'aaev', 'aagk', 'aahm', 'aamr', 'aatt', 'abenzio', 'abquhbah', 'adelheid', 'ajido_marujido', 'aldo', 'aldo_uc',
    'amchuchu', 'apururu_uc', 'arciela', 'arciela_ii', 'areuhat', 'august', 'ayame', 'ayame_uc', 'babban', 'balamor',
-   'brygid', 'chacharoon', 'cherukiki', 'cid', 'cornelia', 'curilla', 'd_shantotto', 'darrcuiln', 'elivira',
+   'brygid', 'chacharoon', 'cherukiki', 'cid', 'cornelia', 'curilla', 'domina_shantotto', 'darrcuiln', 'elivira',
    'excenmille', 'excenmille_s', 'fablinix', 'ferreous_coffin', 'flaviria_uc', 'gadalar', 'gessho', 'gilgamesh',
-   'halver', 'i_shield_uc', 'ingrid', 'ingrid_ii', 'iroha', 'iroha_ii', 'iron_eater', 'jakoh_uc', 'joachim',
-   'karaha-baruha', 'kayeel-payeel', 'king_of_hearts', 'klara', 'koru-moru', 'kukki-chebukki', 'kupipi', 'kupofried',
+   'halver', 'invincible_shield_uc', 'ingrid', 'ingrid_ii', 'iroha', 'iroha_ii', 'iron_eater', 'jakoh_uc', 'joachim',
+   'karaha_baruha', 'kayeel_payeel', 'king_of_hearts', 'klara', 'koru_moru', 'kukki_chebukki', 'kupipi', 'kupofried',
    'kuyin_hathdenna', 'lehko_habhoka', 'leonoyne', 'lhe_lhangavo', 'lhu_mhakaracca', 'lilisette', 'lilisette_ii',
-   'lion', 'lion_ii', 'luzaf', 'maat', 'maat_uc', 'makki-chebukki', 'margret', 'matsui-p', 'maximilian', 'mayakov',
+   'lion', 'lion_ii', 'luzaf', 'maat', 'maat_uc', 'makki_chebukki', 'margret', 'matsui_p', 'maximilian', 'mayakov',
    'mihli_aliapoh', 'mildaurion', 'mnejing', 'monberaux', 'moogle', 'morimar', 'mumor', 'mumor_ii', 'naja_salaheem',
    'naja_uc', 'najelith', 'naji', 'nanaa_mihgo', 'nashmeira', 'nashmeira_ii', 'noillurie', 'ovjang', 'pieuje_uc',
-   'prishe', 'prishe_ii', 'qultada', 'rahal', 'rainemard', 'robel-akbel', 'romaa_mihgo', 'rongelouts', 'rosulatia',
-   'rughadjeen', 'sakura', 'selh_teus', 'semih_lafihna', 'shantotto', 'shantotto_ii', 'shikaree_z', 'star_sibyl',
+   'prishe', 'prishe_ii', 'qultada', 'rahal', 'rainemard', 'robel_akbel', 'romaa_mihgo', 'rongelouts', 'rosulatia',
+   'rughadjeen', 'sakura', 'selhteus', 'semih_lafihna', 'shantotto', 'shantotto_ii', 'shikaree_z', 'star_sibyl',
    'sylvie_uc', 'tenzen', 'tenzen_ii', 'teodor', 'trion', 'uka_totlihn', 'ullegore', 'ulmia', 'valaineral', 'volker',
-   'ygnas', 'yoran-oran_uc', 'zazarg', 'zeid', 'zeid_ii',
+   'ygnas', 'yoran_oran_uc', 'zazarg', 'zeid', 'zeid_ii',
 }
 
 for _, name in ipairs(templates) do

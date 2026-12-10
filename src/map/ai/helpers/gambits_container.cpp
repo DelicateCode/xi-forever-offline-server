@@ -117,7 +117,7 @@ auto StatusRunsOutWithin(const CBattleEntity* target, uint32 arg, const timer::d
 // battle target is none: EnSpellAgainstTargetWeakness read its resistances through a null pointer), and nothing while that
 // element's Enspell (I or II) is already on. Another element's Enspell is replaced (Enspells overwrite each other), so the
 // rule needs no condition: "Self: Always -> Best Enspell for its weakness".
-auto EnspellForWeakness(CBattleEntity* POwner, CMobSpellContainer* spells) -> Maybe<SpellID>
+auto EnspellForWeakness(CBattleEntity* POwner, CMobSpellContainer* spells) -> Maybe<xi::Spell>
 {
     CBattleEntity* PEnemy = POwner != nullptr ? POwner->GetBattleTarget() : nullptr;
     if (PEnemy == nullptr || spells == nullptr || POwner->StatusEffectContainer == nullptr)
@@ -138,13 +138,13 @@ auto EnspellForWeakness(CBattleEntity* POwner, CMobSpellContainer* spells) -> Ma
                                                         xi::StatusEffect::EnstoneIi, xi::StatusEffect::EnthunderIi, xi::StatusEffect::EnwaterIi };
     const auto  id      = static_cast<uint16>(spell.value());
     std::size_t element = 6;
-    if (id >= static_cast<uint16>(SpellID::Enfire) && id <= static_cast<uint16>(SpellID::Enwater))
+    if (id >= static_cast<uint16>(xi::Spell::Enfire) && id <= static_cast<uint16>(xi::Spell::Enwater))
     {
-        element = id - static_cast<uint16>(SpellID::Enfire);
+        element = id - static_cast<uint16>(xi::Spell::Enfire);
     }
-    else if (id >= static_cast<uint16>(SpellID::Enfire_II) && id <= static_cast<uint16>(SpellID::Enwater_II))
+    else if (id >= static_cast<uint16>(xi::Spell::EnfireIi) && id <= static_cast<uint16>(xi::Spell::EnwaterIi))
     {
-        element = id - static_cast<uint16>(SpellID::Enfire_II);
+        element = id - static_cast<uint16>(xi::Spell::EnfireIi);
     }
 
     if (element < 6 && POwner->StatusEffectContainer->HasStatusEffect({ kEnspell[element], kEnspellII[element] }))
@@ -327,8 +327,8 @@ constexpr float kSquadSongReach = gambits::reach::SquadSongReach;
 auto SquadSongRadius(const CBattleEntity* PCaster, const CSpell* PSpell) -> float
 {
     const bool squadMate = battleutils::PlaysBySquadRules(PCaster); // (a squad mate or an engine-run bot)
-    return gambits::reach::SquadAreaSpellRadius(squadMate, PSpell->getAOE() == SPELLAOE_RADIAL, PSpell->getSpellGroup() == SPELLGROUP_SONG,
-                                                PSpell->getAOE() == SPELLAOE_PIANISSIMO, static_cast<uint16_t>(PSpell->getValidTarget()),
+    return gambits::reach::SquadAreaSpellRadius(squadMate, PSpell->getAOE() == xi::SpellAoe::Radial, PSpell->getSpellGroup() == xi::SpellGroup::Song,
+                                                PSpell->getAOE() == xi::SpellAoe::Pianissimo, static_cast<uint16_t>(PSpell->getValidTarget()),
                                                 PSpell->getRadius());
 }
 
@@ -399,14 +399,14 @@ auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gam
         return std::nullopt;
     }
 
-    Maybe<SpellID> spellId = std::nullopt;
+    Maybe<xi::Spell> spellId = std::nullopt;
     if (first->select == G_SELECT::SPECIFIC)
     {
-        spellId = spells->GetAvailable(static_cast<SpellID>(first->select_arg));
+        spellId = spells->GetAvailable(static_cast<xi::Spell>(first->select_arg));
     }
     else if (first->select == G_SELECT::HIGHEST)
     {
-        spellId = spells->GetBestAvailable(static_cast<SPELLFAMILY>(first->select_arg));
+        spellId = spells->GetBestAvailable(static_cast<xi::SpellFamily>(first->select_arg));
     }
 
     const CSpell* PSpell = spellId.has_value() ? spell::GetSpell(spellId.value()) : nullptr;
@@ -416,7 +416,7 @@ auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gam
     }
 
     // (a song fell back to the inherited 15 yalms in the stock server: it keeps that when the area reach is extended)
-    if (!areaRetail && PSpell->getSpellGroup() == SPELLGROUP_SONG)
+    if (!areaRetail && PSpell->getSpellGroup() == xi::SpellGroup::Song)
     {
         return std::nullopt;
     }
@@ -448,7 +448,7 @@ auto CGambitsContainer::AddGambit(const Gambit_t& gambit) -> std::string
     {
         if (action.reaction == G_REACTION::MA && action.select == G_SELECT::SPECIFIC)
         {
-            if (!spell::CanUseSpell(static_cast<CBattleEntity*>(POwner), static_cast<SpellID>(action.select_arg)))
+            if (!spell::CanUseSpell(static_cast<CBattleEntity*>(POwner), static_cast<xi::Spell>(action.select_arg)))
             {
                 available = false;
                 break;
@@ -1060,19 +1060,19 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // Pre resolve actions and perform simple recast/availability checks.
         // This prevents attempting to cast multiple spells in the same tick (which doesn't work)
         // and ensures all actions are available before starting.
-        std::vector<bool>           canExecute(gambit.actions.size(), true);
-        std::vector<Maybe<SpellID>> resolvedSpells(gambit.actions.size(), std::nullopt);
+        std::vector<bool>             canExecute(gambit.actions.size(), true);
+        std::vector<Maybe<xi::Spell>> resolvedSpells(gambit.actions.size(), std::nullopt);
 
-        // Helper to resolve a spell action to a valid SpellID if possible.
-        auto ResolveMA = [&](const Action_t& action, CBattleEntity* resolvedTarget) -> Maybe<SpellID>
+        // Helper to resolve a spell action to a valid xi::Spell if possible.
+        auto ResolveMA = [&](const Action_t& action, CBattleEntity* resolvedTarget) -> Maybe<xi::Spell>
         {
             if (action.select == G_SELECT::SPECIFIC)
             {
-                return Spells()->GetAvailable(static_cast<SpellID>(action.select_arg));
+                return Spells()->GetAvailable(static_cast<xi::Spell>(action.select_arg));
             }
             else if (action.select == G_SELECT::HIGHEST)
             {
-                return Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
+                return Spells()->GetBestAvailable(static_cast<xi::SpellFamily>(action.select_arg));
             }
             else if (action.select == G_SELECT::LOWEST)
             {
@@ -1092,35 +1092,35 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else if (action.select == G_SELECT::BEST_AGAINST_TARGET)
             {
-                auto spell_to_cast = static_cast<SpellID>(action.select_arg);
+                auto spell_to_cast = static_cast<xi::Spell>(action.select_arg);
                 return Spells()->GetBestAgainstTargetWeakness(resolvedTarget, spell_to_cast);
             }
             else if (action.select == G_SELECT::DEF_BAR_ELEMENT)
             {
-                auto maybeSpellId = Spells()->GetAvailable(SpellID::Barfire);
+                auto maybeSpellId = Spells()->GetAvailable(xi::Spell::Barfire);
                 auto element      = POwner->GetLocalVar("[Gambit]CastElement");
 
                 if (element != 0)
                 {
-                    switch (element)
+                    switch (static_cast<xi::Element>(element))
                     {
-                        case ELEMENT_FIRE:
-                            maybeSpellId = SpellID::Barfire;
+                        case xi::Element::Fire:
+                            maybeSpellId = xi::Spell::Barfire;
                             break;
-                        case ELEMENT_ICE:
-                            maybeSpellId = SpellID::Barblizzard;
+                        case xi::Element::Ice:
+                            maybeSpellId = xi::Spell::Barblizzard;
                             break;
-                        case ELEMENT_WIND:
-                            maybeSpellId = SpellID::Baraero;
+                        case xi::Element::Wind:
+                            maybeSpellId = xi::Spell::Baraero;
                             break;
-                        case ELEMENT_EARTH:
-                            maybeSpellId = SpellID::Barstone;
+                        case xi::Element::Earth:
+                            maybeSpellId = xi::Spell::Barstone;
                             break;
-                        case ELEMENT_THUNDER:
-                            maybeSpellId = SpellID::Barthunder;
+                        case xi::Element::Thunder:
+                            maybeSpellId = xi::Spell::Barthunder;
                             break;
-                        case ELEMENT_WATER:
-                            maybeSpellId = SpellID::Barwater;
+                        case xi::Element::Water:
+                            maybeSpellId = xi::Spell::Barwater;
                             break;
                         default:
                             break;
@@ -1326,7 +1326,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     // Fallback to original, keeps existing behavior for selection
                     if (action.select == G_SELECT::SPECIFIC)
                     {
-                        auto spell_id = Spells()->GetAvailable(static_cast<SpellID>(action.select_arg));
+                        auto spell_id = Spells()->GetAvailable(static_cast<xi::Spell>(action.select_arg));
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -1334,7 +1334,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::HIGHEST)
                     {
-                        auto spell_id = Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
+                        auto spell_id = Spells()->GetBestAvailable(static_cast<xi::SpellFamily>(action.select_arg));
                         // XI: Forever Offline (2026-12-03, Discord Y'shtola; the owner: try it) out of combat, Protectra / Shellra are
                         // left to the squad mate with the highest tier: a /WHM no longer casts its lower one first
                         if (spell_id.has_value() && squadMate && supportOnly && !wakeOnly && HigherAreaBuffElsewhere(spell_id.value()))
@@ -1367,7 +1367,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::BEST_AGAINST_TARGET)
                     {
-                        auto spell_to_cast = static_cast<SpellID>(action.select_arg);
+                        auto spell_to_cast = static_cast<xi::Spell>(action.select_arg);
                         auto spell_id      = Spells()->GetBestAgainstTargetWeakness(target, spell_to_cast);
                         if (spell_id.has_value())
                         {
@@ -1376,30 +1376,30 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                     else if (action.select == G_SELECT::DEF_BAR_ELEMENT)
                     {
-                        auto maybeSpellId = Spells()->GetAvailable(SpellID::Barfire);
+                        auto maybeSpellId = Spells()->GetAvailable(xi::Spell::Barfire);
                         auto element      = POwner->GetLocalVar("[Gambit]CastElement");
 
                         if (element != 0)
                         {
-                            switch (element)
+                            switch (static_cast<xi::Element>(element))
                             {
-                                case ELEMENT_FIRE:
-                                    maybeSpellId = SpellID::Barfire;
+                                case xi::Element::Fire:
+                                    maybeSpellId = xi::Spell::Barfire;
                                     break;
-                                case ELEMENT_ICE:
-                                    maybeSpellId = SpellID::Barblizzard;
+                                case xi::Element::Ice:
+                                    maybeSpellId = xi::Spell::Barblizzard;
                                     break;
-                                case ELEMENT_WIND:
-                                    maybeSpellId = SpellID::Baraero;
+                                case xi::Element::Wind:
+                                    maybeSpellId = xi::Spell::Baraero;
                                     break;
-                                case ELEMENT_EARTH:
-                                    maybeSpellId = SpellID::Barstone;
+                                case xi::Element::Earth:
+                                    maybeSpellId = xi::Spell::Barstone;
                                     break;
-                                case ELEMENT_THUNDER:
-                                    maybeSpellId = SpellID::Barthunder;
+                                case xi::Element::Thunder:
+                                    maybeSpellId = xi::Spell::Barthunder;
                                     break;
-                                case ELEMENT_WATER:
-                                    maybeSpellId = SpellID::Barwater;
+                                case xi::Element::Water:
+                                    maybeSpellId = xi::Spell::Barwater;
                                     break;
                                 default:
                                     break;
@@ -1730,7 +1730,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 else if (action.select == G_SELECT::RUNE_DAY)
                 {
                     uint32 localVarElement = POwner->GetLocalVar("[Gambit]CastElement");
-                    uint32 element         = battleutils::GetDayElement();
+                    uint32 element         = std::to_underlying(battleutils::GetDayElement());
                     auto   ability         = ABILITY_IGNIS;
 
                     if (localVarElement > 0)
@@ -1738,30 +1738,30 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         element = localVarElement;
                     }
 
-                    switch (element)
+                    switch (static_cast<xi::Element>(element))
                     {
-                        case ELEMENT_FIRE:
+                        case xi::Element::Fire:
                             ability = ABILITY_UNDA;
                             break;
-                        case ELEMENT_ICE:
+                        case xi::Element::Ice:
                             ability = ABILITY_IGNIS;
                             break;
-                        case ELEMENT_WIND:
+                        case xi::Element::Wind:
                             ability = ABILITY_GELUS;
                             break;
-                        case ELEMENT_EARTH:
+                        case xi::Element::Earth:
                             ability = ABILITY_FLABRA;
                             break;
-                        case ELEMENT_THUNDER:
+                        case xi::Element::Thunder:
                             ability = ABILITY_TELLUS;
                             break;
-                        case ELEMENT_WATER:
+                        case xi::Element::Water:
                             ability = ABILITY_SULPOR;
                             break;
-                        case ELEMENT_LIGHT:
+                        case xi::Element::Light:
                             ability = ABILITY_TENEBRAE;
                             break;
-                        case ELEMENT_DARK:
+                        case xi::Element::Dark:
                             ability = ABILITY_LUX;
                             break;
                         default:
@@ -1818,7 +1818,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             {
                 if (action.select == G_SELECT::SPECIFIC)
                 {
-                    executedAnyAction = controller->MobSkill(target->entityId(), action.select_arg, std::nullopt) || executedAnyAction;
+                    executedAnyAction = controller->MobSkill(target->entityId(), static_cast<xi::MobSkill>(action.select_arg), std::nullopt) || executedAnyAction;
                 }
             }
             else if (action.reaction == G_REACTION::ANIM_STRING)
@@ -2579,9 +2579,9 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 if (triggerTarget->PAI->IsCurrentState<CMagicState>())
                 {
                     auto spellElement  = static_cast<CMagicState*>(triggerTarget->PAI->GetCurrentState())->GetSpell()->getElement();
-                    auto isElementalMA = spellElement >= ELEMENT_FIRE && spellElement <= ELEMENT_WATER;
+                    auto isElementalMA = spellElement >= xi::Element::Fire && spellElement <= xi::Element::Water;
                     auto spellAOEType  = static_cast<CMagicState*>(triggerTarget->PAI->GetCurrentState())->GetSpell()->getAOE();
-                    if (isElementalMA && spellAOEType == SPELLAOE_RADIAL)
+                    if (isElementalMA && spellAOEType == xi::SpellAoe::Radial)
                     {
                         isAOE = true;
                     }
@@ -2595,7 +2595,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 if (triggerTarget->PAI->IsCurrentState<CMagicState>())
                 {
                     auto spellElement = static_cast<CMagicState*>(triggerTarget->PAI->GetCurrentState())->GetSpell()->getElement();
-                    isElementalMA     = spellElement >= ELEMENT_FIRE && spellElement <= ELEMENT_WATER;
+                    isElementalMA     = spellElement >= xi::Element::Fire && spellElement <= xi::Element::Water;
                 }
                 predicateResults.push_back(isElementalMA);
                 continue;
@@ -2607,7 +2607,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 {
                     const auto* PState        = static_cast<CMagicState*>(triggerTarget->PAI->GetCurrentState());
                     const auto  spellElement  = PState->GetSpell()->getElement();
-                    const auto  isElementalMA = spellElement >= ELEMENT_FIRE && spellElement <= ELEMENT_WATER;
+                    const auto  isElementalMA = spellElement >= xi::Element::Fire && spellElement <= xi::Element::Water;
                     if (PState->target() == POwner && isElementalMA)
                     {
                         isElementalMAOnSelf = true;
@@ -2625,30 +2625,30 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
 
                     switch (spellElement)
                     {
-                        case ELEMENT_FIRE:
+                        case xi::Element::Fire:
                             needBarEffect = !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Barfire);
                             break;
-                        case ELEMENT_ICE:
+                        case xi::Element::Ice:
                             needBarEffect = !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Barblizzard);
                             break;
-                        case ELEMENT_WIND:
+                        case xi::Element::Wind:
                             needBarEffect = !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Baraero);
                             break;
-                        case ELEMENT_EARTH:
+                        case xi::Element::Earth:
                             needBarEffect = !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Barstone);
                             break;
-                        case ELEMENT_THUNDER:
+                        case xi::Element::Thunder:
                             needBarEffect = !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Barthunder);
                             break;
-                        case ELEMENT_WATER:
+                        case xi::Element::Water:
                             needBarEffect = !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Barwater);
                             break;
                         default:
                             needBarEffect = false;
-                            spellElement  = (uint16)battleutils::GetDayElement();
+                            spellElement  = battleutils::GetDayElement();
                             break;
                     }
-                    POwner->SetLocalVar("[Gambit]CastElement", spellElement);
+                    POwner->SetLocalVar("[Gambit]CastElement", std::to_underlying(spellElement));
                 }
                 predicateResults.push_back(needBarEffect);
                 continue;
@@ -3240,7 +3240,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
             {
                 target = POwner->GetBattleTarget();
             }
-            controller->MobSkill(target->entityId(), chosen_skill->skill_id, std::nullopt);
+            controller->MobSkill(target->entityId(), static_cast<xi::MobSkill>(chosen_skill->skill_id), std::nullopt);
         }
         return true;
     }
@@ -3661,14 +3661,14 @@ auto CGambitsContainer::RefreshEarlyWindow(const Gambit_t& gambit) -> std::optio
     if (!gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::MA)
     {
         const auto&    action  = gambit.actions.front();
-        Maybe<SpellID> spellId = std::nullopt;
+        Maybe<xi::Spell> spellId = std::nullopt;
         if (action.select == G_SELECT::SPECIFIC)
         {
-            spellId = static_cast<SpellID>(action.select_arg);
+            spellId = static_cast<xi::Spell>(action.select_arg);
         }
         else if (action.select == G_SELECT::HIGHEST && Spells() != nullptr)
         {
-            spellId = Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
+            spellId = Spells()->GetBestAvailable(static_cast<xi::SpellFamily>(action.select_arg));
         }
 
         if (spellId.has_value())
@@ -3891,7 +3891,7 @@ auto CGambitsContainer::CloserOpening(const CBattleEntity* target) const -> std:
 // XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone a /WHM mate and the WHM both cast Protect / Shell, the
 // sub job's lower tier first): true when another squad mate of the party, alive and within 20 yalms, can cast a higher tier of
 // spellId's area buff (Protectra or Shellra; the tiers of a family have rising spell ids) right now. Any other spell: false.
-auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> bool
+auto CGambitsContainer::HigherAreaBuffElsewhere(const xi::Spell spellId) const -> bool
 {
     auto* PSpell  = spell::GetSpell(spellId);
     auto* PMaster = Master();
@@ -3900,8 +3900,8 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> 
         return false;
     }
 
-    const SPELLFAMILY family = PSpell->getSpellFamily();
-    if (family != SPELLFAMILY_PROTECTRA && family != SPELLFAMILY_SHELLRA)
+    const xi::SpellFamily family = PSpell->getSpellFamily();
+    if (family != xi::SpellFamily::Protectra && family != xi::SpellFamily::Shellra)
     {
         return false;
     }
@@ -3980,7 +3980,7 @@ auto CGambitsContainer::EstimatedCastTime(CSpell* PSpell) const -> timer::durati
         cast = std::chrono::floor<std::chrono::milliseconds>(cast * 1.5);
     }
 
-    if (PSpell->getSpellGroup() == SPELLGROUP_BLACK)
+    if (PSpell->getSpellGroup() == xi::SpellGroup::Black)
     {
         cast = std::chrono::floor<std::chrono::milliseconds>(cast * (1.0f + POwner->getMod(xi::Mod::BLACK_MAGIC_CAST) / 100.0f));
     }
@@ -3996,7 +3996,7 @@ auto CGambitsContainer::EstimatedCastTime(CSpell* PSpell) const -> timer::durati
 //  - else the -ga the mate can cast with the highest MP cost (the highest tier) of any element;
 //  - nothing (the rule waits) when the mate has no -ga: a single-target nuke is left to the rules below.
 // Light and dark have no -ga: a target weakest to them gets the fallback.
-auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<SpellID>
+auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<xi::Spell>
 {
     if (target == nullptr || Spells() == nullptr)
     {
@@ -4004,14 +4004,14 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<S
     }
 
     // clang-format off
-    const std::array<std::pair<xi::Mod, SPELLFAMILY>, 6> elements
+    const std::array<std::pair<xi::Mod, xi::SpellFamily>, 6> elements
     {{
-        { xi::Mod::FIRE_RES_RANK,    SPELLFAMILY_FIRAGA   },
-        { xi::Mod::ICE_RES_RANK,     SPELLFAMILY_BLIZZAGA },
-        { xi::Mod::WIND_RES_RANK,    SPELLFAMILY_AEROGA   },
-        { xi::Mod::EARTH_RES_RANK,   SPELLFAMILY_STONEGA  },
-        { xi::Mod::THUNDER_RES_RANK, SPELLFAMILY_THUNDAGA },
-        { xi::Mod::WATER_RES_RANK,   SPELLFAMILY_WATERGA  },
+        { xi::Mod::FIRE_RES_RANK,    xi::SpellFamily::Firaga   },
+        { xi::Mod::ICE_RES_RANK,     xi::SpellFamily::Blizzaga },
+        { xi::Mod::WIND_RES_RANK,    xi::SpellFamily::Aeroga   },
+        { xi::Mod::EARTH_RES_RANK,   xi::SpellFamily::Stonega  },
+        { xi::Mod::THUNDER_RES_RANK, xi::SpellFamily::Thundaga },
+        { xi::Mod::WATER_RES_RANK,   xi::SpellFamily::Waterga  },
     }};
     // clang-format on
 
@@ -4033,7 +4033,7 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<S
         }
     }
 
-    Maybe<SpellID> choice   = std::nullopt;
+    Maybe<xi::Spell> choice   = std::nullopt;
     uint16         bestCost = 0;
     for (const auto& [mod, family] : elements)
     {
@@ -4165,7 +4165,7 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
 // before). The tier of a spell is its place in its family: the family's spells have consecutive ids (Fire 144-148,
 // Banish 28-30, Holy 21-22, Drain 245-246). With a cap the best spell at or below it is chosen by the same rules, so a
 // lower tier is used when the capped one is missing, short of MP, recasting, or too slow for the window.
-auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTier) -> Maybe<SpellID>
+auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTier) -> Maybe<xi::Spell>
 {
     if (target == nullptr || Spells() == nullptr)
     {
@@ -4179,7 +4179,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
         auto         id     = static_cast<uint16>(PSpell->getID());
         while (id > 1 && tier < 16)
         {
-            CSpell* PLower = spell::GetSpell(static_cast<SpellID>(--id));
+            CSpell* PLower = spell::GetSpell(static_cast<xi::Spell>(--id));
             if (PLower == nullptr || PLower->getSpellFamily() != family)
             {
                 break;
@@ -4210,15 +4210,15 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
     // (2026-11-30, the owner: magic bursts for more jobs) the elemental Ninjutsu of each element too (Katon ... Suiton: Ichi /
     // Ni / San): the server's damage_spell.lua lets them burst like elemental magic. A mate that knows both (RDM/NIN) still
     // prefers its elemental magic (see `kind` below).
-    static const std::array<std::pair<ELEMENT, std::array<SPELLFAMILY, 2>>, 8> families = { {
-        { ELEMENT_FIRE,    { SPELLFAMILY_FIRE,     SPELLFAMILY_KATON } },
-        { ELEMENT_ICE,     { SPELLFAMILY_BLIZZARD, SPELLFAMILY_HYOTON } },
-        { ELEMENT_WIND,    { SPELLFAMILY_AERO,     SPELLFAMILY_HUTON } },
-        { ELEMENT_EARTH,   { SPELLFAMILY_STONE,    SPELLFAMILY_DOTON } },
-        { ELEMENT_THUNDER, { SPELLFAMILY_THUNDER,  SPELLFAMILY_RAITON } },
-        { ELEMENT_WATER,   { SPELLFAMILY_WATER,    SPELLFAMILY_SUITON } },
-        { ELEMENT_LIGHT,   { SPELLFAMILY_BANISH,   SPELLFAMILY_HOLY } },
-        { ELEMENT_DARK,    { SPELLFAMILY_DRAIN,    SPELLFAMILY_NONE } },
+    static const std::array<std::pair<xi::Element, std::array<xi::SpellFamily, 2>>, 8> families = { {
+        { xi::Element::Fire,    { xi::SpellFamily::Fire,     xi::SpellFamily::Katon } },
+        { xi::Element::Ice,     { xi::SpellFamily::Blizzard, xi::SpellFamily::Hyoton } },
+        { xi::Element::Wind,    { xi::SpellFamily::Aero,     xi::SpellFamily::Huton } },
+        { xi::Element::Earth,   { xi::SpellFamily::Stone,    xi::SpellFamily::Doton } },
+        { xi::Element::Thunder, { xi::SpellFamily::Thunder,  xi::SpellFamily::Raiton } },
+        { xi::Element::Water,   { xi::SpellFamily::Water,    xi::SpellFamily::Suiton } },
+        { xi::Element::Light,   { xi::SpellFamily::Banish,   xi::SpellFamily::Holy } },
+        { xi::Element::Dark,    { xi::SpellFamily::Drain,    xi::SpellFamily::None } },
     } };
     static const std::array<xi::Mod, 8> resistRank = {
         xi::Mod::FIRE_RES_RANK, xi::Mod::ICE_RES_RANK, xi::Mod::WIND_RES_RANK, xi::Mod::EARTH_RES_RANK,
@@ -4226,7 +4226,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
     };
     // clang-format on
 
-    std::vector<ELEMENT> elements;
+    std::vector<xi::Element> elements;
     for (const auto type : resonanceOf(PSCEffect))
     {
         if (type == xi::SkillchainType::None)
@@ -4243,7 +4243,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
         }
     }
 
-    Maybe<SpellID>  best;
+    Maybe<xi::Spell>  best;
     int32           bestResist = 0;
     int32           bestKind   = 0; // (1 = elemental magic, 0 = Ninjutsu: the magic comes first at the same resistance)
     uint16          bestId     = 0;
@@ -4252,7 +4252,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
     for (const auto element : elements)
     {
         const auto entry = std::ranges::find_if(families, [&](const auto& e) { return e.first == element; });
-        if (entry == families.end() || element < ELEMENT_FIRE || element > ELEMENT_DARK)
+        if (entry == families.end() || element < xi::Element::Fire || element > xi::Element::Dark)
         {
             continue;
         }
@@ -4260,7 +4260,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
         const int32 resist = target->getMod(resistRank[static_cast<size_t>(element) - 1]);
         for (const auto family : entry->second)
         {
-            if (family == SPELLFAMILY_NONE)
+            if (family == xi::SpellFamily::None)
             {
                 continue;
             }
@@ -4291,11 +4291,11 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
                 // (2026-12-10, Discord Drekster) Banish, Holy and Drain only when no real nuke of the window fits; (Discord
                 // FalconX51 / the owner) but a main White Mage takes its own Banish / Holy first, a main Ninja its own Ninjutsu
                 // (squad_burst_pick.h FirstInBurst)
-                const bool divine    = family == SPELLFAMILY_BANISH || family == SPELLFAMILY_HOLY;
+                const bool divine    = family == xi::SpellFamily::Banish || family == xi::SpellFamily::Holy;
                 const auto burstMain = POwner->GetMJob() == xi::Job::WHM   ? squad::burst::BurstMain::WhiteMage
                                        : POwner->GetMJob() == xi::Job::NIN ? squad::burst::BurstMain::Ninja
                                                                            : squad::burst::BurstMain::Other;
-                const bool nuke = squad::burst::FirstInBurst(burstMain, divine, family == SPELLFAMILY_DRAIN, kind == 0);
+                const bool nuke = squad::burst::FirstInBurst(burstMain, divine, family == xi::SpellFamily::Drain, kind == 0);
                 const bool better = !best.has_value() ||
                                     squad::burst::Better({ resist, kind, spellId, castMs, nuke }, { bestResist, bestKind, bestId, bestMs, bestNuke });
                 if (better)
@@ -4464,7 +4464,7 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
 // xi.squad.smartSpell(member, target, arg, n) gives the n-th candidate spell id, best first, 0 when there are no more. The
 // first one the member can cast now (known, MP, recast: GetAvailable) is the rule's spell; none means the rule does not act
 // and the next rule is tried. At most MaxCandidates questions, only when the rule's conditions already hold.
-auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) -> Maybe<SpellID>
+auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) -> Maybe<xi::Spell>
 {
     constexpr uint32 MaxCandidates = 12;
     if (target == nullptr || Spells() == nullptr)
@@ -4480,7 +4480,7 @@ auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) 
             break;
         }
 
-        if (const auto available = Spells()->GetAvailable(static_cast<SpellID>(id)); available.has_value())
+        if (const auto available = Spells()->GetAvailable(static_cast<xi::Spell>(id)); available.has_value())
         {
             return available;
         }

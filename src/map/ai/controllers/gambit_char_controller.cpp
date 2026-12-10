@@ -81,7 +81,7 @@ public:
     {
     }
 
-    auto Cast(const EntityId target, const SpellID spellid) -> bool override
+    auto Cast(const EntityId target, const xi::Spell spellid) -> bool override
     {
         // (refused here, quietly: the player's controller would tell the player "unable to cast")
         CSpell*     PSpell = spell::GetSpell(spellid);
@@ -317,7 +317,7 @@ public:
         return ok;
     }
 
-    auto MobSkill(EntityId /* target */, uint16 /* skillid */, std::optional<timer::duration> /* castTime */) -> bool override
+    auto MobSkill(EntityId /* target */, xi::MobSkill /* skillid */, std::optional<timer::duration> /* castTime */) -> bool override
     {
         return false; // (a character has no mob skills)
     }
@@ -457,7 +457,7 @@ private:
     // spells; not songs) waits while the leader is out of its reach, or out of a fight a party member near the leader. Meanwhile
     // the bot walks to the leader (bots.lua reads GAMBIT_STEPIN) and, out of a fight, the party closes up (the leader's
     // SQUAD_GATHER, as for squad mates). Cast anyway after a few seconds, so a bot that cannot get there still casts.
-    auto StepInHolds(const CSpell* PSpell, const CBattleEntity* PTarget, const SpellID spellid) -> bool
+    auto StepInHolds(const CSpell* PSpell, const CBattleEntity* PTarget, const xi::Spell spellid) -> bool
     {
         if (m_StepInCasting)
         {
@@ -487,7 +487,7 @@ private:
         // (2026-12-06) the first area spell that asks is the one it walks in for (Protectra and Shellra take turns: the other
         // one waits); StepInTick keeps the walk going and casts it once it stands right, or after the wait, as a squad mate's
         // controller does (CTrustController::StepInTick): a rule with a timer (TIMER 10) does not ask again in time for that
-        if (m_StepInSpell == SpellID::None)
+        if (m_StepInSpell == xi::Spell::None)
         {
             m_StepInSpell = spellid;
             m_StepInSince = timer::now();
@@ -502,7 +502,7 @@ public:
     // squad mate), or as soon as a fight begins, the spell it waited for is cast from where it stands
     void StepInTick()
     {
-        if (m_StepInSpell == SpellID::None)
+        if (m_StepInSpell == xi::Spell::None)
         {
             return;
         }
@@ -534,7 +534,7 @@ public:
             return;
         }
 
-        const SpellID spellid = m_StepInSpell;
+        const xi::Spell spellid = m_StepInSpell;
         ClearStepIn();
         m_StepInCasting = true;
         Cast(EntityId(m_PChar), spellid);
@@ -567,9 +567,9 @@ private:
 
     void ClearStepIn()
     {
-        if (m_StepInSpell != SpellID::None)
+        if (m_StepInSpell != xi::Spell::None)
         {
-            m_StepInSpell = SpellID::None;
+            m_StepInSpell = xi::Spell::None;
             m_PChar->SetLocalVar("GAMBIT_STEPIN", 0);
         }
     }
@@ -646,7 +646,7 @@ private:
         }
 
         // (ninjutsu without a tool in the bag: CMagicState would refuse it, and tell a real player)
-        if (PSpell->getSpellGroup() == SPELLGROUP_NINJUTSU && !battleutils::HasNinjaTool(m_PChar, PSpell, false))
+        if (PSpell->getSpellGroup() == xi::SpellGroup::Ninjutsu && !battleutils::HasNinjaTool(m_PChar, PSpell, false))
         {
             return "no ninja tool";
         }
@@ -668,7 +668,7 @@ private:
         // (Entrust: an Indi spell reaches 25 yalms, CMagicState::CanCastSpell)
         const auto family = PSpell->getSpellFamily();
         if (m_PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Entrust) &&
-            (family == SPELLFAMILY_INDI_BUFF || family == SPELLFAMILY_INDI_DEBUFF))
+            (family == xi::SpellFamily::IndiBuff || family == xi::SpellFamily::IndiDebuff))
         {
             if (distance(m_PChar->loc.p, PTarget->loc.p) > 25.0f)
             {
@@ -726,10 +726,10 @@ private:
         m_Spells.ClearSpells();
         for (uint16 id = 1; id < MAX_SPELL_ID; ++id)
         {
-            CSpell* PSpell = spell::GetSpell(static_cast<SpellID>(id));
+            CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
             if (PSpell != nullptr && m_PChar->CanUseSpell(PSpell))
             {
-                m_Spells.AddSpell(static_cast<SpellID>(id));
+                m_Spells.AddSpell(static_cast<xi::Spell>(id));
             }
         }
     }
@@ -789,7 +789,7 @@ private:
     CMobSpellContainer                                                 m_Spells;
     CCharEntity*                                                       m_PMaster{ nullptr }; // (found again at each tick: a pointer is never kept across ticks)
     bool                                                               m_Waking{ false };
-    SpellID                                                            m_StepInSpell{ SpellID::None }; // (the area spell waiting for the bot to step in, StepInHolds)
+    xi::Spell                                                            m_StepInSpell{ xi::Spell::None }; // (the area spell waiting for the bot to step in, StepInHolds)
     timer::time_point                                                  m_StepInSince{};
     bool                                                               m_StepInCasting{ false }; // (StepInTick's own cast: not held again)
     timer::time_point                                                  m_RefreshedAt{};
@@ -925,7 +925,7 @@ void CGambitCharController::PauseUntil(const timer::time_point until)
 
 // A command from the client (or a bot module's packet): the engine waits a moment, so the player's own choice goes first. The
 // engine's own actions call the CPlayerController versions directly (CharHost) and do not pause it.
-auto CGambitCharController::Cast(const EntityId target, const SpellID spellid) -> bool
+auto CGambitCharController::Cast(const EntityId target, const xi::Spell spellid) -> bool
 {
     PauseUntil(timer::now() + ManualPause);
     return CPlayerController::Cast(target, spellid);

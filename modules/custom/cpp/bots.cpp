@@ -2285,7 +2285,7 @@ class BotsModule : public CPPModule
                                {
                                    if (PChar->m_SetBlueSpells[i] != 0)
                                    {
-                                       auto* POld = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<SpellID>(PChar->m_SetBlueSpells[i] + 0x200)));
+                                       auto* POld = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(PChar->m_SetBlueSpells[i] + 0x200)));
                                        if (POld)
                                        {
                                            blueutils::SetBlueSpell(PChar, POld, i, false);
@@ -2311,7 +2311,7 @@ class BotsModule : public CPPModule
                                        continue;
                                    }
 
-                                   auto* PSpell = dynamic_cast<CBlueSpell*>(spell::GetSpell(static_cast<SpellID>(id)));
+                                   auto* PSpell = dynamic_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(id)));
                                    if (!PSpell)
                                    {
                                        continue;
