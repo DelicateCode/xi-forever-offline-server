@@ -75,10 +75,10 @@ public:
         return ok;
     }
 
-    auto MobSkill(const EntityId target, const uint16 skillid, const std::optional<timer::duration> castTime) -> bool override
+    auto MobSkill(const EntityId target, const xi::MobSkill skillid, const std::optional<timer::duration> castTime) -> bool override
     {
         const bool ok = Controller()->MobSkill(target, skillid, castTime);
-        Trace(m_PTrust, "ms", skillid, target, ok);
+        Trace(m_PTrust, "ms", static_cast<uint16>(skillid), target, ok);
         return ok;
     }
 

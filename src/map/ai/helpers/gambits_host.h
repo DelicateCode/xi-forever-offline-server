@@ -23,6 +23,8 @@
 
 #include "common/cbasetypes.h"
 #include "common/timer.h"
+#include "data/enums/mob_skill.h" // (2026-12-10) the Phoenix update types mob skill and spell ids
+#include "data/enums/spell.h"
 #include "entities/entity_id.h"
 
 #include <memory>
@@ -34,7 +36,6 @@ class CBattleEntity;
 class CCharEntity;
 class CMobSpellContainer;
 class CTrustEntity;
-enum class xi::Spell : uint16;
 
 // XI: Forever Offline (unified gambits): the gambit engine (CGambitsContainer) decides which action its owner takes; a host
 // tells it who the owner answers to, which spells it has, and performs the action. One engine, one host per kind of owner:
@@ -56,7 +57,7 @@ public:
     virtual auto Ability(EntityId target, uint16 abilityid) -> bool                                         = 0;
     virtual auto RangedAttack(EntityId target) -> bool                                                      = 0;
     virtual auto WeaponSkill(EntityId target, uint16 wsid) -> bool                                          = 0;
-    virtual auto MobSkill(EntityId target, uint16 skillid, std::optional<timer::duration> castTime) -> bool = 0;
+    virtual auto MobSkill(EntityId target, xi::MobSkill skillid, std::optional<timer::duration> castTime) -> bool = 0;
 
     // the one at the top of the enmity list of the monster this owner fights (or its leader fights)
     virtual auto GetTopEnmity() const -> CBattleEntity* = 0;

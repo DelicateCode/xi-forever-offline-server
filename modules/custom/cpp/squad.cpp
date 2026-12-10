@@ -2238,7 +2238,7 @@ static_assert(squad::spellkind::TargetSelf == static_cast<uint16_t>(xi::TargetTy
               squad::spellkind::TargetParty == static_cast<uint16_t>(xi::TargetType::PlayerParty) &&
               squad::spellkind::TargetAlliance == static_cast<uint16_t>(xi::TargetType::PlayerAlliance) &&
               squad::spellkind::TargetDead == static_cast<uint16_t>(xi::TargetType::PlayerDead));
-static_assert(squad::spellkind::AoeRadial == xi::SpellAoe::Radial && squad::spellkind::AoePianissimo == xi::SpellAoe::Pianissimo);
+static_assert(squad::spellkind::AoeRadial == static_cast<uint8_t>(xi::SpellAoe::Radial) && squad::spellkind::AoePianissimo == static_cast<uint8_t>(xi::SpellAoe::Pianissimo));
 
 auto squadSpellKind(const uint16 spellId) -> std::string
 {
@@ -2251,7 +2251,7 @@ auto squadSpellKind(const uint16 spellId) -> std::string
     const squad::spellkind::Facts facts{
         .canTargetEnemy = PSpell->canTargetEnemy(),
         .validTargets   = static_cast<uint16_t>(PSpell->getValidTarget()),
-        .aoe            = PSpell->getAOE(),
+        .aoe            = static_cast<uint8_t>(PSpell->getAOE()),
         .radius         = PSpell->getRadius(),
         .song           = PSpell->getSpellGroup() == xi::SpellGroup::Song,
     };
