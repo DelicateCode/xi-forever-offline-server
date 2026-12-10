@@ -4316,7 +4316,64 @@ function squadTeamTick(mob)
     end
 end
 
-local function callMate(player, mate)
+-- (2026-12-09, the user: "if your squaddies die ... I don't want the player to just be able to re summon them, that
+-- sounds really unbalanced") a mate that fell stays down: it cannot be called back (by !squad call, the menu, a reapply,
+-- a level match or zoning) while you or your squad is still fighting, nor before main.SQUAD_FALLEN_WAIT_MIN minutes
+-- (default 2) have passed since it fell. A Raise still brings it back at once. Kept in a char var, so logging out or
+-- zoning does not clear it. Returns the line to say while the mate must wait, or nil.
+xi.squad.fallenWaitSeconds = function()
+    local minutes = tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)
+    if minutes == nil then
+        minutes = 2
+    end
+
+    return math.max(0, math.min(60, minutes)) * 60
+end
+
+xi.squad.fallenWait = function(player, mate)
+    local key = 'SQUAD_FELL_' .. mate.id
+    local fell = player:getCharVar(key)
+    if fell <= 0 then
+        return nil
+    end
+
+    local fighting = player:isEngaged()
+    if not fighting then
+        local ok, hate = pcall(function()
+            return player:hasEnmity()
+        end)
+        fighting = ok and hate == true
+    end
+
+    if not fighting and type(SQUAD_F18) == 'table' and SQUAD_F18.partyFighting then
+        local ok, busy = pcall(SQUAD_F18.partyFighting, player)
+        fighting = ok and busy == true
+    end
+
+    if fighting then
+        return string.format('%s fell in this fight and can\'t be called back until it is over. A Raise brings them back now.', mate.name)
+    end
+
+    local left = fell + xi.squad.fallenWaitSeconds() - os.time()
+    if left > 0 then
+        return string.format('%s is still recovering from the last fight: %d min %02d s left. A Raise brings them back now.',
+            mate.name, math.floor(left / 60), left % 60)
+    end
+
+    player:setCharVar(key, 0)
+    return nil
+end
+
+local function callMate(player, mate, opts)
+    -- (2026-12-09) a fallen mate waits (xi.squad.fallenWait); a Raise does not
+    if not (opts and opts.raised) then
+        local wait = xi.squad.fallenWait(player, mate)
+        if wait ~= nil then
+            say(player, wait)
+            return
+        end
+    end
+
     -- (2026-11-26, ChocoKings: "calling the squad after being charmed: your squad shows up dead and 20-30 sec d/c after")
     -- A charmed player fights for the monster for as long as the charm lasts, and a mate made for them then comes out
     -- on the wrong side: it arrived dead and the server went down shortly after. No calls until the charm is over.
@@ -4339,7 +4396,7 @@ local function callMate(player, mate)
         -- (2026-11-23) its fallen body is still here, waiting for a Raise: take it away and call the mate fresh
         pcall(SquadDismissMate, present)
         player:timer(1500, function(entity)
-            callMate(entity, mate)
+            callMate(entity, mate, opts)
         end)
         return
     end
@@ -6236,12 +6293,13 @@ xi.squad.onRaised = function(caster, target, level)
 
     local share = xi.squad.RAISE_HP[level] or xi.squad.RAISE_HP[1]
     pcall(SquadDismissMate, target)
+    owner:setCharVar('SQUAD_FELL_' .. mateId, 0) -- (2026-12-09) raised: no wait
     owner:timer(1500, function(entity)
         if isSummoned(entity, mateId) then
             return
         end
 
-        callMate(entity, mate)
+        callMate(entity, mate, { raised = true })
         local back = summonedMate(entity, mateId)
         if back ~= nil then
             back:setHP(math.max(1, math.floor(back:getMaxHP() * share)))
@@ -10361,6 +10419,16 @@ for _, name in ipairs(templates) do
     end)
 
     m:addOverride(base .. '.onMobDeath', function(mob)
+        -- (2026-12-09) when it fell: it waits before it can be called again (xi.squad.fallenWait)
+        if mob:getLocalVar('SQUAD_ID') ~= 0 then
+            pcall(function()
+                local owner = mob:getMaster()
+                if owner ~= nil and owner:getObjType() == xi.objType.PC then
+                    owner:setCharVar('SQUAD_FELL_' .. mob:getLocalVar('SQUAD_ID'), os.time())
+                end
+            end)
+        end
+
         if mob:getLocalVar('SQUAD_ID') ~= 0 and xi.squad.onMateFell and (tonumber(xi.settings.main.SQUAD_MATES_RAISABLE) or 0) == 1 then
             pcall(xi.squad.onMateFell, mob) -- (the body waits for a Raise)
         end
