@@ -243,6 +243,8 @@ custom/sql/foxi_polo.sql
 # Shelved gear comes off every squad (the FOXI Polo, 2026-11-29)
 custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
+# Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
+custom/sql/all_jobs_crossbow.sql
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua
