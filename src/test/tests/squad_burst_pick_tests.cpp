@@ -28,6 +28,7 @@
 
 using squad::burst::Better;
 using squad::burst::Candidate;
+using squad::burst::FirstInBurst;
 
 TEST_CASE("burst pick: elemental magic before Ninjutsu at the same resistance", "[squad][burst]")
 {
@@ -65,4 +66,41 @@ TEST_CASE("burst pick: Banish, Holy and Drain only when no nuke fits", "[squad][
     // with no nuke, the better of the others as before
     constexpr Candidate banish{ -1, 1, 28, 1000, false };
     CHECK(Better(banish2, banish));
+}
+
+TEST_CASE("burst pick: a main White Mage takes Banish / Holy first", "[squad][burst]")
+{
+    using squad::burst::BurstMain;
+    // WHM/BLM: its own Banish before the sub's Fire, Drain never first
+    static_assert(FirstInBurst(BurstMain::WhiteMage, true, false, false));
+    static_assert(!FirstInBurst(BurstMain::WhiteMage, false, false, false));
+    static_assert(!FirstInBurst(BurstMain::WhiteMage, false, true, false));
+    // BLM/WHM and everyone else: the real nukes first (Ninjutsu included)
+    static_assert(FirstInBurst(BurstMain::Other, false, false, false));
+    static_assert(FirstInBurst(BurstMain::Other, false, false, true));
+    static_assert(!FirstInBurst(BurstMain::Other, true, false, false));
+    static_assert(!FirstInBurst(BurstMain::Other, false, true, false));
+    constexpr Candidate banish2{ 0, 1, 29, 1500, FirstInBurst(BurstMain::WhiteMage, true, false, false) };
+    constexpr Candidate fire{ -1, 1, 144, 1000, FirstInBurst(BurstMain::WhiteMage, false, false, false) };
+    CHECK(Better(banish2, fire)); // even at a worse resistance
+    CHECK(!Better(fire, banish2));
+}
+
+TEST_CASE("burst pick: a main Ninja takes its elemental Ninjutsu first", "[squad][burst]")
+{
+    using squad::burst::BurstMain;
+    // NIN/BLM: Katon before the sub's Fire, and before Thunder of the same window even when that is resisted less
+    static_assert(FirstInBurst(BurstMain::Ninja, false, false, true));
+    static_assert(!FirstInBurst(BurstMain::Ninja, false, false, false));
+    static_assert(!FirstInBurst(BurstMain::Ninja, false, true, false));
+    constexpr Candidate katon{ 0, 0, 320, 1000, FirstInBurst(BurstMain::Ninja, false, false, true) };
+    constexpr Candidate fire2{ 0, 1, 145, 1500, FirstInBurst(BurstMain::Ninja, false, false, false) };
+    constexpr Candidate thunder{ -1, 1, 164, 1500, FirstInBurst(BurstMain::Ninja, false, false, false) };
+    CHECK(Better(katon, fire2));
+    CHECK(Better(katon, thunder));
+    CHECK(!Better(fire2, katon));
+    // RDM/NIN (not a main Ninja) keeps its elemental magic first, as before
+    constexpr Candidate katonRdm{ 0, 0, 320, 1000, FirstInBurst(BurstMain::Other, false, false, true) };
+    constexpr Candidate fire3Rdm{ 0, 1, 146, 3000, FirstInBurst(BurstMain::Other, false, false, false) };
+    CHECK(Better(fire3Rdm, katonRdm));
 }

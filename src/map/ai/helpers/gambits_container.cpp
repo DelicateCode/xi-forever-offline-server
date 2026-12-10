@@ -4288,8 +4288,14 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
                 const int32 kind    = PSpell->getSkillType() == xi::SkillType::Ninjutsu ? 0 : 1;
                 const auto  castMs  = std::chrono::duration_cast<std::chrono::milliseconds>(cast).count();
                 const auto  bestMs  = std::chrono::duration_cast<std::chrono::milliseconds>(bestCast).count();
-                // (2026-12-10, Discord Drekster) Banish, Holy and Drain only when no real nuke of the window fits
-                const bool nuke   = family != SPELLFAMILY_BANISH && family != SPELLFAMILY_HOLY && family != SPELLFAMILY_DRAIN;
+                // (2026-12-10, Discord Drekster) Banish, Holy and Drain only when no real nuke of the window fits; (Discord
+                // FalconX51 / the owner) but a main White Mage takes its own Banish / Holy first, a main Ninja its own Ninjutsu
+                // (squad_burst_pick.h FirstInBurst)
+                const bool divine    = family == SPELLFAMILY_BANISH || family == SPELLFAMILY_HOLY;
+                const auto burstMain = POwner->GetMJob() == xi::Job::WHM   ? squad::burst::BurstMain::WhiteMage
+                                       : POwner->GetMJob() == xi::Job::NIN ? squad::burst::BurstMain::Ninja
+                                                                           : squad::burst::BurstMain::Other;
+                const bool nuke = squad::burst::FirstInBurst(burstMain, divine, family == SPELLFAMILY_DRAIN, kind == 0);
                 const bool better = !best.has_value() ||
                                     squad::burst::Better({ resist, kind, spellId, castMs, nuke }, { bestResist, bestKind, bestId, bestMs, bestNuke });
                 if (better)

@@ -43,6 +43,30 @@ struct Candidate
     bool nuke = true;
 };
 
+// (2026-12-10, Discord FalconX51 / the owner) which spells come first in a burst: for a main White Mage, its own Banish and
+// Holy (a WHM/BLM bursts a light chain with Banish, not its sub's Fire); for a main Ninja, its own elemental Ninjutsu (a
+// NIN/BLM bursts with Katon, not its sub's Fire, whatever the resistance); for everyone else the real nukes. Drain is never
+// first. The result goes into Candidate::nuke ("this one first").
+enum class BurstMain
+{
+    Other,
+    WhiteMage,
+    Ninja,
+};
+
+constexpr auto FirstInBurst(BurstMain main, bool divine, bool drain, bool ninjutsu) -> bool
+{
+    switch (main)
+    {
+        case BurstMain::WhiteMage:
+            return divine;
+        case BurstMain::Ninja:
+            return ninjutsu;
+        default:
+            return !divine && !drain;
+    }
+}
+
 constexpr auto Better(const Candidate& c, const Candidate& best) -> bool
 {
     if (c.nuke != best.nuke)
