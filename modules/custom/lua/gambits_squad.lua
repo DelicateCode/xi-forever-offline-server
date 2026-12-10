@@ -1613,8 +1613,10 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             if healerOk then
                 lists.c[#lists.c + 1] = name .. ':i' -- (2026-12-03) i = an immunity name (xi.immunity: SLOW, BLIND ...)
             end
-        elseif spec == 'dmgtype' then
-            lists.c[#lists.c + 1] = name .. ':k' -- (2026-12-10) k = a damage type name (R.WEAKNESS_TYPES: SLASHING ... DARK)
+        elseif spec == 'dmgtype' or spec == 'twohour' then
+            -- (2026-12-10) k = a name from a list the editor knows for that condition: a damage type (R.WEAKNESS_TYPES:
+            -- SLASHING ... DARK) or a 2-hour (R.TWO_HOUR_TYPES: ANY, CHAINSPELL ...)
+            lists.c[#lists.c + 1] = name .. ':k'
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
         end

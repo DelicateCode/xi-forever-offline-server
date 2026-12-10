@@ -9850,6 +9850,19 @@ local function ruleCondition(spec, isSub)
         return { id, typeId }
     end
 
+    -- (2026-12-10, the owner) UNDER_TWO_HOUR names one 2-hour or ANY (none given = ANY): the engine wants its effect id, 0 = any
+    if spec[1] == 'UNDER_TWO_HOUR' then
+        local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local which = (spec[2] == nil or spec[2] == '') and 'ANY' or spec[2]
+        local effectId = okR and type(R) == 'table' and R.TWO_HOUR_TYPES and R.TWO_HOUR_TYPES[which] or nil
+        if effectId == nil then
+            print(string.format('[squad] UNDER_TWO_HOUR: unknown 2-hour %s - rule skipped', tostring(spec[2])))
+            return nil
+        end
+
+        return { id, effectId }
+    end
+
     -- (job expansion) MOD_LT: { mod = 'UTSUSEMI', below = 2 } -> the engine's packed argument (squad_rulesets.lua R.modArg)
     if spec[1] == 'MOD_LT' then
         local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')

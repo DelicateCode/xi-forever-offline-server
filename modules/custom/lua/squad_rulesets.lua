@@ -415,8 +415,14 @@ R.CONDITIONS =
     -- (2026-12-10, Discord Phenomffxi) the subject has the effect of a 2-hour ability on: "Enemy: is under a 2-hour -> Stun".
     -- (Discord arioch) the subject (a monster) takes more / less of a damage type: { 'WEAK_TO', 'SLASHING' } (R.WEAKNESS_TYPES),
     -- from its family's data; many families have none, then both are false. R.suggestReady
-    UNDER_TWO_HOUR = 'none', WEAK_TO = 'dmgtype', RESISTS_TO = 'dmgtype',
+    -- (2026-12-10, the owner) which 2-hour: { 'UNDER_TWO_HOUR', 'CHAINSPELL' } or 'ANY' (R.TWO_HOUR_TYPES; none given = ANY)
+    UNDER_TWO_HOUR = 'twohour', WEAK_TO = 'dmgtype', RESISTS_TO = 'dmgtype',
 }
+
+-- (2026-12-10) the 2-hours of UNDER_TWO_HOUR, as their effect ids (squad_weakness.h TwoHourEffects); ANY = 0 = any of them
+R.TWO_HOUR_TYPES = { ANY = 0, MIGHTY_STRIKES = 44, HUNDRED_FISTS = 46, MANAFONT = 47, CHAINSPELL = 48, PERFECT_DODGE = 49,
+                     INVINCIBLE = 50, BLOOD_WEAPON = 51, SOUL_VOICE = 52, EAGLE_EYE_SHOT = 53, MEIKYO_SHISUI = 54,
+                     ASTRAL_FLOW = 55, SPIRIT_SURGE = 126, AZURE_LORE = 163, OVERDRIVE = 166, TRANCE = 376 }
 
 -- (2026-12-10) the damage types of WEAK_TO / RESISTS_TO, as the engine numbers them (squad_weakness.h Type)
 R.WEAKNESS_TYPES = { SLASHING = 1, PIERCING = 2, BLUNT = 3, HAND_TO_HAND = 4, MAGIC = 5, FIRE = 6, ICE = 7, WIND = 8,
@@ -987,6 +993,10 @@ local function conditionProblem(cond)
 
         if known('immunity', arg.immunity) == false or (type(xi) == 'table' and type(rawget(xi, 'immunity')) == 'table' and arg.immunity == 'NONE') then
             return 'unknown immunity ' .. arg.immunity
+        end
+    elseif spec == 'twohour' then -- (2026-12-10) none given = ANY
+        if arg ~= nil and arg ~= '' and (type(arg) ~= 'string' or R.TWO_HOUR_TYPES[arg] == nil) then
+            return name .. ' needs a 2-hour: ANY, CHAINSPELL, MIGHTY_STRIKES, MANAFONT ... (or nothing for any)'
         end
     elseif spec == 'dmgtype' then -- (2026-12-10)
         if type(arg) ~= 'string' or R.WEAKNESS_TYPES[arg] == nil then

@@ -114,8 +114,16 @@ do
     xi = { effect = { HASTE = 33 }, mobFamily = {}, ecosystem = {}, immunity = {}, mod = {}, ja = {}, effectFlag = {} }
     ai = { c = { UNDER_TWO_HOUR = 83, WEAK_TO = 84, RESISTS_TO = 85, HPP_LT = 1, ALWAYS = 0 } }
     local R = dofile(LUA .. '/squad_rulesets.lua')
-    check(R.CONDITIONS.UNDER_TWO_HOUR == 'none' and R.CONDITIONS.WEAK_TO == 'dmgtype' and R.CONDITIONS.RESISTS_TO == 'dmgtype',
+    check(R.CONDITIONS.UNDER_TWO_HOUR == 'twohour' and R.CONDITIONS.WEAK_TO == 'dmgtype' and R.CONDITIONS.RESISTS_TO == 'dmgtype',
         'the three conditions are known')
+    -- (the owner, 2026-12-10) one 2-hour or any: the names are the effect ids of squad_weakness.h TwoHourEffects
+    local h = readAll(SERVER .. '/src/map/ai/helpers/squad_weakness.h')
+    local ids, n = {}, 0
+    for id in (h:match('TwoHourEffects = {([^}]*)}') or ''):gmatch('%d+') do ids[tonumber(id)] = true; n = n + 1 end
+    local same, m = R.TWO_HOUR_TYPES.ANY == 0, 0
+    for name, id in pairs(R.TWO_HOUR_TYPES) do if name ~= 'ANY' then m = m + 1; same = same and ids[id] == true end end
+    check(same and n == 15 and m == 15, 'R.TWO_HOUR_TYPES: ANY = 0 and the 15 effect ids of TwoHourEffects (' .. m .. '/' .. n .. ')')
+    check(R.TWO_HOUR_TYPES.CHAINSPELL == 48 and R.TWO_HOUR_TYPES.MIGHTY_STRIKES == 44, 'Chainspell 48, Mighty Strikes 44')
     check(R.WEAKNESS_TYPES.SLASHING == 1 and R.WEAKNESS_TYPES.MAGIC == 5 and R.WEAKNESS_TYPES.FIRE == 6 and R.WEAKNESS_TYPES.DARK == 13,
         'the damage types are numbered as squad_weakness.h')
     check(not R.suggestReady(), 'without the map server: not ready')
@@ -125,6 +133,16 @@ do
 
     local sq = readAll(LUA .. '/squad.lua')
     check(sq:find("spec[1] == 'WEAK_TO' or spec[1] == 'RESISTS_TO'", 1, true) ~= nil, 'squad.lua gives the engine the type number')
+    check(sq:find("spec[1] == 'UNDER_TWO_HOUR'", 1, true) ~= nil and sq:find("and 'ANY' or spec[2]", 1, true) ~= nil,
+        'squad.lua gives the engine the 2-hour effect id, none given = ANY')
+
+    -- (the owner, 2026-12-10) a smart pick with nothing to cast on one member tries the next (Remove ailment, Erase, Cure to fit)
+    local gc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
+    local at = gc:find('"Remove ailment" only ever cleansed the player', 1, true)
+    check(at ~= nil and gc:find('action.select == G_SELECT::SQUAD_PICK && !SquadPickSpell(potentialTarget, action.select_arg)', at, true) ~= nil,
+        'the engine tries the next member when the smart pick has nothing for this one')
+    check(sq:find("kind == 'erase'", 1, true) ~= nil and sq:find('ai.s.SQUAD_PICK, smart.arg(smart.KIND.ERASE, mask)', 1, true) ~= nil,
+        'Erase goes through the same SQUAD_PICK, so it gets the same fix')
 
     local gs = readAll(LUA .. '/gambits_squad.lua')
     check(gs:find("words[#words + 1] = 'sugg1'", 1, true) ~= nil, 'the editor is told sugg1')

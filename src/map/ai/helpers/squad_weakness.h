@@ -58,4 +58,11 @@ constexpr auto Resists(int32_t sdt, int32_t rank) -> bool
 // the effect ids (xi.effect) of the 2-hour abilities that leave one on the user
 inline constexpr std::array<uint16_t, 15> TwoHourEffects = { 44, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 126, 163, 166, 376 };
 
+// (2026-12-10, the owner) UNDER_TWO_HOUR's argument: 0 = any 2-hour, else that one effect id (squad_rulesets.lua
+// R.TWO_HOUR_TYPES). True when the 2-hour `effect` counts for the rule.
+constexpr auto TwoHourWanted(uint32_t arg, uint16_t effect) -> bool
+{
+    return arg == 0 || arg == effect;
+}
+
 } // namespace squad::weakness

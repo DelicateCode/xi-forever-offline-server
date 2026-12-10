@@ -1013,6 +1013,27 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 }
             }
 
+            // XI: Forever Offline (2026-12-10, the owner: "Remove ailment" only ever cleansed the player) a rule whose spell is
+            // picked for its target (Cure to fit, Remove ailment, Erase: G_SELECT::SQUAD_PICK) and has nothing to cast on this
+            // member - no ticked ailment, nothing missing - tries the next member instead of ending on the first one
+            // ("Party: Always"). Not for the two selectors whose action goes to someone other than the one checked.
+            if (targetMatchAllPredicates && gambit.target_selector != G_TARGET::TRIGGER_SELF_ACTION_TARGET &&
+                gambit.target_selector != G_TARGET::TRIGGER_TARGET_ACTION_SELF)
+            {
+                for (const auto& action : gambit.actions)
+                {
+                    if (action.reaction == G_REACTION::MA)
+                    {
+                        if (action.select == G_SELECT::SQUAD_PICK && !SquadPickSpell(potentialTarget, action.select_arg).has_value())
+                        {
+                            targetMatchAllPredicates = false;
+                        }
+
+                        break; // (only the rule's first spell is cast)
+                    }
+                }
+            }
+
             if (targetMatchAllPredicates)
             {
                 if (gambit.target_selector == G_TARGET::TRIGGER_SELF_ACTION_TARGET)
@@ -2228,11 +2249,15 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::UNDER_TWO_HOUR:
             {
-                // (2026-12-10, Discord Phenomffxi) the effect of a 2-hour ability is on the subject (squad_weakness.h)
+                // (2026-12-10, Discord Phenomffxi) the effect of a 2-hour ability is on the subject (squad_weakness.h); the
+                // argument (the owner, 2026-12-10) is one 2-hour's effect id, 0 = any of them
                 bool on = false;
                 for (const auto id : squad::weakness::TwoHourEffects)
                 {
-                    on = on || triggerTarget->StatusEffectContainer->HasStatusEffect(static_cast<xi::StatusEffect>(id));
+                    if (squad::weakness::TwoHourWanted(predicate.condition_arg & 0xFFFF, id))
+                    {
+                        on = on || triggerTarget->StatusEffectContainer->HasStatusEffect(static_cast<xi::StatusEffect>(id));
+                    }
                 }
 
                 predicateResults.push_back(on);

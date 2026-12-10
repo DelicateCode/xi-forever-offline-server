@@ -54,3 +54,11 @@ TEST_CASE("weakness: the 2-hour effects", "[squad][weakness]")
     CHECK_FALSE(has(45)); // Boost
     CHECK(static_cast<uint16_t>(Type::Dark) == 13);
 }
+
+TEST_CASE("weakness: one 2-hour or any", "[squad][weakness]")
+{
+    CHECK(TwoHourWanted(0, 48));   // ANY: Chainspell counts
+    CHECK(TwoHourWanted(0, 44));   // ANY: Mighty Strikes counts
+    CHECK(TwoHourWanted(48, 48));  // CHAINSPELL: Chainspell counts
+    CHECK(!TwoHourWanted(48, 44)); // CHAINSPELL: Mighty Strikes does not
+}
