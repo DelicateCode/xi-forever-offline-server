@@ -192,6 +192,7 @@ ai.select =
     RUNE_DAY            = 18,
     RANDOM_ANIMATION    = 19,
     BEST_AOE_WEAKNESS   = 20, -- (XI: Forever Offline, 2026-11-29) the best -ga nuke of the enemy's weakest element
+    SQUAD_PICK          = 21, -- (XI: Forever Offline, 2026-12-09) the spell is picked by Lua when the rule fires (squad_smart.lua: Cure to fit, Remove ailment)
 }
 ai.s = ai.select
 

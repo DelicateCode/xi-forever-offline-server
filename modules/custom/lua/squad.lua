@@ -554,6 +554,13 @@ do
         smn = nil
     end
     xi.squad.summoner = smn
+    -- (2026-12-09) the map server asks this for the spell of a "Cure to fit" / "Remove ailment" rule (squad_smart.lua)
+    local okSmart, smartPick = pcall(require, 'modules/custom/lua/squad_smart')
+    if okSmart and type(smartPick) == 'table' then
+        xi.squad.smartSpell = smartPick.spell
+    else
+        print('[squad] squad_smart.lua did not load: ' .. tostring(smartPick))
+    end
 
     -- (spells from scrolls on) has(name): you have the pact with that avatar; nil = every avatar its level allows
     xi.squad.avatarHas = function(master)
@@ -9858,6 +9865,30 @@ local function ruleAction(spec)
         end
 
         return { ai.r.PACT, ai.s.SPECIFIC, id }
+    elseif kind == 'erase' then
+        -- (2026-12-10, the owner) "Erase" with its own ticks: Erase when the target has one of the ticked erasable effects
+        -- (squad_smart.lua S.ERASABLES; the same SQUAD_PICK question, answered in Lua: no new map server)
+        local okSm, smart = pcall(require, 'modules/custom/lua/squad_smart')
+        local mask = tonumber(spec[2]) or 0
+        if not okSm or type(smart) ~= 'table' or ai.s.SQUAD_PICK == nil or type(rawget(_G, 'SquadSmartPickEngine')) ~= 'function'
+            or type(smart.validEraseMask) ~= 'function' or not smart.validEraseMask(mask) then
+            print('[squad] erase needs the updated map server and a list of effects (1-32767) - rule skipped')
+            return nil
+        end
+
+        return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(smart.KIND.ERASE, mask) }
+    elseif kind == 'curefit' or kind == 'cleanse' then
+        -- (2026-12-09, Discord blitz) "Cure to fit" and "Remove ailment": the spell is picked when the rule fires
+        -- (squad_smart.lua, asked by the engine's SQUAD_PICK). cleanse carries its mask of ailments as spec[2].
+        local okSm, smart = pcall(require, 'modules/custom/lua/squad_smart')
+        local mask = kind == 'cleanse' and tonumber(spec[2]) or 0
+        if not okSm or type(smart) ~= 'table' or ai.s.SQUAD_PICK == nil or type(rawget(_G, 'SquadSmartPickEngine')) ~= 'function'
+            or (kind == 'cleanse' and not smart.validMask(mask)) then
+            print(string.format('[squad] %s needs the updated map server%s - rule skipped', kind, kind == 'cleanse' and ' and a list of ailments (1-511)' or ''))
+            return nil
+        end
+
+        return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(kind == 'curefit' and smart.KIND.CUREFIT or smart.KIND.CLEANSE, mask) }
     elseif kind == 'enweak' then
         -- (2026-12-03, Discord Tetsu; S8) the Enspell of the element the mate's enemy is weakest to, cast on itself (the engine's
         -- EN_MOB_WEAKNESS: EnSpellAgainstTargetWeakness)
@@ -10153,6 +10184,21 @@ local function squadSpawn(mob)
         end
         -- (job expansion) what the set asks of the squad: managed Sneak/Trick Attack, songs for party roles (squad_jobs.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').analyse(mob, customSet.rules) end)
+        -- (2026-12-09, Discord blitz) the mate's preferred weapon skills (squad_ws_pref.lua): "Best" then chooses only among
+        -- the listed ones. None of them usable now: the list is not applied, and the player is told once per call.
+        pcall(function()
+            local prefOwner, prefId = mob:getMaster(), mob:getLocalVar('SQUAD_ID')
+            if prefOwner == nil or prefId == 0 or prefOwner:getObjType() ~= xi.objType.PC then
+                return
+            end
+
+            local pref = require('modules/custom/lua/squad_ws_pref')
+            local used, listed = pref.apply(prefOwner, mob, prefId, mob:getMainJob())
+            if listed > 0 and used == 0 and pref.engineReady() then
+                prefOwner:printToPlayer(string.format('Squad: %s cannot use any of its preferred weapon skills now (its weapon or level), so it chooses among all of them.',
+                    mob:getPacketName()))
+            end
+        end)
         -- (pets wholly in Gambits) a job with a pet whose set holds no pet command: said once per call, so a set saved
         -- before pet commands existed does not leave the player wondering where the pet went
         local petJob = mob:getMainJob()
