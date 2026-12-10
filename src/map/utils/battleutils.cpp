@@ -64,6 +64,7 @@
 #include "item_container.h"
 #include "items.h"
 #include "items/item_weapon.h"
+#include "utils/itemutils.h" // (2026-12-10) xi::items::lookup for a squad mate's worn weapon
 #include "items/transactions/item_claim.h"
 #include "job_points.h"
 #include "mobskill.h"
@@ -1386,17 +1387,36 @@ void HandleEnspell(CBattleEntity* PAttacker, CBattleEntity* PDefender, action_re
     {
         // (XI: Forever Offline, 2026-12-04, Rysan: Boreas Cesti's wind damage never came from a squad Monk) a squad mate's
         // own weapon counts too, as its bolts and arrows already do (luautils::additionalEffectAttack lets squad mates in)
-        if (weapon != nullptr && (dynamic_cast<const CCharEntity*>(PAttacker) != nullptr || PAttacker->isSquadMate()))
+        // (2026-12-10, Fishsticks, Hexblood: Boreas Cesti and Dotanuki still never proc'd) a squad mate swings a stand-in
+        // weapon that only has the real one's damage and delay, not its added effect or its name; the item the mate wears
+        // in that hand (squadEquip, as attack.cpp and the ranged slots do) is the one checked
+        CItemWeapon* effectWeapon = weapon;
+        if (auto* PTrust = dynamic_cast<CTrustEntity*>(PAttacker); PTrust != nullptr && PTrust->isSquadMate() && effectWeapon != nullptr)
         {
-            bool hasGlobalAdditionalEffect     = battleutils::GetScaledItemModifier(PAttacker, weapon, xi::Mod::ITEM_ADDEFFECT_TYPE) > 0;     // additional_effect.lua
-            bool hasItemScriptAdditionalEffect = battleutils::GetScaledItemModifier(PAttacker, weapon, xi::Mod::ITEM_ADDEFFECT_SCRIPTED) > 0; // scripts/items/{}.lua
+            for (const SLOTTYPE hand : { SLOT_MAIN, SLOT_SUB })
+            {
+                if (effectWeapon == PAttacker->m_Weapons[hand] && PTrust->squadEquip(hand) != 0)
+                {
+                    if (const auto* PWorn = xi::items::lookup<CItemWeapon>(PTrust->squadEquip(hand)); PWorn != nullptr)
+                    {
+                        effectWeapon = const_cast<CItemWeapon*>(PWorn);
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (effectWeapon != nullptr && (dynamic_cast<const CCharEntity*>(PAttacker) != nullptr || PAttacker->isSquadMate()))
+        {
+            bool hasGlobalAdditionalEffect     = battleutils::GetScaledItemModifier(PAttacker, effectWeapon, xi::Mod::ITEM_ADDEFFECT_TYPE) > 0;     // additional_effect.lua
+            bool hasItemScriptAdditionalEffect = battleutils::GetScaledItemModifier(PAttacker, effectWeapon, xi::Mod::ITEM_ADDEFFECT_SCRIPTED) > 0; // scripts/items/{}.lua
 
             if (hasGlobalAdditionalEffect && hasItemScriptAdditionalEffect)
             {
-                ShowErrorFmt("Item '{}' has misconfigured additional effect data with both item script and add effect global configured", weapon->getName());
+                ShowErrorFmt("Item '{}' has misconfigured additional effect data with both item script and add effect global configured", effectWeapon->getName());
             }
 
-            if (hasGlobalAdditionalEffect && luautils::additionalEffectAttack(PAttacker, PDefender, weapon, Action, finaldamage) == 0 && Action->hasAdditionalEffect())
+            if (hasGlobalAdditionalEffect && luautils::additionalEffectAttack(PAttacker, PDefender, effectWeapon, Action, finaldamage) == 0 && Action->hasAdditionalEffect())
             {
                 if (Action->addEffectMessage == xi::MsgBasic::AddEffectDamage && Action->addEffectParam < 0)
                 {
@@ -1405,7 +1425,7 @@ void HandleEnspell(CBattleEntity* PAttacker, CBattleEntity* PDefender, action_re
                 return true;
             }
 
-            if (hasItemScriptAdditionalEffect && luautils::OnItemAdditionalEffect(PAttacker, PDefender, weapon, Action, finaldamage) == 0 && Action->hasAdditionalEffect())
+            if (hasItemScriptAdditionalEffect && luautils::OnItemAdditionalEffect(PAttacker, PDefender, effectWeapon, Action, finaldamage) == 0 && Action->hasAdditionalEffect())
             {
                 if (Action->addEffectMessage == xi::MsgBasic::AddEffectDamage && Action->addEffectParam < 0)
                 {

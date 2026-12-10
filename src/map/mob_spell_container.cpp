@@ -401,6 +401,26 @@ auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi
                                  return resistances[a] < resistances[b];
                              });
 
+    // XI: Forever Offline (2026-12-10, Discord notsensible: BLM mates nuked Ifrit with Fire first) when the target's ranks
+    // say nothing (all the same), its own element decides: the element that beats it first, its own last. And an element
+    // the target absorbs always goes last.
+    if (std::ranges::all_of(resistances, [&resistances](const int16 r) { return r == resistances[0]; }))
+    {
+        if (const auto* PMob = dynamic_cast<const CMobEntity*>(PTarget); PMob != nullptr && PMob->m_Element >= 1 && PMob->m_Element <= 8)
+        {
+            constexpr std::array<std::size_t, 8> beatenBy{ 5, 0, 1, 2, 3, 4, 7, 6 }; // Fire by Water, Ice by Fire, ... Light by Dark
+            const std::size_t own  = PMob->m_Element - 1U;
+            const std::size_t weak = beatenBy[own];
+            std::ranges::stable_partition(order, [own](const std::size_t i) { return i != own; });
+            std::ranges::stable_partition(order, [weak](const std::size_t i) { return i == weak; });
+        }
+    }
+    {
+        constexpr std::array<xi::Mod, 8> absorbs{ xi::Mod::FIRE_ABSORB, xi::Mod::ICE_ABSORB, xi::Mod::WIND_ABSORB, xi::Mod::EARTH_ABSORB,
+                                                  xi::Mod::LTNG_ABSORB, xi::Mod::WATER_ABSORB, xi::Mod::LIGHT_ABSORB, xi::Mod::DARK_ABSORB };
+        std::ranges::stable_partition(order, [PTarget, &absorbs](const std::size_t i) { return PTarget->getMod(absorbs[i]) <= 0; });
+    }
+
     const auto divineMain = m_POwner->GetMJob() == xi::Job::WHM || m_POwner->GetMJob() == xi::Job::PLD;
     Maybe<xi::Spell> choice = std::nullopt;
     for (const auto index : order)
