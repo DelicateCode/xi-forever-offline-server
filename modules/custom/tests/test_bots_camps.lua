@@ -210,7 +210,8 @@ check(#syncList > 0 and bad == 0, '10. a Level Sync party at 20: spots in Lv17-2
 local gus = camp('Gusgen Mines: Skeletons')
 check(gus and gus.spots[1].aggro >= 3, '11. Gusgen Skeletons: the table knows they are aggressive', gus and gus.spots[1].aggro)
 check(C.spotWeight(gus, gus.spots[1], { 11, 19, 14, 14 }, {}, {}, {}) == nil, '11. a guard Lv14 party: not Gusgen Skeletons')
-check(C.spotWeight(gus, gus.spots[1], { 15, 21, 16, 18 }, {}, {}, {}) ~= nil, '11. a guard Lv16 party outlevels them: allowed')
+check(C.spotWeight(gus, gus.spots[1], { 15, 21, 16, 18, 16 }, {}, {}, {}) ~= nil, '11. a Lv16-18 party, guard Lv16: allowed')
+check(C.spotWeight(gus, gus.spots[1], { 14, 18, 16, 16, 13 }, {}, {}, {}) == nil, '11. a Lv13-16 party, guard Lv16 (the 15:53 session): not there')
 check(camp('Meriphataud Mountains: Saplings and Jubjubs') == nil, '11. Meriphataud Saplings and Jubjubs left out (Lv24-27 roamers)')
 
 -- 12. at least 3 of the spot's monsters up now: else another spot
@@ -234,9 +235,9 @@ end
 check(not C.isBlocked(zid, { x = bs.x, z = bs.z }), '13. 3 deaths: still open')
 C.onDeath(zid, { x = bs.x - 20, z = bs.z + 10 }, t0 + 240)
 check(C.isBlocked(zid, { x = bs.x + 15, z = bs.z }), '13. the 4th death within 10 minutes: blocked')
-check(C.spotWeight(gus, bs, { 15, 21, 16, 18 }, {}, {}, {}) == nil, '13. a blocked spot is not drawn')
+check(C.spotWeight(gus, bs, { 15, 21, 16, 18, 16 }, {}, {}, {}) == nil, '13. a blocked spot is not drawn')
 C.blocked[bs] = os.time() - 1
-check(C.spotWeight(gus, bs, { 15, 21, 16, 18 }, {}, {}, {}) ~= nil, '13. 30 minutes later: open again')
+check(C.spotWeight(gus, bs, { 15, 21, 16, 18, 16 }, {}, {}, {}) ~= nil, '13. 30 minutes later: open again')
 check(H.onCampDeath == C.onDeath and H.campBlocked == C.isBlocked, '13. the hunt\'s death hooks are set')
 
 print(string.format('%d passed, %d failed', passed, failed))
