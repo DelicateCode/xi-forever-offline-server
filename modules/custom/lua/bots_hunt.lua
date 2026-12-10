@@ -970,7 +970,16 @@ end
 -- within NEAR_CAMP of it first (a camp a party can walk to); none there: anywhere, as before
 local NEAR_CAMP = 120 -- (2026-12-05: was 200; a party walked across half of Valkurm to it)
 
-local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
+-- (2026-12-10, camp step 4) `only`: a camp table spot (bots_camps.lua): only its monsters ([mob id] = true, .name);
+-- without it a party's camp comes from the camp table first (H.tableCamp), this finder when the table has none
+local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, only)
+    if partyLvl and not only and H.tableCamp then
+        local okT, tableCamp = pcall(H.tableCamp, zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
+        if okT and tableCamp then
+            return tableCamp
+        end
+    end
+
     local zone = GetZone(zoneId)
     if not zone then
         return nil
@@ -985,6 +994,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
     for _, mob in ipairs(mobsOf(zone)) do
         local ml = mob:getMainLvl()
         if
+            (not only or only[mob:getID()]) and
             ml >= lo and ml <= hi and isEnemy(mob) and mob:isAlive() and not mob:isNM() and
             not (xi.growNm ~= nil and xi.growNm.leave ~= nil and xi.growNm.leave[mob:getID()] == true) -- (see freeMob)
         then
@@ -1035,8 +1045,8 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
     -- (2026-12-05, 22:28: "why none of the parties [are] fighting Snipper and Beach Pugil and Damselfly?" - Valkurm's
     -- hares and lizards were always the lowest, so every camp was by them. "Yes, mix them in") 4 times in 10 the camp
     -- goes by tougher monsters the party can still take: a level drawn among those above the lowest group, +-1 around it
-    local why = { fit = #candidates } -- (2026-12-09: the CAMP line's "why this spot", H.noteCamp)
-    if partyLvl and #candidates > 0 then
+    local why = { fit = #candidates, camp = only and only.name } -- (2026-12-09: the CAMP line's "why this spot", H.noteCamp)
+    if partyLvl and #candidates > 0 and not only then -- (a table spot: the table chose its monsters)
         local low = 999
         for _, m in ipairs(candidates) do
             low = math.min(low, m:getMainLvl())
@@ -1159,6 +1169,8 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
 end
 
 H.findCamp = findCamp
+H.campsIn = campsIn
+H.realPlayersIn = realPlayersIn
 
 -- (2026-12-09, Meli: "why it chooses this camp spot exactly") the last camps findCamp chose, with why, for the combat log's
 -- CAMP line (it matches a camp by its spot). Steps 3-4 (the camp table) replace this with the camp's own name and reasons.
@@ -1167,6 +1179,10 @@ H.campWhy = {}
 function H.noteCamp(zoneId, camp, why, anchor, gap, risk, space, clean)
     pcall(function()
         local parts = {}
+        if why.camp then
+            parts[#parts + 1] = 'the camp table: ' .. why.camp
+        end
+
         if anchor then
             parts[#parts + 1] = string.format('beside %s Lv%d', anchor:getName(), anchor:getMainLvl())
         end
@@ -4618,5 +4634,10 @@ function H.count()
 
     return n
 end
+
+-- (2026-12-10, camp step 4) a party's camp from the camp table (bots_camps.lua: H.tableCamp, and H.partyCamp wrapped)
+pcall(function()
+    require('modules/custom/lua/bots_camps').hook(H)
+end)
 
 return H
