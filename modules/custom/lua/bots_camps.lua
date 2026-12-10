@@ -10,6 +10,11 @@
 --  * free: no other party camps within SPOT_TAKEN yalms of it, no real player within CAMP_SPACE + 20 (you and your party
 --    keep the zone to yourselves, as before);
 --  * safe: no aggressive monster around it SAFE_OVER+ levels over the party's guard, those of the night counted at night;
+--    a spot whose own monsters are aggressive (AGGRO_SPOT+ of them) only for a party whose guard outlevels them
+--    (the 14:21 session: Gusgen's 8 aggressive Skeletons Lv15-17 killed a Lv11-14 party 229 times);
+--  * alive: at least MIN_FIT of its monsters up now that the party would pull (the 14:21 session: spots with 1-2 of them
+--    sent parties off again after one pull);
+--  * not blocked: BLOCK_DEATHS deaths at a spot within BLOCK_WINDOW s block it for BLOCK_FOR s (H.onCampDeath);
 --  * drawn: Standard camps (the classic ones) weigh STANDARD_W, Alternate ones 1, twice as much when the spot has monsters
 --    at or over the party's highest level (better exp).
 -- The camp itself is then placed by the old finder (H.findCamp with `only` = the spot's monsters): walkable ground, away
@@ -21,11 +26,16 @@ local C = {}
 C.SPOT_TAKEN = 60  -- yalms: another party's camp this close takes the spot
 C.PLAYER_NEAR = 80 -- yalms: a real player this close keeps the spot (CAMP_SPACE 60 + 20, as bots_hunt.lua)
 C.SAFE_OVER = 6    -- an aggressive monster this many levels over the guard near the spot: not this spot
-C.EXP_UNDER = 3    -- the spot's highest monster at least the party's highest level - this (about "decent challenge")
+C.EXP_UNDER = 2    -- the spot's highest monster at least the party's highest level - this (about "decent challenge")
+C.AGGRO_SPOT = 3   -- a spot with this many aggressive monsters of its own: only when its highest is under the guard + 2
+C.MIN_FIT = 3      -- monsters of the spot up now that the party would pull, at least
+C.BLOCK_DEATHS, C.BLOCK_WINDOW, C.BLOCK_FOR = 4, 600, 1800
 C.STANDARD_W = 3   -- a Standard camp's weight (Alternate: 1)
 C.TRIES = 6        -- spots tried (drawn) before the old finder
 
 local data -- the table, read once
+C.blocked = {} -- [spot] = os.time() it is blocked until (deaths there)
+local deaths = {} -- [spot] = { os.time() of each death }
 function C.camps()
     if data == nil then
         local ok, t = pcall(require, 'modules/custom/lua/bots_camps_data')
@@ -64,6 +74,14 @@ end
 function C.spotWeight(camp, spot, win, others, players, time)
     local lo, hi, guard, high = win[1], win[2], win[3], win[4]
     if spot.hi < lo or spot.lo > hi then
+        return nil
+    end
+
+    if (spot.aggro or 0) >= C.AGGRO_SPOT and spot.hi >= guard + 2 then
+        return nil -- (its own monsters come at the party in a pack)
+    end
+
+    if (C.blocked[spot] or 0) > os.time() then
         return nil
     end
 
@@ -146,8 +164,33 @@ local function draw(list, total)
     return e, total - (e and e.w or 0)
 end
 
+-- how many of the spot's monsters are up now and would be pulled by this party (H.partyFit)
+function C.fitNow(H, spot, lvl, partyLvl, probe, levels)
+    local n = 0
+    for _, id in ipairs(spot.ids) do
+        local mob = GetMobByID(id)
+        local ok, up = pcall(function()
+            return mob ~= nil and mob:isAlive()
+        end)
+        if ok and up then
+            if type(probe) == 'number' or probe == nil or not H.partyFit then
+                n = n + 1
+            else
+                local okF, f = pcall(H.partyFit, probe, mob, type(partyLvl) == 'number' and partyLvl or 3, lvl, levels)
+                n = n + ((okF and f ~= nil) and 1 or 0)
+            end
+        end
+    end
+
+    return n
+end
+
 -- the camp at a drawn spot: the old finder among the spot's monsters (and its chain fillers)
 function C.place(H, e, lvl, partyLvl, probe, otherCamps, levels)
+    if C.fitNow(H, e.spot, lvl, partyLvl, probe, levels) < C.MIN_FIT then
+        return nil
+    end
+
     local only = { name = string.format('%s (spot %d of %d, guide Lv%d-%d)', e.camp.name, e.n, #e.camp.spots,
         e.camp.guide[1], e.camp.guide[2]) }
     for _, id in ipairs(e.spot.ids) do
@@ -220,12 +263,64 @@ function C.anyZone(H, huntLvl, size, probe, avoid, levels)
     return nil
 end
 
+-- the table spot a camp is at (within SPOT_TAKEN yalms), or nil
+function C.spotAt(zoneId, camp)
+    if not camp or not camp.x then
+        return nil
+    end
+
+    for _, c in ipairs(C.camps()) do
+        if c.zone == zoneId then
+            for _, spot in ipairs(c.spots) do
+                if d2(spot, camp) <= C.SPOT_TAKEN * C.SPOT_TAKEN then
+                    return spot, c
+                end
+            end
+        end
+    end
+
+    return nil
+end
+
+-- H.onCampDeath: a party member fell at its camp; BLOCK_DEATHS at one table spot within BLOCK_WINDOW s block it
+function C.onDeath(zoneId, camp, t)
+    local spot, c = C.spotAt(zoneId, camp)
+    if not spot then
+        return
+    end
+
+    t = t or os.time()
+    local list = deaths[spot] or {}
+    local keep = {}
+    for _, at in ipairs(list) do
+        if t - at <= C.BLOCK_WINDOW then
+            keep[#keep + 1] = at
+        end
+    end
+
+    keep[#keep + 1] = t
+    deaths[spot] = keep
+    if #keep >= C.BLOCK_DEATHS and (C.blocked[spot] or 0) <= t then
+        C.blocked[spot] = t + C.BLOCK_FOR
+        print(string.format('[bots] camp table: %s - %d deaths there in %d minutes: no party camps there for %d minutes',
+            c.name, #keep, math.floor(C.BLOCK_WINDOW / 60), math.floor(C.BLOCK_FOR / 60)))
+    end
+end
+
+-- H.campBlocked: the camp is at a blocked table spot
+function C.isBlocked(zoneId, camp)
+    local spot = C.spotAt(zoneId, camp)
+    return spot ~= nil and (C.blocked[spot] or 0) > os.time()
+end
+
 function C.hook(H)
     if type(H) ~= 'table' or H.campTableHooked or type(H.findCamp) ~= 'function' then
         return
     end
 
     H.campTableHooked = true
+    H.onCampDeath = C.onDeath
+    H.campBlocked = C.isBlocked
     H.tableCamp = function(zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
         return C.inZone(H, zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
     end

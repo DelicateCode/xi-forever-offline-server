@@ -321,8 +321,10 @@ def build_camp(c, z, problems):
             why = ', '.join(huge) if huge else f'{strong} aggressive monsters {UNSAFE_OVER}+ levels over its own'
             problems.append(f"{c['name']}: a spot left out, near ({anchor[0]:.0f}, {anchor[2]:.0f}): {why}")
             continue
+        # aggro: how many of its own monsters are aggressive (one per spawn slot)
+        aggro = len({p['slot'] for p in g if p['aggressive']})
         spots.append(dict(x=anchor[0], y=anchor[1], z=anchor[2], mid=mid, n=len(g), ids=sorted(p['id'] for p in g),
-                          fill=fill_ids, lo=min(p['lv'][0] for p in g), hi=hi, danger=danger))
+                          fill=fill_ids, lo=min(p['lv'][0] for p in g), hi=hi, aggro=aggro, danger=danger))
     if not spots:
         problems.append(f"{c['name']}: no spot with {MIN_SPAWNS}+ of its monsters together, {c['mobs'][0]} among them")
         return None
@@ -365,7 +367,8 @@ def write(camps):
     out.append('-- weight (standard 3, alternate 1), mobs / fill (names), live (the names the server gives its monsters,')
     out.append('-- mob:getName(): Thread_Leech_OC for Thread_Leech), lv (its monsters\' levels at its spots), note, and')
     out.append('-- spots: one party each: x, y, z (a spawn point at its middle), n (its monster spawns), ids (their mob ids),')
-    out.append('-- fill (chain filler ids near), lo / hi (their levels) and danger: { name, lowest Lv, highest Lv, count,')
+    out.append('-- fill (chain filler ids near), lo / hi (their levels), aggro (how many of them are aggressive) and danger:')
+    out.append('-- { name, lowest Lv, highest Lv, count,')
     out.append('-- when (nil: always; at_night, at_evening, weather, fog) } for each aggressive monster within')
     out.append(f'-- {DANGER_NEAR:.0f} yalms. A spot: its monster spawns within {SPOT_RADIUS:.0f} yalms, spots {SPOT_APART:.0f}+ apart; height counts')
     out.append('-- twice in these distances (another floor of a dungeon is far).')
@@ -386,7 +389,7 @@ def write(camps):
             for name, d in sorted(s['danger'].items(), key=lambda kv: kv[1]['lo']):
                 when = lua_str(d['timed']) if d['timed'] else 'nil'
                 danger.append(f"{{ {lua_str(name)}, {d['lo']}, {d['hi']}, {d['n']}, {when} }}")
-            out.append(f"            {{ x = {s['x']:.1f}, y = {s['y']:.1f}, z = {s['z']:.1f}, n = {s['n']}, lo = {s['lo']}, hi = {s['hi']},")
+            out.append(f"            {{ x = {s['x']:.1f}, y = {s['y']:.1f}, z = {s['z']:.1f}, n = {s['n']}, lo = {s['lo']}, hi = {s['hi']}, aggro = {s['aggro']},")
             out.append(f"              ids = {lua_list([str(i) for i in s['ids']])},")
             out.append(f"              fill = {lua_list([str(i) for i in s['fill']])},")
             out.append(f"              danger = {lua_list(danger)} }},")
