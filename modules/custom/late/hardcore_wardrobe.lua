@@ -29,6 +29,7 @@ local EXTRA =
     23030, -- Stringcutter
     23031, -- Carbuncle's Crescent
     23032, -- Ferrywake
+    17031, -- Shell Scepter (2026-12-10, Akiraheaven: the gift from Hurami would not go in)
     -- (2026-12-03, Penta: "Dream trousers wont go in Wardrobe 8") the Starlight Celebration pieces our event gives
     -- (starlight_smilebringers.lua) that came after the era, so Phoenix's list does not have them
     10382, -- Dream Mittens
