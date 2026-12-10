@@ -1,0 +1,244 @@
+-----------------------------------
+-- Bot parties camp at the camps of the era leveling guides (camp step 4, 2026-12-10)
+--
+-- The camp table (bots_camps_data.lua, made by modules/custom/tools/gen_bots_camps_data.py from the guides and our
+-- zone data) lists each camp's spots: one party each, its monsters' mob ids and levels, and the aggressive monsters
+-- around it. Here a party (3+ members) takes a free spot that fits it, before the old camp finder:
+--  * fits: the spot's monster levels reach into the party's window (bots_hunt.lua H.partyLevels: at least a decent
+--    challenge to its highest member, at most its cap over the guard and the lowest member; a Level Sync party: the
+--    usual window by its level);
+--  * free: no other party camps within SPOT_TAKEN yalms of it, no real player within CAMP_SPACE + 20 (you and your party
+--    keep the zone to yourselves, as before);
+--  * safe: no aggressive monster around it SAFE_OVER+ levels over the party's guard, those of the night counted at night;
+--  * drawn: Standard camps (the classic ones) weigh STANDARD_W, Alternate ones 1, twice as much when the spot has monsters
+--    at or over the party's highest level (better exp).
+-- The camp itself is then placed by the old finder (H.findCamp with `only` = the spot's monsters): walkable ground, away
+-- from strong roamers, spaced from the other camps. No table spot (above Lv31, all taken, none safe): the old finder,
+-- zone list and all, as before. Solo bots: as before.
+-----------------------------------
+local C = {}
+
+C.SPOT_TAKEN = 60  -- yalms: another party's camp this close takes the spot
+C.PLAYER_NEAR = 80 -- yalms: a real player this close keeps the spot (CAMP_SPACE 60 + 20, as bots_hunt.lua)
+C.SAFE_OVER = 6    -- an aggressive monster this many levels over the guard near the spot: not this spot
+C.EXP_UNDER = 3    -- the spot's highest monster at least the party's highest level - this (about "decent challenge")
+C.STANDARD_W = 3   -- a Standard camp's weight (Alternate: 1)
+C.TRIES = 6        -- spots tried (drawn) before the old finder
+
+local data -- the table, read once
+function C.camps()
+    if data == nil then
+        local ok, t = pcall(require, 'modules/custom/lua/bots_camps_data')
+        data = (ok and type(t) == 'table') and t or false
+    end
+
+    return data or {}
+end
+
+local function d2(a, b)
+    local dx, dz = a.x - b.x, a.z - b.z
+    return dx * dx + dz * dz
+end
+
+-- night / evening now (for the dangers that spawn at those times), from the Vana'diel hour
+function C.timeNow()
+    local ok, hour = pcall(VanadielHour)
+    if not ok or type(hour) ~= 'number' then
+        return { at_night = false, at_evening = false }
+    end
+
+    return { at_night = hour >= 20 or hour < 4, at_evening = hour >= 18 or hour < 6 }
+end
+
+-- the party's window: lowest useful monster level (for exp) and highest (safety); its guard (the lower of tank and healer)
+function C.window(H, lvl, partyLvl, levels)
+    if levels then
+        return levels.high - C.EXP_UNDER, levels.cap, levels.guard, levels.high
+    end
+
+    local lo, hi = H.levelRange(lvl, partyLvl)
+    return lo, hi, lvl, lvl
+end
+
+-- whether a spot fits, is free and safe; returns its weight (nil: not this spot)
+function C.spotWeight(camp, spot, win, others, players, time)
+    local lo, hi, guard, high = win[1], win[2], win[3], win[4]
+    if spot.hi < lo or spot.lo > hi then
+        return nil
+    end
+
+    local at = { x = spot.x, z = spot.z }
+    for _, c in ipairs(others) do
+        if d2(c, at) <= C.SPOT_TAKEN * C.SPOT_TAKEN then
+            return nil
+        end
+    end
+
+    for _, p in ipairs(players) do
+        if d2(p, at) <= C.PLAYER_NEAR * C.PLAYER_NEAR then
+            return nil
+        end
+    end
+
+    for _, d in ipairs(spot.danger or {}) do
+        local up = d[5] == nil or time[d[5]] == true -- (weather and fog: the live check where the camp is placed)
+        if up and d[3] >= guard + C.SAFE_OVER then
+            return nil
+        end
+    end
+
+    local w = camp.kind == 'standard' and C.STANDARD_W or 1
+    if math.min(spot.hi, hi) >= high then
+        w = w * 2
+    end
+
+    return w
+end
+
+-- the spots of one zone (zoneId) or all zones (nil) that fit, with their weights
+function C.choices(H, zoneId, lvl, partyLvl, levels, otherCamps, avoid)
+    local lo, hi, guard, high = C.window(H, lvl, partyLvl, levels)
+    local win = { lo, hi, guard, high }
+    local time = C.timeNow()
+    local out, total = {}, 0
+    local othersOf, playersOf = {}, {}
+    for _, camp in ipairs(C.camps()) do
+        if (zoneId == nil or camp.zone == zoneId) and camp.zone ~= avoid then
+            local z = camp.zone
+            if not othersOf[z] then
+                othersOf[z] = (zoneId ~= nil and otherCamps) or (H.campsIn and H.campsIn(z)) or {}
+                local ps = {}
+                local zone = GetZone(z)
+                if zone and H.realPlayersIn then
+                    for _, p in ipairs(H.realPlayersIn(zone)) do
+                        ps[#ps + 1] = p:getPos()
+                    end
+                end
+
+                playersOf[z] = ps
+            end
+
+            for i, spot in ipairs(camp.spots) do
+                local w = C.spotWeight(camp, spot, win, othersOf[z], playersOf[z], time)
+                if w then
+                    out[#out + 1] = { camp = camp, spot = spot, n = i, w = w }
+                    total = total + w
+                end
+            end
+        end
+    end
+
+    return out, total
+end
+
+-- a weighted draw, taken out of the list
+local function draw(list, total)
+    local r = math.random() * total
+    for i, e in ipairs(list) do
+        r = r - e.w
+        if r <= 0 then
+            table.remove(list, i)
+            return e, total - e.w
+        end
+    end
+
+    local e = table.remove(list)
+    return e, total - (e and e.w or 0)
+end
+
+-- the camp at a drawn spot: the old finder among the spot's monsters (and its chain fillers)
+function C.place(H, e, lvl, partyLvl, probe, otherCamps, levels)
+    local only = { name = string.format('%s (spot %d of %d, guide Lv%d-%d)', e.camp.name, e.n, #e.camp.spots,
+        e.camp.guide[1], e.camp.guide[2]) }
+    for _, id in ipairs(e.spot.ids) do
+        only[id] = true
+    end
+
+    for _, id in ipairs(e.spot.fill or {}) do
+        only[id] = true
+    end
+
+    local spot = { x = e.spot.x, y = e.spot.y, z = e.spot.z }
+    return H.findCamp(e.camp.zone, lvl, partyLvl, probe, otherCamps, spot, levels, only)
+end
+
+-- H.tableCamp: a camp in this zone from the table (findCamp asks it first for a party); nil: the old finder
+C.NEAR_SPOT = 250 -- yalms: a camp asked for near a place (the party moving camp in its zone): the spots this close first
+
+function C.inZone(H, zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
+    local list, total = C.choices(H, zoneId, lvl, partyLvl, levels, otherCamps, nil)
+    if near and type(near) == 'table' and near.x then
+        local close, sum = {}, 0
+        for _, e in ipairs(list) do
+            if d2(e.spot, near) <= C.NEAR_SPOT * C.NEAR_SPOT then
+                close[#close + 1] = e
+                sum = sum + e.w
+            end
+        end
+
+        if #close > 0 then
+            list, total = close, sum
+        end
+    end
+
+    for _ = 1, C.TRIES do
+        if #list == 0 then
+            return nil
+        end
+
+        local e
+        e, total = draw(list, total)
+        local camp = e and C.place(H, e, lvl, partyLvl, probe, otherCamps, levels)
+        if camp then
+            return camp
+        end
+    end
+
+    return nil
+end
+
+-- the wrapped H.partyCamp: a zone and a camp from the table first (any zone with a free spot that fits)
+function C.anyZone(H, huntLvl, size, probe, avoid, levels)
+    local list, total = C.choices(H, nil, huntLvl, size, levels, nil, avoid)
+    local all = total
+    for _ = 1, C.TRIES do
+        if #list == 0 then
+            return nil
+        end
+
+        local e
+        local w = 0
+        e, total = draw(list, total)
+        w = e and e.w or 0
+        local camp = e and C.place(H, e, huntLvl, size, probe, nil, levels)
+        if camp then
+            local there = H.campsIn and #H.campsIn(e.camp.zone) or 0
+            return e.camp.zone, camp, all > 0 and w / all or nil, there
+        end
+    end
+
+    return nil
+end
+
+function C.hook(H)
+    if type(H) ~= 'table' or H.campTableHooked or type(H.findCamp) ~= 'function' then
+        return
+    end
+
+    H.campTableHooked = true
+    H.tableCamp = function(zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
+        return C.inZone(H, zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
+    end
+
+    local partyCamp = H.partyCamp
+    H.partyCamp = function(huntLvl, size, probe, avoid, levels)
+        local ok, zoneId, camp, chance, there = pcall(C.anyZone, H, huntLvl, size, probe, avoid, levels)
+        if ok and zoneId and camp then
+            return zoneId, camp, chance, there
+        end
+
+        return partyCamp(huntLvl, size, probe, avoid, levels)
+    end
+end
+
+return C

@@ -1,0 +1,197 @@
+-----------------------------------
+-- Camp step 4 (bots_camps.lua): a bot party's camp from the camp table. The real table, a stand-in hunt (H).
+-- Run with the server root as the current folder.
+-----------------------------------
+local passed, failed = 0, 0
+local function check(ok, what, detail)
+    if ok then
+        passed = passed + 1
+    else
+        failed = failed + 1
+        print('FAIL: ' .. what .. (detail ~= nil and (' (' .. tostring(detail) .. ')') or ''))
+    end
+end
+
+package.loaded['modules/custom/lua/bots_camps_data'] = dofile('modules/custom/lua/bots_camps_data.lua')
+local C = dofile('modules/custom/lua/bots_camps.lua')
+local camps = C.camps()
+
+local hour = 12
+function VanadielHour()
+    return hour
+end
+
+local players = {} -- [zone id] = { {x, z} }
+function GetZone(id)
+    return { getPlayers = function()
+        return players[id] or {}
+    end }
+end
+
+local taken = {} -- [zone id] = { camps }
+local placed
+local H = {
+    levelRange = function(lvl, party)
+        return lvl - 3, lvl + 4
+    end,
+    campsIn = function(z)
+        return taken[z] or {}
+    end,
+    realPlayersIn = function(zone)
+        local out = {}
+        for _, p in ipairs(zone:getPlayers()) do
+            out[#out + 1] = { getPos = function()
+                return p
+            end }
+        end
+
+        return out
+    end,
+    findCamp = function(zoneId, lvl, partyLvl, probe, others, near, levels, only)
+        placed = { zone = zoneId, near = near, only = only }
+        return { x = near.x + 15, y = near.y, z = near.z }
+    end,
+}
+H.partyCamp = function()
+    return 'old', 'old camp'
+end
+
+local function camp(name)
+    for _, c in ipairs(camps) do
+        if c.name == name then
+            return c
+        end
+    end
+end
+
+-- a Lv15-16 party, tank and healer Lv16: exp from Lv13 (its highest 16 - 3), cap Lv19
+local lv16 = { low = 15, high = 16, guard = 16, cap = 19 }
+
+-- 1. what fits: every spot drawn reaches into the window; Valkurm's Snippers fit, Yhoator's Lv35 Mandragoras do not
+local list, total = C.choices(H, nil, 15, 6, lv16, nil, nil)
+local outside, names = 0, {}
+for _, e in ipairs(list) do
+    if e.spot.hi < 13 or e.spot.lo > 19 then
+        outside = outside + 1
+    end
+
+    names[e.camp.name] = true
+end
+
+check(#list > 5 and total > 0 and outside == 0, '1. the spots that fit a Lv15-16 party, all in its window', #list)
+check(names['Valkurm Dunes: Snippers and Star Bats'] and not names['Yhoator Jungle: Mandragoras'],
+    '1. Valkurm Snippers fit it, Yhoator Mandragoras (Lv35-37) do not')
+
+-- 2. weights: Standard 3, Alternate 1, twice when the spot reaches the party's highest level
+local snip = camp('Valkurm Dunes: Snippers and Star Bats')
+-- (a spot without aggressive monsters 6+ over a Lv16 guard: Valkurm's first Snipper spot has Lv22-23 goblins by it)
+local sp
+for _, s in ipairs(snip.spots) do
+    local worst = 0
+    for _, d in ipairs(s.danger) do
+        worst = math.max(worst, d[5] == nil and d[3] or 0)
+    end
+
+    sp = sp or (worst < 22 and s or nil)
+end
+
+check(C.spotWeight(snip, snip.spots[1], { 13, 19, 16, 16 }, {}, {}, {}) == nil, '2. the first Snipper spot (Lv22-23 goblins by it) is refused')
+local w = C.spotWeight(snip, sp, { 13, 19, 16, 16 }, {}, {}, { at_night = false })
+check(w == 6, '2. a Standard spot with monsters at its highest level: 3 x 2', w)
+local alt = camp('Ordelle\'s Caves: Blood Bunnies')
+local wa = C.spotWeight(alt, alt.spots[1], { 13, 19, 16, 16 }, {}, {}, { at_night = false })
+check(wa == 2, '2. an Alternate spot with monsters at its highest level: 1 x 2', wa)
+
+-- 3. a spot another party camps at (within 60 yalms), or by a real player (80), is not free
+check(C.spotWeight(snip, sp, { 13, 19, 16, 16 }, { { x = sp.x + 30, z = sp.z } }, {}, {}) == nil, '3. another party camps there: taken')
+check(C.spotWeight(snip, sp, { 13, 19, 16, 16 }, { { x = sp.x + 90, z = sp.z } }, {}, {}) ~= nil, '3. another party 90 yalms off: free')
+check(C.spotWeight(snip, sp, { 13, 19, 16, 16 }, {}, { { x = sp.x, z = sp.z + 50 } }, {}) == nil, '3. you 50 yalms away: not there')
+
+-- 4. dangers: one 6+ over the guard keeps a party out; one of the night only at night
+local fake = { kind = 'alternate', spots = {} }
+local nightSpot = { x = 0, z = 0, lo = 15, hi = 17, danger = { { 'Bogy', 23, 25, 1, 'at_night' } } }
+check(C.spotWeight(fake, nightSpot, { 13, 19, 16, 16 }, {}, {}, { at_night = false }) ~= nil, '4. Bogy (Lv25) by day: the spot is fine')
+check(C.spotWeight(fake, nightSpot, { 13, 19, 16, 16 }, {}, {}, { at_night = true }) == nil, '4. Bogy at night: not this spot')
+local alwaysSpot = { x = 0, z = 0, lo = 15, hi = 17, danger = { { 'Goblin_Mugger', 20, 21, 2, nil } } }
+check(C.spotWeight(fake, alwaysSpot, { 13, 19, 16, 16 }, {}, {}, {}) ~= nil, '4. goblins Lv21 with a Lv16 guard (+5): allowed')
+alwaysSpot.danger[1][3] = 22
+check(C.spotWeight(fake, alwaysSpot, { 13, 19, 16, 16 }, {}, {}, {}) == nil, '4. goblins Lv22 (+6 over the guard): not this spot')
+hour = 22
+check(C.timeNow().at_night == true and C.timeNow().at_evening == true, '4. 22:00 is night')
+hour = 12
+
+-- 5. the zone and the camp: placed by the old finder among the spot's monsters, the camp named
+C.hook(H)
+local zoneId, c, chance = H.partyCamp(15, 6, nil, nil, lv16)
+local only = placed and placed.only
+local ids = 0
+for k in pairs(only or {}) do
+    ids = ids + (type(k) == 'number' and 1 or 0)
+end
+
+check(type(zoneId) == 'number' and c and c.x and chance and chance > 0, '5. a zone and a camp from the table', zoneId)
+check(only and ids >= 3 and type(only.name) == 'string' and only.name:find('guide Lv', 1, true) ~= nil,
+    '5. the finder gets the spot\'s monsters and the camp\'s name', only and only.name)
+local all = 0
+for k in pairs(only or {}) do
+    if type(k) == 'number' and math.floor((k - 16777216) / 4096) ~= zoneId then
+        all = all + 1
+    end
+end
+
+check(all == 0, '5. all of those monsters in the zone drawn')
+
+-- 6. nothing fits (a Lv70 party: no table camp above Lv31): the old zone list and finder, as before
+local z70, c70 = H.partyCamp(70, 6, nil, nil, { low = 70, high = 70, guard = 70, cap = 73 })
+check(z70 == 'old' and c70 == 'old camp', '6. no table camp for Lv70: the old way')
+
+-- 7. a zone is avoided (a party leaving it)
+local seen = {}
+for _ = 1, 40 do
+    local z = H.partyCamp(15, 6, nil, 103, lv16)
+    seen[z] = true
+end
+
+check(not seen[103], '7. the zone it leaves is not drawn again')
+
+-- 8. in one zone (findCamp asks first): only that zone's spots; near a place: the spots within 250 yalms first
+local valkurm = 103
+placed = nil
+local cz = H.tableCamp(valkurm, 15, 6, nil, nil, nil, lv16)
+check(cz and placed and placed.zone == valkurm, '8. a camp in Valkurm from its own spots')
+local beach = camp('Valkurm Dunes: Beach Pugils').spots[3] -- (the east beach)
+local farther = 0
+for _ = 1, 30 do
+    placed = nil
+    H.tableCamp(valkurm, 18, 6, nil, nil, { x = beach.x, y = beach.y, z = beach.z }, { low = 18, high = 19, guard = 19, cap = 22 })
+    if placed and (placed.near.x - beach.x) ^ 2 + (placed.near.z - beach.z) ^ 2 > 250 * 250 then
+        farther = farther + 1
+    end
+end
+
+check(farther == 0, '8. asked near the east beach: a spot within 250 yalms of it', farther)
+
+-- 9. every spot taken: nil, so findCamp goes on the old way
+taken[valkurm] = {}
+for _, cc in ipairs(camps) do
+    if cc.zone == valkurm then
+        for _, s in ipairs(cc.spots) do
+            table.insert(taken[valkurm], { x = s.x, z = s.z })
+        end
+    end
+end
+
+check(H.tableCamp(valkurm, 15, 6, nil, taken[valkurm], nil, lv16) == nil, '9. every Valkurm spot taken: the old finder')
+
+-- 10. a Level Sync party (no party levels): the usual window by its level (lvl - 3 .. lvl + 4 here)
+local syncList = C.choices(H, nil, 20, 6, nil, nil, nil)
+local bad = 0
+for _, e in ipairs(syncList) do
+    if e.spot.hi < 17 or e.spot.lo > 24 then
+        bad = bad + 1
+    end
+end
+
+check(#syncList > 0 and bad == 0, '10. a Level Sync party at 20: spots in Lv17-24', #syncList)
+
+print(string.format('%d passed, %d failed', passed, failed))
