@@ -28,6 +28,15 @@ function GetZone(id)
     end }
 end
 
+local dead = {} -- [mob id] = true: down now
+function GetMobByID(id)
+    return { isAlive = function()
+        return not dead[id]
+    end, getID = function()
+        return id
+    end }
+end
+
 local taken = {} -- [zone id] = { camps }
 local placed
 local H = {
@@ -46,6 +55,9 @@ local H = {
         end
 
         return out
+    end,
+    partyFit = function()
+        return 0
     end,
     findCamp = function(zoneId, lvl, partyLvl, probe, others, near, levels, only)
         placed = { zone = zoneId, near = near, only = only }
@@ -193,5 +205,38 @@ for _, e in ipairs(syncList) do
 end
 
 check(#syncList > 0 and bad == 0, '10. a Level Sync party at 20: spots in Lv17-24', #syncList)
+
+-- 11. a spot whose own monsters are aggressive (Gusgen's 8 Skeletons Lv15-17): not for a party they outnumber
+local gus = camp('Gusgen Mines: Skeletons')
+check(gus and gus.spots[1].aggro >= 3, '11. Gusgen Skeletons: the table knows they are aggressive', gus and gus.spots[1].aggro)
+check(C.spotWeight(gus, gus.spots[1], { 11, 19, 14, 14 }, {}, {}, {}) == nil, '11. a guard Lv14 party: not Gusgen Skeletons')
+check(C.spotWeight(gus, gus.spots[1], { 15, 21, 16, 18 }, {}, {}, {}) ~= nil, '11. a guard Lv16 party outlevels them: allowed')
+check(camp('Meriphataud Mountains: Saplings and Jubjubs') == nil, '11. Meriphataud Saplings and Jubjubs left out (Lv24-27 roamers)')
+
+-- 12. at least 3 of the spot's monsters up now: else another spot
+local e = { camp = gus, spot = gus.spots[1], n = 1 }
+for i, id in ipairs(gus.spots[1].ids) do
+    dead[id] = i > 2
+end
+
+check(C.place(H, e, 16, 6, {}, nil, { low = 16, high = 18, guard = 16, cap = 21 }) == nil, '12. only 2 of the spot\'s monsters up: not placed')
+dead = {}
+check(C.place(H, e, 16, 6, {}, nil, { low = 16, high = 18, guard = 16, cap = 21 }) ~= nil, '12. all up: placed')
+
+-- 13. deaths at a spot (a step aside still counts: within 60 yalms): 4 in 10 minutes block it for 30 minutes
+local bs = gus.spots[1]
+local zid = gus.zone
+local t0 = os.time()
+for i = 1, 3 do
+    C.onDeath(zid, { x = bs.x + i * 5, z = bs.z }, t0 + i * 60)
+end
+
+check(not C.isBlocked(zid, { x = bs.x, z = bs.z }), '13. 3 deaths: still open')
+C.onDeath(zid, { x = bs.x - 20, z = bs.z + 10 }, t0 + 240)
+check(C.isBlocked(zid, { x = bs.x + 15, z = bs.z }), '13. the 4th death within 10 minutes: blocked')
+check(C.spotWeight(gus, bs, { 15, 21, 16, 18 }, {}, {}, {}) == nil, '13. a blocked spot is not drawn')
+C.blocked[bs] = os.time() - 1
+check(C.spotWeight(gus, bs, { 15, 21, 16, 18 }, {}, {}, {}) ~= nil, '13. 30 minutes later: open again')
+check(H.onCampDeath == C.onDeath and H.campBlocked == C.isBlocked, '13. the hunt\'s death hooks are set')
 
 print(string.format('%d passed, %d failed', passed, failed))

@@ -102,9 +102,8 @@ CAMPS = [
          src='H F', note='Water Elemental at the docks in rain; tigers aggro'),
 
     # ---------------------------------------------------------------- Jugner, Pashhow, Meriphataud
-    dict(zone='meriphataud_mountains', name='Meriphataud Mountains: Saplings and Jubjubs',
-         mobs=['Wandering_Sapling', 'Jubjub'], parties=2, kind='alternate', guide=(11, 13), src='F',
-         note='by the outpost and the Tahrongi zone'),
+    # (2026-12-10, the 14:21 session: dropped) Meriphataud's Saplings and Jubjubs (F 11-13): our Meriphataud has Lv24-27
+    # aggressive Boggarts, Raptors, Coeurls and Axe Beaks roaming it; Lv11-13 parties there lost 96 members in 80 minutes
     dict(zone='meriphataud_mountains', name='Meriphataud Mountains: Crane Flies and Hill Lizards',
          mobs=['Crane_Fly', 'Hill_Lizard'], fill=['Stag_Beetle'], parties=2, kind='standard', guide=(14, 18),
          src='H F', note='several spots without goblins; Fire Elemental in heat'),

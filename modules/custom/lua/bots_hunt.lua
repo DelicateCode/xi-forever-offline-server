@@ -1545,6 +1545,10 @@ local function deathAtCamp(bot, h, t)
         campDeaths[key] = campDeaths[key] or {}
         table.insert(campDeaths[key], t)
     end
+
+    if H.onCampDeath then
+        pcall(H.onCampDeath, bot:getZoneID(), partyCamp(bot, h), t) -- (2026-12-10: deaths per camp table spot, bots_camps.lua)
+    end
 end
 
 local function deathsAtCamp(zoneId, camp, t)
@@ -1862,7 +1866,11 @@ local function deathLoopTurn(bot, h, party, t)
     end
 
     -- (2026-12-05) a camp where the party keeps falling (DEATH_LOOP deaths in DEATH_WINDOW s): one well away from it
-    if h.phase ~= 'fight' and #party > 1 and h.camp and bot:getZoneID() == h.zone and deathsAtCamp(h.zone, h.camp, t) >= DEATH_LOOP then
+    -- (2026-12-10, the 14:21 session: a party fell 229 times at Gusgen's Skeletons: each step aside made a new camp and the
+    -- count started over, and no camp 150 yalms away in that small zone) also a camp table spot blocked for its deaths;
+    -- no camp far enough here: the party leaves the zone (H.noWayEscape's last step)
+    local blocked = H.campBlocked and h.camp and h.zone and H.campBlocked(h.zone, h.camp)
+    if h.phase ~= 'fight' and #party > 1 and h.camp and bot:getZoneID() == h.zone and (blocked or deathsAtCamp(h.zone, h.camp, t) >= DEATH_LOOP) then
         local old, n = h.camp, deathsAtCamp(h.zone, h.camp, t)
         local probe = senses and senses.probe(party)
         local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
@@ -1882,6 +1890,12 @@ local function deathLoopTurn(bot, h, party, t)
             h.camp, h.phase, h.safeWalk, h.safeWalkAt, h.campMovedAt = camp, 'find', nil, 0, t
             BotHeal(bot:getID(), false)
             walkSafe(bot, h, camp)
+            return true
+        end
+
+        h.noWayMoves = 2
+        if H.noWayEscape(bot, nil, h, string.format('lost %d members at its camp in %d minutes, no camp far enough in the zone', n,
+                math.floor(DEATH_WINDOW / 60))) == 'zoning' then
             return true
         end
     end
@@ -3022,7 +3036,7 @@ H.canCarryOn = canCarryOn
 -- level of the cave, a few yalms away). Each time, one step further: 1) a new camp near where it stands, 2) a camp
 -- anywhere in the zone, 3) another zone of its band (a bot alone ends this hunt). A pull that lands starts it over.
 -- Returns 'zoning' when the party left the zone, else nil.
-function H.noWayEscape(bot, st, h)
+function H.noWayEscape(bot, st, h, why)
     local party = partyBots(bot)
     local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
     local probe = senses and senses.probe(party)
@@ -3064,7 +3078,7 @@ function H.noWayEscape(bot, st, h)
     local okZ, zName = pcall(function()
         return GetZone(zoneId):getName()
     end)
-    print(string.format('[bots] %s: pulls it could not get to, camp after camp: it leaves for %s', who, okZ and zName or ('zone ' .. zoneId)))
+    print(string.format('[bots] %s: %s: it leaves for %s', who, why or 'pulls it could not get to, camp after camp', okZ and zName or ('zone ' .. zoneId)))
     h.zone, h.camp, h.noWayMoves, h.skip, h.risky, h.riskyWhy = zoneId, newCamp, 0, {}, nil, nil
     for _, m in ipairs(party) do
         local mst = m:getID() ~= bot:getID() and state[m:getID()]
