@@ -24,12 +24,19 @@ ROOT = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 ZONES = os.path.join(ROOT, 'data', 'zones')
 OUT = os.path.join(ROOT, 'modules', 'custom', 'lua', 'bots_camps_data.lua')
 
-# a spot: camp monster spawns closer than this to one another (yalms, flat) are one spot
+# (dump only) spawns closer than this to one another (yalms, flat) are shown as one group
 GROUP = 70.0
+# a spot: the camp's monster spawns within this of its middle (height counted twice: another floor is far)
+SPOT_RADIUS = 45.0
+# two spots of a camp (one party each) at least this far apart
+SPOT_APART = 80.0
 # a spot needs this many of the camp's monster spawns (fewer: a stray, not a camp)
 MIN_SPAWNS = 3
-# aggressive monsters this close to a spot are its dangers
+# aggressive monsters this close to a spot are its dangers (height counted twice)
 DANGER_NEAR = 60.0
+# a spot is left out when 3+ always-aggressive monsters this many levels over its own are near (or one 15+ over:
+# Fuligo, Lv84, shows as Rotten_Jam beside Outer Horutoto's Lv23-26 Ghouls)
+UNSAFE_OVER, UNSAFE_COUNT, UNSAFE_ONE = 5, 3, 15
 # chain fillers this close to a spot count for it
 FILL_NEAR = 80.0
 
@@ -164,8 +171,34 @@ def read_mobs(folder):
     return templates, spawns
 
 
+def read_slots(path):
+    """mob id -> its slot (the mobs.yaml 'slots:' members take turns in one spawn: one of them is up at a time)"""
+    out, inside, n = {}, False, 0
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            if re.match(r'^\S', line):
+                inside = line.startswith('slots:')
+                continue
+            if not inside:
+                continue
+            if re.match(r'^  - ', line):
+                n += 1
+            m = re.match(r'^\s+(\d+):', line)
+            if m:
+                out[int(m.group(1))] = (os.path.basename(os.path.dirname(path)), n)
+    return out
+
+
+PHOENIX_ZONES = os.path.join(ROOT, 'modules', 'phoenix', 'data', 'zones')
+
+
 def read_zone(folder_name):
     folder = os.path.join(ZONES, folder_name)
+    slots = read_slots(os.path.join(folder, 'mobs.yaml'))
+    for mid, key in read_slots(os.path.join(PHOENIX_ZONES, folder_name, 'mobs.yaml')).items():
+        slots[mid] = ('phoenix',) + key
     regions = read_regions(folder)
     templates, raw = read_mobs(folder)
     spawns = []
@@ -181,14 +214,43 @@ def read_zone(folder_name):
         if pos is None:
             continue
         name = s['script'] or t['display'] or strip_variant(s['template'])
-        spawns.append(dict(id=s['id'], name=name, lv=s['lv'], pos=pos, aggressive=t['aggressive'], links=t['links'],
-                           timed=t['timed']))
+        # live: the name the server gives the monster (mob:getName()): its template's display_name, else the template's
+        # own name (Rock_Eater_KRT shows as Rock_Eater; Thread_Leech_OC, with none, as Thread_Leech_OC)
+        spawns.append(dict(id=s['id'], name=name, live=t['display'] or s['template'], lv=s['lv'], pos=pos, aggressive=t['aggressive'],
+                           links=t['links'], timed=t['timed'], slot=slots.get(s['id'], s['id'])))
     zone_id = zone_id_of(raw[0]['id']) if raw else None
     return dict(folder=folder_name, id=zone_id, spawns=spawns, zonelines=read_zonelines(folder))
 
 
 def flat(a, b):
     return math.hypot(a[0] - b[0], a[2] - b[2])
+
+
+def near3(a, b):
+    """distance with the height counted twice: in a dungeon another floor right above is far"""
+    return math.sqrt((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2 + (2 * (a[1] - b[1])) ** 2)
+
+
+def spot_groups(points, first):
+    """compact spots, densest first: the spawn with the most others within SPOT_RADIUS is a spot's middle, those
+    spawns are its spot; again with the rest. A spot needs MIN_SPAWNS spawns, the camp's first monster among them, and
+    stays SPOT_APART from the spots before it"""
+    left = list(points)
+    out, middles = [], []
+    while True:
+        best = None
+        for p in left:
+            if any(near3(p['pos'], m) < SPOT_APART for m in middles):
+                continue
+            around = [q for q in left if near3(q['pos'], p['pos']) < SPOT_RADIUS]
+            if len(around) >= MIN_SPAWNS and any(q['name'] == first for q in around) and (best is None or len(around) > len(best[1])):
+                best = (p, around)
+        if best is None:
+            return out
+        middles.append(best[0]['pos'])
+        out.append((best[0]['pos'], best[1]))
+        for q in best[1]:
+            left.remove(q)
 
 
 def groups(points):
@@ -238,21 +300,29 @@ def build_camp(c, z, problems):
 
     fills = set(c.get('fill') or [])
     spots = []
-    for g in groups(main):
-        if len(g) < MIN_SPAWNS or not any(p['name'] == c['mobs'][0] for p in g):
-            continue  # (a stray few, or none of the camp's first monster: a Snipper group is no Beach Pugil beach)
-        mid = centroid([p['pos'] for p in g])
-        # the spawn nearest the middle: a real spawn point, on the ground the monsters walk on
-        anchor = min(g, key=lambda p: flat(p['pos'], mid))['pos']
-        fill_ids = sorted(s['id'] for s in z['spawns'] if s['name'] in fills and flat(s['pos'], mid) < FILL_NEAR)
+    # (a stray few, or none of the camp's first monster: a Snipper group is no Beach Pugil beach)
+    for anchor, g in spot_groups(main, c['mobs'][0]):
+        # anchor: the spawn point at the spot's middle, on the ground the monsters walk on
+        mid = anchor
+        fill_ids = sorted(s['id'] for s in z['spawns'] if s['name'] in fills and near3(s['pos'], mid) < FILL_NEAR)
         danger = {}
         for s in z['spawns']:
-            if not s['aggressive'] or s['name'] in wanted or flat(s['pos'], mid) >= DANGER_NEAR:
+            if not s['aggressive'] or s['name'] in wanted or near3(s['pos'], mid) >= DANGER_NEAR:
                 continue
-            d = danger.setdefault(s['name'], dict(lo=s['lv'][0], hi=s['lv'][1], n=0, timed=s['timed']))
-            d['lo'], d['hi'], d['n'] = min(d['lo'], s['lv'][0]), max(d['hi'], s['lv'][1]), d['n'] + 1
+            d = danger.setdefault(s['name'], dict(lo=s['lv'][0], hi=s['lv'][1], n=0, timed=s['timed'], slots=set()))
+            d['lo'], d['hi'] = min(d['lo'], s['lv'][0]), max(d['hi'], s['lv'][1])
+            d['slots'].add(s['slot'])
+            d['n'] = len(d['slots'])
+        hi = max(p['lv'][1] for p in g)
+        # (a spawn slot counts once over all names: its goblin and its ghoul are never up together)
+        strong = len(set().union(*[d['slots'] for d in danger.values() if not d['timed'] and d['hi'] >= hi + UNSAFE_OVER]))
+        huge = [n for n, d in danger.items() if not d['timed'] and d['hi'] >= hi + UNSAFE_ONE]
+        if strong >= UNSAFE_COUNT or huge:
+            why = ', '.join(huge) if huge else f'{strong} aggressive monsters {UNSAFE_OVER}+ levels over its own'
+            problems.append(f"{c['name']}: a spot left out, near ({anchor[0]:.0f}, {anchor[2]:.0f}): {why}")
+            continue
         spots.append(dict(x=anchor[0], y=anchor[1], z=anchor[2], mid=mid, n=len(g), ids=sorted(p['id'] for p in g),
-                          fill=fill_ids, lo=min(p['lv'][0] for p in g), hi=max(p['lv'][1] for p in g), danger=danger))
+                          fill=fill_ids, lo=min(p['lv'][0] for p in g), hi=hi, danger=danger))
     if not spots:
         problems.append(f"{c['name']}: no spot with {MIN_SPAWNS}+ of its monsters together, {c['mobs'][0]} among them")
         return None
@@ -269,7 +339,8 @@ def build_camp(c, z, problems):
     else:
         spots.sort(key=lambda s: -s['n'])
     spots = spots[:max(1, c['parties'])]
-    return dict(zone=z['id'], folder=z['folder'], c=c, spots=spots,
+    live = sorted({p['live'] for p in main})
+    return dict(zone=z['id'], folder=z['folder'], c=c, spots=spots, live=live,
                 lo=min(s['lo'] for s in spots), hi=max(s['hi'] for s in spots))
 
 
@@ -291,11 +362,13 @@ def write(camps):
     out.append('--   python modules/custom/tools/gen_bots_camps_data.py')
     out.append('-- Camps: modules/custom/tools/bots_camps_guides.py (the era guides). Levels, spots and dangers: our')
     out.append('-- data/zones/*/mobs.yaml. A camp: zone id, name, guide (the guides\' party levels, for the log), kind and')
-    out.append('-- weight (standard 3, alternate 1), mobs / fill (names), lv (its monsters\' levels at its spots), note, and')
+    out.append('-- weight (standard 3, alternate 1), mobs / fill (names), live (the names the server gives its monsters,')
+    out.append('-- mob:getName(): Thread_Leech_OC for Thread_Leech), lv (its monsters\' levels at its spots), note, and')
     out.append('-- spots: one party each: x, y, z (a spawn point at its middle), n (its monster spawns), ids (their mob ids),')
     out.append('-- fill (chain filler ids near), lo / hi (their levels) and danger: { name, lowest Lv, highest Lv, count,')
     out.append('-- when (nil: always; at_night, at_evening, weather, fog) } for each aggressive monster within')
-    out.append(f'-- {DANGER_NEAR:.0f} yalms.')
+    out.append(f'-- {DANGER_NEAR:.0f} yalms. A spot: its monster spawns within {SPOT_RADIUS:.0f} yalms, spots {SPOT_APART:.0f}+ apart; height counts')
+    out.append('-- twice in these distances (another floor of a dungeon is far).')
     out.append('-----------------------------------')
     out.append('return {')
     for k in camps:
@@ -304,6 +377,7 @@ def write(camps):
         out.append(f"        zone = {k['zone']}, name = {lua_str(c['name'])}, guide = {{ {c['guide'][0]}, {c['guide'][1]} }},")
         out.append(f"        kind = {lua_str(c['kind'])}, weight = {WEIGHT[c['kind']]}, lv = {{ {k['lo']}, {k['hi']} }},")
         out.append(f"        mobs = {lua_list([lua_str(m) for m in c['mobs']])},")
+        out.append(f"        live = {lua_list([lua_str(m) for m in k['live']])},")
         out.append(f"        fill = {lua_list([lua_str(m) for m in c.get('fill') or []])},")
         out.append(f"        note = {lua_str(c.get('note') or '')},")
         out.append('        spots = {')

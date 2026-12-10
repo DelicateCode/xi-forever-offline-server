@@ -92,6 +92,35 @@ local lizards = camp('Valkurm Dunes: Hill Lizards')
 check(lizards and lizards.spots[1].x > 800, '2. Valkurm Hill Lizards: the first spot by the Konschtat zone (east)',
     lizards and lizards.spots[1].x)
 
+-- 2b. live names (mob:getName()): a template's display_name, else its own name
+local tl, ord = camp("Ordelle's Caves: entrance (Stink Bats, Thread Leeches)"), false
+for _, n in ipairs(tl and tl.live or {}) do
+    ord = ord or n == 'Thread_Leech_OC'
+end
+
+local krtLive = krt and krt.live and krt.live[1]
+check(ord and krtLive == 'Rock_Eater', '2b. live names: Thread_Leech_OC as the server names it, Rock_Eater_KRT shows as Rock_Eater', krtLive)
+
+-- 2c. unsafe spots are left out: Outer Horutoto's Ghouls beside Lv84 Fuligos (shown as Rotten_Jam), Beadeaux
+-- beside Lv32+ Quadav; no spot keeps 3+ always-aggressive monsters 5+ levels over its own
+check(camp('Outer Horutoto Ruins: Ghouls') == nil and camp('Beadeaux: Land Pugils and Quadav') == nil,
+    '2c. the camps beside far stronger aggressive monsters are left out')
+local unsafe = {}
+for _, c in ipairs(camps) do
+    for _, sp in ipairs(c.spots) do
+        local n = 0
+        for _, d in ipairs(sp.danger) do
+            n = n + ((d[5] == nil and d[3] >= sp.hi + 5) and d[4] or 0)
+        end
+
+        if n >= 3 then
+            unsafe[#unsafe + 1] = c.name
+        end
+    end
+end
+
+check(#unsafe == 0, '2c. no spot beside 3+ always-aggressive monsters 5+ levels over its own', table.concat(unsafe, '; '))
+
 -- 3. left out on purpose: zones that need Chains of Promathia (Lufaise 24, Misareaux 25, Attohwa 7, Oldton 11)
 local cop = 0
 for _, c in ipairs(camps) do
