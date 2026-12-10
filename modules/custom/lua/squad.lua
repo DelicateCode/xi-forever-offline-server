@@ -4337,6 +4337,16 @@ xi.squad.fallenWait = function(player, mate)
         return nil
     end
 
+    -- (2026-12-10, the user: "a comfort switch for this, off by default") RULES > Comforts > "Call fallen mates anytime":
+    -- on = no wait at all, as before 12-09. Iron, Steel and Silver characters always keep the wait.
+    if (tonumber(xi.settings.main.SQUAD_FALLEN_RECALL) or 0) == 1 then
+        local mode = player:getCharVar('[HC]Mode')
+        if not (mode >= 1 and mode <= 3) then
+            player:setCharVar(key, 0)
+            return nil
+        end
+    end
+
     local fighting = player:isEngaged()
     if not fighting then
         local ok, hate = pcall(function()
