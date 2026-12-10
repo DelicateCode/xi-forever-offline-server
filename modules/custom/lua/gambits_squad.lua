@@ -1102,9 +1102,17 @@ local function mateOut(player, mateId)
     end
 
     -- (unified gambits) an engine-run bot of the party, or the player with !gambits on: the character itself
-    if type(xi.squad) == 'table' and type(xi.squad.memberId) == 'function' and type(xi.squad.extraMembers) == 'function' then
+    if
+        type(xi.squad) == 'table' and
+        type(xi.squad.memberId) == 'function' and
+        type(xi.squad.extraMembers) == 'function'
+    then
         for _, member in pairs(player:getParty() or {}) do
-            if xi.squad.memberId(member, player) == mateId and member.getGambitsEnabled ~= nil and member:getGambitsEnabled() then
+            if
+                xi.squad.memberId(member, player) == mateId and
+                member.getGambitsEnabled ~= nil and
+                member:getGambitsEnabled()
+            then
                 return member
             end
         end
@@ -1119,7 +1127,7 @@ end
 
 local function flags(set, charId)
     local f = set.owner == nil and 'm' or (set.owner == charId and 'o' or 'x')
-    if set.readonly == true then
+    if set.readonly then
         f = f .. 'r'
     end
 
@@ -1320,7 +1328,11 @@ function G.capsMore()
     end
 
     -- (review #68 S6) members1: "mates m1" lists you and your party's bots with a kind and a presence (gambits_member.lua)
-    if type(xi) == 'table' and type(rawget(xi, 'squad')) == 'table' and type(rawget(xi.squad, 'extraMembers')) == 'function' then
+    if
+        type(xi) == 'table' and
+        type(rawget(xi, 'squad')) == 'table' and
+        type(rawget(xi.squad, 'extraMembers')) == 'function'
+    then
         words[#words + 1] = 'members1'
     end
 
@@ -1683,6 +1695,7 @@ requests.cat = function(player, w)
 
             return a.name < b.name
         end)
+
         for _, row in ipairs(rows) do
             lists.s[#lists.s + 1] = string.format('%s:%d%s', row.name, row.level, row.main and '' or 's')
         end
@@ -1718,7 +1731,9 @@ G.SQUAD_SPELL_KEY = 60000 -- squad_unlock rows of learned spells (squad.lua SQUA
 
 -- The spells a mate has, by the rules trustutils.cpp uses when it builds a squad mate's spell list, and the spells its
 -- jobs and levels allow that cannot be confirmed here. Returns s, u (lists of "NAME:level" / "NAME:levels")
-function G.mateSpells(player, mjob, main, sub, subLevel)
+-- (unified gambits, 2026-12-09 test: Mage's Ballad showed "not confirmed" for a Bard bot that knew it) character: a bot of
+-- the party or the player. A character learns its own spells, so it is asked (hasSpell) instead of the squad's scroll list.
+function G.mateSpells(player, mjob, main, sub, subLevel, character)
     local s, u = {}, {}
     local okSp, data = pcall(require, 'modules/custom/lua/squad_spell_jobs_data')
     if not okSp or type(data) ~= 'table' or type(data.spells) ~= 'table' then
@@ -1766,6 +1781,11 @@ function G.mateSpells(player, mjob, main, sub, subLevel)
                     kind = (mjob == 16 or sub == 16) and 'u' or nil
                 elseif row.sc ~= true then
                     kind = nil -- no scroll: a monster's version that only shares the job levels
+                elseif character ~= nil then
+                    local okH, has = pcall(function()
+                        return character:hasSpell(id)
+                    end)
+                    kind = (okH and has) and 's' or 'u'
                 elseif at < SCROLL_LEVEL or (scrollsKnown and not scrolls) then
                     kind = 's'
                 elseif scrollsKnown and learned[id] then
@@ -1864,7 +1884,7 @@ requests.catm = function(player, w)
     local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or healer,
         healer, go)
     lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
-    lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel)
+    lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel, (mate.bot or mate.me) and mate.entity or nil)
     replyCatalog(player, w[2], lists, CATM_KINDS)
 end
 requests.chk = function(player, w)

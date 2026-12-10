@@ -6598,7 +6598,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     -- (Gambits v2, milestone 1) !squad ruleset [slot] [number|off]: a Rule Set per mate and main job (squad_rulesets.lua)
     if action == 'ruleset' or action == 'rulesets' then
-        if (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
+        if xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1) then
             return
         end
 
@@ -6608,6 +6608,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local memberOf = function(sq, slot)
                 return findMate(sq, slot) or (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
             end
+
             rulesets.command(player, squad, arg1, arg2, { say = say, findMate = memberOf, jobNames = jobNames })
         else
             say(player, 'Rule Sets are not available: ' .. tostring(rulesets))
@@ -7818,12 +7819,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     -- The Squad menu's "Apply now": the mates who are out come back with their new settings (no cooldown)
     -- (unified gambits) !squad reapply <bot|me|99|100+>: an engine-run member builds its rules again at once (it is not called)
-    if action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
+    if
+        action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1))
+    then
         return
     end
 
     -- (the block keeps its local out of this function's count: squad.lua is at the local limit)
-    if action == 'reapply' and arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) == nil then
+    if
+        action == 'reapply' and arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) == nil
+    then
         local rec = (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
         if rec ~= nil then
             rec.entity:setLocalVar('GAMBIT_REBUILD', rec.entity:getLocalVar('GAMBIT_REBUILD') + 1)
@@ -8347,7 +8352,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (unified gambits, 2026-12-05) a bot player of your party that the gambit engine runs takes these settings by its name, as a
     -- squad mate does (stored under its character id; its rules are built again by itself: bots_party.lua)
     if mate == nil and xi.squad.BOT_ACTIONS[action or ''] then
-        if (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1)) then
+        if xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1) then
             return
         end
 
@@ -11020,6 +11025,7 @@ xi.squad.profileFor = function(mainJob, mainLvl, subJob, subLvl, into)
         function recorder:addGambit(target, condition, action)
             self.list[#self.list + 1] = { target = target, condition = condition, action = action }
         end
+
         -- the job profiles also tune the mate itself (setTrustTPSkillSettings and the like): nothing to record for a bot,
         -- so any other method is a quiet no-op instead of an error that cut the bot's list short
         setmetatable(recorder, { __index = function()
@@ -11086,6 +11092,7 @@ xi.squad.profileFromRules = function(level, rules, into)
         function recorder:addGambit(target, condition, action)
             self.list[#self.list + 1] = { target = target, condition = condition, action = action }
         end
+
         setmetatable(recorder, { __index = function()
             return function() return 0 end
         end })

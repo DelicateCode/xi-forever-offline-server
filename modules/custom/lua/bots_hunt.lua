@@ -2226,7 +2226,9 @@ local function fightTurn(bot, h, target)
     -- (unified gambits) a bot the gambit engine runs bursts through its rules ("Magic burst"): only the party's tactics
     -- (2-hours, Provoke by the tank, Defender, Sentinel ...) stay here, as abilities a recast keeps from doubling
     local engineOn = bot:getGambitsEnabled()
-    if (not engineOn and burstTurn(bot, h, target)) or twoHourTurn(bot, h) or tacticTurn(bot, h, target) then
+    if
+        (not engineOn and burstTurn(bot, h, target)) or twoHourTurn(bot, h) or tacticTurn(bot, h, target)
+    then
         return
     end
 
@@ -2235,7 +2237,9 @@ local function fightTurn(bot, h, target)
     -- (unified gambits) a bot hunting alone runs the gambit engine too, as its own leader (P.ENGINE_SOLO = false: the
     -- old Lua job profile, as before)
     local soloLeader = (partyPlay and partyPlay.ENGINE_SOLO ~= false) and bot or nil
-    if partyPlay and partyPlay.act(bot, h, inParty and bot:getPartyLeader() or soloLeader, target) then
+    if
+        partyPlay and partyPlay.act(bot, h, inParty and bot:getPartyLeader() or soloLeader, target)
+    then
         return
     end
 

@@ -88,7 +88,11 @@ end
 -- Returns { id, price, how = 'NPC' | 'AH', listing, score, two } or nil.
 local PAIRED = { [xi.slot.EAR1] = xi.slot.EAR2, [xi.slot.EAR2] = xi.slot.EAR1, [xi.slot.RING1] = xi.slot.RING2, [xi.slot.RING2] = xi.slot.RING1 }
 function L.marketAlternative(bot, slot, room, withAuction, taken)
-    if not (L.gearIndex and type(L.entriesFor) == 'function' and type(L.upgradeFor) == 'function') or slot == nil or room <= 0 then
+    if
+        not (L.gearIndex and type(L.entriesFor) == 'function' and type(L.upgradeFor) == 'function') or
+        slot == nil or
+        room <= 0
+    then
         return nil
     end
 
@@ -101,24 +105,33 @@ function L.marketAlternative(bot, slot, room, withAuction, taken)
 
         local entry
         for _, e in ipairs(L.entriesFor(job, id)) do
-            if not e.dummy and (e.slot == slot or e.slot == PAIRED[slot]) and (e.level or 1) <= lvl then
+            if
+                not e.dummy and (e.slot == slot or e.slot == PAIRED[slot]) and (e.level or 1) <= lvl
+            then
                 entry = e
                 break
             end
         end
 
-        if not entry or (best and (entry.score < best.score or (entry.score == best.score and price >= best.price))) then
+        if
+            not entry or (best and (entry.score < best.score or (entry.score == best.score and price >= best.price)))
+        then
             return
         end
 
         local okU, u = pcall(L.upgradeFor, bot, id, true)
-        if not okU or not u or price > math.floor(room * math.min(L.BUY_SHARE_MAX, L.BUY_SHARE_MIN + 0.5 * (u.rel or 0))) then
+        if
+            not okU or
+            not u or
+            price > math.floor(room * math.min(L.BUY_SHARE_MAX, L.BUY_SHARE_MIN + 0.5 * (u.rel or 0)))
+        then
             return
         end
 
         local okC, can = pcall(function()
             return bot:canEquipItem(id, true)
         end)
+
         if okC and not can then
             return
         end
@@ -128,6 +141,7 @@ function L.marketAlternative(bot, slot, room, withAuction, taken)
             -- (armor: the weapon checks log an error for anything but a weapon)
             return item:isType(xi.itemType.WEAPON) and (item:isTwoHanded() or item:isHandToHand())
         end)
+
         best = { id = id, price = price, how = how, listing = listing, score = entry.score, two = okT and two or false }
     end
 
@@ -556,6 +570,7 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
                     room = math.floor(room * math.min(L.BUY_SHARE_MAX, L.BUY_SHARE_MIN + 0.5 * (u.rel or 0)))
                 end
             end
+
             local bagFull = bot:getFreeSlotsCount() < 1
             local how, price
             if l and l.price <= room and (not npc or l.price <= npc) and not bagFull then

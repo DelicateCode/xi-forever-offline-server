@@ -290,7 +290,10 @@ local function fieldTick()
                         if L.mode('inventory') == 'on' and okG and type(GR.check) == 'function' then
                             lastShop[id] = os.time()
                             pcall(GR.check, bot, true)
-                        elseif (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on' or L.mode('jobtools') == 'on') and type(L.restockSupplies) == 'function' then
+                        elseif
+                            (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on' or L.mode('jobtools') == 'on') and
+                            type(L.restockSupplies) == 'function'
+                        then
                             lastShop[id] = os.time()
                             pcall(L.restockSupplies, bot)
                         end

@@ -568,6 +568,25 @@ function J.ownTrust(player, mateId)
     return nil
 end
 
+-- (unified gambits, 2026-12-09 test: a WHM bot in the party showed "not summoned" in Party roles) the entity that carries a
+-- member's role now: your summoned squad mate (J.ownTrust), or a bot of your party in your zone (its record from
+-- gambits_member.lua, xi.squad.extraMembers, carries the bot itself); nil when it is not here
+function J.memberEntity(player, mate)
+    if not mate.bot then
+        return J.ownTrust(player, mate.id)
+    end
+
+    local ok, here = pcall(function()
+        return mate.entity ~= nil and mate.entity:getZoneID() == player:getZoneID()
+    end)
+
+    if ok and here then
+        return mate.entity
+    end
+
+    return nil
+end
+
 -- the stored and the live role of you (mate nil) or one of your mates, read from where they are kept:
 -- { set = stored role 0-4, live = the role the engine reads now (nil when the mate is not out), out = bool }
 function J.roleState(player, mate, trust)
@@ -575,7 +594,7 @@ function J.roleState(player, mate, trust)
         return { set = player:getCharVar(roleVar(nil)), live = player:getLocalVar('SQUAD_ROLE'), out = true }
     end
 
-    trust = trust or J.ownTrust(player, mate.id)
+    trust = trust or J.memberEntity(player, mate)
     local live = nil
     if trust ~= nil then
         local okL, v = pcall(function()
@@ -604,7 +623,7 @@ function J.setRole(player, mate, value)
     end
 
     player:setCharVar(roleVar(mate.id), value)
-    local trust = J.ownTrust(player, mate.id)
+    local trust = J.memberEntity(player, mate)
     if trust ~= nil then
         pcall(function()
             trust:setLocalVar('SQUAD_ROLE', value)

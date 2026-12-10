@@ -70,7 +70,9 @@ end
 
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
-    if player:getCharVar(ON_VAR) == 1 and not (BotIsBot and BotIsBot(player:getID())) then
+    if
+        player:getCharVar(ON_VAR) == 1 and not (BotIsBot and BotIsBot(player:getID()))
+    then
         player:timer(2000, function(p)
             apply(p, true)
             watch(p)
