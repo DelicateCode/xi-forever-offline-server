@@ -464,6 +464,12 @@ public:
     {
         return m_Host->Master();
     }
+    // XI: Forever Offline (2026-12-09, Discord Jaymz): the owner's side is in a fight: the owner, the player, a party member
+    // or one of the player's mates is engaged (OUT_OF_COMBAT / ALSO_OUT_OF_COMBAT read it; before, only owner and player)
+    auto PartyFighting() const -> bool;
+    // XI: Forever Offline (2026-12-09, Discord Jaymz): the target's skillchain effect is under 3 s old, so a squad mate's weapon
+    // skill now would open anew instead of closing or continuing it (it waits)
+    auto SkillchainTooFresh(const CBattleEntity* PTarget) const -> bool;
     // XI: Forever Offline (2026-12-03, Discord Kupo Nut): a mate resting in a fight is disengaged, so it has no battle target and a
     // "Wake to act" rule against the enemy (a nuke) never found one. The controller puts the fight's monster here for the wake pass.
     CBattleEntity* WakeTarget = nullptr;
