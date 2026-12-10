@@ -480,7 +480,8 @@ local function read(path)
     f:close()
     return s
 end
-check(not read('/modules/custom/lua/gambits_member.lua'):find('squad_ws', 1, true), 'gambits_member.lua: no squad_ws.lua')
+-- (2026-12-10, #77) the old squad_ws module (skillchain roles, WS settings) only; squad_ws_pref (the preferred list) is allowed
+check(not read('/modules/custom/lua/gambits_member.lua'):find("'modules/custom/lua/squad_ws'", 1, true), 'gambits_member.lua: no squad_ws.lua')
 check(not read('/modules/custom/lua/bots_party.lua'):find('xi.squad.skillchainRoles', 1, true), 'bots_party.lua: no skillchain roles call')
 -- (#69 removed the skillchain roles: weapon skill rules open and close skillchains, for mates and engine-run bots alike)
 check(not read('/modules/custom/lua/squad.lua'):find('local function skillchainRoles', 1, true), 'squad.lua: no skillchain roles')
