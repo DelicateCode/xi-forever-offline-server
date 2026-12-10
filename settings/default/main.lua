@@ -45,6 +45,7 @@ xi.settings.main =
     -- FIELDS OF VALOR/Grounds of Valor settings
     ENABLE_FIELD_MANUALS  = 1, -- Enables Fields of Valor
     ENABLE_FIELD_SUPPORT  = 0, -- (XI: Forever Offline) 1 = the Field Manuals' Field Support (Regen, Refresh, Protect, Shell, Reraise, food...) can be bought with tabs. 0 = off, the era feel (modules/custom/lua/fov_no_buffs.lua).
+    FOV_RETAIL_EXP        = 0, -- (XI: Forever Offline) 1 = a finished Fields/Grounds of Valor page gives its full experience reward, as on retail (x BOOK_EXP_RATE only when that is above 1), not capped to one era kill. 0 = the era cap (modules/custom/lua/fov_no_buffs.lua). Iron, Steel and Silver keep the cap.
     ENABLE_GROUNDS_TOMES  = 1, -- Enables Grounds of Valor
     ENABLE_SURVIVAL_GUIDE = 1, -- Enables Survival Guides (Not Implemented)
     REGIME_WAIT           = 1, -- Make people wait till 00:00 game time as in retail. If it's 0, there is no wait time.
