@@ -32,6 +32,15 @@ SPOT_RADIUS = 45.0
 SPOT_APART = 80.0
 # a spot needs this many of the camp's monster spawns (fewer: a stray, not a camp)
 MIN_SPAWNS = 3
+# (2026-12-11) the open zones (fields, jungles, deserts): a camp there keeps up to SPOTS_OPEN spots
+SPOTS_OPEN = 8
+OPEN_ZONES = {
+    'valkurm_dunes', 'buburimu_peninsula', 'la_theine_plateau', 'konschtat_highlands', 'tahrongi_canyon', 'jugner_forest',
+    'pashhow_marshlands', 'meriphataud_mountains', 'sauromugue_champaign', 'rolanberry_fields', 'batallia_downs',
+    'qufim_island', 'yuhtunga_jungle', 'yhoator_jungle', 'eastern_altepa_desert', 'western_altepa_desert', 'bibiki_bay',
+    'the_sanctuary_of_zitah', 'beaucedine_glacier', 'east_ronfaure', 'west_ronfaure', 'north_gustaberg',
+    'south_gustaberg', 'east_sarutabaruta', 'west_sarutabaruta', 'carpenters_landing', 'cape_teriggan', 'xarcabard',
+}
 # aggressive monsters this close to a spot are its dangers (height counted twice)
 DANGER_NEAR = 60.0
 # a spot is left out when 3+ always-aggressive monsters this many levels over its own are near (or one 15+ over:
@@ -340,7 +349,12 @@ def build_camp(c, z, problems):
         spots.sort(key=lambda s: flat(s['mid'], line))
     else:
         spots.sort(key=lambda s: -s['n'])
-    spots = spots[:max(1, c['parties'])]
+    # (2026-12-11, Meli: "We want all zones to have parties spreaded around what they can take ... a player can go to any
+    # zones, see a party") the guides' party counts were retail's crowd; a bot world holds more parties. In the open
+    # fields a camp keeps every spot our spawns give (80+ yalms apart, safe), up to SPOTS_OPEN; a dungeon keeps the
+    # guides' count (its tunnels are cramped)
+    keep = max(c['parties'], min(len(spots), SPOTS_OPEN)) if z['folder'] in OPEN_ZONES else c['parties']
+    spots = spots[:max(1, keep)]
     live = sorted({p['live'] for p in main})
     return dict(zone=z['id'], folder=z['folder'], c=c, spots=spots, live=live,
                 lo=min(s['lo'] for s in spots), hi=max(s['hi'] for s in spots))

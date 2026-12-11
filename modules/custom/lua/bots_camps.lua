@@ -32,7 +32,8 @@ C.AGGRO_SPOT = 3   -- a spot with this many aggressive monsters of its own: only
                    -- and at most the lowest member + 1
 C.MIN_FIT = 3      -- monsters of the spot up now that the party would pull, at least
 C.BLOCK_DEATHS, C.BLOCK_WINDOW, C.BLOCK_FOR = 4, 600, 1800
-C.STANDARD_W = 3   -- a Standard camp's weight (Alternate: 1)
+-- (2026-12-11, Meli: "We want zones to be diversified"; the table now holds 262 spots in 29 zones) was 3
+C.STANDARD_W = 2   -- a Standard camp's weight (Alternate: 1)
 C.TRIES = 6        -- spots tried (drawn) before the old finder
 
 local data -- the table, read once

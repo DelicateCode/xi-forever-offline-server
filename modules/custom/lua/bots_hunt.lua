@@ -724,6 +724,34 @@ end
 
 H.levelRange = levelRange
 
+-- (2026-12-11) a pull that would link ONE more monster: taken now and then (LINK_CHANCE a look, once per LINK_EVERY s at
+-- most) by a party of LINK_SIZE+ whose members all stand at LINK_HP+ HP, a healer with LINK_MP+ MP, when the monster
+-- that would come along is one it would pull anyway (fits). Two or more links, adds from elsewhere, no way: never.
+H.LINK_CHANCE, H.LINK_EVERY, H.LINK_SIZE, H.LINK_HP, H.LINK_MP = 0.15, 600, 5, 85, 60
+function H.takesChance(bot, h, party, link, t, fits)
+    if #party < H.LINK_SIZE or t - (h.chanceAt or -1e9) < H.LINK_EVERY or not fits(link) then
+        return false
+    end
+
+    local healer = false
+    for _, m in ipairs(party) do
+        if not m:isAlive() or m:getHPP() < H.LINK_HP then
+            return false
+        end
+
+        if HEAL_JOBS[jobOf(m)] and m:getMPP() >= H.LINK_MP then
+            healer = true
+        end
+    end
+
+    if not healer or math.random() >= H.LINK_CHANCE then
+        return false
+    end
+
+    h.chanceAt = t
+    return true
+end
+
 -- (2026-12-11, Meli: "Hunting alone the higher level you are, you should take easy prey and decent challenge at most and
 -- even that is scary for a solo bot depending on the job") a bot alone (or two) takes what its own /check calls
 -- "decent challenge" at most (was: up to its own level, "even match", one over under Lv6: the 13:40 and 15:22 sessions'
@@ -4064,6 +4092,18 @@ function H.think(bot, st)
         end
 
         if #links == 0 and #adds == 0 then
+            best, bestWay = c.mob, way
+            break
+        end
+
+        -- (2026-12-11, Meli: "For parties to take chances sometimes and even if they might link a monster, if they are
+        -- strong enough, they could do it even if rarely") a full, healthy party takes a pull that brings one more of
+        -- the same kind now and then (H.takesChance)
+        if not cut and #adds == 0 and #links == 1 and sizeProbe and H.takesChance(bot, h, party, links[1], t, function(m)
+            return partyFit(sizeProbe, m, #party, lvl, levels) ~= nil
+        end) then
+            print(string.format("[bots] %s's party takes a chance: %s Lv%d may bring %s Lv%d along (a full, healthy party)",
+                bot:getName(), c.mob:getName(), c.mob:getMainLvl(), links[1]:getName(), links[1]:getMainLvl()))
             best, bestWay = c.mob, way
             break
         end
