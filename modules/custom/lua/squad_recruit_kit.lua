@@ -30,6 +30,12 @@
 -- Its owner pays for those supplies (the owner, 2026-12-11): the gil a recruit earns in its owner's party goes to the
 -- owner (squad_recruits.lua handGil), so when it cannot afford its next stack of ammunition or tools, what it lacks
 -- comes from its owner's purse (K.allowance). Gear it buys with its own gil, as before.
+-- (2026-12-11, recruits' bags; recruit-bags-s1-plan-2026-12-11.md) Since the bags reach recruits: at level 3 an enlisted
+-- mate's squad bag goes into its character's own inventory and Mog Wardrobes (squad_recruits.lua R.fillBag), so the
+-- outfit of its squad gear is PUT ON from what it carries (K.wear: nothing issued, nothing bought; a piece it does not
+-- carry is named to its owner once). Such a recruit (K.owned) carries its owner's things: the bots' own selling,
+-- trashing, storing in the Mog Safe or Case and gear shopping leave it alone, it eats as the mate's food settings say
+-- (bots_party.lua P.foodRule), and the allowance below is a world switch, off by default (!recruit allowance on|off).
 -- (2026-12-11) A piece the character had already when the outfit wanted it (its starting gear) is marked 3: at
 -- release, a job change or level 3 it is only taken off, never deleted. An issued piece is deleted as many times as
 -- it was issued ([RN]<item id>), not every copy the character has.
@@ -399,6 +405,47 @@ K.strip = function(bot)
     return n
 end
 
+-- (2026-12-11, recruits' bags) an enlisted mate whose own bags hold its owner's things (world level 3)
+local function owned(bot)
+    local ok, id = pcall(bot.getID, bot)
+    if not ok or type(R.bagOf) ~= 'function' or type(R.ownerOf) ~= 'function' or type(R.mateOf) ~= 'function' then
+        return false
+    end
+
+    local mateId, ownerId = R.mateOf(id), R.ownerOf(id)
+    return mateId ~= nil and ownerId ~= nil and R.bagOf(ownerId, mateId) == id
+end
+K.owned = owned
+
+-- (2026-12-11, recruits' bags) the outfit put on from what it carries; nothing issued. full: every slot (its log in, a
+-- job change); else the ranged and ammunition slots are left alone while something is worn there. -> changed, how many
+-- pieces of the outfit it does not carry
+K.wear = function(bot, want, full)
+    local changed, missing = false, 0
+    for _, slot in ipairs(K.SLOTS) do
+        local id = want[slot]
+        if id then
+            local worn = bot:getEquipID(slot)
+            local leave = not full and worn ~= 0 and (slot == K.RANGED or slot == K.AMMO)
+            if worn ~= id and not leave then
+                local loc = whereIs(bot, id)
+                if loc ~= nil then
+                    pcall(bot.equipItem, bot, id, loc, slot)
+                end
+
+                -- (none, or its only copy is worn in another slot: a second ring, a second earring)
+                if bot:getEquipID(slot) == id then
+                    changed = true
+                else
+                    missing = missing + 1
+                end
+            end
+        end
+    end
+
+    return changed, missing
+end
+
 -----------------------------------
 -- its automaton: the squad setup of the mate (squad_puppet.lua PU.record), asked by bots_pets.lua before it would fit
 -- a bot's own build. True when it was taken care of here.
@@ -472,7 +519,8 @@ end
 local short = {} -- [bot id] = os.time() its owner was last told it could not pay
 
 K.allowance = function(bot, owner)
-    if not K.levelThree() or not owner then
+    -- (2026-12-11, the owner: D3) a world switch, off by default: a recruit uses what is in its bags
+    if not K.levelThree() or not owner or type(R.allowanceOn) ~= 'function' or not R.allowanceOn() then
         return 0
     end
 
@@ -521,13 +569,38 @@ K.pass = function(bot, owner, e, mate, why)
     K.syncVars(owner, id, mate.id)
     -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header)
     if K.levelThree() then
-        dressed[id] = false
         local okE, engaged = pcall(bot.isEngaged, bot)
+        if not owned(bot) then
+            dressed[id] = false
+            if okE and engaged then
+                return false
+            end
+
+            return K.strip(bot) > 0
+        end
+
+        -- (2026-12-11, recruits' bags) its owner's things are its own bags: the outfit is put on from them
+        local want = K.wanted(mate)
+        dressed[id] = next(want) ~= nil
         if okE and engaged then
             return false
         end
 
-        return K.strip(bot) > 0
+        local stripped = K.strip(bot) > 0
+        local full = why == 'apply' or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
+        local changed, missing = K.wear(bot, want, full)
+        if full then
+            bot:setLocalVar('[Recruit]KitJob', mate.mjob)
+            if missing > 0 and not told[id] then
+                told[id] = true
+                tell(owner, string.format('%s does not carry %d piece%s of its outfit: put %s in its bag (the Bag window).',
+                    e.name, missing, missing == 1 and '' or 's', missing == 1 and 'it' or 'them'))
+            elseif missing == 0 then
+                told[id] = nil
+            end
+        end
+
+        return stripped or changed
     end
 
     dressed[id] = next(K.wanted(mate)) ~= nil
@@ -569,8 +642,9 @@ end
 
 -- an enlisted mate whose squad outfit is on it: the bots' own shopping and dressing keep off. A mate with no outfit
 -- for its job is dressed by the bots' own lists, as any bot player.
+-- (2026-12-11) A recruit that carries its owner's things (owned) is never dressed, stocked or sold for by them either.
 local function outfitted(bot)
-    return enlisted(bot) and dressed[bot:getID()] == true
+    return enlisted(bot) and (dressed[bot:getID()] == true or owned(bot))
 end
 
 K.wrap = function()
@@ -617,6 +691,82 @@ K.wrap = function()
 
             return out
         end)
+    end
+
+    -- (2026-12-11, recruits' bags) what an owned recruit carries is its owner's: no tidying (selling, trashing, storing
+    -- in the Mog Safe or Case, where the Bag window does not reach), no giving up for room, no market sales
+    if okI and type(INV) == 'table' and not INV._recruitBags then
+        INV._recruitBags = true
+        local tidy, room, giveable = INV.tidy, INV.makeRoomFor, INV.giveable
+        if type(tidy) == 'function' then
+            INV.tidy = function(bot, ...)
+                if owned(bot) then
+                    return tonumber(bot:getFreeSlotsCount()) or 0
+                end
+
+                return tidy(bot, ...)
+            end
+        end
+
+        if type(room) == 'function' then
+            INV.makeRoomFor = function(bot, need, ...)
+                if owned(bot) then
+                    return (tonumber(bot:getFreeSlotsCount()) or 0) >= (tonumber(need) or 1)
+                end
+
+                return room(bot, need, ...)
+            end
+        end
+
+        if type(giveable) == 'function' then
+            INV.giveable = function(bot, ...)
+                if owned(bot) then
+                    return {}
+                end
+
+                return giveable(bot, ...)
+            end
+        end
+    end
+
+    local okC, C = pcall(require, 'modules/custom/lua/bots_craft')
+    if okC and type(C) == 'table' and not C._recruitBags then
+        C._recruitBags = true
+        local quietC = {
+            sellables = function() return {} end,
+            sellPlan = function() return {}, {}, false, {}, {} end,
+            hasSellables = function() return false end,
+            sellNow = function(bot) return tonumber(bot:getFreeSlotsCount()) or 0, { shopped = 0, shopGil = 0, sold = 0, learned = 0 } end,
+        }
+        for name, answer in pairs(quietC) do
+            local base = C[name]
+            if type(base) == 'function' then
+                C[name] = function(bot, ...)
+                    if owned(bot) then
+                        return answer(bot, ...)
+                    end
+
+                    return base(bot, ...)
+                end
+            end
+        end
+    end
+
+    -- (2026-12-11, the owner: D5) an enlisted mate at level 3 eats as its squad food settings say (squad_meals.lua:
+    -- SQUAD_FOOD_<mate id> the food it was told to eat, SQUAD_FOODM_<mate id> its mode, on its owner)
+    local okP, P = pcall(require, 'modules/custom/lua/bots_party')
+    if okP and type(P) == 'table' and P.foodRule == nil then
+        P.foodRule = function(bot)
+            local ok, id = pcall(bot.getID, bot)
+            local mateId = ok and type(R.mateOf) == 'function' and R.mateOf(id) or nil
+            local ownerId = mateId and type(R.ownerOf) == 'function' and R.ownerOf(id) or nil
+            local owner = ownerId and GetPlayerByID(ownerId) or nil
+            if not owner or not K.levelThree() then
+                return nil
+            end
+
+            return { pick = owner:getCharVar('SQUAD_FOOD_' .. mateId), mode = owner:getCharVar('SQUAD_FOODM_' .. mateId) }
+        end
     end
 
     -- bots_live_fixes.lua: job supplies are free for a recruit (ammunition, ninja tools, cards), in the field too

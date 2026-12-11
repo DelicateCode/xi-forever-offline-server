@@ -643,7 +643,12 @@ describe('Module: xitrove squad bags', function()
             assert(ask(p, string.format('2 tagak brows %s 0 0 200', scope))[1][1] == 'badreq', 'slot 0 is not a bag')
             assert(ask(p, string.format('2 tagal bmove %s %s 0 0 %d %d 1', scope, newReqId(), row, item.ECHO_DROPS))[1][1] == 'badreq', 'the same place twice')
             assert(ask(p, string.format('2 tagam brows %s 3 0 200', 'ffffffffffffffff'))[1][1] == 'epoch', 'another scope')
-            assert(ask(p, '2 tagan binfo 12')[1][1] == 'badreq' and ask(p, '2 tagao bags extra')[1][1] == 'badreq', 'malformed')
+            assert(ask(p, '2 tagan binfo 20')[1][1] == 'badreq' and ask(p, '2 tagao bags extra')[1][1] == 'badreq', 'malformed')
+            -- (2026-12-11, recruits' bags) 11-19: the squad bag of the mate in slot n - 10 (beside an enlisted mate's own
+            -- bags); 10 is no slot
+            assert(ask(p, '2 tagap binfo 10')[1][1] == 'badreq' and ask(p, '2 tagaq binfo 12')[1][1] == 'nomate', 'slots 10 and 12')
+            local ov = ask(p, '2 tagar binfo 13')[1]
+            assert(ov.kind == 'binfo' and ov[1] == '13' and ov[3] == '0' and ov[4] == '150', 'slot 13: the squad bag of the mate in slot 3')
             assert(state(p, accid) == before, 'a refusal changed something')
         end)
 

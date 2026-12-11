@@ -26,6 +26,8 @@
 -- Stage 3 (2026-12-10), player rules: a recruit takes no loot (it passes on everything in its pool, and the bots' own
 -- loot rules leave it out: bots_live_loot.lua readPool), and a world setting gives recruits max skills:
 --   !recruit maxskills on|off     (GM) recruits' combat and magic skills are kept at their caps; off by default
+--   !recruit allowance on|off     (GM, 2026-12-11) world level 3: an owner pays for a recruit's job supplies when it is
+--                                 short (squad_recruit_kit.lua K.allowance); off by default (it uses what is in its bags)
 -- Mob gil (2026-12-10): the gil a recruit gains while it is in your party is handed to you at the next pass (handGil).
 -- The conversion (2026-12-10): a world switch (!recruit conversion on | off, GM; check; undo). While it is on, every
 -- squad mate is enlisted the first time it is called. The squad's own Call, Dismiss and "dismiss all" reach an enlisted
@@ -65,8 +67,10 @@ R.STRIP_TRIES  = 10  -- (2026-12-11) failed log ins to give back issued gear bef
 R.STRIP_SLOW_S = 600
 R.RAISED_NEAR  = 10  -- (2026-12-11) yalms: up again this near where it fell is a Raise (no wait), not its Home Point
 R.HOLD_STEP_S  = 30  -- (2026-12-11) a fallen recruit's [Bot]BackAt is put this far ahead at each pass while it waits
+R.GIVE_EVERY   = 600 -- (2026-12-11, recruits' bags) seconds between two tries to give a released recruit's things back
 R.ENLIST_VAR   = '[Recruit]Enlistment' -- server variable: 1 = !recruit enlist is allowed in this world
 R.SKILLS_VAR   = '[Recruit]MaxSkills'  -- server variable: 1 = recruits' skills are kept at their caps
+R.ALLOW_VAR    = '[Recruit]Allowance'  -- (2026-12-11) server variable: 1 = owners pay for recruits' supplies at level 3
 R.CONVERT_VAR  = '[Recruit]Converted'  -- server variable: 1 = the conversion: every squad mate is a recruit in this world
 R.GIL_MAX      = 999999999 -- the most gil a character carries (a recruit keeps its share while its owner is there)
 R.NAME_LETTERS = { 'a', 'o', 'e', 'i', 'u' } -- a taken name gets "a", then "o" ... (the plan's name rule)
@@ -84,7 +88,10 @@ R.GUEST_KEEP_S = 100 * 86400 -- a visitor's recruit character is kept this long 
 --   on = its owner's name, mn = its mate's name, lk = its mate's race * 256 + face (who it was made from: a visit
 --   numbers a squad anew, so a visitor's recruits are found again by these names),
 --   strip (2026-12-11) = 1 a discharged mate's character that was away at its release: it logs in once by itself so
---   that its issued gear and borrowed weapon skills are taken back (step), then logs out }
+--   that its issued gear and borrowed weapon skills are taken back (step), then logs out,
+--   recruits' bags (2026-12-11, world level 3): bag = 1 its character's inventory and wardrobes hold its owner's things
+--   (its squad bag went into them: R.fillBag), give = 1 they are still to go back (released or set aside: giveBack, once
+--   it is offline), gto = where they go: the mate's squad bag (its id), 0 the trove }
 local state    = nil
 local run      = {} -- [bot id] = what only matters while the server runs (tries, timers); never saved
 local lastTick = 0
@@ -145,6 +152,7 @@ local function load()
             e.mate, e.built, e.off, e.snap = e.mate or 0, e.built or 0, e.off or 0, e.snap or ''
             e.g, e.seen, e.lk, e.on, e.mn = e.g or 0, e.seen or 0, e.lk or 0, e.on or '', e.mn or ''
             e.strip = e.strip or 0
+            e.bag, e.give, e.gto = e.bag or 0, e.give or 0, e.gto or 0
             state[tonumber(id)] = e
         end
     end
@@ -173,11 +181,13 @@ local function save()
         local e = st[id]
         f:write(string.format(
             "    [%d] = { owner = %d, at = %d, out = %d, name = '%s', mj = %d, ml = %d, sj = %d, sl = %d, ws = '%s', " ..
-            "mate = %d, built = %d, off = %d, snap = '%s', g = %d, seen = %d, lk = %d, on = '%s', mn = '%s', strip = %d },\n",
+            "mate = %d, built = %d, off = %d, snap = '%s', g = %d, seen = %d, lk = %d, on = '%s', mn = '%s', strip = %d, " ..
+            "bag = %d, give = %d, gto = %d },\n",
             id, e.owner, e.at or 0, e.out or 0, (tostring(e.name or '?'):gsub('[^%a?]', '')), e.mj or 0, e.ml or 0, e.sj or 0,
             e.sl or 0, table.concat(e.ws or {}, ','), e.mate or 0, e.built or 0, e.off or 0,
             (tostring(e.snap or ''):gsub('[^%d:;]', '')), e.g or 0, e.seen or 0, e.lk or 0,
-            (tostring(e.on or ''):gsub('[^%a]', '')), (tostring(e.mn or ''):gsub('[^%a]', '')), e.strip or 0))
+            (tostring(e.on or ''):gsub('[^%a]', '')), (tostring(e.mn or ''):gsub('[^%a]', '')), e.strip or 0,
+            e.bag or 0, e.give or 0, e.gto or 0))
     end
 
     f:write('}\n')
@@ -389,6 +399,110 @@ local function heldAfterFall(bot, owner, e, t)
 end
 
 -----------------------------------
+-- (2026-12-11, recruits' bags; plan recruit-bags-s1-plan-2026-12-11.md) at world level 3 an enlisted mate's things are
+-- its own character's: its inventory (made 80 slots big) and Mog Wardrobes 1-7. The Bag window shows them in the mate's
+-- place (xitrove.lua), and the game equips, eats and uses from them as for any character. The C++ module moves them
+-- (xitrove.cpp XiTroveRecruit*, only while the character is offline):
+--   * before it logs in when called, what lies in the mate's squad bag goes into it (R.fillBag): at its enlistment,
+--     and later what was put in the bag meanwhile. What does not fit stays in the bag, shown beside it.
+--   * released, or set aside, its things go back once it is offline (giveBack): into the mate's squad bag, then the
+--     trove. Nothing is deleted, and a character with things still to give back is never removed (spare).
+-----------------------------------
+local function levelThree()
+    return R.kit ~= nil and type(R.kit.levelThree) == 'function' and R.kit.levelThree() == true
+end
+
+local function backend(name)
+    local fn = rawget(_G, name)
+    return type(fn) == 'function' and fn or nil
+end
+
+local function plural(n, one, many)
+    return n == 1 and one or many
+end
+
+R.fillBag = function(owner, id, e)
+    local fn = backend('XiTroveRecruitFill')
+    if (e.mate or 0) == 0 or fn == nil or not levelThree() then
+        return 0
+    end
+
+    local okF, r = pcall(fn, owner, id, e.mate)
+    if not okF or type(r) ~= 'table' or r.ok ~= true then
+        print(string.format('[recruits] %s: its squad bag could not go into its bags (%s)', tostring(e.name),
+            okF and type(r) == 'table' and tostring(r.code) or tostring(r)))
+        return 0
+    end
+
+    if e.bag ~= 1 then
+        e.bag, noted = 1, true
+    end
+
+    local moved, left = tonumber(r.moved) or 0, tonumber(r.left) or 0
+    if moved > 0 then
+        tell(owner, string.format('%s put %d %s from its squad bag into its own bags.', e.name, moved, plural(moved, 'stack', 'stacks')))
+    end
+
+    if left > 0 then
+        tell(owner, string.format('%d %s stay%s in %s\'s squad bag (no room, or it cannot carry %s): the Bag window shows %s beside it.',
+            left, plural(left, 'stack', 'stacks'), left == 1 and 's' or '', e.name, plural(left, 'it', 'them'), plural(left, 'it', 'them')))
+    end
+
+    return moved
+end
+
+-- its things back to its owner (e.give). -> true when nothing is left to give back
+local function giveBack(owner, id, e, r)
+    local fn = backend('XiTroveRecruitEmpty')
+    if fn == nil then
+        return false
+    end
+
+    local okF, res = pcall(fn, owner, id, e.gto or 0)
+    if okF and type(res) == 'table' and res.ok ~= true and res.code == 'nomate' and (e.gto or 0) ~= 0 then
+        e.gto, noted = 0, true -- (its mate is gone: the trove)
+        okF, res = pcall(fn, owner, id, 0)
+    end
+
+    if not okF or type(res) ~= 'table' or res.ok ~= true then
+        if not r.giveTold then
+            r.giveTold = true
+            print(string.format('[recruits] %s: its things could not go back yet (%s)', tostring(e.name),
+                okF and type(res) == 'table' and tostring(res.code) or tostring(res)))
+        end
+
+        return false
+    end
+
+    local bag, trove, left = tonumber(res.bag) or 0, tonumber(res.trove) or 0, tonumber(res.left) or 0
+    if bag + trove > 0 then
+        local where = {}
+        if bag > 0 then
+            where[#where + 1] = string.format('%d into its squad bag', bag)
+        end
+
+        if trove > 0 then
+            where[#where + 1] = string.format('%d into your trove', trove)
+        end
+
+        tell(owner, string.format('%s gave its things back: %s.', e.name, table.concat(where, ', ')))
+    end
+
+    if left > 0 then
+        if not r.giveTold then
+            r.giveTold = true
+            tell(owner, string.format('%d %s stay with %s for now (its squad bag and your trove are full, or %s cannot be stored). ' ..
+                'It tries again every %d minutes.', left, plural(left, 'stack', 'stacks'), e.name, plural(left, 'it', 'they'), math.floor(R.GIVE_EVERY / 60)))
+        end
+
+        return false
+    end
+
+    e.give, e.bag, noted, r.giveTold = 0, 0, true, nil
+    return true
+end
+
+-----------------------------------
 -- who is whose
 -----------------------------------
 -- (a discharged mate's kept character counts: the roster must leave it alone too)
@@ -451,6 +565,22 @@ R.tell, R.jobName, R.find = tell, jobName, findMine
 R.mateOf = function(id)
     local e = load()[id]
     return (e ~= nil and e.owner ~= 0 and e.off ~= 1 and (e.mate or 0) ~= 0) and e.mate or nil
+end
+
+-- (2026-12-11, recruits' bags) the character whose own bags hold this squad mate's things: an enlisted mate at world
+-- level 3, or a released one whose things are still to go back. -> bot id, its name | nil (its squad bag holds them)
+-- (xitrove.lua: the Bag window; squad_bags.lua: what the Gear view offers it)
+R.bagOf = function(ownerId, mateId)
+    local id, e = ofMate(ownerId, tonumber(mateId) or 0, true)
+    if not id then
+        return nil
+    end
+
+    if (e.off ~= 1 and levelThree()) or (e.give == 1 and e.bag == 1) then
+        return id, e.name
+    end
+
+    return nil
 end
 
 -----------------------------------
@@ -518,6 +648,11 @@ local function unlink(id, e)
         e.strip = 1
     end
 
+    -- (2026-12-11, recruits' bags) its things go back to its owner's trove (the mate in its place is another one)
+    if e.bag == 1 then
+        e.give, e.gto = 1, 0
+    end
+
     e.off, e.out, e.mate, e.snap = 1, 0, 0, ''
     noted = true
     if R.merits and R.merits.forget then
@@ -554,8 +689,8 @@ end
 -- than R.GUEST_KEEP_S. BotCreate removes an offline bot player that has the name it is asked for, so such a
 -- character does not keep its name from a new one.
 local function spare(e, now)
-    if e.owner == 0 then
-        return false
+    if e.owner == 0 or e.give == 1 then
+        return false -- (2026-12-11: never while its owner's things are still on it)
     end
 
     if e.off == 1 and (e.mate or 0) == 0 then
@@ -966,6 +1101,10 @@ local function handGil(bot, owner, r)
     return gained
 end
 
+R.allowanceOn = function()
+    return type(GetServerVariable) == 'function' and GetServerVariable(R.ALLOW_VAR) == 1
+end
+
 R.maxSkillsOn = function()
     return type(GetServerVariable) == 'function' and GetServerVariable(R.SKILLS_VAR) == 1
 end
@@ -1043,6 +1182,21 @@ local function step(id, e, list, t, cache)
     local bot = row.online and GetPlayerByID(id) or nil
     if not row.online then
         r.applied, r.onlineSince = nil, nil -- (the row is looked at again at its next log in)
+    else
+        r.filled = nil -- (2026-12-11: its squad bag goes into its bags again before its next log in)
+    end
+
+    -- (2026-12-11, recruits' bags) released or set aside: its things go back to its owner once it is offline and its
+    -- owner is in the world (the C++ side refuses while it is online: "out")
+    if e.give == 1 and e.off == 1 and e.owner ~= 0 and not row.online and (e.strip or 0) ~= 1 and t >= (r.giveAt or 0) then
+        local owner = GetPlayerByID(e.owner)
+        if owner then
+            local done = giveBack(owner, id, e, r)
+            r.giveAt = (not done) and (t + R.GIVE_EVERY) or nil
+            if done then
+                return true
+            end
+        end
     end
 
     -- (2026-12-11) a discharged mate's character that was away at its release: it logs in where it last was, its
@@ -1161,6 +1315,15 @@ local function step(id, e, list, t, cache)
         busy = true
         if t >= (r.loginAt or 0) and canArrive(owner) then
             r.loginAt = t + R.LOGIN_EVERY
+            -- (2026-12-11, recruits' bags) world level 3: its squad bag into its own bags first (once per log in)
+            if not r.filled then
+                r.filled = true
+                local okF, whyF = pcall(R.fillBag, owner, id, e)
+                if not okF then
+                    print('[recruits] bags: ' .. tostring(whyF))
+                end
+            end
+
             place(id, owner)
             local ok, why = BotLogin(id)
             if not ok then
@@ -1435,6 +1598,12 @@ R.release = function(player, word)
         e.off, e.out = 1, 0
         -- (2026-12-11) away now: its issued gear and borrowed weapon skills are taken back at a log in of its own (step)
         e.strip = (not bot and row ~= nil and e.built == 1) and 1 or 0
+        -- (2026-12-11, recruits' bags) its things go back into the mate's squad bag (then the trove) once it is offline
+        if e.bag == 1 then
+            e.give, e.gto = 1, e.mate
+            tell(player, string.format('%s gives its things back into its squad bag once it has logged out.', e.name))
+        end
+
         save()
         if R.merits and R.merits.forget then
             pcall(R.merits.forget, id) -- (its sheet for the launcher and the app; the merits stay on its character)
@@ -1870,6 +2039,7 @@ R.enlist = function(player, word)
     if keptId and BotList()[keptId] then
         kept.off, kept.out, kept.built, kept.at, kept.snap = 0, 1, 0, now, snapshot(mate)
         kept.strip = 0 -- (2026-12-11: serving again; its kit puts right what it carries, squad_recruit_kit.lua K.outfit)
+        kept.give = 0  -- (2026-12-11, recruits' bags: what it still carries of its owner's serves it again)
         kept.g, kept.seen, kept.on, kept.mn, kept.lk = guest and 1 or 0, now, ownerName, mateName, lookOf(mate)
         run[keptId] = { tries = 0 }
         save()
@@ -2061,6 +2231,18 @@ R.command = function(player, action, a1, a2, a3, a4)
                 or 'Max skills for recruits is off in this world: they skill up as players do (what they have, they keep).')
         else
             tell(player, 'Max skills for recruits is ' .. (R.maxSkillsOn() and 'ON' or 'off') .. ' in this world (!recruit maxskills on | off, GM).')
+        end
+    elseif action == 'allowance' then
+        -- (2026-12-11, the owner: D3) off by default: at level 3 a recruit uses what you put in its bags
+        local want = string.lower(tostring(a1 or ''))
+        if (want == 'on' or want == 'off') and not isGM(player) then
+            tell(player, 'Only a GM can switch the supplies allowance for recruits on or off.')
+        elseif (want == 'on' or want == 'off') and type(SetServerVariable) == 'function' then
+            SetServerVariable(R.ALLOW_VAR, want == 'on' and 1 or 0)
+            tell(player, want == 'on' and 'Supplies allowance is ON in this world: at gear level 3 a recruit short of gil for its ammunition or tools gets it from its owner.'
+                or 'Supplies allowance is off in this world: at gear level 3 a recruit uses the supplies in its bags.')
+        else
+            tell(player, 'Supplies allowance for recruits is ' .. (R.allowanceOn() and 'ON' or 'off') .. ' in this world (!recruit allowance on | off, GM).')
         end
     elseif action == 'conversion' then
         local want = string.lower(tostring(a1 or ''))

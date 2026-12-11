@@ -1635,10 +1635,31 @@ function P.upkeep(bot, st, leader)
     end
 
     -- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
-    local meal = not bot:hasStatusEffect(xi.effect.FOOD) and carriedKind(bot, 'food', function(have)
-        local e = consume[have]
-        return e and e[1] == 'food' and e[3] or nil
-    end)
+    -- (2026-12-11, recruits' bags) P.foodRule(bot) (squad_recruit_kit.lua): an enlisted mate at world level 3 keeps to
+    -- its squad food settings, { pick = the food it was told to eat (0: none), mode = 0 that food, else any it carries
+    -- / 1 only that food / 2 nothing } (squad_meals.lua M.MODE_*); nil: as any bot
+    local meal = nil
+    if not bot:hasStatusEffect(xi.effect.FOOD) then
+        local okR, rule = pcall(function()
+            return type(P.foodRule) == 'function' and P.foodRule(bot) or nil
+        end)
+        rule = okR and type(rule) == 'table' and rule or nil
+        local pick = rule and (tonumber(rule.pick) or 0) or 0
+        if not (rule and rule.mode == 2) then
+            if pick ~= 0 then
+                meal = carried(bot, function(have)
+                    return have == pick and 1 or nil
+                end)
+            end
+
+            if meal == nil and not (rule and rule.mode == 1 and pick ~= 0) then
+                meal = carriedKind(bot, 'food', function(have)
+                    local e = consume[have]
+                    return e and e[1] == 'food' and e[3] or nil
+                end)
+            end
+        end
+    end
 
     if meal and useCarried(bot, meal) then
         return
