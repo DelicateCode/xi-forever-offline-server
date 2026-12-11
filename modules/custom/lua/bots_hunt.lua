@@ -1333,7 +1333,14 @@ function H.start(bot, st, minutes)
         end
     end
 
+    local okZ, zName = pcall(function()
+        return GetZone(zoneId):getName()
+    end)
+    zName = okZ and zName or ('zone ' .. tostring(zoneId))
     if not camp then
+        -- (2026-12-11: every decision in the log) no monster there it would fight alone (H.soloFit)
+        print(string.format('[bots] %s (Lv%d %s) would hunt alone in %s, but finds no camp with monsters it can take', bot:getName(),
+            lvl, jobOf(bot), zName))
         return false
     end
 
@@ -1341,6 +1348,8 @@ function H.start(bot, st, minutes)
     BotHeal(bot:getID(), false)
     st.life = nil
     st.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = now() + (minutes or rnd(HUNT_MINUTES[1], HUNT_MINUTES[2])) * 60, scanAt = 0, lastHP = 0 }
+    print(string.format('[bots] %s (Lv%d %s) goes hunting alone in %s for %d min (alone it takes up to %s)', bot:getName(), lvl,
+        jobOf(bot), zName, math.floor((st.hunt.untilT - now()) / 60), H.soloCheckCap(bot) >= 3 and 'decent challenge' or 'easy prey'))
     if bot:getZoneID() == zoneId then
         H.moveTo(bot:getID(), camp.x, camp.y, camp.z)
         return false
