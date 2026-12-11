@@ -63,6 +63,8 @@ R.SYNC_EVERY   = 60  -- seconds between two looks at the owner's level cap and w
 R.SETTLE_S     = 4   -- seconds a character is in the world before its row is put on it (its log in is finished first)
 R.STRIP_TRIES  = 10  -- (2026-12-11) failed log ins to give back issued gear before it is tried only every R.STRIP_SLOW_S
 R.STRIP_SLOW_S = 600
+R.RAISED_NEAR  = 10  -- (2026-12-11) yalms: up again this near where it fell is a Raise (no wait), not its Home Point
+R.HOLD_STEP_S  = 30  -- (2026-12-11) a fallen recruit's [Bot]BackAt is put this far ahead at each pass while it waits
 R.ENLIST_VAR   = '[Recruit]Enlistment' -- server variable: 1 = !recruit enlist is allowed in this world
 R.SKILLS_VAR   = '[Recruit]MaxSkills'  -- server variable: 1 = recruits' skills are kept at their caps
 R.CONVERT_VAR  = '[Recruit]Converted'  -- server variable: 1 = the conversion: every squad mate is a recruit in this world
@@ -333,6 +335,57 @@ local function bring(bot, owner)
     else
         bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot, zone)
     end
+end
+
+-- (2026-12-11, the owner) an enlisted mate that fell waits as a squad mate that fell (squad.lua xi.squad.fallenWait:
+-- not while the fight goes on, not before main.SQUAD_FALLEN_WAIT_MIN minutes; a Raise ends the wait). Its fall is
+-- kept in the same char var on the owner, SQUAD_FELL_<mate id>. -> the line to say while it must wait, or nil
+local function fallWait(owner, e)
+    if (e.mate or 0) == 0 or type(xi.squad) ~= 'table' or type(xi.squad.fallenWait) ~= 'function' then
+        return nil
+    end
+
+    local ok, line = pcall(xi.squad.fallenWait, owner, { id = e.mate, name = e.name })
+    return ok and line or nil
+end
+
+-- its fall noted on the owner; up again where it fell (a Raise, its Reraise): no wait, as for a squad mate
+local function noteFall(bot, owner, e, r)
+    if (e.mate or 0) == 0 then
+        return
+    end
+
+    local dead = bot:isDead()
+    if dead and not r.fell then
+        local pos = bot:getPos()
+        r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
+        owner:setCharVar('SQUAD_FELL_' .. e.mate, os.time())
+    elseif not dead and r.fell then
+        local pos, at = bot:getPos(), r.fell
+        r.fell = nil
+        if bot:getZoneID() == at.zone and (pos.x - at.x) ^ 2 + (pos.z - at.z) ^ 2 <= R.RAISED_NEAR ^ 2 then
+            owner:setCharVar('SQUAD_FELL_' .. e.mate, 0)
+        end
+    end
+end
+
+-- after a fall it went to its Home Point: it stays there while it must wait (the bots' own way back, [Bot]BackAt,
+-- included), and comes back once the wait is over. -> true while it waits
+local function heldAfterFall(bot, owner, e, t)
+    if (e.mate or 0) == 0 or bot:isDead() or bot:getZoneID() == owner:getZoneID() then
+        return false
+    end
+
+    if fallWait(owner, e) ~= nil then
+        bot:setCharVar('[Bot]BackAt', t + R.HOLD_STEP_S)
+        return true
+    end
+
+    if bot:getCharVar('[Bot]BackAt') > t then
+        bot:setCharVar('[Bot]BackAt', 0) -- (the squad's wait is over: the bots' own longer one is not kept)
+    end
+
+    return false
 end
 
 -----------------------------------
@@ -1075,6 +1128,10 @@ local function step(id, e, list, t, cache)
         e.seen, e.on, noted = t, plainName(owner:getName()), true
     end
 
+    if bot then
+        pcall(noteFall, bot, owner, e, r) -- (2026-12-11: a fall waits as a squad mate's)
+    end
+
     -- dismissed: out of the party first, then off
     if e.out ~= 1 then
         if not row.online then
@@ -1163,6 +1220,12 @@ local function step(id, e, list, t, cache)
                 r.gil = tonumber(bot:getGil()) or r.gil
             end
         end
+
+        -- (2026-12-11) at its Home Point after a fall (still in the party): it waits there as a squad mate that fell
+        if select(2, pcall(heldAfterFall, bot, owner, e, t)) == true then
+            busy = true
+        end
+
         if t >= (r.syncAt or 0) then
             r.syncAt = t + R.SYNC_EVERY
             local borrowed = R.sync(bot, owner, e)
@@ -1178,6 +1241,12 @@ local function step(id, e, list, t, cache)
     end
 
     busy = true
+    -- (2026-12-11) out of the party after a fall: not brought back while it must wait
+    local okH, held = pcall(heldAfterFall, bot, owner, e, t)
+    if okH and held then
+        return changed
+    end
+
     if bot:getZoneID() ~= owner:getZoneID() then
         if canArrive(owner) and t >= (r.moveAt or 0) then
             r.moveAt = t + R.MOVE_EVERY
@@ -1436,6 +1505,13 @@ R.call = function(player, word)
             return false
         end
 
+        -- (2026-12-11) a mate that fell waits, as a Trust mate does
+        local wait = fallWait(player, e)
+        if wait then
+            tell(player, wait)
+            return false
+        end
+
         e.out = 1
         run[id] = { tries = 0, applied = run[id] and run[id].applied or nil }
         tell(player, string.format('%s is on the way.', e.name))
@@ -1512,12 +1588,12 @@ R.callMate = function(player, mate)
         return false
     end
 
-    local id = linked(player:getID(), mate, false)
+    local id, e = linked(player:getID(), mate, false)
     if not id and R.convertedOn() and not onVenture(player, mate) then
         -- the conversion: a mate that is not a recruit yet becomes one now. When that is refused (it says why: a full
         -- list, no name left, a Mog House), it still comes as the squad mate it is.
         if R.enlist(player, tostring(mate.slot)) then
-            id = linked(player:getID(), mate, false)
+            id, e = linked(player:getID(), mate, false)
         end
     end
 
@@ -1528,6 +1604,17 @@ R.callMate = function(player, mate)
     if onVenture(player, mate) then
         tell(player, string.format('%s is away on a venture.', tostring(mate.name)))
         return true
+    end
+
+    -- (2026-12-11) a mate that fell waits, as a Trust mate does (squad.lua callMate asks xi.squad.fallenWait only after
+    -- this module had its say)
+    local wait = e and fallWait(player, e) or nil
+    if wait then
+        local bot = GetPlayerByID(id)
+        if not (bot and inParty(bot, player)) then
+            tell(player, wait)
+            return true
+        end
     end
 
     R.call(player, tostring(id))
