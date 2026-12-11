@@ -93,13 +93,15 @@ end
 R.STATE_PATH   = R.STATE_PATH or 'modules/custom/lua/squad_recruits_state.lua'
 R.MAX_OWNED    = 18  -- recruits one character may have (your party still has six places); 9 until 2026-12-10, the owner: "we're upping it to 18"
 R.TICK_EVERY   = 5   -- seconds between passes
-R.TICK_BUSY    = 2   -- ... while a recruit is on its way in or out
+R.TICK_BUSY    = 1   -- ... while a recruit is on its way in or out (2 until step 5b: design 9.1, a call in under 3 seconds)
 R.OWNER_GONE_S = 60  -- its owner is not in the world this long: it logs out (a zone change is much shorter)
 R.JOIN_TRIES   = 12  -- passes a called recruit keeps trying to join before it gives up and goes home
 R.LOGIN_EVERY  = 20  -- seconds between two tries to log a called recruit in
 R.MOVE_EVERY   = 15  -- seconds between two tries to bring a called recruit to its owner's area
 R.SYNC_EVERY   = 60  -- seconds between two looks at the owner's level cap and weapon skills, and at the record
-R.SETTLE_S     = 4   -- seconds a character is in the world before its row is put on it (its log in is finished first)
+R.SETTLE_S     = 2   -- seconds a character is in the world before its row is put on it (its log in is finished first;
+                     -- 4 until step 5b. BotLogin logs it in at once, so this waits only for what the log in sets off.
+                     -- Every call writes its times to the log: "[recruits] <name> called: ...")
 R.STRIP_TRIES  = 10  -- (2026-12-11) failed log ins to give back issued gear before it is tried only every R.STRIP_SLOW_S
 R.STRIP_SLOW_S = 600
 R.RAISED_NEAR  = 10  -- (2026-12-11) yalms: up again this near where it fell is a Raise (no wait), not its Home Point
@@ -1804,6 +1806,118 @@ end
 -----------------------------------
 -- one recruit, one pass. True when the saved state changed.
 -----------------------------------
+-----------------------------------
+-- (Squadmates V2 step 5b) how long things take: a call (always, one log line), and the pass (!recruit perf, a GM)
+-----------------------------------
+-- A call: "[recruits] Aldric called: logged in after 0 s, built after 2 s, in your party after 2 s" (design 9.1:
+-- Classic is at once, the aim for New is under 3 seconds). Whole seconds: os.time.
+R.calls = R.calls or {} -- the last calls, newest last: { name, login, built, joined } (seconds after the call)
+R.callDone = function(name, r, t)
+    if not r.calledAt then
+        return
+    end
+
+    local function after(at)
+        return at and string.format('%d s', at - r.calledAt) or '-'
+    end
+
+    print(string.format('[recruits] %s called: logged in after %s, built after %s, in your party after %d s',
+        tostring(name), after(r.loginT), after(r.builtT), t - r.calledAt))
+    table.insert(R.calls, { name = name, login = r.loginT and r.loginT - r.calledAt, built = r.builtT and r.builtT - r.calledAt,
+        joined = t - r.calledAt })
+    while #R.calls > 10 do
+        table.remove(R.calls, 1)
+    end
+
+    r.calledAt, r.loginT, r.builtT = nil, nil, nil
+end
+
+-- The pass (!recruit perf on | off): CPU time of R.tick's work (os.clock), the bot list it reads, how many bodies,
+-- and the perks' reads from the database, summed for a minute and written to the log once a minute.
+R.PERF_EVERY = 60
+R.perf = R.perf or { on = false }
+R.perfStart = function(on)
+    local M = member()
+    R.perf = { on = on and true or false, since = os.time(), passes = 0, cpu = 0, worst = 0, list = 0, bodies = 0,
+        reads0 = (M and M.reads) or 0 }
+end
+
+R.perfLine = function()
+    local p, M = R.perf, member()
+    local passes = math.max(1, p.passes or 0)
+    local secs = math.max(1, os.time() - (p.since or os.time()))
+    return string.format('%d passes in %d s: %.2f ms each on average (the bot list %.2f ms of it), the slowest %.2f ms; '
+        .. '%.1f bodies a pass; %d reads of a GM\'s perk settings from the database (%.1f a minute)',
+        p.passes or 0, secs, (p.cpu or 0) * 1000 / passes, (p.list or 0) * 1000 / passes, (p.worst or 0) * 1000,
+        (p.bodies or 0) / passes, ((M and M.reads) or 0) - (p.reads0 or 0), (((M and M.reads) or 0) - (p.reads0 or 0)) * 60 / secs)
+end
+
+-----------------------------------
+-- (Squadmates V2 step 5b, design 3.3 and 3.4) two perks laid over in the map server's memory, never written
+-----------------------------------
+-- "Level: never above yours". With the perk on, a body whose own level is above its owner's plays at its owner's level,
+-- as Level Sync does (player:levelRestriction: memory only; a change of area or a log in builds it at its own level
+-- again, and the next pass lays the limit over again). A level the game restricts itself (a battlefield's cap, Level
+-- Sync: the effects LEVEL_RESTRICTION and LEVEL_SYNC) is the game's: never touched.
+-- -> true when its level was changed
+R.levelLimit = function(bot, owner, r)
+    if type(bot.levelRestriction) ~= 'function' or type(bot.getJobLevel) ~= 'function' then
+        return false
+    end
+
+    local effect = rawget(xi, 'effect')
+    if type(effect) == 'table' and (bot:hasStatusEffect(effect.LEVEL_RESTRICTION) or bot:hasStatusEffect(effect.LEVEL_SYNC)) then
+        r.lvlCap = nil -- (the game's limit: ours is gone with it, and is laid again once the game's is over)
+        return false
+    end
+
+    local want = 0
+    if perkOn(bot, 'levelLimit') then
+        local own = tonumber(bot:getJobLevel(bot:getMainJob())) or 0
+        local ownerLevel = tonumber(owner:getMainLvl()) or 0
+        if ownerLevel > 0 and own > ownerLevel then
+            want = ownerLevel
+        end
+    end
+
+    local now = tonumber(bot:getMainLvl()) or 0
+    if want > 0 and now == want and r.lvlCap == want then
+        return false -- (laid already)
+    end
+
+    if want == 0 and r.lvlCap == nil then
+        return false -- (nothing of ours to take off)
+    end
+
+    bot:levelRestriction(want)
+    if want > 0 and r.lvlCap == nil then
+        tell(owner, string.format('%s plays at your level (%d) while it is with you.', bot:getName(), want))
+    end
+
+    r.lvlCap = (want > 0) and want or nil
+    return true
+end
+
+-- "Merits: yours replace its own" (3.4). With the perk on, the merits that count for the body are its owner's, read
+-- from the owner while both are in one area (V2BodyMerits, v2_body.cpp; merit.cpp asks for them). Its own merits are
+-- never changed: !recruit merit, the launcher's wishes and the record (squad_recruit_merits.lua) see and spend its own
+-- as before. Off, dismissed, released or offline: its own again.
+-- -> true when the merits that count for it changed
+R.ownerMerits = function(id, bot, owner, r)
+    if type(V2BodyMerits) ~= 'function' then
+        return false
+    end
+
+    local want = (bot and owner and perkOn(bot, 'ownerMerits')) and owner:getID() or 0
+    if want == 0 and r.meritsOf == nil then
+        return false
+    end
+
+    local ok, changed = pcall(V2BodyMerits, id, want)
+    r.meritsOf = (want ~= 0) and want or nil
+    return ok and changed == true
+end
+
 local function step(id, e, list, t, cache)
     local row = list[id]
     if not row then
@@ -1812,6 +1926,10 @@ local function step(id, e, list, t, cache)
 
     local r = run[id] or {}
     run[id] = r
+    -- (step 5b) its owner's merits count for it only while it is called and online: otherwise its own again
+    if r.meritsOf ~= nil and (e.owner == 0 or e.off == 1 or e.out ~= 1 or not row.online) then
+        R.ownerMerits(id, nil, nil, r)
+    end
     local gilSeen = r.gil
     r.gil = nil -- (kept only while it is in its owner's party, below)
     local bot = row.online and GetPlayerByID(id) or nil
@@ -2002,6 +2120,9 @@ local function step(id, e, list, t, cache)
             local ok, why = BotLogin(id)
             if not ok then
                 print(string.format('[recruits] %s could not log in: %s', tostring(e.name), tostring(why)))
+            elseif r.calledAt then
+                r.loginT = t
+                lastTick = 0 -- (step 5b: the next pass is at the next second, not after a whole wait)
             end
         end
 
@@ -2024,6 +2145,7 @@ local function step(id, e, list, t, cache)
             end
 
             r.applied = true
+            r.builtT = r.calledAt and t or nil
             changed = (ok and did) and true or false
         else
             busy = true -- (a few seconds for its log in to finish)
@@ -2047,6 +2169,17 @@ local function step(id, e, list, t, cache)
 
         r.tries = 0
         R.handOver(id, bot, owner, r, gilSeen)
+        -- (step 5b) never above your level; your merits (both laid over in memory, design 3.3)
+        local okL, whyL = pcall(R.levelLimit, bot, owner, r)
+        if not okL then
+            print('[recruits] level limit: ' .. tostring(whyL))
+        end
+
+        local okO, whyO = pcall(R.ownerMerits, id, bot, owner, r)
+        if not okO then
+            print('[recruits] merits: ' .. tostring(whyO))
+        end
+
         -- (2026-12-11) world level 3: its owner pays for its job supplies (squad_recruit_kit.lua K.allowance); that gil
         -- is not its earnings, so it is not handed back at the next look
         if R.kit and R.kit.allowance then
@@ -2113,6 +2246,7 @@ local function step(id, e, list, t, cache)
         r.syncAt = t + R.SYNC_EVERY
         tell(owner, string.format('%s joined your party.', e.name))
         R.sync(bot, owner, e)
+        R.callDone(e.name, r, t)
         return true
     end
 
@@ -2155,7 +2289,10 @@ R.tick = function(t)
     lastTick = t
     busy = false
     chatOwners = {}
+    local perf = R.perf.on and R.perf or nil
+    local c0 = perf and os.clock() or 0
     local list, dirty, cache = BotList(), false, {}
+    local c1 = perf and os.clock() or 0
     local ids = {}
     for id in pairs(st) do
         ids[#ids + 1] = id
@@ -2176,6 +2313,16 @@ R.tick = function(t)
     if dirty or noted then
         noted = false
         save()
+    end
+
+    if perf then
+        local took = os.clock() - c0
+        perf.passes, perf.cpu, perf.list = perf.passes + 1, perf.cpu + took, perf.list + (c1 - c0)
+        perf.worst, perf.bodies = math.max(perf.worst, took), perf.bodies + #ids
+        if t - perf.since >= R.PERF_EVERY then
+            print('[recruits] perf: ' .. R.perfLine())
+            R.perfStart(true)
+        end
     end
 end
 
@@ -2399,7 +2546,9 @@ R.call = function(player, word)
         end
 
         e.out = 1
-        run[id] = { tries = 0, applied = run[id] and run[id].applied or nil }
+        run[id] = { tries = 0, applied = run[id] and run[id].applied or nil,
+            meritsOf = run[id] and run[id].meritsOf or nil, lvlCap = run[id] and run[id].lvlCap or nil,
+            calledAt = os.time() } -- (step 5b: its call is timed, R.callTimes)
         tell(player, string.format('%s is on the way.', e.name))
         return true
     end)
@@ -3016,6 +3165,10 @@ R.setPerk = function(name, want)
     end
 
     SetServerVariable(M.PERK_VAR .. name, (want == 'on' and 1) or (want == 'off' and 2) or 0)
+    if type(M.forget) == 'function' then
+        M.forget() -- (step 5b: the kept answers go, so the change counts at once)
+    end
+
     return true
 end
 
@@ -3123,6 +3276,27 @@ R.command = function(player, action, a1, a2, a3, a4)
             end
 
             tell(player, table.concat(parts, ', ') .. '. (* set by a GM: !recruit perk <name> on | off | preset)')
+        end
+    elseif action == 'perf' then
+        -- (step 5b) how long things take: the last calls, and the recruits' pass measured for a minute (GM)
+        local want = string.lower(tostring(a1 or ''))
+        if (want == 'on' or want == 'off') and not isGM(player) then
+            tell(player, 'Only a GM can measure the recruits\' pass.')
+        elseif want == 'on' or want == 'off' then
+            R.perfStart(want == 'on')
+            tell(player, want == 'on' and 'Measuring the recruits\' pass: a line in the map server\'s log every minute ([recruits] perf), and !recruit perf.'
+                or 'The recruits\' pass is not measured any more.')
+        else
+            if #R.calls == 0 then
+                tell(player, 'No call timed since the server started (!recruit call <Name>).')
+            end
+
+            for _, c in ipairs(R.calls) do
+                tell(player, string.format('%s: logged in after %s, built after %s, in your party after %d s.', c.name,
+                    c.login and (c.login .. ' s') or '-', c.built and (c.built .. ' s') or '-', c.joined))
+            end
+
+            tell(player, R.perf.on and ('The pass: ' .. R.perfLine() .. '.') or 'The pass is not measured (!recruit perf on, GM).')
         end
     elseif action == 'maxskills' then
         -- (step 5) the "Skills" perk, as !recruit perk maxSkills on | off

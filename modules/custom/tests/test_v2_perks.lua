@@ -155,6 +155,7 @@ local bodyModule = load('modules/custom/v2/body.lua')
 local R, K, M, B = xi.recruits, xi.recruits.kit, xi.v2.member, xi.v2.body
 check(type(M) == 'table' and type(B) == 'table' and type(R.rebuild) == 'function' and type(K.settingsHome) == 'function',
     'the V2 pieces are there: xi.v2.member, xi.v2.body, R.rebuild, K.settingsHome')
+M.OVERRIDE_KEEP_S = 0 -- (step 5b: a GM's settings are kept 10 s; these cases change them directly. Section 12 tests the keeping)
 
 -- the world: an owner, a squad mate (id 7, slot 2) and its body (bot 16000020), a bot that is nobody's (16000030)
 local owner = newOwner(21, 'Wildthing')
@@ -329,6 +330,155 @@ serverVars[M.PERK_VAR .. 'sharedGear'] = 1
 check(K.sharedGear(body) == true, 'Gear on: the squad\'s outfit is issued')
 serverVars[M.PERK_VAR .. 'sharedGear'] = 0
 check(M.perk(body, 'supplies') == false, 'Supplies off: the bots\' own supply rules (squad_recruit_kit.lua L.supplyMode)')
+
+-- ------------------------------------------------------------ 9. (step 5b) "Level: never above yours"
+xi.effect = { LEVEL_RESTRICTION = 143, LEVEL_SYNC = 269, HEALING = 2, DISEASE = 31, PLAGUE = 32, CURSE_II = 20 }
+local effects, restricted = {}, {}
+body.hasStatusEffect = function(_, id) return effects[id] == true end
+body.levelRestriction = function(_, n)
+    restricted[#restricted + 1] = n
+    body.restrict = (n ~= 0) and n or nil
+end
+body.getMainLvl = function()
+    local own = (body.jobs[body.main] or { level = 1 }).level
+    return (body.restrict and body.restrict < own) and body.restrict or own
+end
+owner.level = 30
+owner.getMainLvl = function() return owner.level end
+body.jobs[5].level = 40
+local lr = {}
+check(R.levelLimit(body, owner, lr) == false and #restricted == 0, 'off (Normal rules): above its owner, it plays at its own level')
+serverVars[M.PERK_VAR .. 'levelLimit'] = 1
+told = {}
+check(R.levelLimit(body, owner, lr) == true and restricted[1] == 30 and body:getMainLvl() == 30 and lr.lvlCap == 30,
+    'on: at its owner\'s level (40 -> 30), in memory (levelRestriction)')
+check(toldAbout('plays at your level (30)'), '... and its owner is told once')
+check(R.levelLimit(body, owner, lr) == false and #restricted == 1, 'laid already: nothing more at the next pass')
+body.restrict = nil -- (a change of area: built at its own level again)
+check(R.levelLimit(body, owner, lr) == true and restricted[2] == 30, 'after a change of area it is laid again')
+owner.level = 45
+check(R.levelLimit(body, owner, lr) == true and restricted[3] == 0 and body:getMainLvl() == 40 and lr.lvlCap == nil,
+    'its owner went past it: its own level again (the limit taken off)')
+check(R.levelLimit(body, owner, lr) == false and #restricted == 3, 'not above its owner: nothing to do')
+owner.level = 30
+R.levelLimit(body, owner, lr)
+effects[xi.effect.LEVEL_SYNC] = true
+check(R.levelLimit(body, owner, lr) == false and #restricted == 4 and lr.lvlCap == nil, 'Level Sync on it: the game\'s, never touched')
+effects[xi.effect.LEVEL_SYNC] = nil
+serverVars[M.PERK_VAR .. 'levelLimit'] = 0
+body.restrict = 30
+lr.lvlCap = 30
+check(R.levelLimit(body, owner, lr) == true and restricted[#restricted] == 0 and lr.lvlCap == nil, 'the perk off: ours is taken off')
+check(R.levelLimit(stranger, owner, {}) == false, 'an invited bot: never')
+body.jobs[5].level = 34
+
+-- ------------------------------------------------------------ 10. (step 5b) "Merits: yours replace its own"
+local laid = {}
+V2BodyMerits = function(id, ownerId)
+    local was = laid[id] or 0
+    laid[id] = (ownerId ~= 0) and ownerId or nil
+    return was ~= ownerId
+end
+local mr = {}
+check(R.ownerMerits(16000020, body, owner, mr) == false and laid[16000020] == nil, 'off: its own merits')
+serverVars[M.PERK_VAR .. 'ownerMerits'] = 1
+check(R.ownerMerits(16000020, body, owner, mr) == true and laid[16000020] == 21 and mr.meritsOf == 21, 'on: its owner\'s count (V2BodyMerits)')
+serverVars[M.PERK_VAR .. 'ownerMerits'] = 0
+check(R.ownerMerits(16000020, body, owner, mr) == true and laid[16000020] == nil and mr.meritsOf == nil, 'off again: its own')
+check(R.ownerMerits(16000030, stranger, owner, {}) == false and laid[16000030] == nil, 'an invited bot: never')
+-- dismissed: the next pass gives it its own merits back before anything else
+serverVars[M.PERK_VAR .. 'ownerMerits'] = 1
+local runMr = { meritsOf = 21 }
+laid[16000020] = 21
+R.ownerMerits(16000020, nil, nil, runMr)
+check(laid[16000020] == nil and runMr.meritsOf == nil, 'dismissed, released or offline: its own merits again')
+serverVars[M.PERK_VAR .. 'ownerMerits'] = 0
+
+-- ------------------------------------------------------------ 11. (step 5b) "Resting: fast"
+_G.super = function(target, effect) -- the game's (or the era's) healing tick
+    local tick = effect:getTickCount()
+    if tick > 1 then
+        target.hp = math.min(target.maxHP, target.hp + 10 + (tick - 2))
+        target.mp = math.min(target.maxMP, target.mp + 12 + (tick - 2))
+    end
+end
+local restModule = load('modules/custom/v2/rest.lua')
+local tickFn = restModule and restModule.overrides and restModule.overrides['xi.effects.healing.onEffectTick']
+check(type(tickFn) == 'function', 'v2/rest.lua overrides the healing tick')
+xi.mod = { HPHEAL = 1, MPHEAL = 2, CLEAR_MIND = 3 }
+for _, who in ipairs({ body, stranger }) do
+    who.hp, who.mp, who.maxHP, who.maxMP = 100, 50, 1000, 400
+    who.getHP = function() return who.hp end
+    who.getMP = function() return who.mp end
+    who.getMaxHP = function() return who.maxHP end
+    who.getMaxMP = function() return who.maxMP end
+    who.getMod = function() return 0 end
+    who.addHPLeaveSleeping = function(_, n) who.hp = math.min(who.maxHP, who.hp + n) end
+    who.addMP = function(_, n) who.mp = math.min(who.maxMP, who.mp + n) end
+    who.hasStatusEffect = function(_, id) return id == xi.effect.HEALING end
+end
+local function tickOf(n) return { getTickCount = function() return n end } end
+tickFn(body, tickOf(1))
+check(body.hp == 100 and body.mp == 50, 'off: as a player, nothing at the first tick')
+tickFn(body, tickOf(3))
+check(body.hp == 111 and body.mp == 63, 'off: the game\'s amounts (+11 HP, +13 MP at tick 3)')
+serverVars[M.PERK_VAR .. 'fastRest'] = 1
+body.hp, body.mp = 100, 50
+tickFn(body, tickOf(1))
+check(body.hp == 200 and body.mp == 90, 'on: the first tick heals too, a squad mate\'s 10% (100 HP, 40 MP)')
+tickFn(body, tickOf(3))
+check(body.hp == 302 and body.mp == 132, 'on, tick 3: 10% plus 2 for the ticks before (102 HP, 42 MP), the game\'s part included')
+stranger.hp, stranger.mp = 100, 50
+tickFn(stranger, tickOf(3))
+check(stranger.hp == 111 and stranger.mp == 63, 'an invited bot or a player: the game\'s amounts only')
+body.hasStatusEffect = function(_, id) return id == xi.effect.HEALING or id == xi.effect.DISEASE end
+local hpWas = body.hp
+tickFn(body, tickOf(4))
+check(body.hp == hpWas + 12, 'diseased: nothing added to the game\'s tick')
+body.hasStatusEffect = function() return false end
+hpWas = body.hp
+tickFn(body, tickOf(5))
+check(body.hp == hpWas + 13, 'its rest stopped in that tick (an avatar out): nothing added')
+serverVars[M.PERK_VAR .. 'fastRest'] = 0
+
+-- ------------------------------------------------------------ 12. (step 5b, performance) a GM's settings are kept 10 s
+local reads = 0
+GetServerVariable = function(k) reads = reads + 1; return serverVars[k] or 0 end
+M.OVERRIDE_KEEP_S = 10
+M.forget()
+for _ = 1, 50 do
+    M.perk(body, 'supplies')
+end
+
+check(reads == 1, 'fifty questions for one perk: one read from the database (' .. reads .. ')')
+owner.getGMLevel = function() return 1 end
+R.command(owner, 'perk', 'supplies', 'on')
+check(M.perk(body, 'supplies') == true and reads == 2, '!recruit perk: forgotten at once, the change counts at the next question')
+R.command(owner, 'perk', 'supplies', 'preset')
+M.OVERRIDE_KEEP_S = 0
+GetServerVariable = function(k) return serverVars[k] or 0 end
+
+-- ------------------------------------------------------------ 13. (step 5b) a call is timed; the pass can be measured
+logs = {}
+local cr = { calledAt = 1000, loginT = 1000, builtT = 1002 }
+R.callDone('Zelda', cr, 1002)
+check(logs[1] == '[recruits] Zelda called: logged in after 0 s, built after 2 s, in your party after 2 s', 'the call in the log: ' .. tostring(logs[1]))
+check(cr.calledAt == nil and R.calls[#R.calls].joined == 2, '... and kept for !recruit perf')
+check(R.TICK_BUSY == 1 and R.SETTLE_S == 2, 'a call: a pass every second, 2 s after the log in (design 9.1: under 3 s)')
+told = {}
+owner.getGMLevel = function() return 0 end
+R.command(owner, 'perf', 'on')
+check(R.perf.on ~= true and toldAbout('Only a GM'), 'only a GM measures the pass')
+owner.getGMLevel = function() return 1 end
+R.command(owner, 'perf', 'on')
+check(R.perf.on == true, '!recruit perf on')
+R.tick(os.time() + 1)
+check(R.perf.passes >= 1 and R.perfLine():find('passes in', 1, true) ~= nil, 'a pass measured: ' .. R.perfLine())
+told = {}
+R.command(owner, 'perf')
+check(toldAbout('Zelda: logged in after 0 s') and toldAbout('The pass:'), '!recruit perf: the last calls and the pass')
+R.command(owner, 'perf', 'off')
+check(R.perf.on == false, '!recruit perf off')
 
 preset(nil)
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end

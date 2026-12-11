@@ -84,14 +84,33 @@ M.reload = function()
     return M.preset()
 end
 
+-- (step 5b, performance) a GM's settings are read from the database at most every M.OVERRIDE_KEEP_S seconds per perk:
+-- GetServerVariable is one SQL query, and a perk is asked at every pass of every body and at every share of the loot.
+-- !recruit perk (R.setPerk) forgets them at once, so a GM's change is never late.
+M.OVERRIDE_KEEP_S = M.OVERRIDE_KEEP_S or 10
+M.reads = M.reads or 0 -- (!recruit perf: database reads for perks)
+local overrides = {} -- [name] = { value, until }
+
+M.forget = function()
+    overrides = {}
+end
+
 -- what a GM set for one perk: 'on' | 'off' | nil (the preset)
 M.override = function(name)
     if type(GetServerVariable) ~= 'function' then
         return nil
     end
 
-    local ok, v = pcall(GetServerVariable, M.PERK_VAR .. tostring(name))
-    v = ok and tonumber(v) or 0
+    local now = os.time()
+    local kept = overrides[name]
+    local v = (kept and now < kept[2]) and kept[1] or nil
+    if v == nil then
+        local ok, read = pcall(GetServerVariable, M.PERK_VAR .. tostring(name))
+        v = ok and tonumber(read) or 0
+        overrides[name] = { v, now + M.OVERRIDE_KEEP_S }
+        M.reads = M.reads + 1
+    end
+
     return (v == 1 and 'on') or (v == 2 and 'off') or nil
 end
 

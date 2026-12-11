@@ -6388,7 +6388,7 @@ auto CheckAbilityAddtype(CCharEntity* PChar, const CAbility* PAbility) -> bool
             return false;
         }
 
-        if (!(PChar->PMeritPoints->GetMerit(static_cast<xi::Merit>(PAbility->getMeritModID()))->count > 0))
+        if (!(PChar->PMeritPoints->GetMeritCountCounting(static_cast<xi::Merit>(PAbility->getMeritModID())) > 0)) // (XI: Forever Offline, Squadmates V2 step 5b: the merits that count, merit.h)
         {
             return false;
         }

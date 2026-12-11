@@ -5552,7 +5552,7 @@ void AddTraits(CBattleEntity* PEntity, TraitList_t* traitList, uint8 level)
                     {
                         if (PExistingTrait->getMerit() != xi::Merit::None)
                         {
-                            if (PChar->PMeritPoints->GetMerit(PExistingTrait->getMerit())->count == 0)
+                            if (PChar->PMeritPoints->GetMeritCountCounting(PExistingTrait->getMerit()) == 0) // (XI: Forever Offline, Squadmates V2 step 5b: the merits that count, merit.h)
                             {
                                 PEntity->delTrait(PExistingTrait);
                                 break;
@@ -5581,7 +5581,7 @@ void AddTraits(CBattleEntity* PEntity, TraitList_t* traitList, uint8 level)
             // Don't add traits that aren't merited yet
             if (PChar)
             {
-                if (PTrait->getMerit() != xi::Merit::None && PChar->PMeritPoints->GetMerit(PTrait->getMerit())->count == 0)
+                if (PTrait->getMerit() != xi::Merit::None && PChar->PMeritPoints->GetMeritCountCounting(PTrait->getMerit()) == 0) // (XI: Forever Offline, Squadmates V2 step 5b)
                 {
                     add = false;
                 }
