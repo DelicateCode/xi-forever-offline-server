@@ -4537,6 +4537,21 @@ local function callMate(player, mate, opts)
     trust:renameEntity(mate.name, true)
     trust:setLocalVar('SQUAD_ID', mate.id) -- make sure the tag is there after spawning
     trust:setLocalVar('SQUAD_CIPHER', cipherLook) -- (0 = its own look; mounts.lua reads it)
+    -- (2026-12-11, Discord blitz "Preferred WS List - Lost on Dismiss/Call") its preferred weapon skills go on now that the
+    -- call has put on its gear and built its weapon skills (squad_ws_pref.lua). None of them usable: the list is not
+    -- applied, and the player is told once per call.
+    if trust:getLocalVar('SQUAD_WSP_PENDING') == 1 then
+        trust:setLocalVar('SQUAD_WSP_PENDING', 0)
+        local okW, errW = pcall(function()
+            local pref = require('modules/custom/lua/squad_ws_pref')
+            local used, listed = pref.apply(player, trust, mate.id, trust:getMainJob())
+            if listed > 0 and used == 0 and pref.engineReady() then
+                player:printToPlayer(string.format('Squad: %s cannot use any of its preferred weapon skills now (its weapon or level), so it chooses among all of them.',
+                    trust:getPacketName()))
+            end
+        end)
+        if not okW then print('[squad] preferred weapon skills failed for ' .. tostring(mate.name) .. ': ' .. tostring(errW)) end
+    end
     -- (2026-11-30) "Out of combat" rules (the WHM's Protectra) wait until the squad is out: every arrival pushes this a few
     -- seconds on, and mates of one call come CALL_GAP_MS apart, so it holds until the last one is there (gambits_container.cpp)
     player:setLocalVar('SQUAD_SETTLE_UNTIL', os.time() + SQUAD_SETTLE_SECS)
@@ -10304,21 +10319,19 @@ local function squadSpawn(mob)
         -- (job expansion) what the set asks of the squad: managed Sneak/Trick Attack, songs for party roles (squad_jobs.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').analyse(mob, customSet.rules) end)
         -- (2026-12-09, Discord blitz) the mate's preferred weapon skills (squad_ws_pref.lua): "Best" then chooses only among
-        -- the listed ones. None of them usable now: the list is not applied, and the player is told once per call.
+        -- the listed ones. (2026-12-11, Discord blitz "Preferred WS List - Lost on Dismiss/Call") NOT put on here: this runs
+        -- inside the call (SpawnSquadMate), which afterwards puts the gear on and builds the weapon skill list again
+        -- (squad.cpp limitWeaponSkills), so a list put on now was gone at once. Only marked here; the call puts it on
+        -- when SpawnSquadMate is done (squadApplyWsPref, after the call).
         pcall(function()
-            local prefOwner, prefId = mob:getMaster(), mob:getLocalVar('SQUAD_ID')
+            local prefOwner = mob:getMaster()
             -- (2026-12-10) only a called mate here: a character's rule build comes through a proxy table (gambits_member.lua
             -- install), which puts the list on the character itself
-            if type(mob) ~= 'userdata' or prefOwner == nil or prefId == 0 or prefOwner:getObjType() ~= xi.objType.PC then
+            if type(mob) ~= 'userdata' or prefOwner == nil or mob:getLocalVar('SQUAD_ID') == 0 or prefOwner:getObjType() ~= xi.objType.PC then
                 return
             end
 
-            local pref = require('modules/custom/lua/squad_ws_pref')
-            local used, listed = pref.apply(prefOwner, mob, prefId, mob:getMainJob())
-            if listed > 0 and used == 0 and pref.engineReady() then
-                prefOwner:printToPlayer(string.format('Squad: %s cannot use any of its preferred weapon skills now (its weapon or level), so it chooses among all of them.',
-                    mob:getPacketName()))
-            end
+            mob:setLocalVar('SQUAD_WSP_PENDING', 1)
         end)
         -- (pets wholly in Gambits) a job with a pet whose set holds no pet command: said once per call, so a set saved
         -- before pet commands existed does not leave the player wondering where the pet went
