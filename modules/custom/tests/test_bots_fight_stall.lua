@@ -188,6 +188,26 @@ do
     check(H2.leaderFight(nil) == nil and H2.leaderFight({ phase = 'fight' }) == nil, 'no leader state, no target: nothing')
 end
 
+-- 8. H.pullWandered (the 15:22 session: 45 of 57 pull give-ups were a monster that walked off, counted as "no way")
+check(hunt:find("local wandered = h.pullPhase == 'out' and H.pullWandered(bot, h, target)", 1, true) ~= nil,
+    'the pull give-up asks H.pullWandered')
+check(hunt:find('h.skip[h.target] = t + (wandered and H.WANDER_SKIP or 600)', 1, true) ~= nil,
+    'a monster that wandered off is skipped for WANDER_SKIP s only')
+check(hunt:find('h.pullMobAt, h.pullStartAt = best:getPos(), bot:getPos()', 1, true) ~= nil,
+    'the pull remembers where the monster and the puller stood')
+do
+    local wa = assert(hunt:find('\nH%.WANDER_FAR = ', 1), 'H.WANDER_FAR not found')
+    local _, wb = hunt:find('\nfunction H%.pullWandered%(.-\nend\n', wa)
+    local H3 = {}
+    assert((loadstring or load)('local H = ...\n' .. hunt:sub(wa, wb), '=bots_hunt.lua pullWandered'))(H3)
+    local function at(x, z) return { getPos = function() return { x = x, y = 0, z = z } end } end
+    local h = { pullMobAt = { x = 0, z = 54 }, pullStartAt = { x = 0, z = 0 } }
+    check(H3.pullWandered(at(0, 5), h, at(0, 86)), 'the Stink_Bats case: picked at 54, now at 86, the puller walked: wandered off')
+    check(not H3.pullWandered(at(0, 1), h, at(0, 86)), 'the puller did not move: not "wandered", a puller that cannot get out')
+    check(not H3.pullWandered(at(0, 20), h, at(3, 58)), 'the monster is about where it was: no way to it, as before')
+    check(not H3.pullWandered(at(0, 20), {}, at(0, 86)), 'nothing remembered (a monster on the party): as before')
+end
+
 print(string.format('%d passed, %d failed', passed, failed))
 if failed > 0 then
     os.exit(1)
