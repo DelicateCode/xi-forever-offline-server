@@ -264,6 +264,9 @@ custom/lua/xitrove.lua
 # Bot players (step 4): real characters with no game window (bots.cpp needs a rebuild)
 custom/cpp/bots.cpp
 
+# Squadmates V2 (2026-12-11, step 2): V2's own folder is custom/v2. Bot code reaches the squad's shared party services
+# only through xi.v2.party (custom/v2/party.lua, loaded by the bot files with require, so it is not listed here);
+# V1's closed parts are listed in custom/v1_closed.txt
 custom/lua/bots.lua
 custom/lua/bots_caskets.lua
 # Bot players, "Live" (bot-live handoff): these extend the bot modules above through their public tables (L.extend in

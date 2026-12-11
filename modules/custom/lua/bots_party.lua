@@ -2,7 +2,7 @@
 -- FFXI Offline: bot players - playing their job in a party (step 4.3). Used by bots.lua and bots_hunt.lua.
 --
 -- A bot uses the same job profiles as your squad mates (squad.lua: the gambit lists for each job and level,
--- main job + sub job, including your own Gambits sheet rules), read through xi.squad.profileFor. Each line is
+-- main job + sub job, including your own Gambits sheet rules), read through xi.v2.party.profileFor. Each line is
 -- "target / condition / action": cure a party member under 75% HP, Protect whoever lacks it, Provoke when the
 -- monster is not on the tank, Berserk when it is not up, Dia on the target, and so on. The bot checks them in
 -- order (about every 2 seconds) and does the first one that fits, through the same packets a player sends
@@ -11,6 +11,7 @@
 -- targets know Ranged, lowest HP first and a Rule Set's include / exclude roles, as the squad mates' engine does.
 -- Mages that do not melee (WHM, BLM, SMN, BRD) stay behind you instead of running to the monster.
 -----------------------------------
+require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
 local P = {}
 
 local CHECK_EVERY = 2      -- seconds between two decisions
@@ -37,7 +38,7 @@ local function dist2(a, b)
 end
 
 function P.available()
-    return xi.squad ~= nil and type(xi.squad.profileFor) == 'function' and ai ~= nil and ai.c ~= nil
+    return xi.v2.party ~= nil and type(xi.v2.party.profileFor) == 'function' and ai ~= nil and ai.c ~= nil
 end
 
 -----------------------------------
@@ -243,7 +244,7 @@ end
 -- the rules of a Rule Set this bot can use at its jobs and levels (as for a squad mate: R.usableRules), or nil
 local function usableRules(bot, set)
     local R = rulesetsMod()
-    if not R or type(xi.squad) ~= 'table' or type(xi.squad.profileFromRules) ~= 'function' then
+    if not R or type(xi.v2.party) ~= 'table' or type(xi.v2.party.profileFromRules) ~= 'function' then
         return nil
     end
 
@@ -263,7 +264,7 @@ local function buildFromSet(bot, set)
         return nil
     end
 
-    local list = xi.squad.profileFromRules(bot:getMainLvl(), usable)
+    local list = xi.v2.party.profileFromRules(bot:getMainLvl(), usable)
     return #list > 0 and list or nil
 end
 
@@ -461,7 +462,7 @@ local function profileOf(bot)
 
     local key = string.format('%d:%d:%d:%d', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl())
     if not profiles[key] then
-        local ok, list = pcall(xi.squad.profileFor, bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl())
+        local ok, list = pcall(xi.v2.party.profileFor, bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl())
         profiles[key] = (ok and type(list) == 'table') and list or {}
     end
 
@@ -546,12 +547,12 @@ function P.engineDrives(bot, leader)
 
     engineKeys[id] = key
     local chosen = tempProfile(bot) and temp[id] or nil
-    if type(xi.squad.spawnRules) ~= 'function' and chosen then
+    if type(xi.v2.party.spawnRules) ~= 'function' and chosen then
         -- (an older squad.lua: the chosen set the old way)
         bot:removeAllGambits()
         local usable = usableRules(bot, chosen.set)
         if usable then
-            xi.squad.profileFromRules(bot:getMainLvl(), usable, GM.target(bot))
+            xi.v2.party.profileFromRules(bot:getMainLvl(), usable, GM.target(bot))
         end
 
         return true

@@ -26,10 +26,11 @@
 --     get the written line (a question is not a life event; the diary also feeds bots_story's life story).
 --   * AI chatter off: a written line in the bot's persona register (polite / casual / terse, D.persona).
 --   * Both: a typing delay like bots_chat (2 s minimum, 7 characters a second).
---   * A party line a squad mate already took as a request (xi.squad.lineTaken) is left alone, as bots.lua does.
+--   * A party line a squad mate already took as a request (xi.v2.party.lineTaken) is left alone, as bots.lua does.
 -- Logs: grep "[bots-live] jobtalk".
 -----------------------------------
 local L = require('modules/custom/lua/bots_live')
+require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
 if L.jobtalkInstalled then
     return
 end
@@ -2808,8 +2809,8 @@ if type(partyOrder) == 'function' then
         lineSeq = lineSeq + 1
         local rest = { ... }
         local taken = false
-        if xi.squad and type(xi.squad.lineTaken) == 'function' then
-            local okT, tk = pcall(xi.squad.lineTaken, player, text)
+        if xi.v2.party and type(xi.v2.party.lineTaken) == 'function' then
+            local okT, tk = pcall(xi.v2.party.lineTaken, player, text)
             taken = okT and tk
         end
 

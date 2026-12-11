@@ -33,6 +33,7 @@
 -- In party chat: "follow" / "stay" / "attack" (your target) / "stop".
 -----------------------------------
 require('modules/module_utils')
+require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
 pcall(require, 'modules/custom/lua/nav_guard') -- (xi.navguard: keeps units out of walls, nav_guard.lua)
 -----------------------------------
 local m = Module:new('bot_players') -- (module names need 5+ letters)
@@ -736,13 +737,13 @@ end
 
 -- a line a bot says in your party reaches your squad mates too (squad.lua: they hear it, may answer, remember it)
 local function toSquad(bot, text)
-    if not (xi.squad and xi.squad.onBotSay) then
+    if not (xi.v2.party and xi.v2.party.onBotSay) then
         return
     end
 
     for _, member in pairs(bot:getParty() or {}) do
         if member:getObjType() == xi.objType.PC and not BotIsBot(member:getID()) then
-            pcall(xi.squad.onBotSay, member, bot:getName(), text)
+            pcall(xi.v2.party.onBotSay, member, bot:getName(), text)
         end
     end
 end
@@ -854,11 +855,11 @@ local CAMP_PULL_GIVE_UP = 120  -- seconds before a pull that went nowhere is dro
 local CAMP_PULL_FLEE_HP = 40
 
 local function campOf(leader)
-    if not (xi.squad and xi.squad.campInfo) then
+    if not (xi.v2.party and xi.v2.party.campInfo) then
         return nil
     end
 
-    local ok, c = pcall(xi.squad.campInfo, leader)
+    local ok, c = pcall(xi.v2.party.campInfo, leader)
     return ok and c or nil
 end
 
@@ -1111,15 +1112,15 @@ local function campPullTurn(bot, st, leader, c)
             return false
         end
 
-        local mob = xi.squad.campPickFor and xi.squad.campPickFor(leader)
+        local mob = xi.v2.party.campPickFor and xi.v2.party.campPickFor(leader)
         if not mob then
             st.pullNext = t + 5
             return false
         end
 
         st.pull = { mob = mob:getID(), since = t, phase = 'go' }
-        if xi.squad.campCountPull then
-            pcall(xi.squad.campCountPull, leader)
+        if xi.v2.party.campCountPull then
+            pcall(xi.v2.party.campCountPull, leader)
         end
 
         chat(bot, 4, ({ 'pulling ' .. mob:getName(), 'getting one', 'brb with a ' .. mob:getName(), 'pull incoming soon' })[math.random(1, 4)])
@@ -1559,8 +1560,8 @@ think = function(bot, token)
     then
         -- (2026-12-06, parity audit gap 8) the camp (or none) on the bot, as squad.lua campApply puts it on a mate: the
         -- engine's camp reach (InCampOrRoaming) reads it
-        if type(xi.squad.campApply) == 'function' then
-            pcall(xi.squad.campApply, leader, bot)
+        if type(xi.v2.party.campApply) == 'function' then
+            pcall(xi.v2.party.campApply, leader, bot)
         end
 
         -- (2026-12-06, parity audit gap 9) Actions OFF for this bot (every switch off: SQUAD_IDLE, squad_actions.lua): it stops
@@ -1784,7 +1785,7 @@ think = function(bot, token)
                 else
                     -- (2026-11-18, Impending Descent: at camp they never sat) they also sit when you /heal, and when a
                     -- little low (the same as away from camp); a last step towards the spot no longer keeps them up
-                    local restOn = not (xi.squad and xi.squad.campRestOn) or xi.squad.campRestOn(leader)
+                    local restOn = not (xi.v2.party and xi.v2.party.campRestOn) or xi.v2.party.campRestOn(leader)
                     local low = bot:getHPP() < 80 or (bot:getMaxMP() > 0 and bot:getMPP() < 75)
                     -- (2026-11-22, K-Andy) with you at camp too: full or not, it sits while you /heal
                     if
@@ -2453,8 +2454,8 @@ xi.bots.lsChat = function(player, text)
     end
 
     -- (2026-11-22) your squad mates on the linkshell hear it too (squad_shell.lua)
-    if not BotIsBot(player:getID()) and type(xi.squad) == 'table' and type(xi.squad.shell) == 'table' then
-        local okShell, err = pcall(xi.squad.shell.onPlayerChat, player, text or '')
+    if not BotIsBot(player:getID()) and type(xi.v2.party) == 'table' and type(xi.v2.party.shell) == 'table' then
+        local okShell, err = pcall(xi.v2.party.shell.onPlayerChat, player, text or '')
         if not okShell then
             print('[squad] linkshell chat: ' .. tostring(err))
         end
@@ -3528,7 +3529,7 @@ local function spellRequest(player, text)
     -- (v0.3.3, G10) apostrophes disappear, the way the squad mates read a line ("Mage's Ballad" is MAGES_BALLAD; before it was the key MAGE'S_BALLAD)
     local lowered, wordPattern = string.lower(text or ''), "[%a']+"
     if
-        xi.squad ~= nil and xi.squad.requestsOn ~= nil and xi.squad.requestsOn(player)
+        xi.v2.party ~= nil and xi.v2.party.requestsOn ~= nil and xi.v2.party.requestsOn(player)
     then
         lowered, wordPattern = lowered:gsub("'", ''), '%a+'
     end
@@ -3592,7 +3593,7 @@ local function spellRequest(player, text)
     local group = rest == 'all' or rest == 'us' or rest == 'everyone' or rest == 'everybody' or rest == 'party' or rest == 'group'
 
     -- (v0.3.3, G1/G16) a squad mate took this request (or the same one is on its way): one answerer, one cast
-    local squad = xi.squad
+    local squad = xi.v2.party
     if
         squad ~= nil and
         squad.requestTaken ~= nil and
@@ -3920,7 +3921,7 @@ end
 
 xi.bots.partyOrder = function(player, text)
     -- (v0.3.3, G1) a line a squad mate already took is not answered a second time, by a spell request or by chatter
-    if xi.squad ~= nil and xi.squad.lineTaken ~= nil and xi.squad.lineTaken(player, text) then
+    if xi.v2.party ~= nil and xi.v2.party.lineTaken ~= nil and xi.v2.party.lineTaken(player, text) then
         return
     end
 
@@ -3953,7 +3954,7 @@ xi.bots.partyOrder = function(player, text)
 
     -- (v0.3.3, G18) every bot obeys, one of them answers: five "k, following" for one "follow" was five lines for one order
     local answered = false
-    local oneVoice = xi.squad ~= nil and xi.squad.requestsOn ~= nil and xi.squad.requestsOn(player)
+    local oneVoice = xi.v2.party ~= nil and xi.v2.party.requestsOn ~= nil and xi.v2.party.requestsOn(player)
     for _, member in pairs(player:getParty() or {}) do
         local id = member:getID()
         if member:getObjType() == xi.objType.PC and BotIsBot(id) then

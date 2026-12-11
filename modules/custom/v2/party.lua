@@ -1,0 +1,60 @@
+-----------------------------------
+-- Squadmates V2: the party services (Squadmates V2 design, sections 4.2 and 4.3)
+--
+-- modules/custom/v2 is V2's own home. Invited bots are on V2 from the first day, so bot code (bots.lua, bots_*.lua,
+-- bot_*.lua) and every file in this folder reach the squad's shared party services ONLY through xi.v2.party, never
+-- through xi.squad directly. What a party with V1 squad mates and invited bots needs in common stays one copy in the
+-- squad files; this table is the door to it, and SHARED below is the whole list:
+--   the camp and who pulls      campInfo, campPickFor, campApply, campRestOn, campCountPull
+--   who answers a request       lineTaken, requestsOn, requestTaken
+--   passing on chat             onBotSay, shell
+--   a Rule Set into rules       spawnRules, profileFor, profileFromRules
+-- (Attack and party orders, xi.bots.squadOrder / partyOrder, are bot code already; exp sharing is the squad's own.)
+--
+-- Loaded by the bot files: require('modules/custom/v2/party') (not through init.txt, so there is one copy).
+-- A name is looked up in xi.squad when it is used, so the load order does not matter and a world without the squad
+-- module simply gets nil (as the old "xi.squad and xi.squad.x" checks did). A name that is not on the list also gives
+-- nil, with one line in the log: adding to the list is a decision (modules/custom/tests/test_v2_boundaries.lua checks
+-- that V2 code uses no other name, no closed V1 part and never asks whether a member is a squad mate).
+-----------------------------------
+xi = xi or {}
+xi.v2 = xi.v2 or {}
+
+xi.v2.SHARED =
+{
+    campInfo         = true,
+    campPickFor      = true,
+    campApply        = true,
+    campRestOn       = true,
+    campCountPull    = true,
+    lineTaken        = true,
+    requestsOn       = true,
+    requestTaken     = true,
+    onBotSay         = true,
+    shell            = true,
+    spawnRules       = true,
+    profileFor       = true,
+    profileFromRules = true,
+}
+
+local warned = {}
+
+xi.v2.party = setmetatable({}, {
+    __index = function(_, name)
+        if not xi.v2.SHARED[name] then
+            if not warned[name] then
+                warned[name] = true
+                print(string.format('[v2] xi.v2.party.%s is not a shared party service (modules/custom/v2/party.lua)', tostring(name)))
+            end
+
+            return nil
+        end
+
+        local squad = rawget(xi, 'squad')
+        return type(squad) == 'table' and squad[name] or nil
+    end,
+
+    __newindex = function(_, name)
+        error('xi.v2.party is read only (' .. tostring(name) .. '): the services live in the squad files', 2)
+    end,
+})
