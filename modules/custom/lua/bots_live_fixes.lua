@@ -738,6 +738,26 @@ then
     end
 
     L.restockSupplies = restockSupplies
+
+    -- (2026-12-11) what a bot in a player's party buys before gear, when it is sent shopping or stands in a town: its
+    -- supplies, then the scrolls and dice it is missing (bots_party.lua P.buyScrolls: until now only bots on their own
+    -- bought them). Returns how many spells and rolls it learned.
+    function L.buyEssentials(bot)
+        pcall(restockSupplies, bot)
+        local okP, P = pcall(require, 'modules/custom/lua/bots_party')
+        if not okP or type(P) ~= 'table' or type(P.buyScrolls) ~= 'function' then
+            return 0
+        end
+
+        local okB, n = pcall(P.buyScrolls, bot)
+        n = okB and tonumber(n) or 0
+        if n > 0 then
+            L.log('scrolls', string.format('%s bought and learned %d spells or rolls', bot:getName(), n))
+        end
+
+        return n
+    end
+
     L.extend(GR, 'check', 'fixes', function(check, bot, ...)
         pcall(restockSupplies, bot)
         return check(bot, ...)
