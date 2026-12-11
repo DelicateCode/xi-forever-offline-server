@@ -8,6 +8,7 @@ local M = {}
 
 xi = xi or {}
 xi.squad = xi.squad or {}
+pcall(require, 'modules/custom/v2/member') -- (Squadmates V2 step 3) where a squad mate body's settings live
 
 -- (moved from squad.lua, review #68 S5)
 -- the record a gambit-engine member stands as in the squad's settings commands and the Gambits editor: a bot player of the
@@ -48,7 +49,15 @@ xi.squad.extraMembers = function(player)
     local bots = {}
     for _, m in pairs(player:getParty() or {}) do
         -- (bots only: another real character's id could name a mate's settings, and its engine reads its own as "me")
-        if m:getID() ~= player:getID() and BotIsBot and BotIsBot(m:getID()) then
+        -- (Squadmates V2 step 3) not the body of one of the player's own squad mates: its card is listed already, and
+        -- its settings live on the card (xi.v2.member.settingsId), so a second entry would edit nothing
+        local v2 = rawget(xi, 'v2')
+        local ownerId = nil
+        if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.cardOf) == 'function' then
+            ownerId = select(2, v2.member.cardOf(m))
+        end
+
+        if m:getID() ~= player:getID() and BotIsBot and BotIsBot(m:getID()) and ownerId ~= player:getID() then
             bots[#bots + 1] = m
         end
     end
@@ -113,7 +122,14 @@ local FORWARD =
 
 -- the id the player's squad settings for member live under: its character id, or xi.squad.MEMBER_ID_ME for the player itself
 -- (a player's character id can equal a mate's id); the character id when squad.lua is older
+-- (Squadmates V2 step 3) a squad mate's body: its card's id (xi.v2.member.settingsId), so the card and the body read
+-- one set of settings and nothing is copied between the two ids
 function M.memberId(member, leader)
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.settingsId) == 'function' then
+        return v2.member.settingsId(member, leader)
+    end
+
     if type(xi.squad.memberId) == 'function' then
         return xi.squad.memberId(member, leader)
     end

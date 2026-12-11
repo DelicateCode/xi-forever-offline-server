@@ -222,6 +222,7 @@ auto weaponMaxHit(const uint16 itemId) -> uint8
     return 1;
 }
 
+// V1 BEGIN: spawning a squad mate as a Trust: its outfit, its stats, its weapon skills (closed: serious fixes only, see modules/custom/v1_closed.txt)
 // Applies a squad mate's outfit stats: item modifiers and the main hand weapon.
 // (How the mate looks is set before spawning, see spawnSquadMate.)
 void applyEquipment(CTrustEntity* PTrust, const sol::table& equip)
@@ -710,6 +711,7 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
 
     ShowInfo("[SQUAD] %s: weapon skills like a player's (skill type %u, ranged %u): %s", PTrust->getName(), static_cast<unsigned>(weaponType), static_cast<unsigned>(rangedType), kept.empty() ? "none yet" : kept.c_str());
 }
+// V1 END: spawning a squad mate as a Trust: its outfit, its stats, its weapon skills
 
 // (2026-12-09, Discord blitz: Weapon Skill Priority List) SquadPreferWeaponSkills(mate, { id, id, ... }) -> used
 // The called squad mate's weapon skills are built again for the weapon it holds now (as a call does), then cut down to the
@@ -1481,6 +1483,7 @@ auto buildStarterGear(const uint32 job) -> sol::table
     return gear;
 }
 
+// V1 BEGIN: a squad Trust's pet, dismissal, look, weapon skill set and level sync (closed: serious fixes only, see modules/custom/v1_closed.txt)
 // ---- Pets: a squad mate's wyvern or avatar (the game's pet code is used as it is) ----
 
 auto toSquadMate(CLuaBaseEntity* mate) -> CTrustEntity*
@@ -1670,6 +1673,7 @@ void squadPetAttack(CLuaBaseEntity* mate, CLuaBaseEntity* target)
 
     petutils::AttackTarget(PTrust, PTarget);
 }
+// V1 END: a squad Trust's pet, dismissal, look, weapon skill set and level sync
 
 // ---- Spells ----
 
@@ -1743,6 +1747,7 @@ auto spellResultName(const SpellCastResult result) -> const char*
     }
 }
 
+// V1 BEGIN: a squad Trust casting a spell asked for in party chat (closed: serious fixes only, see modules/custom/v1_closed.txt)
 // Asks one squad mate to cast a spell: beneficial spells go on the player (or on the party member named in the chat,
 // e.g. "Kasumi cure Momo"), attack and debuff spells on their enemy
 auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const xi::Spell spellId, CBattleEntity* PNamed = nullptr) -> SpellCastResult
@@ -1906,6 +1911,7 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const xi::Spell spel
 
     return SpellCastResult::Busy;
 }
+// V1 END: a squad Trust casting a spell asked for in party chat
 
 // Party chat is also handed to Lua (xi.squad.onPartyChat), where it goes to the squad-chat sidecar and comes back
 // as in-character lines in party chat. The message itself is never blocked or changed.
@@ -2009,6 +2015,7 @@ auto squadOwnerMerit(CLuaBaseEntity* player, const uint16 meritId) -> int32
     return static_cast<int32>(ownerMeritCount(PChar, meritId));
 }
 
+// V1 BEGIN: a squad Trust using a job ability asked for in party chat (closed: serious fixes only, see modules/custom/v1_closed.txt)
 // Asks one squad mate to use a job ability: self abilities on themselves, enemy abilities on your enemy, the rest on you
 auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbility) -> SpellCastResult
 {
@@ -2058,6 +2065,7 @@ auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbilit
 
     return controller->Ability(PTarget->entityId(), PAbility->getID()) ? SpellCastResult::Cast : SpellCastResult::Busy;
 }
+// V1 END: a squad Trust using a job ability asked for in party chat
 
 // Lua: SquadUseAbility(player, mate, abilityId) -> result name (used to try again while the mate is busy)
 auto squadUseAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 abilityId) -> std::string

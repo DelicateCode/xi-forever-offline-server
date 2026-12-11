@@ -3,6 +3,8 @@
 -- What an ENLISTED squad mate brings to its character, so that it plays as the mate you set up and not as a bot
 -- player off the shelf:
 --
+--   (Squadmates V2 step 3: the settings below are no longer copied. The body reads its card's settings itself,
+--   xi.v2.member.settingsId; K.settingsHome moves what an older server left under the character id home once.)
 --   * its settings: the owner's variables that are named for the mate (SQUAD_<LETTERS>_<mate id>[_<n>], the co-op
 --     passport's own rule, launcher_passport.py MATE_VAR) are kept the same as the ones with its character id, which is
 --     where a bot player's rules and settings are read (gambits_member.lua): its Rule Set choice per job, weapon skill
@@ -16,13 +18,29 @@
 --     outfit changes, pieces it no longer wears are taken back too.
 --   * ammunition that does not run out: the ammunition of its outfit is issued as a full stack and filled up again; and
 --     EVERY recruit (a recruited bot player too) gets its job supplies free and topped up in the field (ammunition,
---     ninja tools, cards), whatever the owner's "!bots supplies" says.
+--     ninja tools, cards), whatever the owner's "!bots supplies" says (world gear levels 1 and 2; level 3: below).
 --   * its automaton: a Puppetmaster's frame, head and attachments are the squad setup of the mate (squad_puppet.lua,
 --     the Squads menu's Automaton view and the launcher's Automaton page), not a bot's own random build.
 -- A Beastmaster needs nothing here: a bot calls a jug pet for its level, or the one a rule names, without a jug item.
 --
 -- NOT here: gear of world gear level 3 (the squad bag's real items; that outfit is left to a later stage), and the
 -- mate's body size.
+-- (2026-12-11) World level 3, "nothing is free" (squad_bags.lua B.worldOn): nothing is issued, and pieces issued
+-- before are taken back. At level 3 the mate's squad_equip lists pieces that lie in its bag (squad_bag_gear.lua), so
+-- issuing them made free copies while the originals stayed in the bag. Until the bag reaches recruits, a recruit at
+-- level 3 is dressed by the bots' own lists, as any bot player, and buys its job supplies ('stocked', not 'free').
+-- Its owner pays for those supplies (the owner, 2026-12-11): the gil a recruit earns in its owner's party goes to the
+-- owner (squad_recruits.lua handGil), so when it cannot afford its next stack of ammunition or tools, what it lacks
+-- comes from its owner's purse (K.allowance). Gear it buys with its own gil, as before.
+-- (2026-12-11, recruits' bags; recruit-bags-s1-plan-2026-12-11.md) Since the bags reach recruits: at level 3 an enlisted
+-- mate's squad bag goes into its character's own inventory and Mog Wardrobes (squad_recruits.lua R.fillBag), so the
+-- outfit of its squad gear is PUT ON from what it carries (K.wear: nothing issued, nothing bought; a piece it does not
+-- carry is named to its owner once). Such a recruit (K.owned) carries its owner's things: the bots' own selling,
+-- trashing, storing in the Mog Safe or Case and gear shopping leave it alone, it eats as the mate's food settings say
+-- (bots_party.lua P.foodRule), and the allowance below is a world switch, off by default (!recruit allowance on|off).
+-- (2026-12-11) A piece the character had already when the outfit wanted it (its starting gear) is marked 3: at
+-- release, a job change or level 3 it is only taken off, never deleted. An issued piece is deleted as many times as
+-- it was issued ([RN]<item id>), not every copy the character has.
 --
 -- Wiring: one init.txt line after custom/lua/squad_recruits.lua; squad_recruits.lua calls xi.recruits.kit.pass (after a
 -- mate's row was put on its character, and at each look) and .leave (release); bots_pets.lua asks .automaton (one
@@ -38,7 +56,11 @@ local R = xi.recruits
 R.kit = R.kit or {}
 local K = R.kit
 
-K.GEAR_PREFIX = '[RG]'             -- bot var [RG]<item id> = 1 an issued piece, 2 issued ammunition (a stack)
+K.GEAR_PREFIX = '[RG]'             -- bot var [RG]<item id> = 1 an issued piece, 2 issued ammunition (a stack),
+                                   -- 3 (2026-12-11) a piece it had already: the outfit's while it serves, never deleted
+K.COUNT_PREFIX = '[RN]'            -- (2026-12-11) bot var [RN]<item id> = how many of a piece (kind 1) were issued
+K.ALLOWANCE_MAX = 30000            -- (2026-12-11) the most gil one hand-out for supplies takes from the owner
+K.SHORT_TELL_S  = 600              -- (2026-12-11) an owner who cannot pay is told at most this often per recruit
 K.AMMO_STACK  = 99
 K.AMMO_LOW    = 50                 -- issued ammunition is filled up again below this
 K.NOT_MATE    = { SQUAD_FOODU_ = true, SQUAD_FOODX_ = true, SQUAD_FOODD_ = true, SQUAD_BLUB_ = true, -- (not mate ids)
@@ -52,6 +74,16 @@ local function tell(player, text)
     if type(R.tell) == 'function' then
         R.tell(player, text)
     end
+end
+
+-- (2026-12-11) is this world at gear level 3, "nothing is free"? (squad_bags.lua; no bags module: not level 3)
+K.levelThree = function()
+    local ok, on = pcall(function()
+        local B = require('modules/custom/lua/squad_bags')
+        return type(B) == 'table' and type(B.worldOn) == 'function' and B.worldOn() == true
+    end)
+
+    return ok and on == true
 end
 
 -----------------------------------
@@ -158,12 +190,35 @@ K.settingsOut = function(owner, botId, mateId)
 end
 
 -- before it leaves (a dismissal): what was changed for the recruit since the last look still reaches the mate
+-- (Squadmates V2 step 3: nothing is copied any more, see K.settingsHome; kept for a caller from before)
 K.settle = function(botId, owner, mateId)
     if seen[botId] ~= nil then
         return K.syncVars(owner, botId, mateId)
     end
 
     return 0
+end
+
+-- (Squadmates V2 step 3, design 5.1: "reads them directly, no second set") The body reads its card's settings itself
+-- (xi.v2.member.settingsId: bots_party.lua, gambits_member.lua), so nothing is copied between the two ids any more.
+-- What still lies under the character id (written by a server from before this) goes home to the card once per stay:
+-- a setting the card does not have is moved over, one the card has is kept as the card says; then the character id's
+-- copy is removed. -> how many variables were written
+K.settingsHome = function(owner, botId, mateId)
+    local mate, bot = sides(owner, mateId, botId)
+    local n = 0
+    for key, value in pairs(bot) do
+        if (mate[key] or 0) == 0 then
+            owner:setCharVar(nameOf(key, mateId), value)
+            n = n + 1
+        end
+
+        owner:setCharVar(nameOf(key, botId), 0)
+        n = n + 1
+    end
+
+    seen[botId] = nil
+    return n
 end
 
 -- its character logged out: the next look is a first look again
@@ -236,30 +291,46 @@ end
 
 -- every copy it has of an issued item is taken back (off first)
 local function takeBack(bot, id)
+    local kind = bot:getCharVar(K.GEAR_PREFIX .. id)
     for _, slot in ipairs(K.SLOTS) do
         if bot:getEquipID(slot) == id then
             pcall(bot.unequipItem, bot, slot)
         end
     end
 
+    -- (2026-12-11) a piece it had already (3) stays its own; an issued piece goes as many times as it was issued (a
+    -- mark from before [RN]: every copy, as before); issued ammunition (2) goes whole
+    local count = bot:getCharVar(K.COUNT_PREFIX .. id)
+    local left = math.huge
+    if kind ~= 2 and count > 0 then
+        left = count
+    elseif kind == 3 then
+        left = 0
+    end
     for _ = 1, 20 do -- (a piece may sit in more than one bag)
         local loc = whereIs(bot, id)
         local have = tonumber(bot:getItemCount(id)) or 0
-        if not loc or have <= 0 then
+        if left <= 0 or not loc or have <= 0 then
             break
         end
 
-        local ok, done = pcall(bot.delItem, bot, id, have, loc)
-        if not ok or not done then
+        local n = math.min(have, left)
+        local ok, done = pcall(bot.delItem, bot, id, n, loc)
+        if ok and done then
+            left = left - n
+        else
             -- (not that many in this one bag: one at a time)
             ok, done = pcall(bot.delItem, bot, id, 1, loc)
             if not ok or not done then
                 break
             end
+
+            left = left - 1
         end
     end
 
     bot:setCharVar(K.GEAR_PREFIX .. id, 0)
+    bot:setCharVar(K.COUNT_PREFIX .. id, 0)
 end
 
 -- The mate's outfit on its character. full: every slot is looked at (its log in, a job change); else only what is
@@ -306,16 +377,25 @@ K.outfit = function(bot, mate, full)
                     changed = true
                 end
             else
+                local given = 0
                 for _ = 1, add do -- (a piece does not stack: one at a time)
-                    pcall(bot.addItem, bot, id, 1)
+                    if pcall(bot.addItem, bot, id, 1) then
+                        given = given + 1
+                    end
                 end
 
-                bot:setCharVar(K.GEAR_PREFIX .. id, 1)
+                -- (2026-12-11) how many were issued, on top of what it had (its own copies stay its own)
+                if have[id] ~= 3 then
+                    bot:setCharVar(K.GEAR_PREFIX .. id, 1)
+                end
+
+                bot:setCharVar(K.COUNT_PREFIX .. id, bot:getCharVar(K.COUNT_PREFIX .. id) + given)
                 changed = true
             end
         elseif have[id] == nil and count > 0 then
-            -- (it had one already, its starting gear: from now on it is the outfit's, and goes with it)
-            bot:setCharVar(K.GEAR_PREFIX .. id, stack and 2 or 1)
+            -- (it had one already, its starting gear: the outfit's while it serves; 2026-12-11: marked 3, it is only
+            -- taken off at release, never deleted)
+            bot:setCharVar(K.GEAR_PREFIX .. id, stack and 2 or 3)
         end
     end
 
@@ -348,6 +428,47 @@ K.strip = function(bot)
     end
 
     return n
+end
+
+-- (2026-12-11, recruits' bags) an enlisted mate whose own bags hold its owner's things (world level 3)
+local function owned(bot)
+    local ok, id = pcall(bot.getID, bot)
+    if not ok or type(R.bagOf) ~= 'function' or type(R.ownerOf) ~= 'function' or type(R.mateOf) ~= 'function' then
+        return false
+    end
+
+    local mateId, ownerId = R.mateOf(id), R.ownerOf(id)
+    return mateId ~= nil and ownerId ~= nil and R.bagOf(ownerId, mateId) == id
+end
+K.owned = owned
+
+-- (2026-12-11, recruits' bags) the outfit put on from what it carries; nothing issued. full: every slot (its log in, a
+-- job change); else the ranged and ammunition slots are left alone while something is worn there. -> changed, how many
+-- pieces of the outfit it does not carry
+K.wear = function(bot, want, full)
+    local changed, missing = false, 0
+    for _, slot in ipairs(K.SLOTS) do
+        local id = want[slot]
+        if id then
+            local worn = bot:getEquipID(slot)
+            local leave = not full and worn ~= 0 and (slot == K.RANGED or slot == K.AMMO)
+            if worn ~= id and not leave then
+                local loc = whereIs(bot, id)
+                if loc ~= nil then
+                    pcall(bot.equipItem, bot, id, loc, slot)
+                end
+
+                -- (none, or its only copy is worn in another slot: a second ring, a second earring)
+                if bot:getEquipID(slot) == id then
+                    changed = true
+                else
+                    missing = missing + 1
+                end
+            end
+        end
+    end
+
+    return changed, missing
 end
 
 -----------------------------------
@@ -416,20 +537,109 @@ K.automaton = function(bot)
 end
 
 -----------------------------------
+-- (2026-12-11, the owner: option c) world level 3: its owner pays for its job supplies. When it cannot afford its next
+-- stack of ammunition or tools (bots_live_fixes.lua L.supplyNeed: what it lacks, its keep-back included), that much
+-- goes from the owner's purse to it; it buys them itself in town, as any bot player. -> gil handed over
+-----------------------------------
+local short = {} -- [bot id] = os.time() its owner was last told it could not pay
+
+K.allowance = function(bot, owner)
+    -- (2026-12-11, the owner: D3) a world switch, off by default: a recruit uses what is in its bags
+    if not K.levelThree() or not owner or type(R.allowanceOn) ~= 'function' or not R.allowanceOn() then
+        return 0
+    end
+
+    local okL, L = pcall(require, 'modules/custom/lua/bots_live')
+    if not okL or type(L) ~= 'table' or type(L.supplyNeed) ~= 'function' then
+        return 0
+    end
+
+    local okN, need = pcall(L.supplyNeed, bot)
+    local gil = (okN and type(need) == 'table') and math.min(tonumber(need.gil) or 0, K.ALLOWANCE_MAX) or 0
+    if gil <= 0 then
+        return 0
+    end
+
+    local id = bot:getID()
+    local what = need.what == 'ammo' and 'ammunition' or 'ninja tools'
+    if (tonumber(owner:getGil()) or 0) < gil or owner:delGil(gil) ~= true then
+        if os.time() - (short[id] or 0) >= K.SHORT_TELL_S then
+            short[id] = os.time()
+            tell(owner, string.format('%s needs %d gil for its %s, and you do not have it.', bot:getName(), gil, what))
+        end
+
+        return 0
+    end
+
+    bot:addGil(gil)
+    short[id] = nil
+    tell(owner, string.format('%s: %d gil from you for its %s.', bot:getName(), gil, what))
+    return gil
+end
+
+-----------------------------------
 -- called by squad_recruits.lua
 -----------------------------------
 local told = {} -- [bot id] = true: its owner was told once that its bag is full
 local dressed = {} -- [bot id] = true: the mate has an outfit for its job, so the bots' own dressing keeps off
 
+-- (Squadmates V2 step 5, design 3.3) the "Gear" perk: one collection worn by many (issued copies). Off: one item, one
+-- wearer, as at level 3: nothing is issued, what was issued goes back, and it wears what it carries.
+K.sharedGear = function(bot)
+    local v2 = rawget(xi, 'v2')
+    if type(v2) ~= 'table' or type(v2.member) ~= 'table' or type(v2.member.perk) ~= 'function' then
+        return true -- (a server without the V2 folder: as before)
+    end
+
+    return v2.member.perk(bot, 'sharedGear') == true
+end
+
 -- after its row was put on it (why 'apply': its log in or a job change) and at each look ('sync')
 K.pass = function(bot, owner, e, mate, why)
     local id = bot:getID()
-    if why == 'apply' and bot:getLocalVar('[Recruit]KitVars') == 0 then
-        K.forget(id) -- (a new stay: the mate's side is written over the character's)
+    -- (Squadmates V2 step 3) its settings are read from its card; leftovers under the character id go home once a stay
+    if bot:getLocalVar('[Recruit]KitVars') == 0 then
+        K.settingsHome(owner, id, mate.id)
     end
 
     bot:setLocalVar('[Recruit]KitVars', 1)
-    K.syncVars(owner, id, mate.id)
+    -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header). (Squadmates V2
+    -- step 5) the same with the "Gear" perk off, at any level.
+    if K.levelThree() or not K.sharedGear(bot) then
+        local okE, engaged = pcall(bot.isEngaged, bot)
+        if not owned(bot) then
+            dressed[id] = false
+            if okE and engaged then
+                return false
+            end
+
+            return K.strip(bot) > 0
+        end
+
+        -- (2026-12-11, recruits' bags) its owner's things are its own bags: the outfit is put on from them
+        local want = K.wanted(mate)
+        dressed[id] = next(want) ~= nil
+        if okE and engaged then
+            return false
+        end
+
+        local stripped = K.strip(bot) > 0
+        local full = why == 'apply' or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
+        local changed, missing = K.wear(bot, want, full)
+        if full then
+            bot:setLocalVar('[Recruit]KitJob', mate.mjob)
+            if missing > 0 and not told[id] then
+                told[id] = true
+                tell(owner, string.format('%s does not carry %d piece%s of its outfit: put %s in its bag (the Bag window).',
+                    e.name, missing, missing == 1 and '' or 's', missing == 1 and 'it' or 'them'))
+            elseif missing == 0 then
+                told[id] = nil
+            end
+        end
+
+        return stripped or changed
+    end
+
     dressed[id] = next(K.wanted(mate)) ~= nil
     local full = why == 'apply' or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
     local changed, missing = K.outfit(bot, mate, full)
@@ -462,15 +672,34 @@ end
 -----------------------------------
 -- the bots' own systems leave an enlisted mate's outfit alone, and every recruit has free supplies
 -----------------------------------
-local function enlisted(bot)
-    local ok, id = pcall(bot.getID, bot)
-    return ok and type(R.mateOf) == 'function' and R.mateOf(id) ~= nil
+-- (Squadmates V2 step 3, design 3.2) not "is it a squad mate?" but "who decides what it wears?" (xi.v2.member.control;
+-- its owner, for every squad mate's body until autonomy is switched on for it)
+pcall(require, 'modules/custom/v2/member')
+local function ownerDresses(bot)
+    local v2 = rawget(xi, 'v2')
+    if type(v2) ~= 'table' or type(v2.member) ~= 'table' or type(v2.member.control) ~= 'function' then
+        local ok, id = pcall(bot.getID, bot)
+        return ok and type(R.mateOf) == 'function' and R.mateOf(id) ~= nil -- (a server without the V2 folder)
+    end
+
+    return v2.member.control(bot, 'gear') == 'owner'
 end
 
--- an enlisted mate whose squad outfit is on it: the bots' own shopping and dressing keep off. A mate with no outfit
--- for its job is dressed by the bots' own lists, as any bot player.
+local function perkOn(bot, name)
+    local v2 = rawget(xi, 'v2')
+    if type(v2) ~= 'table' or type(v2.member) ~= 'table' or type(v2.member.perk) ~= 'function' then
+        local ok, id = pcall(bot.getID, bot)
+        return ok and type(R.isRecruit) == 'function' and R.isRecruit(id) and R.ownerOf(id) ~= nil
+    end
+
+    return v2.member.perk(bot, name)
+end
+
+-- its owner dresses it and its squad outfit is on it: the bots' own shopping and dressing keep off. A mate with no
+-- outfit for its job is dressed by the bots' own lists, as any bot player.
+-- (2026-12-11) A recruit that carries its owner's things (owned) is never dressed, stocked or sold for by them either.
 local function outfitted(bot)
-    return enlisted(bot) and dressed[bot:getID()] == true
+    return ownerDresses(bot) and (dressed[bot:getID()] == true or owned(bot))
 end
 
 K.wrap = function()
@@ -509,7 +738,7 @@ K.wrap = function()
     if okI and type(INV) == 'table' and type(INV.addNeeds) == 'function' then
         INV.addNeeds('recruit kit', function(bot)
             local out = {}
-            if enlisted(bot) then
+            if ownerDresses(bot) then
                 for id, kind in pairs(K.issued(bot)) do
                     out[id] = kind == 2 and K.AMMO_STACK or 2
                 end
@@ -519,16 +748,93 @@ K.wrap = function()
         end)
     end
 
+    -- (2026-12-11, recruits' bags) what an owned recruit carries is its owner's: no tidying (selling, trashing, storing
+    -- in the Mog Safe or Case, where the Bag window does not reach), no giving up for room, no market sales
+    if okI and type(INV) == 'table' and not INV._recruitBags then
+        INV._recruitBags = true
+        local tidy, room, giveable = INV.tidy, INV.makeRoomFor, INV.giveable
+        if type(tidy) == 'function' then
+            INV.tidy = function(bot, ...)
+                if owned(bot) then
+                    return tonumber(bot:getFreeSlotsCount()) or 0
+                end
+
+                return tidy(bot, ...)
+            end
+        end
+
+        if type(room) == 'function' then
+            INV.makeRoomFor = function(bot, need, ...)
+                if owned(bot) then
+                    return (tonumber(bot:getFreeSlotsCount()) or 0) >= (tonumber(need) or 1)
+                end
+
+                return room(bot, need, ...)
+            end
+        end
+
+        if type(giveable) == 'function' then
+            INV.giveable = function(bot, ...)
+                if owned(bot) then
+                    return {}
+                end
+
+                return giveable(bot, ...)
+            end
+        end
+    end
+
+    local okC, C = pcall(require, 'modules/custom/lua/bots_craft')
+    if okC and type(C) == 'table' and not C._recruitBags then
+        C._recruitBags = true
+        local quietC = {
+            sellables = function() return {} end,
+            sellPlan = function() return {}, {}, false, {}, {} end,
+            hasSellables = function() return false end,
+            sellNow = function(bot) return tonumber(bot:getFreeSlotsCount()) or 0, { shopped = 0, shopGil = 0, sold = 0, learned = 0 } end,
+        }
+        for name, answer in pairs(quietC) do
+            local base = C[name]
+            if type(base) == 'function' then
+                C[name] = function(bot, ...)
+                    if owned(bot) then
+                        return answer(bot, ...)
+                    end
+
+                    return base(bot, ...)
+                end
+            end
+        end
+    end
+
+    -- (2026-12-11, the owner: D5) an enlisted mate at level 3 eats as its squad food settings say (squad_meals.lua:
+    -- SQUAD_FOOD_<mate id> the food it was told to eat, SQUAD_FOODM_<mate id> its mode, on its owner)
+    local okP, P = pcall(require, 'modules/custom/lua/bots_party')
+    if okP and type(P) == 'table' and P.foodRule == nil then
+        P.foodRule = function(bot)
+            local ok, id = pcall(bot.getID, bot)
+            local mateId = ok and type(R.mateOf) == 'function' and R.mateOf(id) or nil
+            local ownerId = mateId and type(R.ownerOf) == 'function' and R.ownerOf(id) or nil
+            local owner = ownerId and GetPlayerByID(ownerId) or nil
+            if not owner or not K.levelThree() then
+                return nil
+            end
+
+            return { pick = owner:getCharVar('SQUAD_FOOD_' .. mateId), mode = owner:getCharVar('SQUAD_FOODM_' .. mateId) }
+        end
+    end
+
     -- bots_live_fixes.lua: job supplies are free for a recruit (ammunition, ninja tools, cards), in the field too
-    -- (bots_live_fixes.lua puts supplyMode on the bot-live module's own table, bots_live.lua)
+    -- (bots_live_fixes.lua puts supplyMode on the bot-live module's own table, bots_live.lua). (2026-12-11) Not at
+    -- world level 3: there nothing is free, and a recruit buys them ('stocked'), whatever the owner's "!bots supplies".
     local okL, L = pcall(require, 'modules/custom/lua/bots_live')
     if okL and type(L) == 'table' and type(L.supplyMode) == 'function' and not L._recruitKit then
         L._recruitKit = true
         local base = L.supplyMode
         L.supplyMode = function(bot, ...)
-            local ok, id = pcall(bot.getID, bot)
-            if ok and type(R.isRecruit) == 'function' and R.isRecruit(id) and type(R.ownerOf) == 'function' and R.ownerOf(id) then
-                return 'free'
+            -- (Squadmates V2 step 3) the "Supplies" perk (design 3.3), not "is it a recruit?"
+            if perkOn(bot, 'supplies') then
+                return K.levelThree() and 'stocked' or 'free'
             end
 
             return base(bot, ...)

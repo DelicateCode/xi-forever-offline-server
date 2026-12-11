@@ -29,6 +29,7 @@
 #include "utils/charutils.h"
 #include "utils/hardcoreutils.h"
 #include "utils/dataset_loader.h"
+#include "zone.h"
 
 #include <algorithm>
 #include <exception>
@@ -273,13 +274,13 @@ auto CMeritPoints::AddLimitPoints(const uint16 points) -> bool
     if (m_LimitPoints >= MAX_LIMIT_POINTS)
     {
         // check if player has reached cap
-        if (m_MeritPoints == settings::get<uint8>("map.MAX_MERIT_POINTS") + GetMeritValue(xi::Merit::MaxMerit, m_PChar))
+        if (m_MeritPoints == settings::get<uint8>("map.MAX_MERIT_POINTS") + GetMeritValueFor(xi::Merit::MaxMerit, m_PChar))
         {
             m_LimitPoints = MAX_LIMIT_POINTS - 1;
             return false;
         }
 
-        uint8 MeritPoints = std::min(m_MeritPoints + m_LimitPoints / MAX_LIMIT_POINTS, settings::get<uint8>("map.MAX_MERIT_POINTS") + GetMeritValue(xi::Merit::MaxMerit, m_PChar));
+        uint8 MeritPoints = std::min(m_MeritPoints + m_LimitPoints / MAX_LIMIT_POINTS, settings::get<uint8>("map.MAX_MERIT_POINTS") + GetMeritValueFor(xi::Merit::MaxMerit, m_PChar));
 
         m_LimitPoints = m_LimitPoints % MAX_LIMIT_POINTS;
 
@@ -299,7 +300,8 @@ void CMeritPoints::SetLimitPoints(const uint16 points)
 
 void CMeritPoints::SetMeritPoints(const uint16 points)
 {
-    m_MeritPoints = std::min<uint8>(static_cast<uint8>(points), settings::get<uint8>("map.MAX_MERIT_POINTS") + GetMeritValue(xi::Merit::MaxMerit, m_PChar));
+    // (Squadmates V2 step 5b: its OWN Max Merit upgrades decide how many points it may hold, never its owner's)
+    m_MeritPoints = std::min<uint8>(static_cast<uint8>(points), settings::get<uint8>("map.MAX_MERIT_POINTS") + GetMeritValueFor(xi::Merit::MaxMerit, m_PChar));
 }
 
 /************************************************************************
@@ -437,9 +439,69 @@ void CMeritPoints::LowerMerit(const xi::Merit merit)
     }
 }
 
+namespace meritoverlay
+{
+
+namespace
+{
+std::unordered_map<uint32, uint32> owners; // body character id -> owner character id
+}
+
+void Set(const uint32 bodyId, const uint32 ownerId)
+{
+    if (ownerId == 0 || ownerId == bodyId)
+    {
+        owners.erase(bodyId);
+    }
+    else
+    {
+        owners[bodyId] = ownerId;
+    }
+}
+
+auto OwnerOf(const uint32 bodyId) -> uint32
+{
+    const auto it = owners.find(bodyId);
+    return it != owners.end() ? it->second : 0;
+}
+
+} // namespace meritoverlay
+
+// (XI: Forever Offline, 2026-12-11, Squadmates V2 step 5b) see merit.h. One look in a small map, and only for a body with
+// the perk on one look for its owner in its own area (never a search through every zone).
+auto CMeritPoints::Counting() -> CMeritPoints*
+{
+    if (m_PChar == nullptr || m_PChar->loc.zone == nullptr)
+    {
+        return this;
+    }
+
+    const uint32 ownerId = meritoverlay::OwnerOf(m_PChar->id);
+    if (ownerId == 0)
+    {
+        return this;
+    }
+
+    CCharEntity* POwner = m_PChar->loc.zone->GetCharByID(ownerId);
+    CMeritPoints* POwnerMerits = POwner != nullptr ? POwner->PMeritPoints.get() : nullptr;
+    if (POwner == m_PChar || POwnerMerits == nullptr || POwnerMerits == this)
+    {
+        return this;
+    }
+
+    return POwnerMerits;
+}
+
+auto CMeritPoints::GetMeritCountCounting(const xi::Merit merit) -> uint8
+{
+    const Merit_t* PMerit = Counting()->GetMeritPointer(merit);
+    return PMerit != nullptr ? PMerit->count : 0;
+}
+
 auto CMeritPoints::GetMeritValue(const xi::Merit merit, const CCharEntity* PChar) -> int32
 {
-    return GetMeritValueFor(merit, PChar);
+    // (Squadmates V2 step 5b) the owner's upgrades, for this character's own main job and level
+    return Counting()->GetMeritValueFor(merit, PChar);
 }
 
 auto CMeritPoints::GetMeritValueFor(const xi::Merit merit, const CBattleEntity* PChar) -> int32

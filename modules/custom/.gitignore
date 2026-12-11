@@ -19,6 +19,7 @@ lua/squad_rulesets_data.lua.old
 lua/bots_config.lua
 lua/crowds_config.lua
 lua/squad_config.lua
+lua/perks_config.lua
 lua/storage_config.lua
 lua/quest_waits_config.lua
 lua/wyvern_colours_config.lua

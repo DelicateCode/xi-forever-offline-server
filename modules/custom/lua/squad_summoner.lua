@@ -1435,7 +1435,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     end
 
     if resting(mob) then
-        S.onRest(mob)
+        S.onRest(mob, 'sitting')
         return
     end
 
@@ -1610,7 +1610,7 @@ function S.idleTick(mob, master, now, has, defaultPick)
     end
 
     if resting(mob) then
-        S.onRest(mob)
+        S.onRest(mob, 'sitting')
         return
     end
 
@@ -1675,11 +1675,42 @@ function S.inTown(mob)
     return mask % 2 == 1
 end
 
+-- (2026-12-10, Discord Jaymz "Avatars dismiss between fights on keep", D10) whether camp rest between fights should count the
+-- mate's MP as "hurt". An avatar out costs MP every tick, so a Summoner keeping one is never at full MP: camp rest sat it
+-- down right after each summon and the avatar had to go ("summon and dismiss in 0.4s"). With an avatar out, MP counts only
+-- below the line its "Between pulls" choice keeps: Keep it out (or pets in Gambits) 25 %, Release when MP < 50% 50 %,
+-- Release it: any missing MP, as before. Without an avatar: any missing MP, as before.
+S.CAMP_REST_KEEP_MPP = 25
+S.CAMP_REST_LOW_MPP  = 50
+
+function S.campRestMpLow(mob, master)
+    local maxMp = mob:getMaxMP()
+    if maxMp <= 0 then
+        return false
+    end
+
+    local mp = mob:getMP()
+    if not currentAvatar(mob) or master == nil then
+        return mp < maxMp
+    end
+
+    local okS, settings = pcall(S.getSettings, master, mob:getLocalVar('SQUAD_ID'))
+    local between = (okS and type(settings) == 'table' and tonumber(settings.between)) or 0
+    if between == 1 and not petByRules(mob) then
+        return mp < maxMp -- (Release it: it goes between pulls anyway)
+    end
+
+    local line = (between == 2 and not petByRules(mob)) and S.CAMP_REST_LOW_MPP or S.CAMP_REST_KEEP_MPP
+    return mp * 100 < maxMp * line
+end
+
 -- the mate sits down to rest: a player releases the avatar first; so does the mate (and calls none while it rests)
-function S.onRest(mob)
+-- (2026-12-10, Discord Jaymz D10) why: which rest it is, shown in the log line ("released Carbuncle (resting: camp)"):
+-- 'camp' (camp rest between fights), 'you rest' (sitting with you), 'in a fight' (Rest MP < x%), 'sitting' (it already sat)
+function S.onRest(mob, why)
     cancelIntent(mob, mob:getMaster(), 'resting')
     if currentAvatar(mob) then
-        S.release(mob, 'resting')
+        S.release(mob, why and ('resting: ' .. tostring(why)) or 'resting')
     end
 end
 

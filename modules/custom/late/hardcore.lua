@@ -887,6 +887,11 @@ H.RANGED_KIT =
     [17] = { weapon = 19221, level = 5, ammo = 17343, count = 99 }, -- COR: Firefly (level 5), Bronze Bullet x99
 }
 
+-- (2026-12-11, Jun.exe, Velderen: Randomized characters started with 0 MP) never in the starting set: the Cassie
+-- Earring is the only level 1 earring on the auction house, so every new character got it, and it turns 50 MP into
+-- HP: no MP at all until the job has more than 50 (and HP that looked damaged at the first log in).
+H.KIT_NEVER = { [13402] = true } -- Cassie Earring
+
 H.starterGear = function(player, job)
     if type(HardcoreStarterPool) ~= 'function' then
         return {}
@@ -901,7 +906,7 @@ H.starterGear = function(player, job)
         if not skip and type(list) == 'table' then
             local choices = {}
             for _, id in ipairs(list) do
-                if not used[id] then
+                if not used[id] and not H.KIT_NEVER[id] then
                     choices[#choices + 1] = id
                 end
             end
@@ -1427,7 +1432,8 @@ H.fillRandomSquad = function(player)
     used[string.lower(player:getName())] = true
 
     local made = 0
-    for slot = 1, (xi.squad and xi.squad.MAX_SLOTS) or 9 do
+    -- (2026-12-11) squads hold 18 now (room for recruits); the random squad still fills the first 9, as before
+    for slot = 1, math.min(9, (xi.squad and xi.squad.MAX_SLOTS) or 9) do
         if not taken[slot] then
             local model = H.rollMateRace(player, { id = -1 })
             local name = newMateName(used, model)
@@ -1441,6 +1447,7 @@ H.fillRandomSquad = function(player)
             local id = SaveSquadMate(charId, slot, { name = name, race = model, face = face, nation = 0, mjob = 1, sjob = 0, template = 0 })
             if id then
                 SetSquadJob(id, 1, 1, 0)
+                if rawget(_G, 'SquadMateUid') ~= nil then pcall(SquadMateUid, id) end -- (2026-12-11, V2) its permanent id, now
                 player:setCharVar(rsVar('Look', id), model * 1000 + face * 10 + size)
                 -- (2026-11-29) and its first job, one at a time, so each new mate starts on a job the others don't have
                 mateRolled(player, { id = id })

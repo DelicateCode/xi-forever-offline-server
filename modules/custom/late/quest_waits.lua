@@ -11,6 +11,8 @@
 --   * ENMs (2026-12-05, Phenomffxi): era = 5 days before the same key item again (Monarch Beard, Censers, Zephyr Fan,
 --     Miasma Filter, Astral Covenant, Gate Dial / Operating Lever); short = 1 hour.
 --   * A Thief in Norg!? (SAM AF3, 2026-12-07, Jaymz): era = the helm is repaired at Japanese midnight; short = 1 minute.
+--   * Chasing Quotas (DRG AF2, 2026-12-11, Minx): era = Ceraulian waits for Japanese midnight; short = 1 minute.
+--   * Smoke on the Mountain (2026-12-11, koaka_koala): era = the meat cooks for a Vana'diel day; short = 1 minute.
 --   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
@@ -202,6 +204,31 @@ m:addOverride('xi.server.onServerStart', function()
         end
     end
 
+    -- (2026-12-11, Minx) Chasing Quotas (DRG AF2): the era module makes Ceraulian wait for the next Japanese midnight
+    -- after the Gold Hairpin is traded (retail has waited a minute since February 2015). With short waits it is the
+    -- minute again, and a wait already running on the era clock is over at once. Only touched with short waits:
+    -- loading the quest again here replaces the era copy.
+    if short then
+        local ourQuotas = nil
+        local okQ, errQ = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/sandoria/Chasing_Quotas', function(quest)
+            ourQuotas = quest
+            local port = quest.sections[2][xi.zone.PORT_SAN_DORIA]
+            local base = port['Ceraulian'].onTrigger
+            port['Ceraulian'].onTrigger = function(player, npc)
+                if quest:getVar(player, 'Prog') == 1 and quest:getVar(player, 'Wait') > GetSystemTime() + 60 then
+                    quest:setVar(player, 'Wait', GetSystemTime())
+                end
+
+                return base(player, npc)
+            end
+        end)
+        if not okQ then
+            print('[quest_waits] Chasing Quotas not changed: ' .. tostring(errQ))
+        elseif ourQuotas then
+            dropOtherCopies(ourQuotas)
+        end
+    end
+
     -- (2026-11-28, arioch) The Road to Aht Urhgan: after paying for or trading for the Boarding Permit the game waits
     -- for the next Vana'diel day (up to about an hour) AND a zone. With short waits only the zone is left: the day set as
     -- the Timer is brought back to today right after the game sets it.
@@ -301,6 +328,29 @@ m:addOverride('xi.zones.Aht_Urhgan_Whitegate.npcs.Ghatsad.onEventFinish', functi
     local result = super(player, csid, option, npc)
     pcall(pupReadyNow, player)
     return result
+end)
+
+-- (2026-12-11, koaka_koala, ticket 75) Smoke on the Mountain: the era module (modules/era/lua/zones/south_gustaberg/
+-- npcs/qm2.lua) makes the meat on the South Gustaberg campfire cook for a full Vana'diel day (about 58 minutes; retail
+-- has cooked it in about a minute since June 2016). With short waits it is a minute again, and meat already cooking on
+-- the era clock is done the next time the fire is looked at. custom/late loads after era/lua, so super() is the era copy.
+local CAMPFIRE = 'SouthGustabergCampfire'
+
+m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrade', function(player, npc, trade)
+    local result = super(player, npc, trade)
+    if shortWaits() and player:getCharVar(CAMPFIRE) > GetSystemTime() + 60 then
+        player:setCharVar(CAMPFIRE, GetSystemTime() + 60)
+    end
+
+    return result
+end)
+
+m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrigger', function(player, npc)
+    if shortWaits() and player:getCharVar(CAMPFIRE) > GetSystemTime() + 60 then
+        player:setCharVar(CAMPFIRE, GetSystemTime())
+    end
+
+    return super(player, npc)
 end)
 
 -- (2026-12-04, Hurami: "use the short quest wait and throw the relics into that one"; Bukk, Pochy, Migrain, Redacted)
