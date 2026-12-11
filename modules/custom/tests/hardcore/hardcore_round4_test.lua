@@ -59,6 +59,18 @@ check(r.worn[2] == 17152 and r.worn[3] == 17318 and r.bag[#r.bag][2] == 99, 'a R
 r.worn = {}; r.bag = {}
 H.starterGear(r, 17)
 check(r.worn[2] == nil and r.worn[3] == 17343 and r.bag[1][1] == 19221, 'a Corsair gets 99 Bronze Bullets worn and a Firefly in the bag (level 5)')
+-- (2026-12-11, Jun.exe, Velderen: 0 MP) the Cassie Earring (turns 50 MP into HP) is never in the starting set
+do
+    local keepPool = HardcoreStarterPool
+    HardcoreStarterPool = function() local t = { twoHanded = {} }; for s = 0, 15 do t[s] = {} end; t[11] = { 13402 }; t[12] = { 13402, 13313 }; return t end
+    for _ = 1, 40 do
+        r.worn = {}; r.bag = {}
+        local given = H.starterGear(r, 3)
+        check(r.worn[11] == nil and r.worn[12] == 13313 and #given == 1, 'no Cassie Earring in the starting set; the other earring is still given')
+        if r.worn[11] ~= nil or r.worn[12] ~= 13313 then break end
+    end
+    HardcoreStarterPool = keepPool
+end
 
 -- Fated monsters
 local listeners = {}

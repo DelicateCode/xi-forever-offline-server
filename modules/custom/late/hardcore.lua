@@ -887,6 +887,11 @@ H.RANGED_KIT =
     [17] = { weapon = 19221, level = 5, ammo = 17343, count = 99 }, -- COR: Firefly (level 5), Bronze Bullet x99
 }
 
+-- (2026-12-11, Jun.exe, Velderen: Randomized characters started with 0 MP) never in the starting set: the Cassie
+-- Earring is the only level 1 earring on the auction house, so every new character got it, and it turns 50 MP into
+-- HP: no MP at all until the job has more than 50 (and HP that looked damaged at the first log in).
+H.KIT_NEVER = { [13402] = true } -- Cassie Earring
+
 H.starterGear = function(player, job)
     if type(HardcoreStarterPool) ~= 'function' then
         return {}
@@ -901,7 +906,7 @@ H.starterGear = function(player, job)
         if not skip and type(list) == 'table' then
             local choices = {}
             for _, id in ipairs(list) do
-                if not used[id] then
+                if not used[id] and not H.KIT_NEVER[id] then
                     choices[#choices + 1] = id
                 end
             end
