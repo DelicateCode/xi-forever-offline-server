@@ -1261,7 +1261,10 @@ local function noticeChanges(bot, st)
         st.lastFoe = foeNow:getID()
     end
 
-    if bot:isDead() and not st.diedNoted then
+    -- (2026-12-11, the 15:22 session: 45 of 321 bot deaths were bots that had just left town with their new party, "in
+    -- Southern San d'Oria by ?") isDead() is also true while a character zones (status Disappear, battle_entity.cpp): a
+    -- death is only one with no HP left
+    if bot:isDead() and bot:getHP() <= 0 and not st.diedNoted then
         st.diedNoted = true
         xi.bots.deathLine(bot, st)
         if botExtras then

@@ -177,7 +177,9 @@ local PARTY_AREAS = {
 }
 -- (2026-12-05: "If a zone becomes too full") a zone with parties camping in it already is drawn less: a main camp
 -- (weight 25+) holds ZONE_FULL_BIG parties, any other ZONE_FULL_SMALL; full: left out while the band has room (see partyArea)
-local ZONE_FULL_BIG, ZONE_FULL_SMALL = 10, 4
+-- (2026-12-11, Meli: "I want bots to be spread throughout the world and zones in parties for their levels"; the 15:22
+-- session had 16-17 parties each in Valkurm and Buburimu, a third of all parties, camps 5 minutes long) was 10 and 4
+local ZONE_FULL_BIG, ZONE_FULL_SMALL = 6, 3
 
 local HOME_NATION = { [230] = 0, [231] = 0, [232] = 0, [100] = 0, [101] = 0, [102] = 0, [234] = 1, [235] = 1, [236] = 1, [106] = 1, [107] = 1, [108] = 1,
                       [238] = 2, [239] = 2, [240] = 2, [241] = 2, [115] = 2, [116] = 2, [117] = 2 }
@@ -840,38 +842,63 @@ H.mainArea = mainArea
 -- `skip`: zones already tried ([zone id] = true) - nil when every zone of the band was tried
 local function partyArea(lvl, crowd, skip)
     crowd = crowd or partiesIn
-    local rows, total = {}, 0
-    local roomy = false
+    local rows, seen = {}, {}
+    -- (2026-12-11) a zone's share goes down to nothing as it fills (it went down to half: a full Valkurm kept half its
+    -- 50 against a 6 of an empty La Theine)
+    local function add(a, scale)
+        local full = a[4] >= 25 and ZONE_FULL_BIG or ZONE_FULL_SMALL
+        local n = crowd(a[3])
+        rows[#rows + 1] = { a[3], n >= full and 0 or a[4] * scale * (1 - n / full), n, n >= full, n / full, a[4] }
+        seen[a[3]] = true
+    end
+
     for _, a in ipairs(PARTY_AREAS) do
-        if lvl >= a[1] and lvl <= a[2] and not (skip and skip[a[3]]) then
-            local full = a[4] >= 25 and ZONE_FULL_BIG or ZONE_FULL_SMALL
-            local n = crowd(a[3])
-            local w = n >= full and a[4] or a[4] * (1 - 0.5 * n / full)
-            rows[#rows + 1] = { a[3], w, n, n >= full, n / full }
-            roomy = roomy or n < full
+        if lvl >= a[1] and lvl <= a[2] and not (skip and skip[a[3]]) and not seen[a[3]] then
+            add(a, 1)
         end
     end
 
-    -- (2026-12-06, 16:05: every zone of the 10-14 band full, the draw kept its weights: Valkurm and Buburimu went to
-    -- 15-16 parties each for 10, their camps emptied, about 50 camp moves in 10 minutes) every zone full: only the
-    -- zones with the most room left (the fewest parties for what they hold) are drawn, by their weights
-    local least
-    if not roomy then
+    local function roomy()
         for _, row in ipairs(rows) do
-            least = math.min(least or row[5], row[5])
+            if not row[4] then
+                return true
+            end
         end
+
+        return false
     end
 
-    for _, row in ipairs(rows) do
-        if (roomy and row[4]) or (least and row[5] > least + 1e-9) then
-            row[2] = 0
+    -- (2026-12-11) every zone of its band full: the zones of the bands next to it (their levels within SPREAD_NEAR of
+    -- the party's; the camp finder still picks monsters for the party's own levels there), at half their weight
+    if not roomy() then
+        for _, a in ipairs(PARTY_AREAS) do
+            if lvl >= a[1] - H.SPREAD_NEAR and lvl <= a[2] + H.SPREAD_NEAR and not (skip and skip[a[3]]) and not seen[a[3]] then
+                add(a, 0.5)
+            end
         end
-
-        total = total + row[2]
     end
 
     if skip and #rows == 0 then
         return nil, 0
+    end
+
+    -- (2026-12-06, 16:05: every zone of the 10-14 band full, the draw kept its weights: Valkurm and Buburimu went to
+    -- 15-16 parties each for 10, their camps emptied, about 50 camp moves in 10 minutes) every zone full, the bands
+    -- next to it too: only the zones with the most room left (the fewest parties for what they hold), by their weights
+    if not roomy() then
+        local least
+        for _, row in ipairs(rows) do
+            least = math.min(least or row[5], row[5])
+        end
+
+        for _, row in ipairs(rows) do
+            row[2] = (least and row[5] <= least + 1e-9) and row[6] or 0
+        end
+    end
+
+    local total = 0
+    for _, row in ipairs(rows) do
+        total = total + row[2]
     end
 
     if total <= 0 then
@@ -890,6 +917,7 @@ local function partyArea(lvl, crowd, skip)
     return last[1], last[2] / total, last[3]
 end
 
+H.SPREAD_NEAR = 2 -- levels (partyArea)
 H.partyArea = partyArea
 
 -- (2026-12-06) a zone and a camp for a party: the drawn zone; no camp there (none safe from strong roamers, no
