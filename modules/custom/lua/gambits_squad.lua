@@ -949,6 +949,19 @@ end
 
 G.sweep = sweep
 
+-- (2026-12-11) a position id ("r" and a number) becomes the rule's row number; returns how many changed
+function G.renumberIds(rules)
+    local changed = 0
+    for i, rule in ipairs(rules) do
+        if type(rule) == 'table' and type(rule.id) == 'string' and string.match(rule.id, '^r%d+$') and rule.id ~= 'r' .. i then
+            rule.id = 'r' .. i
+            changed = changed + 1
+        end
+    end
+
+    return changed
+end
+
 -- Builds the edit from all parts: edit | nil, code, why (stream: the chunks of x, joined without a separator)
 function G.assemble(parts, total, stream)
     for seq = 1, total do
@@ -979,6 +992,11 @@ function G.assemble(parts, total, stream)
     if #rules ~= header.count then
         return nil, 'incomplete', string.format('%d rules arrived, %d were announced', #rules, header.count)
     end
+
+    -- (2026-12-11, Discord Truth / blitz "id r6 used twice") an id like "r6" only says where the rule once stood: a
+    -- shared code carries it, and after a rule is added above it, it clashes with the new row's own number. A rule id
+    -- has no use in a fight, so on a save every such id becomes the rule's row number again; other ids are kept.
+    G.renumberIds(rules)
 
     return { op = 'save', num = header.num, rev = header.rev, job = header.job, name = header.name, rules = rules }
 end
