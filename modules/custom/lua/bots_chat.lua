@@ -104,7 +104,14 @@ local function request(bot, to, kind, text)
     if ai then
         local f = io.open(IN_FILE, 'a')
         if f then
-            f:write(json({ id = nextId, t = now(), bot = bot:getName(), to = to, kind = kind, text = text, info = facts }) .. '\n')
+            -- (2026-12-11, talekeeper) the missions of the player the bot talks to, so the answer never spoils one
+            local okS, story = pcall(function()
+                local leader = GetPlayerByName(to)
+                local squad  = rawget(xi, 'squad')
+                return (leader and squad and squad.storyField) and squad.storyField(leader) or ''
+            end)
+            f:write(json({ id = nextId, t = now(), bot = bot:getName(), to = to, kind = kind, text = text, info = facts,
+                story = okS and story or '' }) .. '\n')
             f:close()
         end
     end

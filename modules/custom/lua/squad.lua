@@ -3165,6 +3165,12 @@ local function chatStoryField(player)
     return table.concat(parts, '|')
 end
 
+-- (2026-12-11) the same list for bot players chatting with the leader (bots_chat.lua): they never spoil a mission either
+xi.squad.storyField = function(player)
+    local ok, field = pcall(chatStoryField, player)
+    return ok and field or ''
+end
+
 local function chatPushContext(player)
     chatHookPlayer(player)
     local now = os.time()
