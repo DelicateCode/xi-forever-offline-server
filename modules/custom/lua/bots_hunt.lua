@@ -1533,7 +1533,9 @@ end
 -- weakest is Lv10 killed its members 7 times in 7 minutes; each came back from its Home Point to the same camp and fell
 -- again) deaths are counted per camp: DEATH_LOOP of them within DEATH_WINDOW s and the camp is given up for one at least
 -- DEATH_AWAY yalms off (the members on their way back from their Home Point go to the new one)
-local DEATH_LOOP, DEATH_WINDOW, DEATH_AWAY = 4, 300, 150
+-- (2026-12-10, the 17:07 session: slow loops, two members falling every 7 minutes at one camp for 40 minutes, 15 deaths
+-- and 1 kill, never 4 in 5 minutes) the window is 15 minutes
+local DEATH_LOOP, DEATH_WINDOW, DEATH_AWAY = 4, 900, 150
 local campDeaths = {}
 local function campKey(zoneId, camp)
     return camp and string.format('%d:%d:%d', zoneId, math.floor(camp.x + 0.5), math.floor(camp.z + 0.5)) or nil
