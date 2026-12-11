@@ -66,6 +66,8 @@ R.SKILLS_VAR   = '[Recruit]MaxSkills'  -- server variable: 1 = recruits' skills 
 R.CONVERT_VAR  = '[Recruit]Converted'  -- server variable: 1 = the conversion: every squad mate is a recruit in this world
 R.GIL_MAX      = 999999999 -- the most gil a character carries (a recruit keeps its share while its owner is there)
 R.NAME_LETTERS = { 'a', 'o', 'e', 'i', 'u' } -- a taken name gets "a", then "o" ... (the plan's name rule)
+R.GUEST_KEEP_S = 100 * 86400 -- a visitor's recruit character is kept this long after its owner was last seen here
+                             -- (an open world keeps a visitor's place 90 days: launcher_passport.py LOCKER_DAYS)
 
 -- [bot character id] = {
 --   owner = character id (0: released, its borrowed weapon skills still to take back), at = when it was recruited,
@@ -73,11 +75,15 @@ R.NAME_LETTERS = { 'a', 'o', 'e', 'i', 'u' } -- a taken name gets "a", then "o" 
 --   while it is away), ws = { the weapon skill unlock ids it borrowed },
 --   mate = the squad mate it was made from (squad_mate.id; 0 = a recruited bot player), built = 1 once its jobs, levels,
 --   skills and spells were put on it and checked, off = 1 a discharged mate's character, kept for the next enlistment,
---   snap = the mate's "job:level:exp" rows when it was enlisted (for a look, should a record ever need repair) }
+--   snap = the mate's "job:level:exp" rows when it was enlisted (for a look, should a record ever need repair),
+--   travel (2026-12-10): g = 1 its owner is a visitor from another world, seen = when its owner was last in the world,
+--   on = its owner's name, mn = its mate's name, lk = its mate's race * 256 + face (who it was made from: a visit
+--   numbers a squad anew, so a visitor's recruits are found again by these names) }
 local state    = nil
 local run      = {} -- [bot id] = what only matters while the server runs (tries, timers); never saved
 local lastTick = 0
 local busy     = false
+local noted    = false -- an entry was changed outside a pass's own result: the next pass saves
 
 -----------------------------------
 -- the state file
@@ -107,6 +113,10 @@ local function load()
                 e.name = value
             elseif key == 'snap' then
                 e.snap = value
+            elseif key == 'on' then
+                e.on = value
+            elseif key == 'mn' then
+                e.mn = value
             elseif key == 'ws' then
                 for n in value:gmatch('%d+') do
                     e.ws[#e.ws + 1] = tonumber(n)
@@ -118,6 +128,7 @@ local function load()
             e.at, e.out, e.name = e.at or 0, e.out or 0, e.name or '?'
             e.mj, e.ml, e.sj, e.sl = e.mj or 0, e.ml or 0, e.sj or 0, e.sl or 0
             e.mate, e.built, e.off, e.snap = e.mate or 0, e.built or 0, e.off or 0, e.snap or ''
+            e.g, e.seen, e.lk, e.on, e.mn = e.g or 0, e.seen or 0, e.lk or 0, e.on or '', e.mn or ''
             state[tonumber(id)] = e
         end
     end
@@ -145,10 +156,11 @@ local function save()
         local e = st[id]
         f:write(string.format(
             "    [%d] = { owner = %d, at = %d, out = %d, name = '%s', mj = %d, ml = %d, sj = %d, sl = %d, ws = '%s', " ..
-            "mate = %d, built = %d, off = %d, snap = '%s' },\n",
+            "mate = %d, built = %d, off = %d, snap = '%s', g = %d, seen = %d, lk = %d, on = '%s', mn = '%s' },\n",
             id, e.owner, e.at or 0, e.out or 0, (tostring(e.name or '?'):gsub('[^%a?]', '')), e.mj or 0, e.ml or 0, e.sj or 0,
             e.sl or 0, table.concat(e.ws or {}, ','), e.mate or 0, e.built or 0, e.off or 0,
-            (tostring(e.snap or ''):gsub('[^%d:;]', ''))))
+            (tostring(e.snap or ''):gsub('[^%d:;]', '')), e.g or 0, e.seen or 0, e.lk or 0,
+            (tostring(e.on or ''):gsub('[^%a]', '')), (tostring(e.mn or ''):gsub('[^%a]', ''))))
     end
 
     f:write('}\n')
@@ -385,13 +397,92 @@ local function onVenture(player, mate)
     return false
 end
 
--- a visitor from another world (co-op, the hub): its squad mates travel as squad mates; recruits stay in their own world
+-- A visitor from another world (co-op, the hub). Travel (2026-12-10, the owner: "recruits can travel to other worlds
+-- too, because we're gonna convert everyone's squad mates"): the squad rows are the record and travel in the passport
+-- (launcher_passport.py), so in a converted world a visitor's mates are enlisted here exactly as a resident's are, as
+-- characters of THIS world made from the rows. What they gain goes into the rows and home with them. A visit numbers
+-- the visitor and its squad anew, so on the next visit its characters are found again by the two names (adopt, below).
 local function isGuest(player)
     local ok, yes = pcall(function()
         return xi.coop ~= nil and type(xi.coop.isGuest) == 'function' and xi.coop.isGuest(player)
     end)
 
     return ok and yes and true or false
+end
+
+-- letters only, as names are kept in the state file
+local function plainName(text)
+    return (tostring(text or ''):gsub('[^%a]', ''))
+end
+
+local function lookOf(mate)
+    return (tonumber(mate.race) or 0) * 256 + (tonumber(mate.face) or 0)
+end
+
+-- Its squad mate is not the mate it was made from: the character is set aside and never called again. (Its name is
+-- free for a new character: spare.)
+local function unlink(id, e)
+    e.off, e.out, e.mate, e.snap = 1, 0, 0, ''
+    noted = true
+    if R.merits and R.merits.forget then
+        pcall(R.merits.forget, id)
+    end
+end
+
+-- Is this entry still about THIS mate? A squad that comes back from a visit is put in place slot by slot, so a
+-- mate's number can come back as another mate. Renamed (!squad rename: same race and face): the same mate, its new
+-- name is noted (the character keeps the name it has). Another name AND another look: another mate.
+local function sameMate(e, mate)
+    local name, look = plainName(mate.name), lookOf(mate)
+    if (e.mn or '') == '' or (e.lk or 0) == 0 then
+        if e.mn ~= name or e.lk ~= look then
+            e.mn, e.lk, noted = name, look, true -- (an entry from before these were kept)
+        end
+
+        return true
+    end
+
+    if e.mn == name then
+        return true
+    end
+
+    if e.lk == look then
+        e.mn, noted = name, true
+        return true
+    end
+
+    return false
+end
+
+-- A character nobody will call again: set aside (unlink), or a visitor's whose owner was last seen here longer ago
+-- than R.GUEST_KEEP_S. BotCreate removes an offline bot player that has the name it is asked for, so such a
+-- character does not keep its name from a new one.
+local function spare(e, now)
+    if e.owner == 0 then
+        return false
+    end
+
+    if e.off == 1 and (e.mate or 0) == 0 then
+        return true
+    end
+
+    return e.g == 1 and GetPlayerByID(e.owner) == nil and now - math.max(e.seen or 0, e.at or 0) > R.GUEST_KEEP_S
+end
+
+-- ofMate, checked: the entry is still about this mate. -> id, entry | nil
+local function linked(ownerId, mate, kept)
+    local id, e = ofMate(ownerId, mate.id, kept)
+    if not id then
+        return nil
+    end
+
+    if not sameMate(e, mate) then
+        unlink(id, e)
+        save()
+        return nil
+    end
+
+    return id, e
 end
 
 -- the mate's row: mate, true | nil, true (the squad was read and the mate is not in it) | nil, false (not read)
@@ -643,6 +734,15 @@ local function syncRecord(bot, owner, e, cache, why)
         return true
     end
 
+    if not sameMate(e, mate) then
+        unlink(bot:getID(), e)
+        if owner then
+            tell(owner, string.format('%s was made from another squad mate than the one in that place now: it is set aside.', e.name))
+        end
+
+        return true
+    end
+
     if why == 'leave' then
         record(bot, e, mate)
         -- (what was changed for the recruit in its last minute still reaches the mate: squad_recruit_kit.lua)
@@ -835,6 +935,12 @@ local function step(id, e, list, t, cache)
     local owner = GetPlayerByID(e.owner)
     if not owner then
         if row.online then
+            if not r.gone and bot and (e.mate or 0) ~= 0 then
+                -- its owner has just left the world: what it gained goes into its row NOW. A visitor's going-home
+                -- passport is made from the rows, and that can be within the minute.
+                pcall(syncRecord, bot, nil, e, cache, 'leave')
+            end
+
             r.gone = r.gone or t
             if t - r.gone >= R.OWNER_GONE_S and not (bot and bot:isEngaged()) then
                 retire(id, e, bot, cache)
@@ -846,6 +952,10 @@ local function step(id, e, list, t, cache)
     end
 
     r.gone = nil
+    -- when its owner was last here, and under which name (a visitor's recruits: adopt and spare)
+    if (e.on or '') == '' or (e.seen or 0) == 0 or t - e.seen >= 86400 or t < e.seen then
+        e.seen, e.on, noted = t, plainName(owner:getName()), true
+    end
 
     -- dismissed: out of the party first, then off
     if e.out ~= 1 then
@@ -953,7 +1063,18 @@ local function step(id, e, list, t, cache)
         return changed
     end
 
-    if BotJoinParty(id, owner:getID()) then
+    -- its owner is in someone else's party (two players together, co-op): it joins that party, through its leader
+    -- (bots.cpp BotJoinParty only adds to a party through the leader)
+    local head = owner
+    local okH, leader = pcall(function()
+        return owner:getPartyLeader()
+    end)
+
+    if okH and leader ~= nil and type(leader) ~= 'boolean' and leader:getID() ~= owner:getID() then
+        head = leader
+    end
+
+    if BotJoinParty(id, head:getID()) then
         r.tries = 0
         r.syncAt = t + R.SYNC_EVERY
         tell(owner, string.format('%s joined your party.', e.name))
@@ -966,7 +1087,7 @@ local function step(id, e, list, t, cache)
         e.out = 0
         r.tries = 0
         tell(owner, string.format(
-            '%s could not join your party (it is full, or you are not its leader) and went home. !recruit call %s tries again.',
+            '%s could not join your party (it is full) and went home. !recruit call %s tries again.',
             e.name, e.name))
         return true
     end
@@ -1006,7 +1127,8 @@ R.tick = function(t)
         end
     end
 
-    if dirty then
+    if dirty or noted then
+        noted = false
         save()
     end
 end
@@ -1015,6 +1137,12 @@ end
 -- what the commands do
 -----------------------------------
 R.add = function(player, name)
+    if isGuest(player) then
+        -- (as !bots: only the owner of a world changes its bot players, late/coop.lua)
+        tell(player, 'This world\'s bot players stay with this world: a visitor cannot recruit them.')
+        return false
+    end
+
     local key = string.lower(tostring(name or ''))
     local found = nil
     local ok, party = pcall(function()
@@ -1240,12 +1368,12 @@ R.callMate = function(player, mate)
         return false
     end
 
-    local id = ofMate(player:getID(), mate.id, false)
-    if not id and R.convertedOn() and not onVenture(player, mate) and not isGuest(player) then
+    local id = linked(player:getID(), mate, false)
+    if not id and R.convertedOn() and not onVenture(player, mate) then
         -- the conversion: a mate that is not a recruit yet becomes one now. When that is refused (it says why: a full
         -- list, no name left, a Mog House), it still comes as the squad mate it is.
         if R.enlist(player, tostring(mate.slot)) then
-            id = ofMate(player:getID(), mate.id, false)
+            id = linked(player:getID(), mate, false)
         end
     end
 
@@ -1268,7 +1396,7 @@ R.dismissMate = function(player, mate)
         return false
     end
 
-    local id = ofMate(player:getID(), mate.id, false)
+    local id = linked(player:getID(), mate, false)
     if not id then
         return false
     end
@@ -1301,7 +1429,7 @@ R.mateOut = function(player, mate)
         return false
     end
 
-    local id, e = ofMate(player:getID(), mate.id, false)
+    local id, e = linked(player:getID(), mate, false)
     return id ~= nil and e ~= nil and e.out == 1
 end
 
@@ -1315,8 +1443,11 @@ R.conversionCheck = function(player)
 
     local list = ready() and BotList() or {}
     local taken = {}
-    for _, row in pairs(list) do
-        taken[string.lower(tostring(row.name or ''))] = true
+    for id, row in pairs(list) do
+        local e = load()[id]
+        if not (e and not row.online and spare(e, os.time())) then
+            taken[string.lower(tostring(row.name or ''))] = true -- (a spare character's name is free: nameChoices)
+        end
     end
 
     local mine, n, would = #R.of(player:getID()), 0, 0
@@ -1325,7 +1456,7 @@ R.conversionCheck = function(player)
             n = n + 1
             local name = tostring(mate.name)
             local text
-            if ofMate(player:getID(), mate.id, false) then
+            if linked(player:getID(), mate, false) then
                 text = 'is a recruit already'
             elseif mine + would >= R.MAX_OWNED then
                 text = string.format('would stay a squad mate: you would have more than %d recruits', R.MAX_OWNED)
@@ -1358,11 +1489,23 @@ R.conversionCheck = function(player)
 end
 
 -- The names to try for its character: its own, then with "a", "o" ... (15 letters: the last one replaced). A name a
--- bot player has is never tried: BotCreate takes an offline bot's name by deleting that bot.
-local function nameChoices(name, list)
-    local taken = {}
-    for _, row in pairs(list) do
-        taken[string.lower(tostring(row.name or ''))] = true
+-- bot player has is never tried: BotCreate takes an offline bot's name by deleting that bot. The one exception is a
+-- spare character of ours (set aside, or a visitor's long gone): its name is tried, and BotCreate removes it.
+-- -> the names, { [name in small letters] = the spare character that has it }
+local function nameChoices(name, list, st, now)
+    local taken, free = {}, {}
+    for id, row in pairs(list) do
+        local key = string.lower(tostring(row.name or ''))
+        local e = st and st[id] or nil
+        if e and not row.online and spare(e, now or os.time()) then
+            free[key] = id
+        else
+            taken[key] = true
+        end
+    end
+
+    for key in pairs(taken) do
+        free[key] = nil -- (two characters cannot have one name; should they, the name is taken)
     end
 
     local out, seen = {}, {}
@@ -1380,15 +1523,10 @@ local function nameChoices(name, list)
         try(#name >= 15 and (name:sub(1, 14) .. letter) or (name .. letter))
     end
 
-    return out
+    return out, free
 end
 
 R.enlist = function(player, word)
-    if isGuest(player) then
-        tell(player, 'Your squad mates travel as squad mates: a recruit is made in your own world only.')
-        return false
-    end
-
     if not (R.enlistmentOn() or isGM(player)) then
         tell(player, 'Enlisting squad mates is switched off in this world (a trial: !recruit enlistment on, GM).')
         return false
@@ -1413,7 +1551,7 @@ R.enlist = function(player, word)
         return false
     end
 
-    if ofMate(pid, mate.id, false) then
+    if linked(pid, mate, false) then
         tell(player, string.format('%s is enlisted already.', mate.name))
         return false
     end
@@ -1452,11 +1590,31 @@ R.enlist = function(player, word)
         return false
     end
 
-    local st = load()
+    local st, now, guest = load(), os.time(), isGuest(player)
+    local ownerName, mateName = plainName(player:getName()), plainName(mate.name)
     -- enlisted before: its kept character serves again (and is built again from the row as it is now)
-    local keptId, kept = ofMate(pid, mate.id, true)
+    local keptId, kept = linked(pid, mate, true)
+    if not keptId and guest then
+        -- A visitor: this visit gave it and its squad new numbers. The character made for this mate on an earlier
+        -- visit is found by the two names and serves again (the newest, should there be several). Never one whose
+        -- owner is in the world now, and never one that is online.
+        local list = BotList()
+        for oldId, old in pairs(st) do
+            if old.g == 1 and old.owner ~= 0 and old.on == ownerName and old.mn == mateName and list[oldId] and
+                not list[oldId].online and (old.owner == pid or GetPlayerByID(old.owner) == nil) and
+                (keptId == nil or (old.at or 0) > (kept.at or 0)) then
+                keptId, kept = oldId, old
+            end
+        end
+
+        if keptId then
+            kept.owner, kept.mate = pid, mate.id
+        end
+    end
+
     if keptId and BotList()[keptId] then
-        kept.off, kept.out, kept.built, kept.at, kept.snap = 0, 1, 0, os.time(), snapshot(mate)
+        kept.off, kept.out, kept.built, kept.at, kept.snap = 0, 1, 0, now, snapshot(mate)
+        kept.g, kept.seen, kept.on, kept.mn, kept.lk = guest and 1 or 0, now, ownerName, mateName, lookOf(mate)
         run[keptId] = { tries = 0 }
         save()
         busy, lastTick = true, 0
@@ -1469,11 +1627,18 @@ R.enlist = function(player, word)
     local zone, x, y, z = spotBy(player)
     local race = (tonumber(mate.race) or 0) > 0 and mate.race or 1 -- (race 0 is drawn as race 1 for a squad mate too)
     local id, name, why = 0, nil, 'every name was taken'
-    for _, candidate in ipairs(nameChoices(tostring(mate.name), BotList())) do
+    local names, free = nameChoices(tostring(mate.name), BotList(), st, now)
+    for _, candidate in ipairs(names) do
         local newId, message = BotCreate(candidate, race, tonumber(mate.face) or 0, tonumber(mate.mjob) or 1,
             tonumber(mate.nation) or 0, zone, x, y, z)
         if (tonumber(newId) or 0) ~= 0 then
             id, name = newId, candidate
+            -- (a spare character had this name: BotCreate removed it, and its entry goes with it)
+            local gone = free[string.lower(candidate)]
+            if gone and gone ~= newId then
+                st[gone], run[gone] = nil, nil
+            end
+
             break
         end
 
@@ -1490,7 +1655,8 @@ R.enlist = function(player, word)
 
     st[id] = { owner = pid, at = os.time(), out = 1, name = name, mj = tonumber(mate.mjob) or 0,
         ml = (rowLevel(mate, mate.mjob)), sj = tonumber(mate.sjob) or 0, sl = 0, ws = {},
-        mate = mate.id, built = 0, off = 0, snap = snapshot(mate) }
+        mate = mate.id, built = 0, off = 0, snap = snapshot(mate),
+        g = guest and 1 or 0, seen = now, on = ownerName, mn = mateName, lk = lookOf(mate) }
     run[id] = { tries = 0 }
     save()
     busy, lastTick = true, 0
