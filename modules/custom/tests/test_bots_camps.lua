@@ -109,7 +109,7 @@ end
 
 check(C.spotWeight(snip, snip.spots[1], { 13, 19, 16, 16 }, {}, {}, {}) == nil, '2. the first Snipper spot (Lv22-23 goblins by it) is refused')
 local w = C.spotWeight(snip, sp, { 13, 19, 16, 16 }, {}, {}, { at_night = false })
-check(w == 6, '2. a Standard spot with monsters at its highest level: 3 x 2', w)
+check(w == 4, '2. a Standard spot with monsters at its highest level: 2 x 2 (STANDARD_W 2 since 2026-12-11)', w)
 local alt = camp('Ordelle\'s Caves: Blood Bunnies')
 local wa = C.spotWeight(alt, alt.spots[1], { 13, 19, 16, 16 }, {}, {}, { at_night = false })
 check(wa == 2, '2. an Alternate spot with monsters at its highest level: 1 x 2', wa)

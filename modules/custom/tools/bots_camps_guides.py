@@ -213,9 +213,7 @@ CAMPS = [
     dict(zone='pashhow_marshlands', name='Pashhow Marshlands: Bog Bunnies and Water Wasps',
          mobs=['Water_Wasp', 'Bog_Bunny'], parties=2, kind='alternate', guide=(12, 15), src='our data',
          note='Quadav by Beadeaux; bats come out in the evening'),
-    dict(zone='meriphataud_mountains', name='Meriphataud Mountains: Saplings and Jubjubs',
-         mobs=['Wandering_Sapling', 'Jubjub'], parties=2, kind='alternate', guide=(12, 15), src='our data',
-         note='Yagudo patrols near Castle Oztroja'),
+    # (Meriphataud Saplings and Jubjubs: left out, Lv24-27 Raptors, Coeurls and Boggarts roam there: test_bots_camps 11)
     dict(zone='meriphataud_mountains', name='Meriphataud Mountains: Stag Beetles', mobs=['Stag_Beetle'],
          fill=['Crane_Fly'], parties=1, kind='alternate', guide=(18, 20), src='our data', note='Raptors roam the south'),
 ]
