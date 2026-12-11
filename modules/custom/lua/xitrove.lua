@@ -504,7 +504,7 @@ end
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Squad bags (2026-12-03): every squad mate of the character has a bag of its own, stored by the C++ module beside the
--- trove (XiTroveBag*). A bag is named by the mate's SLOT in the squad (1-9), which is what the Squads menu shows; this
+-- trove (XiTroveBag*). A bag is named by the mate's SLOT in the squad (1-18), which is what the Squads menu shows; this
 -- file looks the mate up among the character's own mates (GetSquad) and hands its id on. Slot 0 is the trove.
 --   bags                                bag|slot|name|used|capacity  (one per mate), then bags|count|bag mode 0/1
 --   binfo <slot>                        binfo|slot|name|used|capacity|rev|bag mode 0/1
@@ -551,10 +551,16 @@ end
 -- (2026-12-11) Recruits' own bags (recruit-bags-s1-plan-2026-12-11.md). At level 3 an enlisted squad mate's things are
 -- its own character's inventory and Mog Wardrobes (squad_recruits.lua R.bagOf names the character; xitrove.cpp
 -- XiTroveRecruit* reads and moves them, only while the character is offline: err|out). The window keeps the mate's
--- slot: bag word 1-9 is then the recruit's bags. What did not fit in them stays in the mate's squad bag, which the
--- window shows beside it as slot 10 + the mate's slot (11-19; listed while it holds anything). Unchanged answers.
+-- slot: bag word 1-18 is then the recruit's bags. What did not fit in them stays in the mate's squad bag, which the
+-- window shows beside it as 100 + the mate's slot (101-118; listed while it holds anything). Unchanged answers.
+-- (2026-12-11, 18 squad slots) was 10 + the slot (11-19), which slots 10-18 now are; XITrove 0.5.4 knows 100.
 -- ---------------------------------------------------------------------------------------------------------------
-X.OVERFLOW = 10
+X.OVERFLOW = 100
+
+-- the highest squad slot (squad.lua MAX_SLOTS)
+local function maxSlot()
+    return tonumber(xi and xi.squad and xi.squad.MAX_SLOTS) or 18
+end
 
 -- the recruit character holding this mate's things, or nil (its squad bag does)
 local function recruitOf(player, mateId)
@@ -571,10 +577,11 @@ X.recruitOf = recruitOf
 
 -- the bag word of a request: 0 (the trove), or the id of the mate in that slot, nil = no such mate.
 --   -> mate id, nil, its name, the slot, the recruit character's id (nil: the mate's squad bag)
--- Slots 11-19 are the squad bag of the mate in slot 1-9 (its recruit's overflow).
+-- 101-118 are the squad bag of the mate in slot 1-18 (its recruit's overflow); 19-100 are no bag.
 local function bagOf(player, word, allowTrove)
-    local slot = number(word, allowTrove and 0 or 1, 9 + X.OVERFLOW)
-    if slot == nil or slot == X.OVERFLOW then
+    local top = maxSlot()
+    local slot = number(word, allowTrove and 0 or 1, X.OVERFLOW + top)
+    if slot == nil or (slot > top and slot <= X.OVERFLOW) then
         return nil, 'badreq'
     end
 

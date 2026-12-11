@@ -1427,7 +1427,8 @@ H.fillRandomSquad = function(player)
     used[string.lower(player:getName())] = true
 
     local made = 0
-    for slot = 1, (xi.squad and xi.squad.MAX_SLOTS) or 9 do
+    -- (2026-12-11) squads hold 18 now (room for recruits); the random squad still fills the first 9, as before
+    for slot = 1, math.min(9, (xi.squad and xi.squad.MAX_SLOTS) or 9) do
         if not taken[slot] then
             local model = H.rollMateRace(player, { id = -1 })
             local name = newMateName(used, model)
@@ -1441,6 +1442,7 @@ H.fillRandomSquad = function(player)
             local id = SaveSquadMate(charId, slot, { name = name, race = model, face = face, nation = 0, mjob = 1, sjob = 0, template = 0 })
             if id then
                 SetSquadJob(id, 1, 1, 0)
+                if rawget(_G, 'SquadMateUid') ~= nil then pcall(SquadMateUid, id) end -- (2026-12-11, V2) its permanent id, now
                 player:setCharVar(rsVar('Look', id), model * 1000 + face * 10 + size)
                 -- (2026-11-29) and its first job, one at a time, so each new mate starts on a job the others don't have
                 mateRolled(player, { id = id })

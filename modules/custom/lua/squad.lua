@@ -25,7 +25,9 @@ end
 
 -- (2026-11-26, the user) 7 mates to keep, was 6. Only how many you can own: the party still holds 6 (MAX_ACTIVE below).
 -- The launcher's New mate uses the same number (MAX_SLOTS in launcher_squad.py): change both together.
-local MAX_SLOTS = 9         -- squad mates you can keep (2026-11-29: 9, was 7; Dugahst)
+-- (2026-12-11, Squadmates V2: every recruit has a squad row) 18, was 9. The "call all" order is squad_mate.call_order
+-- (one digit per slot could not hold 10-18) and a mate's second XITrove bag is 100 + its slot (was 10 + slot).
+local MAX_SLOTS = 18        -- squad mates you can keep (2026-11-29: 9, was 7; Dugahst)
 local MAX_ACTIVE = 5        -- a party holds 6 including you
 local MAX_LEVEL = 75        -- 75-era server
 local SUB_UNLOCK_LEVEL = 18 -- sub job unlocks at main level 18, like retail
@@ -2833,26 +2835,111 @@ end
 local zoneOut = {} -- [player id] = { [squad id] = last seen out (os.time()), mh = true while in your Mog House }: called again after zoning
 local restTick    -- defined after callMate
 
--- The squad in "call all" order (!squad order; char var SQUAD_ORDER holds the slots as digits, e.g. 312)
+-- The "call all" order (!squad order). (2026-12-11, 18 squad slots) It is the column squad_mate.call_order
+-- (squad_body.cpp GetSquadOrder / SetSquadOrder). It was the char var SQUAD_ORDER, the slots as digits (e.g. 312), which
+-- cannot hold slots 10-18: an old value is moved into the column once and the var cleared. A map server without the
+-- column functions keeps using the var (slots 1-9 only).
+local orderSeen = {} -- [player id] = { at = os.time(), rank = { [slot] = rank } } (read again after a minute)
+
+local function digitSlots(code)
+    local slots, seen = {}, {}
+    for d in tostring(code):gmatch('%d') do
+        local s = tonumber(d)
+        if s > 0 and not seen[s] then
+            seen[s] = true
+            slots[#slots + 1] = s
+        end
+    end
+
+    return slots
+end
+
+local function setSquadOrder(player, slots)
+    orderSeen[player:getID()] = nil
+    if type(SetSquadOrder) == 'function' then
+        local ok, done = pcall(SetSquadOrder, player:getID(), slots)
+        if ok and done then
+            player:setCharVar('SQUAD_ORDER', 0)
+            return true
+        end
+
+        return false
+    end
+
+    local code = ''
+    for _, s in ipairs(slots) do
+        if s <= 9 then
+            code = code .. s
+        end
+    end
+
+    player:setCharVar('SQUAD_ORDER', tonumber(code) or 0)
+    return true
+end
+
+local function squadOrderRanks(player)
+    local pid, now = player:getID(), os.time()
+    local seen = orderSeen[pid]
+    if seen and now - seen.at < 60 then
+        return seen.rank
+    end
+
+    local rank, old = {}, player:getCharVar('SQUAD_ORDER')
+    if old > 0 then
+        for i, s in ipairs(digitSlots(old)) do
+            rank[s] = i
+        end
+
+        if type(SetSquadOrder) == 'function' then
+            setSquadOrder(player, digitSlots(old)) -- (moved once; on a failure the var stays and is used as it is)
+        end
+    elseif type(GetSquadOrder) == 'function' then
+        local ok, got = pcall(GetSquadOrder, pid)
+        if not (ok and type(got) == 'table') then
+            return rank -- (not cached: read again next time)
+        end
+
+        for s, r in pairs(got) do
+            rank[tonumber(s)] = tonumber(r)
+        end
+    end
+
+    orderSeen[pid] = { at = now, rank = rank }
+    return rank
+end
+
+-- the listed slots, first to last ({} = slot order)
+local function squadOrderSlots(player)
+    local list = {}
+    for s, r in pairs(squadOrderRanks(player)) do
+        list[#list + 1] = { s = s, r = r }
+    end
+
+    table.sort(list, function(a, b)
+        return a.r < b.r
+    end)
+
+    local out = {}
+    for i, v in ipairs(list) do
+        out[i] = v.s
+    end
+
+    return out
+end
+
 local function orderedSquad(player, list)
-    local code = player:getCharVar('SQUAD_ORDER')
     local out = {}
     for k, mate in ipairs(list) do
         out[k] = mate
     end
 
-    if code <= 0 then
+    local rank = squadOrderRanks(player)
+    if next(rank) == nil then
         return out
     end
 
-    local rank, i = {}, 0
-    for d in tostring(code):gmatch('%d') do
-        i = i + 1
-        rank[tonumber(d)] = rank[tonumber(d)] or i
-    end
-
     table.sort(out, function(a, b)
-        return (rank[a.slot] or (100 + a.slot)) < (rank[b.slot] or (100 + b.slot))
+        return (rank[a.slot] or (1000 + a.slot)) < (rank[b.slot] or (1000 + b.slot))
     end)
     return out
 end
@@ -6605,7 +6692,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action == 'cipher' or action == 'ciphers' then
         -- (2026-12-10, recruits: the conversion) a recruit is a real character: it looks like its race, face and gear, so
         -- Cipher looks are off while this world's squad mates are recruits (!recruit conversion)
-        if xi.recruits ~= nil and type(xi.recruits.convertedOn) == 'function' and xi.recruits.convertedOn() then
+        -- (2026-12-11, Squadmates V2) per player: the body switch (!recruit body), New = characters
+        local chars = false
+        if xi.recruits ~= nil and type(xi.recruits.newBodies) == 'function' then
+            chars = player:getCharVar('SQUAD_BODYMODE') == 2 or xi.recruits.convertedOn()
+        elseif xi.recruits ~= nil and type(xi.recruits.convertedOn) == 'function' then
+            chars = xi.recruits.convertedOn()
+        end
+
+        if chars then
             say(player, 'Cipher looks are switched off in this world: its squad mates are recruits (real characters), who look like their race, face and gear.')
             return
         end
@@ -6987,9 +7082,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (servermenu 1.42, 2026-11-30) !squad fighton: the Fight row's "Fight on" toggle
         say(player, string.format('squadpanel:fighton|%d', player:getCharVar('SQUAD_FIGHT_ON') ~= 0 and 1 or 0))
         -- (servermenu 1.11) adv|<follow 0 normal, 1 close, 2 far>|<camp rest 1 on>|<call order, slots, or ->  and  delay|<slot>|<seconds>
-        local orderCode = player:getCharVar('SQUAD_ORDER')
+        -- (2026-12-11, 18 slots) the order: digits while every listed slot is 1-9 (as before, an older menu reads it);
+        -- with a slot 10-18 in it, the slots with a comma after each ("3,12,") - an older menu then skips the line.
+        local orderSlots, wide = squadOrderSlots(player), false
+        for _, s in ipairs(orderSlots) do
+            wide = wide or s > 9
+        end
+
+        local orderCode = #orderSlots == 0 and '-' or (wide and (table.concat(orderSlots, ',') .. ',') or table.concat(orderSlots, ''))
         say(player, string.format('squadpanel:adv|%d|%d|%s', player:getCharVar('SQUAD_FOLLOW'), player:getCharVar('SQUAD_CAMP_NOREST') == 1 and 0 or 1,
-            orderCode > 0 and tostring(orderCode) or '-'))
+            orderCode))
         local pullLow, pullHigh, pullOwn = squadCampLevels(player)
         say(player, string.format('squadpanel:plvl|%d|%d|%d', pullLow, pullHigh, pullOwn and 1 or 0))
         pcall(function() say(player, SQUAD_CAMPX.fromLine(player)) end) -- (servermenu 1.59; an older menu ignores it)
@@ -7094,7 +7196,22 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil) and ',recruits' or '')
             -- (2026-12-10, recruits: merits) recmerits = !recruit merits | merit and the recm| / recmi| / recmend| lines
             -- (squad_recruit_merits.lua; servermenu 1.70)
-            .. ((xi.recruits ~= nil and xi.recruits.merits ~= nil and xi.recruits.merits.command ~= nil) and ',recmerits' or ''))
+            .. ((xi.recruits ~= nil and xi.recruits.merits ~= nil and xi.recruits.merits.command ~= nil) and ',recmerits' or '')
+            -- (2026-12-11, Squadmates V2) recrow = every recruit has a squad card: the rec| lines come with this answer,
+            -- with recslot| lines (servermenu 1.71: Release and Merits on the card, no Recruits list in the Bots tab)
+            .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil) and ',recrow' or '')
+            -- (2026-12-11, Squadmates V2 piece 3) bodymode = the Classic / New switch: !recruit body and the body| line
+            .. ((xi.recruits ~= nil and xi.recruits.bodyMode ~= nil) and ',bodymode' or ''))
+        if xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil then
+            pcall(xi.recruits.panel, player)
+        end
+        -- squadpanel:body|<classic|new>|<1 chosen by the player, 0 the world's default>
+        if xi.recruits ~= nil and xi.recruits.bodyMode ~= nil then
+            local okB, bodyMode, chosen = pcall(xi.recruits.bodyMode, player)
+            if okB then
+                say(player, string.format('squadpanel:body|%s|%d', bodyMode, chosen and 1 or 0))
+            end
+        end
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -7342,6 +7459,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = 0, mjob = job, sjob = 0, template = 0 })
         SetSquadJob(id, job, clampLevel(level), 0)
+        if rawget(_G, 'SquadMateUid') ~= nil then pcall(SquadMateUid, id) end -- (2026-12-11, V2) its permanent id, now
         chatNewMate(name, 1, jobNames[job], clampLevel(level), "San d'Oria")
         say(player, string.format('Created %s in slot %d. Use !squad call %d to bring them out.', name, slot, slot))
         return
@@ -8160,30 +8278,30 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     if action == 'order' then
         -- Who "call all" brings out first: !squad order 3 1 2  (slots not listed come after, in slot order)
+        -- (2026-12-11) every word counts (was the first four), slots 1-MAX_SLOTS; with commas, any number of them
         local words = {}
-        local given = { arg1, arg2, arg3, arg4 }
-        for i = 1, 4 do
-            for w in tostring(given[i] or ''):gmatch('[^%s,]+') do
+        for _, given in ipairs({ arg1 or '', arg2 or '', arg3 or '', arg4 or '', arg5 or '', arg6 or '', arg7 or '', arg8 or '', arg9 or '' }) do
+            for w in tostring(given):gmatch('[^%s,]+') do
                 words[#words + 1] = w
             end
         end
 
         if words[1] and string.lower(words[1]) == 'reset' then
-            player:setCharVar('SQUAD_ORDER', 0)
+            setSquadOrder(player, {})
             say(player, '"Call all" brings your mates out in slot order again.')
             return
         end
 
-        local code, seen = '', {}
+        local slots, seen = {}, {}
         for _, w in ipairs(words) do
             local slot = tonumber(w)
-            if slot and slot >= 1 and slot <= 9 and findMate(squad, slot) and not seen[slot] then
+            if slot and slot >= 1 and slot <= MAX_SLOTS and findMate(squad, slot) and not seen[slot] then
                 seen[slot] = true
-                code = code .. slot
+                slots[#slots + 1] = slot
             end
         end
 
-        if code == '' then
+        if #slots == 0 then
             local names = {}
             for _, mate in ipairs(orderedSquad(player, squad)) do
                 names[#names + 1] = mate.slot .. ' ' .. mate.name
@@ -8193,7 +8311,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        player:setCharVar('SQUAD_ORDER', tonumber(code))
+        if not setSquadOrder(player, slots) then
+            say(player, 'The "call all" order could not be saved. Try again.')
+            return
+        end
+
         local names = {}
         for _, mate in ipairs(orderedSquad(player, squad)) do
             names[#names + 1] = mate.name
@@ -11107,6 +11229,10 @@ xi.squad.activeMates = activeMates
 xi.squad.callMate     = callMate
 xi.squad.isSummoned   = isSummoned
 xi.squad.orderedSquad = orderedSquad
+-- (2026-12-11) a squad row was removed elsewhere (squad_recruits.lua): its call order is read again
+xi.squad.forgetOrder = function(player)
+    orderSeen[player:getID()] = nil
+end
 xi.squad.squadTrusts  = squadTrusts
 xi.squad.zoneOut      = zoneOut
 xi.squad.CALL_GAP_MS  = CALL_GAP_MS
