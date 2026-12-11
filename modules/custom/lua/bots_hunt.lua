@@ -177,9 +177,9 @@ local PARTY_AREAS = {
 }
 -- (2026-12-05: "If a zone becomes too full") a zone with parties camping in it already is drawn less: a main camp
 -- (weight 25+) holds ZONE_FULL_BIG parties, any other ZONE_FULL_SMALL; full: left out while the band has room (see partyArea)
--- (2026-12-11, Meli: "I want bots to be spread throughout the world and zones in parties for their levels"; the 15:22
--- session had 16-17 parties each in Valkurm and Buburimu, a third of all parties, camps 5 minutes long) was 10 and 4
-local ZONE_FULL_BIG, ZONE_FULL_SMALL = 6, 3
+-- (2026-12-11, Meli: "Valkurm is enormous zone, why lower the amount of parties? They just have to SPREAD to other
+-- PLACES") 10 and 4 as before; the parties spread inside the zone instead (findCamp: H.roomyPick)
+local ZONE_FULL_BIG, ZONE_FULL_SMALL = 10, 4
 
 local HOME_NATION = { [230] = 0, [231] = 0, [232] = 0, [100] = 0, [101] = 0, [102] = 0, [234] = 1, [235] = 1, [236] = 1, [106] = 1, [107] = 1, [108] = 1,
                       [238] = 2, [239] = 2, [240] = 2, [241] = 2, [115] = 2, [116] = 2, [117] = 2 }
@@ -1069,45 +1069,12 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         candidates = fit
     end
 
-    -- a party: the lowest monsters first (those within 2 levels of the lowest there is, as long as some are free)
-    -- (2026-12-05, 22:28: "why none of the parties [are] fighting Snipper and Beach Pugil and Damselfly?" - Valkurm's
-    -- hares and lizards were always the lowest, so every camp was by them. "Yes, mix them in") 4 times in 10 the camp
-    -- goes by tougher monsters the party can still take: a level drawn among those above the lowest group, +-1 around it
-    local why = { fit = #candidates, camp = only and only.name } -- (2026-12-09: the CAMP line's "why this spot", H.noteCamp)
-    if partyLvl and #candidates > 0 and not only then -- (a table spot: the table chose its monsters)
-        local low = 999
-        for _, m in ipairs(candidates) do
-            low = math.min(low, m:getMainLvl())
-        end
-
-        local from, to = low, low + 2
-        why.low, why.draw = low, 'lowest'
-        if math.random() < 0.4 then
-            local higher = {}
-            for _, m in ipairs(candidates) do
-                if m:getMainLvl() > low + 2 then
-                    higher[#higher + 1] = m:getMainLvl()
-                end
-            end
-
-            if #higher > 0 then
-                local at = higher[math.random(#higher)]
-                from, to = at - 1, at + 1
-                why.draw = 'higher'
-            end
-        end
-
-        why.from, why.to = from, to
-        local lowest = {}
-        for _, m in ipairs(candidates) do
-            if m:getMainLvl() >= from and m:getMainLvl() <= to then
-                lowest[#lowest + 1] = m
-            end
-        end
-
-        candidates = lowest
-    end
-
+    -- (2026-12-11, Meli: "I run in Valkurm all the time and I never see parties at all because they're probably all at the
+    -- same places ... So many damselfly and sheeps that are not being taken by parties in their range") a party camped by
+    -- the lowest monsters it fits 6 times in 10 (the 13:40 and 15:22 sessions: 58 of 151 Valkurm camps in its east end,
+    -- 36 "beside Hill_Lizard"). Now any monster it fits can be the camp's, drawn by room (H.roomyPick below): the
+    -- farther its spawn is from the other camps, the likelier. (Was: the lowest group, or 4 in 10 a tougher one.)
+    local why = { fit = #candidates, camp = only and only.name, draw = (partyLvl and not only) and 'room' or nil }
     -- how far a spot is from the nearest other camp (and real player): big is good
     local function room(camp)
         local near = math.huge
@@ -1155,6 +1122,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         return false
     end
 
+    local weights = H.roomWeights(candidates, room)
     local best, bestScore
     -- (2026-12-05: 24 tries, was 12 - with half the monsters by another party's camp, all 12 picks fell there about once
     -- in 4000 camp choices, and the party camped beside it; a spaced spot found returns at once, so this costs nothing then)
@@ -1163,8 +1131,8 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
             return nil
         end
 
-        local anchor = pick(candidates)
-        local mp = anchor:getPos()
+        local anchor = H.roomyPick(candidates, weights)
+        local mp = H.spawnOf(anchor) -- (2026-12-11: where it spawns, not where it roamed to)
         why.tries = (why.tries or 0) + 1
         for _ = 1, 6 do
             local a = math.random() * 2 * math.pi
@@ -1197,6 +1165,48 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
 end
 
 H.findCamp = findCamp
+
+-- (2026-12-11) a monster's spawn point (its position when the server cannot say)
+function H.spawnOf(mob)
+    local ok, sp = pcall(function()
+        return mob:getSpawnPos()
+    end)
+    if ok and type(sp) == 'table' and sp.x ~= nil and sp.z ~= nil then
+        return { x = sp.x, y = sp.y or mob:getPos().y, z = sp.z }
+    end
+
+    return mob:getPos()
+end
+
+-- (2026-12-11) each candidate's weight in the camp draw: its spawn's room (yalms to the nearest other camp or real
+-- player, up to ROOM_CAP) squared, so the empty parts of a zone fill first; with no other camp, all the same
+H.ROOM_CAP = 400
+function H.roomWeights(candidates, room)
+    local w = {}
+    for i, m in ipairs(candidates) do
+        local r = math.min(H.ROOM_CAP, room(H.spawnOf(m)))
+        w[i] = 1 + r * r
+    end
+
+    return w
+end
+
+function H.roomyPick(candidates, weights)
+    local total = 0
+    for i = 1, #candidates do
+        total = total + (weights[i] or 1)
+    end
+
+    local r = math.random() * total
+    for i, m in ipairs(candidates) do
+        r = r - (weights[i] or 1)
+        if r <= 0 then
+            return m
+        end
+    end
+
+    return candidates[#candidates]
+end
 H.campsIn = campsIn
 H.realPlayersIn = realPlayersIn
 
@@ -1215,7 +1225,9 @@ function H.noteCamp(zoneId, camp, why, anchor, gap, risk, space, clean)
             parts[#parts + 1] = string.format('beside %s Lv%d', anchor:getName(), anchor:getMainLvl())
         end
 
-        if why.draw == 'higher' then
+        if why.draw == 'room' then
+            parts[#parts + 1] = 'drawn by room (the farther from the other camps, the likelier)'
+        elseif why.draw == 'higher' then
             parts[#parts + 1] = string.format('the 4-in-10 draw for tougher ones: Lv%d-%d (the lowest it fits: Lv%d)', why.from, why.to, why.low)
         elseif why.draw == 'lowest' then
             parts[#parts + 1] = string.format('the lowest it fits: Lv%d-%d', why.from, why.to)
