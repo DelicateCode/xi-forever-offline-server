@@ -12,6 +12,7 @@
 --     Miasma Filter, Astral Covenant, Gate Dial / Operating Lever); short = 1 hour.
 --   * A Thief in Norg!? (SAM AF3, 2026-12-07, Jaymz): era = the helm is repaired at Japanese midnight; short = 1 minute.
 --   * Chasing Quotas (DRG AF2, 2026-12-11, Minx): era = Ceraulian waits for Japanese midnight; short = 1 minute.
+--   * Smoke on the Mountain (2026-12-11, koaka_koala): era = the meat cooks for a Vana'diel day; short = 1 minute.
 --   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
@@ -327,6 +328,29 @@ m:addOverride('xi.zones.Aht_Urhgan_Whitegate.npcs.Ghatsad.onEventFinish', functi
     local result = super(player, csid, option, npc)
     pcall(pupReadyNow, player)
     return result
+end)
+
+-- (2026-12-11, koaka_koala, ticket 75) Smoke on the Mountain: the era module (modules/era/lua/zones/south_gustaberg/
+-- npcs/qm2.lua) makes the meat on the South Gustaberg campfire cook for a full Vana'diel day (about 58 minutes; retail
+-- has cooked it in about a minute since June 2016). With short waits it is a minute again, and meat already cooking on
+-- the era clock is done the next time the fire is looked at. custom/late loads after era/lua, so super() is the era copy.
+local CAMPFIRE = 'SouthGustabergCampfire'
+
+m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrade', function(player, npc, trade)
+    local result = super(player, npc, trade)
+    if shortWaits() and player:getCharVar(CAMPFIRE) > GetSystemTime() + 60 then
+        player:setCharVar(CAMPFIRE, GetSystemTime() + 60)
+    end
+
+    return result
+end)
+
+m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrigger', function(player, npc)
+    if shortWaits() and player:getCharVar(CAMPFIRE) > GetSystemTime() + 60 then
+        player:setCharVar(CAMPFIRE, GetSystemTime())
+    end
+
+    return super(player, npc)
 end)
 
 -- (2026-12-04, Hurami: "use the short quest wait and throw the relics into that one"; Bukk, Pochy, Migrain, Redacted)
