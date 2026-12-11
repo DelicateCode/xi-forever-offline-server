@@ -16,12 +16,14 @@
 -----------------------------------
 local BF = {}
 
-local CHECK_EVERY  = 900        -- seconds between two tries to start a battlefield run (server wide)
+-- (2026-12-11: one try every 15 min at 60 percent, the orb carrier and its members all idle in town at that moment: 0-1
+-- runs a session for about 45 orbs bought) every 5 min, every time; bots hunting alone or busy in town count as free
+local CHECK_EVERY  = 300        -- seconds between two tries to start a battlefield run (server wide)
 local MIN_LEVEL    = 20
 local GATHER_WAIT  = 70         -- seconds the leader waits at the circle for its members to join
 local RUN_LIMIT    = 45 * 60    -- a run that takes longer than this is over
 local LEAVE_AFTER  = 75         -- seconds after a win before it walks out on its own
-local START_CHANCE = 0.6
+local START_CHANCE = 1.0
 local ORB_EVERY    = 120        -- seconds between two looks for bots with enough seals for an orb
 local SHAMI        = { x = -53.9, y = 0, z = 10.8, zone = 246 } -- Port Jeuno
 local SEAL         = { BEASTMEN = 1126, KINDRED = 1127 }
@@ -62,19 +64,54 @@ end
 -----------------------------------
 -- the catalog: the server's orb battlefields
 -----------------------------------
+-- (2026-12-11) each battlefield's plan (bots_bcnm_plans.lua: the era guides): run or not, jobs, kill order
+local okPlans, PLANS = pcall(require, 'modules/custom/lua/bots_bcnm_plans')
+if not okPlans or type(PLANS) ~= 'table' then
+    print('[bots] battlefield plans missing (bots_bcnm_plans.lua): ' .. tostring(PLANS))
+    PLANS = {}
+end
+
+BF.PLANS = PLANS
+
+-- 'WINGS_OF_FURY' -> 'Wings Of Fury'
+local function title(key)
+    return (tostring(key):lower():gsub('_', ' '):gsub('(%a)([%w]*)', function(a, b)
+        return a:upper() .. b
+    end))
+end
+
+-- letters and digits only, lower case: monster names compared ("Chahnameed's Stomach" = Chahnameeds_Stomach)
+local function flat(name)
+    return (tostring(name or ''):lower():gsub('[^%w]', ''))
+end
+
+BF.flat = flat
+
 function BF.catalog()
     if catalogCache then
         return catalogCache
     end
 
-    local out = {}
+    local keyOf = {}
+    for k, v in pairs(xi.battlefield and xi.battlefield.id or {}) do
+        keyOf[v] = k
+    end
+
+    local out, held = {}, 0
     local contents = xi.battlefield and xi.battlefield.contents or {}
     for id, c in pairs(contents) do
         if type(c) == 'table' and not c.isMission and not c.experimental and type(c.requiredItems) == 'table' and
             type(c.requiredItems[1]) == 'number' and (#(c.requiredKeyItems or {}) == 0) and (c.maxPlayers or 0) >= 3 and
             type(c.entryNpcs) == 'table' and c.entryNpcs[1] and c.zoneId then
-            out[#out + 1] = { id = id, content = c, cap = c.levelCap or 0, orb = c.requiredItems[1], zone = c.zoneId,
-                              entry = c.entryNpcs[1], max = c.maxPlayers }
+            local key = keyOf[c.battlefieldId or id] or keyOf[id]
+            local plan = key and PLANS[key]
+            if plan and plan.run == 'yes' and (c.maxPlayers or 0) <= 6 then
+                out[#out + 1] = { id = id, content = c, cap = c.levelCap or 0, orb = c.requiredItems[1], zone = c.zoneId,
+                                  entry = c.entryNpcs[1], max = c.maxPlayers, key = key, name = title(key), plan = plan,
+                                  minutes = math.floor((c.timeLimit or 0) / 60) }
+            else
+                held = held + 1
+            end
         end
     end
 
@@ -82,29 +119,121 @@ function BF.catalog()
         return a.id < b.id
     end)
     catalogCache = out
-    note(string.format('battlefield catalog: %d orb battlefields for bot parties', #out))
+    note(string.format('battlefield catalog: %d orb battlefields bots run, %d held back (their plan says not yet, or no plan)', #out, held))
     return out
 end
 
--- does a battlefield fit a level? its cap a bit under to a bit over it (an uncapped one only at 70+)
+-- does a battlefield fit a level? (2026-12-11) at its cap or up to 12 over it (the cap brings everyone down to it; the
+-- guides: bring members at the cap); a KSNM (no cap) only at 75
+BF.KSNM_LEVEL = 75
 local function fits(b, level)
     if b.cap > 0 then
-        return b.cap <= level + 3 and b.cap >= level - 12
+        return level >= b.cap and level <= b.cap + 12
     end
 
-    return level >= 70
+    return level >= BF.KSNM_LEVEL
 end
 
--- one for this orb that fits a group (an uncapped one only for a full party)
-local function choose(orb, level, size)
-    local options = {}
+BF.fits = fits
+
+-- the battlefields of this orb a leader of this level can run (their plan says so)
+local function options(orb, level)
+    local out = {}
     for _, b in ipairs(BF.catalog()) do
-        if b.orb == orb and size <= b.max and fits(b, level) and (b.cap > 0 or size >= 5) then
-            options[#options + 1] = b
+        if b.orb == orb and fits(b, level) then
+            out[#out + 1] = b
         end
     end
 
-    return #options > 0 and pick(options) or nil
+    return out
+end
+
+-- (2026-12-11) the jobs: a tank, a healer and what the plan needs (bots_bcnm_plans.lua)
+local TANK = { [1] = true, [7] = true, [13] = true }           -- WAR PLD NIN
+local HEAL = { [3] = true, [5] = true }                         -- WHM RDM
+local NEEDS = {
+    sleeper = { [4] = true, [10] = true, [5] = true },          -- BLM BRD RDM
+    blm     = { [4] = true },
+    ranged  = { [11] = true, [4] = true, [15] = true },         -- RNG BLM SMN
+}
+local NOT_MELEE = { [4] = true, [10] = true, [15] = true }      -- BLM BRD SMN
+
+-- the members for battlefield b around its leader: b.max in all (a 6-player one: 5 will do), a tank, a healer and the
+-- plan's needs filled first; nil and why when it cannot be done. pool: the free bots, its linkshell mates first.
+function BF.recruit(leader, b, pool)
+    local plan = b.plan or {}
+    local melee = false
+    for _, n in ipairs(plan.needs or {}) do
+        melee = melee or n == 'melee'
+    end
+
+    local function ok(m)
+        local lvl = m:getMainLvl()
+        return m:getID() ~= leader:getID() and fits(b, lvl) and math.abs(lvl - leader:getMainLvl()) <= 3 and
+            not (melee and NOT_MELEE[m:getMainJob()])
+    end
+
+    if melee and NOT_MELEE[leader:getMainJob()] then
+        return nil, 'it is a caster and this fight wants melee'
+    end
+
+    local members, used = {}, { [leader:getID()] = true }
+    local function has(set)
+        if set[leader:getMainJob()] then
+            return true
+        end
+
+        for _, m in ipairs(members) do
+            if set[m:getMainJob()] then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function take(set)
+        for _, m in ipairs(pool) do
+            if not used[m:getID()] and ok(m) and set[m:getMainJob()] then
+                used[m:getID()] = true
+                members[#members + 1] = m
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local want = { { 'a tank', TANK }, { 'a healer', HEAL } }
+    for _, n in ipairs(plan.needs or {}) do
+        if NEEDS[n] then
+            want[#want + 1] = { 'a ' .. n, NEEDS[n] }
+        end
+    end
+
+    for _, w in ipairs(want) do
+        if not has(w[2]) and not take(w[2]) then
+            return nil, 'no free ' .. w[1] .. ' of its level'
+        end
+    end
+
+    for _, m in ipairs(pool) do
+        if #members >= b.max - 1 then
+            break
+        end
+
+        if not used[m:getID()] and ok(m) then
+            used[m:getID()] = true
+            members[#members + 1] = m
+        end
+    end
+
+    local least = b.max <= 3 and b.max or b.max - 1
+    if #members + 1 < least then
+        return nil, string.format('%d of its level free, %d wanted', #members + 1, least)
+    end
+
+    return members
 end
 
 local function count(bot, item)
@@ -182,7 +311,13 @@ local function free(id)
     end
 
     local st = state and state[id]
-    if not st or st.hunt or st.quest or st.task or st.bf then
+    if not st or st.quest or st.bf or st.errand then
+        return nil
+    end
+
+    -- (2026-12-11) a bot hunting alone, or crafting, gathering, fishing, at the market: it can be taken too (it was
+    -- only bots idle in town: hardly any orb carrier ever was)
+    if st.hunt and (st.hunt.leaderOf or st.hunt.phase == 'member') then
         return nil
     end
 
@@ -248,45 +383,59 @@ function BF.tick(onlineIds)
         return
     end
 
-    local leader = pick(leaders)
-    local orb = carriedOrb(leader)
-    local lvl = leader:getMainLvl()
-    local want = rnd(3, 6)
-    -- its linkshell mates first (an endgame shell runs battlefields together)
-    local lsOf = leader:getCharVar('[Bot]LS')
-    if lsOf > 0 then
-        table.sort(list, function(x, y)
-            return (x:getCharVar('[Bot]LS') == lsOf and 1 or 0) > (y:getCharVar('[Bot]LS') == lsOf and 1 or 0)
+    -- (2026-12-11) each leader with an orb (in turn, from a random one): a battlefield of its orb that fits its level and
+    -- whose plan says bots can run it, and the members it needs: its size (3 or 6), its jobs (bots_bcnm_plans.lua)
+    local lsOrder = function(leader)
+        local lsOf = leader:getCharVar('[Bot]LS')
+        local pool = {}
+        for _, m in ipairs(list) do
+            pool[#pool + 1] = m
+        end
+
+        table.sort(pool, function(x, y)
+            local xs = (lsOf > 0 and x:getCharVar('[Bot]LS') == lsOf) and 1 or 0
+            local ys = (lsOf > 0 and y:getCharVar('[Bot]LS') == lsOf) and 1 or 0
+            return xs > ys
         end)
+        return pool
     end
 
-    local members = {}
-    for _, b in ipairs(list) do
-        if b:getID() ~= leader:getID() and math.abs(b:getMainLvl() - lvl) <= 3 and #members < want - 1 then
-            members[#members + 1] = b
+    local start = rnd(1, #leaders)
+    local whyNot = {}
+    for i = 0, #leaders - 1 do
+        local leader = leaders[(start + i - 1) % #leaders + 1]
+        local orb = carriedOrb(leader)
+        local opts = options(orb, leader:getMainLvl())
+        if #opts == 0 then
+            whyNot[#whyNot + 1] = string.format('%s Lv%d: no battlefield of its %s fits its level', leader:getName(), leader:getMainLvl(),
+                ORBS[orb] and ORBS[orb][3] or ('orb ' .. orb))
+        else
+            local b = pick(opts)
+            local members, why = BF.recruit(leader, b, lsOrder(leader))
+            local pos = members and entryPos(b)
+            if members and pos then
+                for _, m in ipairs(members) do
+                    if hunt and hunt.freeUp then
+                        pcall(hunt.freeUp, m, state[m:getID()])
+                    end
+                end
+
+                if hunt and hunt.freeUp then
+                    pcall(hunt.freeUp, leader, state[leader:getID()])
+                end
+
+                BF.start(leader, members, b, pos)
+                return
+            end
+
+            whyNot[#whyNot + 1] = string.format('%s Lv%d for %s (%d players): %s', leader:getName(), leader:getMainLvl(), b.name, b.max,
+                why or 'no way to its entrance')
         end
     end
 
-    if #members < 2 then
-        return
+    if #whyNot > 0 then
+        note('no battlefield run this time: ' .. table.concat(whyNot, '; ', 1, math.min(#whyNot, 4)))
     end
-
-    local low = lvl
-    for _, m in ipairs(members) do
-        low = math.min(low, m:getMainLvl())
-    end
-
-    local b = choose(orb, low, #members + 1)
-    if not b then
-        return
-    end
-
-    local pos = entryPos(b)
-    if not pos then
-        return
-    end
-
-    BF.start(leader, members, b, pos)
 end
 
 function BF.start(leader, members, b, pos)
@@ -310,7 +459,18 @@ function BF.start(leader, members, b, pos)
     end
 
     runs = runs + 1
-    note(string.format('%s leads a battlefield run (%s at %s, %d bots, %s)', leader:getName(), capText, name, #members + 1, ORBS[b.orb] and ORBS[b.orb][3] or ('orb ' .. b.orb)))
+    local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+    local jobs = { (JOBS[leader:getMainJob()] or '?') .. leader:getMainLvl() }
+    for _, m in ipairs(members) do
+        jobs[#jobs + 1] = (JOBS[m:getMainJob()] or '?') .. m:getMainLvl()
+    end
+
+    local plan = b.plan or {}
+    note(string.format('%s leads a battlefield run: %s (%s at %s, %d of %d players: %s, %s, %d min) | plan: %s%s%s',
+        leader:getName(), b.name or '?', capText, name, #members + 1, b.max or 0, table.concat(jobs, ' '),
+        ORBS[b.orb] and ORBS[b.orb][3] or ('orb ' .. b.orb), b.minutes or 0,
+        plan.first and ('kill order ' .. table.concat(plan.first, ' > ')) or 'no kill order',
+        plan.one and ', one monster only' or '', plan.avoid and (', never ' .. table.concat(plan.avoid, ', ')) or ''))
     return true
 end
 
@@ -440,25 +600,56 @@ local function intoArena(bot, battlefield)
     return true
 end
 
-local function target(bot, battlefield)
+-- (2026-12-11) the monster to fight: never one the plan avoids; a "one monster" fight keeps to the one it engaged; then
+-- the plan's kill order (the first name first); then one already on the party; then the nearest
+local function target(bot, battlefield, plan, bf)
+    plan = plan or {}
     local mobs = battleMobs(bot, battlefield)
     local mine = partyIds(bot)
-    local best, bestD
+    local avoid, rank = {}, {}
+    for _, n in ipairs(plan.avoid or {}) do
+        avoid[flat(n)] = true
+    end
+
+    for i, n in ipairs(plan.first or {}) do
+        rank[flat(n)] = i
+    end
+
+    if plan.one and bf and bf.oneId then
+        local m = GetMobByID(bf.oneId)
+        if m and m:isAlive() then
+            return m
+        end
+    end
+
+    local best, bestScore
     local pos = bot:getPos()
     for _, mob in ipairs(mobs) do
-        if mob:isAlive() and mob:getZoneID() == bot:getZoneID() then
+        local name = flat(mob:getName())
+        if mob:isAlive() and mob:getZoneID() == bot:getZoneID() and not avoid[name] then
             local t = mob:getTarget()
             local onUs = t and mine[t:getID()] ~= nil
             local mp = mob:getPos()
-            local d = (mp.x - pos.x) ^ 2 + (mp.z - pos.z) ^ 2 - (onUs and 10000 or 0)
-            if not best or d < bestD then
-                best, bestD = mob, d
+            local r = rank[name] or 99
+            local score = r * 1e7 + (mp.x - pos.x) ^ 2 + (mp.z - pos.z) ^ 2 - (onUs and 10000 or 0)
+            if plan.one and not onUs and bf and bf.oneId == nil and r == 99 and next(rank) ~= nil then
+                score = score + 1e9 -- (one monster only: the plan's first choice, if it is there)
+            end
+
+            if not best or score < bestScore then
+                best, bestScore = mob, score
             end
         end
     end
 
+    if best and plan.one and bf then
+        bf.oneId = best:getID()
+    end
+
     return best
 end
+
+BF.target = target
 
 -- the trip to Shami: seals for an orb
 local function thinkOrb(bot, st)
@@ -610,7 +801,9 @@ function BF.think(bot, st)
         end
         if bf.role == 'leader' then
             local capText = bf.b.cap > 0 and ('BCNM ' .. bf.b.cap) or 'KSNM'
-            note(string.format('%s\'s battlefield run is over (%s): %s', bot:getName(), capText, won and 'won' or 'not won'))
+            note(string.format('%s\'s battlefield run is over (%s %s): %s after %d min%s', bot:getName(), capText, bf.b.name or '?',
+                won and 'won' or (bf.givenUp and 'given up' or 'not won'), math.floor((t - (bf.since or t)) / 60),
+                bf.crate and (' | the crate: ' .. bf.crate) or ''))
             bot:setCharVar('[Bot]BCNM', bot:getCharVar('[Bot]BCNM') + (won and 1 or 0))
         end
 
@@ -645,6 +838,17 @@ function BF.think(bot, st)
                 local crate = crateId and crateId ~= 0 and GetNPCByID(crateId)
                 if crate then
                     bf.b.content:handleOpenArmouryCrate(bot, crate)
+                    -- (2026-12-11) what it held, for the log (the treasure pool: the bots lot by their own rules)
+                    pcall(function()
+                        local names = {}
+                        for _, it in ipairs(bot:getTreasurePool():getItems() or {}) do
+                            local itemId = type(it) == 'table' and (it.itemId or it.id) or it
+                            local item = GetItemByID and GetItemByID(itemId)
+                            names[#names + 1] = item and item:getName() or ('item ' .. tostring(itemId))
+                        end
+
+                        bf.crate = #names > 0 and table.concat(names, ', ') or 'gil only'
+                    end)
                 end
             end)
         end
@@ -660,8 +864,48 @@ function BF.think(bot, st)
         return -- (the server takes them out)
     end
 
+    -- (2026-12-11) the leader calls it off when it is lost: two or more down and no healer standing with MP
+    if bf.role == 'leader' and not bf.givenUp then
+        local down, healer = 0, false
+        for _, m in pairs(partyIds(bot)) do
+            if m:isDead() and (m:getHP() or 0) <= 0 then
+                down = down + 1
+            elseif HEAL[m:getMainJob()] and m:getMPP() >= 15 then
+                healer = true
+            end
+        end
+
+        if down >= 2 and not healer then
+            bf.givenUp = true
+            note(string.format('%s\'s party gives up %s: %d down and no healer with MP left (after %d min)', bot:getName(),
+                bf.b.name or '?', down, math.floor((t - bf.since) / 60)))
+            BotChat(id, 4, pick({ 'we cant win this, out!', 'pulling out, sorry', 'its over, leaving' }))
+            for mid, m in pairs(partyIds(bot)) do
+                pcall(function()
+                    if m:getBattlefield() and BotIsBot(mid) then
+                        m:leaveBattlefield(1)
+                    end
+                end)
+            end
+
+            return
+        end
+    end
+
     -- fighting
-    local mob = target(bot, battlefield)
+    local runOf = bf -- (a member follows its leader's choices: in a "one monster" fight, the leader's monster)
+    if bf.role == 'member' then
+        local lst = state[bf.leaderId]
+        runOf = (lst and lst.bf) or bf
+    end
+
+    local mob = target(bot, battlefield, bf.b and bf.b.plan, runOf)
+    if mob and bf.role == 'leader' and bf.lastTarget ~= mob:getID() then
+        bf.lastTarget = mob:getID()
+        note(string.format('%s\'s party fights %s in %s (%d min in)', bot:getName(), mob:getName(), bf.b.name or '?',
+            math.floor((t - bf.since) / 60)))
+    end
+
     if mob and hunt and hunt.fight then
         BotHeal(id, false)
         hunt.fight(bot, bf, mob)
