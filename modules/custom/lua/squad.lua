@@ -5675,7 +5675,7 @@ function SQUAD_F18.tick(mob, master, campHere)
     end
 
     if xi.squad.summoner and type(xi.squad.summoner.onRest) == 'function' and SquadHasPet(mob) then
-        pcall(xi.squad.summoner.onRest, mob)
+        pcall(xi.squad.summoner.onRest, mob, 'in a fight')
     end
 
     mob:setLocalVar('SQUAD_REST_FIGHT_ON', 1)
@@ -6203,6 +6203,13 @@ restTick = function(mob)
     local resting = master:getAnimation() == xi.animation.HEALING and not mob:isEngaged() and not master:isEngaged() and
         mob:getLocalVar('SQUAD_PULL_PHASE') == 0 and
         master:getLocalVar('SQUAD_ATTACK_TARGET') == 0 -- (!squad attack: sent in while you rest, so not sitting with you)
+    local restWhy = 'you rest'
+    -- (2026-12-10, Discord Jaymz D10) a Summoner keeping its avatar out does not sit down with you while its MP is above the
+    -- line of its "Between pulls" choice (the same line as camp rest: squad_summoner.lua campRestMpLow); below it, as before
+    if resting and not sitting and SquadHasPet(mob) and xi.squad.summoner and type(xi.squad.summoner.campRestMpLow) == 'function' then
+        local okLow, low = pcall(xi.squad.summoner.campRestMpLow, mob, master)
+        resting = not okLow or low == true
+    end
 
     -- At camp (unless !squad camp rest off): rest between fights while the pull is out, until full again
     local c = camps[master:getID()]
@@ -6210,14 +6217,24 @@ restTick = function(mob)
         mob:getLocalVar('SQUAD_PULL_PHASE') == 0
     then
         local p = mob:getPos()
-        local hurt = mob:getHP() < mob:getMaxHP() or (mob:getMaxMP() > 0 and mob:getMP() < mob:getMaxMP())
+        local mpLow = mob:getMaxMP() > 0 and mob:getMP() < mob:getMaxMP()
+        -- (2026-12-10, Discord Jaymz D10) a Summoner with an avatar out pays its upkeep every tick, so its MP is never full:
+        -- it counts only below the line of its "Between pulls" choice (squad_summoner.lua campRestMpLow)
+        if mpLow and SquadHasPet(mob) and xi.squad.summoner and type(xi.squad.summoner.campRestMpLow) == 'function' then
+            local okLow, low = pcall(xi.squad.summoner.campRestMpLow, mob, master)
+            mpLow = not okLow or low == true
+        end
+
+        local hurt = mob:getHP() < mob:getMaxHP() or mpLow
         resting = hurt and math.sqrt((p.x - c.x) ^ 2 + (p.z - c.z) ^ 2) <= 8
+        restWhy = 'camp'
     end
 
     -- (2026-11-28) Rest when idle: out of a fight while you stand still (SQUAD_IDLEREST above)
     if not resting then
         local okIdle, idle = pcall(SQUAD_IDLEREST.wants, mob, master, os.time())
         resting = okIdle and idle == true
+        restWhy = 'idle'
     end
 
     if not resting then
@@ -6244,7 +6261,7 @@ restTick = function(mob)
     if not sitting then
         -- (F13) as a player must, a Summoner releases its avatar before it sits down (and calls none while it rests)
         if xi.squad.summoner and type(xi.squad.summoner.onRest) == 'function' and SquadHasPet(mob) then
-            pcall(xi.squad.summoner.onRest, mob)
+            pcall(xi.squad.summoner.onRest, mob, restWhy)
         end
 
         mob:setAnimation(xi.animation.HEALING)
