@@ -2042,6 +2042,13 @@ think = function(bot, token)
             if plan == 'hunt' and hunt and hunt.warmingUp and hunt.warmingUp() then
                 plan = 'town'
             end
+            -- (2026-12-11, Meli: "make sure we have a lot of logs data to pinpoint everything a bot does") what it
+            -- does next, and the personality behind it
+            pcall(function()
+                print(string.format('[bots] %s (Lv%d %s, %s, goal: %s) chooses what to do next: %s', bot:getName(),
+                    bot:getMainLvl(), DIARY_JOBS[bot:getMainJob()] or '?', craft and craft.styleName and craft.styleName(bot) or '?',
+                    craft and craft.goalName and craft.goalName(bot) or '?', plan))
+            end)
             if plan == 'hunt' and hunt then
                 -- (2026-12-04) from level 10 it also looks for a party (more and more with its level); it hunts
                 -- alone meanwhile, never idle in town, and a party that forms invites it from where it is
@@ -2049,6 +2056,25 @@ think = function(bot, token)
                     hunt.lookForParty(bot, st)
                 end
 
+                -- (2026-12-11, Meli: "Over level 15, solo becomes inefficient so why are they soloing at all?") from
+                -- Lv15, seeking a party: something else meanwhile (no quest: a quest keeps a party from taking it)
+                if hunt.soloBlocked and hunt.soloBlocked(bot, st) then
+                    local other = 'town'
+                    for _ = 1, 4 do
+                        local p = craft and craft.choose(bot) or 'town'
+                        if p ~= 'hunt' and p ~= 'quest' then
+                            other = p
+                            break
+                        end
+                    end
+
+                    print(string.format('[bots] %s (Lv%d) seeks a party and does not hunt alone meanwhile: %s', bot:getName(),
+                        bot:getMainLvl(), other == 'town' and 'it stays in town' or ('it goes to ' .. other)))
+                    plan = other
+                end
+            end
+
+            if plan == 'hunt' and hunt then
                 if hunt.start(bot, st) then
                     return -- it zones to its hunting area
                 end

@@ -69,7 +69,9 @@ local SYNC_SPAN     = 10
 -- to be idle for no reason") it never waits in town for one: it hunts alone or does its own things, and the party that
 -- forms invites it from there, as players soloed with their seek flag up.
 -- (2026-12-05: "keeping the encouraging parties of 6 most of the time after level 10 or 11": was 0.35 at 10-14, 0.65 at 15-19)
-local PARTY_WANT    = { { 25, 1.0 }, { 20, 0.9 }, { 15, 0.85 }, { PARTY_MIN_LVL, 0.75 } }
+-- (2026-12-11, Meli: "Over level 15, solo becomes inefficient so why are they soloing at all?") from 15 every bot that
+-- wants exp seeks a party (a Beastmaster still seldom), and it does not hunt alone meanwhile (H.soloBlocked)
+local PARTY_WANT    = { { 15, 1.0 }, { PARTY_MIN_LVL, 0.75 } }
 local SOLO_JOBS     = { BST = 0.25 }
 -- the fewest bots a party sets out with, by the first one's level (always a tank, a healer and a damage dealer)
 -- (2026-12-05: "bots are encouraged to be a party of 6 members in priority, and only 5 and lower if no other bots
@@ -177,9 +179,9 @@ local PARTY_AREAS = {
 }
 -- (2026-12-05: "If a zone becomes too full") a zone with parties camping in it already is drawn less: a main camp
 -- (weight 25+) holds ZONE_FULL_BIG parties, any other ZONE_FULL_SMALL; full: left out while the band has room (see partyArea)
--- (2026-12-11, Meli: "I want bots to be spread throughout the world and zones in parties for their levels"; the 15:22
--- session had 16-17 parties each in Valkurm and Buburimu, a third of all parties, camps 5 minutes long) was 10 and 4
-local ZONE_FULL_BIG, ZONE_FULL_SMALL = 6, 3
+-- (2026-12-11, Meli: "Valkurm is enormous zone, why lower the amount of parties? They just have to SPREAD to other
+-- PLACES") 10 and 4 as before; the parties spread inside the zone instead (findCamp: H.roomyPick)
+local ZONE_FULL_BIG, ZONE_FULL_SMALL = 10, 4
 
 local HOME_NATION = { [230] = 0, [231] = 0, [232] = 0, [100] = 0, [101] = 0, [102] = 0, [234] = 1, [235] = 1, [236] = 1, [106] = 1, [107] = 1, [108] = 1,
                       [238] = 2, [239] = 2, [240] = 2, [241] = 2, [115] = 2, [116] = 2, [117] = 2 }
@@ -722,6 +724,47 @@ end
 
 H.levelRange = levelRange
 
+-- (2026-12-11, Meli: "Hunting alone the higher level you are, you should take easy prey and decent challenge at most and
+-- even that is scary for a solo bot depending on the job") a bot alone (or two) takes what its own /check calls
+-- "decent challenge" at most (was: up to its own level, "even match", one over under Lv6: the 13:40 and 15:22 sessions'
+-- Lv1-4 bots alone died 3-3.6 times an hour, 80 of 88 to a monster one level over them, a third Black Mages); a job that
+-- does not melee (WHM, BLM, BRD, SMN) "easy prey" at most from Lv5. Never "too weak" (no exp). The fit: the toughest
+-- allowed first (decent challenge, then easy prey, ...), the nearest among them.
+-- /check (EMobDifficulty): 0 too weak, 1 incredibly easy prey, 2 easy prey, 3 decent challenge, 4 even match, 5 tough
+H.SOLO_CHECK = 3
+H.SOLO_CHECK_WEAK = 2
+H.SOLO_WEAK_JOBS = { [3] = true, [4] = true, [10] = true, [15] = true }
+function H.soloCheckCap(bot)
+    if H.SOLO_WEAK_JOBS[bot:getMainJob()] and bot:getMainLvl() >= 5 then
+        return H.SOLO_CHECK_WEAK
+    end
+
+    return H.SOLO_CHECK
+end
+
+function H.soloFit(bot, mob)
+    local ok, c = pcall(function()
+        return bot:checkDifficulty(mob)
+    end)
+    if not ok or type(c) ~= 'number' then
+        return 0 -- (cannot tell: as before, its level window)
+    end
+
+    local cap = H.soloCheckCap(bot)
+    if c < 1 or c > cap then
+        return nil
+    end
+
+    return cap - c
+end
+
+-- (2026-12-11) from SOLO_STOP a bot seeking a party does not hunt alone meanwhile: it crafts, gathers, fishes, sells
+-- or stays in town (a party can take it from any of those, freeForParty) - a Beastmaster still hunts alone
+H.SOLO_STOP = 15
+function H.soloBlocked(bot, st)
+    return st ~= nil and st.seek ~= nil and bot:getMainLvl() >= H.SOLO_STOP and bot:getMainJob() ~= 9
+end
+
 -- how well a monster fits a party of `size` (`lvl`: its lowest member's level): nil too tough or too easy, else its
 -- levels over the weakest member (lower first: the lowest monsters are taken first)
 local function partyFit(probe, mob, size, lvl, levels)
@@ -1054,6 +1097,18 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         end
     end
 
+    -- (2026-12-11) a bot alone camps only by monsters it would fight (H.soloFit: decent challenge at most)
+    if not partyLvl and probe ~= nil and type(probe) ~= 'number' and #candidates > 0 then
+        local fit = {}
+        for _, m in ipairs(candidates) do
+            if H.soloFit(probe, m) ~= nil then
+                fit[#fit + 1] = m
+            end
+        end
+
+        candidates = fit
+    end
+
     -- (2026-12-05, 17:06: a party in Tahrongi Canyon pulled nothing for 5 minutes: its camp was by the lowest
     -- monsters there, Lv9-11, easier than "decent challenge" to its Lv12, which it never pulls) a party camps only by
     -- monsters it would pull (partyFit by its weakest member)
@@ -1069,45 +1124,12 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         candidates = fit
     end
 
-    -- a party: the lowest monsters first (those within 2 levels of the lowest there is, as long as some are free)
-    -- (2026-12-05, 22:28: "why none of the parties [are] fighting Snipper and Beach Pugil and Damselfly?" - Valkurm's
-    -- hares and lizards were always the lowest, so every camp was by them. "Yes, mix them in") 4 times in 10 the camp
-    -- goes by tougher monsters the party can still take: a level drawn among those above the lowest group, +-1 around it
-    local why = { fit = #candidates, camp = only and only.name } -- (2026-12-09: the CAMP line's "why this spot", H.noteCamp)
-    if partyLvl and #candidates > 0 and not only then -- (a table spot: the table chose its monsters)
-        local low = 999
-        for _, m in ipairs(candidates) do
-            low = math.min(low, m:getMainLvl())
-        end
-
-        local from, to = low, low + 2
-        why.low, why.draw = low, 'lowest'
-        if math.random() < 0.4 then
-            local higher = {}
-            for _, m in ipairs(candidates) do
-                if m:getMainLvl() > low + 2 then
-                    higher[#higher + 1] = m:getMainLvl()
-                end
-            end
-
-            if #higher > 0 then
-                local at = higher[math.random(#higher)]
-                from, to = at - 1, at + 1
-                why.draw = 'higher'
-            end
-        end
-
-        why.from, why.to = from, to
-        local lowest = {}
-        for _, m in ipairs(candidates) do
-            if m:getMainLvl() >= from and m:getMainLvl() <= to then
-                lowest[#lowest + 1] = m
-            end
-        end
-
-        candidates = lowest
-    end
-
+    -- (2026-12-11, Meli: "I run in Valkurm all the time and I never see parties at all because they're probably all at the
+    -- same places ... So many damselfly and sheeps that are not being taken by parties in their range") a party camped by
+    -- the lowest monsters it fits 6 times in 10 (the 13:40 and 15:22 sessions: 58 of 151 Valkurm camps in its east end,
+    -- 36 "beside Hill_Lizard"). Now any monster it fits can be the camp's, drawn by room (H.roomyPick below): the
+    -- farther its spawn is from the other camps, the likelier. (Was: the lowest group, or 4 in 10 a tougher one.)
+    local why = { fit = #candidates, camp = only and only.name, draw = (partyLvl and not only) and 'room' or nil }
     -- how far a spot is from the nearest other camp (and real player): big is good
     local function room(camp)
         local near = math.huge
@@ -1155,6 +1177,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         return false
     end
 
+    local weights = H.roomWeights(candidates, room)
     local best, bestScore
     -- (2026-12-05: 24 tries, was 12 - with half the monsters by another party's camp, all 12 picks fell there about once
     -- in 4000 camp choices, and the party camped beside it; a spaced spot found returns at once, so this costs nothing then)
@@ -1163,8 +1186,8 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
             return nil
         end
 
-        local anchor = pick(candidates)
-        local mp = anchor:getPos()
+        local anchor = H.roomyPick(candidates, weights)
+        local mp = H.spawnOf(anchor) -- (2026-12-11: where it spawns, not where it roamed to)
         why.tries = (why.tries or 0) + 1
         for _ = 1, 6 do
             local a = math.random() * 2 * math.pi
@@ -1197,6 +1220,48 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
 end
 
 H.findCamp = findCamp
+
+-- (2026-12-11) a monster's spawn point (its position when the server cannot say)
+function H.spawnOf(mob)
+    local ok, sp = pcall(function()
+        return mob:getSpawnPos()
+    end)
+    if ok and type(sp) == 'table' and sp.x ~= nil and sp.z ~= nil then
+        return { x = sp.x, y = sp.y or mob:getPos().y, z = sp.z }
+    end
+
+    return mob:getPos()
+end
+
+-- (2026-12-11) each candidate's weight in the camp draw: its spawn's room (yalms to the nearest other camp or real
+-- player, up to ROOM_CAP) squared, so the empty parts of a zone fill first; with no other camp, all the same
+H.ROOM_CAP = 400
+function H.roomWeights(candidates, room)
+    local w = {}
+    for i, m in ipairs(candidates) do
+        local r = math.min(H.ROOM_CAP, room(H.spawnOf(m)))
+        w[i] = 1 + r * r
+    end
+
+    return w
+end
+
+function H.roomyPick(candidates, weights)
+    local total = 0
+    for i = 1, #candidates do
+        total = total + (weights[i] or 1)
+    end
+
+    local r = math.random() * total
+    for i, m in ipairs(candidates) do
+        r = r - (weights[i] or 1)
+        if r <= 0 then
+            return m
+        end
+    end
+
+    return candidates[#candidates]
+end
 H.campsIn = campsIn
 H.realPlayersIn = realPlayersIn
 
@@ -1215,7 +1280,9 @@ function H.noteCamp(zoneId, camp, why, anchor, gap, risk, space, clean)
             parts[#parts + 1] = string.format('beside %s Lv%d', anchor:getName(), anchor:getMainLvl())
         end
 
-        if why.draw == 'higher' then
+        if why.draw == 'room' then
+            parts[#parts + 1] = 'drawn by room (the farther from the other camps, the likelier)'
+        elseif why.draw == 'higher' then
             parts[#parts + 1] = string.format('the 4-in-10 draw for tougher ones: Lv%d-%d (the lowest it fits: Lv%d)', why.from, why.to, why.low)
         elseif why.draw == 'lowest' then
             parts[#parts + 1] = string.format('the lowest it fits: Lv%d-%d', why.from, why.to)
@@ -1253,7 +1320,7 @@ function H.start(bot, st, minutes)
         end
     end
 
-    local camp = findCamp(zoneId, lvl)
+    local camp = findCamp(zoneId, lvl, nil, bot)
     -- ... and not a camp next to where it died within the hour
     if camp and extras and extras.campOk then
         for _ = 1, 3 do
@@ -1262,11 +1329,18 @@ function H.start(bot, st, minutes)
                 break
             end
 
-            camp = findCamp(zoneId, lvl) or camp
+            camp = findCamp(zoneId, lvl, nil, bot) or camp
         end
     end
 
+    local okZ, zName = pcall(function()
+        return GetZone(zoneId):getName()
+    end)
+    zName = okZ and zName or ('zone ' .. tostring(zoneId))
     if not camp then
+        -- (2026-12-11: every decision in the log) no monster there it would fight alone (H.soloFit)
+        print(string.format('[bots] %s (Lv%d %s) would hunt alone in %s, but finds no camp with monsters it can take', bot:getName(),
+            lvl, jobOf(bot), zName))
         return false
     end
 
@@ -1274,6 +1348,8 @@ function H.start(bot, st, minutes)
     BotHeal(bot:getID(), false)
     st.life = nil
     st.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = now() + (minutes or rnd(HUNT_MINUTES[1], HUNT_MINUTES[2])) * 60, scanAt = 0, lastHP = 0 }
+    print(string.format('[bots] %s (Lv%d %s) goes hunting alone in %s for %d min (alone it takes up to %s)', bot:getName(), lvl,
+        jobOf(bot), zName, math.floor((st.hunt.untilT - now()) / 60), H.soloCheckCap(bot) >= 3 and 'decent challenge' or 'easy prey'))
     if bot:getZoneID() == zoneId then
         H.moveTo(bot:getID(), camp.x, camp.y, camp.z)
         return false
@@ -1287,7 +1363,7 @@ function H.start(bot, st, minutes)
             local zone = GetZone(zoneId)
             for _, p in ipairs(zone and realPlayersIn(zone) or {}) do
                 if d2(p:getPos(), h.camp) <= (CAMP_SPACE + 20) ^ 2 then
-                    h.camp = findCamp(zoneId, lvl) or h.camp
+                    h.camp = findCamp(zoneId, lvl, nil, bot) or h.camp
                     break
                 end
             end
@@ -3924,6 +4000,8 @@ function H.think(bot, st)
                 local fit = 0
                 if sizeProbe then
                     fit = partyFit(sizeProbe, mob, #party, lvl, levels)
+                elseif #party <= 2 then
+                    fit = H.soloFit(bot, mob) -- (2026-12-11: alone, easy prey to decent challenge at most)
                 end
 
                 if fit then

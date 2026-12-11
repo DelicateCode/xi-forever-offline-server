@@ -30,7 +30,7 @@ local src = 'local H, partiesIn = ...\n' .. hunt:sub(a1, a2) .. hunt:sub(c1, c2)
     '\nreturn partyArea, PARTY_AREAS, ZONE_FULL_BIG, ZONE_FULL_SMALL\n'
 local H = {}
 local partyArea, AREAS, BIG, SMALL = assert((loadstring or load)(src, '=partyArea'))(H, function() return 0 end)
-check(BIG == 6 and SMALL == 3, 'a main camp holds 6 parties, any other zone 3', BIG .. '/' .. SMALL)
+check(BIG == 10 and SMALL == 4, 'a main camp holds 10 parties, any other zone 4', BIG .. '/' .. SMALL)
 
 local VALKURM, BUBURIMU, LA_THEINE, JUGNER = 103, 118, 102, 104
 local function bandOf(lvl)
@@ -75,20 +75,20 @@ end
 
 -- 2. a zone's share goes down to nothing as it fills
 do
-    local half = draws(13, { [VALKURM] = 3 })
+    local half = draws(13, { [VALKURM] = 5 })
     local empty = draws(13, {})
     check(half[VALKURM] < empty[VALKURM] * 0.75, 'Valkurm half full: drawn much less', half[VALKURM] .. ' vs ' .. empty[VALKURM])
-    local full = draws(13, { [VALKURM] = 6 })
-    check((full[VALKURM] or 0) == 0, 'Valkurm full (6): never, while its band has room', full[VALKURM])
-    local small = draws(13, { [LA_THEINE] = 3 })
-    check((small[LA_THEINE] or 0) == 0, 'La Theine full (3): never, while its band has room')
+    local full = draws(13, { [VALKURM] = 10 })
+    check((full[VALKURM] or 0) == 0, 'Valkurm full (10): never, while its band has room', full[VALKURM])
+    local small = draws(13, { [LA_THEINE] = 4 })
+    check((small[LA_THEINE] or 0) == 0, 'La Theine full (4): never, while its band has room')
 end
 
 -- 3. the whole band full: the zones of the bands next to it (levels within 2), not more into the full ones
 do
     local counts = {}
     for z, w in pairs(bandOf(14)) do
-        counts[z] = w >= 25 and 6 or 3
+        counts[z] = w >= 25 and 10 or 4
     end
     local got = draws(14, counts)
     local band = bandOf(14)
@@ -106,9 +106,9 @@ end
 do
     local counts = {}
     for _, a in ipairs(AREAS) do
-        counts[a[3]] = (a[4] >= 25 and 6 or 3) + 3
+        counts[a[3]] = (a[4] >= 25 and 10 or 4) + 3
     end
-    counts[BUBURIMU] = 6 -- (full, but the least crowded for what it holds)
+    counts[BUBURIMU] = 10 -- (full, but the least crowded for what it holds)
     local got = draws(13, counts)
     check(got[BUBURIMU] == 4000, 'all full: the least crowded one', got[BUBURIMU])
 end
@@ -120,6 +120,35 @@ do
         skip[a[3]] = true
     end
     check(partyArea(13, function() return 0 end, skip) == nil, 'every zone tried: none')
+end
+
+-- 6. inside a zone: the camp's monster is drawn by room (H.roomWeights / H.roomyPick), not the lowest group
+check(hunt:find("local anchor = H.roomyPick(candidates, weights)", 1, true) ~= nil, 'findCamp draws its monster by room')
+check(hunt:find("if math.random() < 0.4 then", 1, true) == nil, 'no more lowest group / 4-in-10 tougher draw')
+do
+    local r1 = assert(hunt:find('\nfunction H%.spawnOf%(', 1))
+    local _, r2 = assert(hunt:find('\nfunction H%.roomyPick%(.-\nend\n', r1))
+    local H4 = {}
+    assert((loadstring or load)('local H = ...\n' .. hunt:sub(r1, r2), '=room'))(H4)
+    local function mob(x, z) return { getSpawnPos = function() return { x = x, y = 0, z = z } end, getPos = function() return { x = 0, y = 0, z = 0 } end } end
+    local camps = { { x = 0, z = 0 } }
+    local room = function(p)
+        local best = math.huge
+        for _, c in ipairs(camps) do best = math.min(best, (p.x - c.x) ^ 2 + (p.z - c.z) ^ 2) end
+        return math.sqrt(best)
+    end
+    local crowded, empty = mob(10, 0), mob(300, 0)
+    local list = { crowded, empty }
+    local w = H4.roomWeights(list, room)
+    local n = 0
+    for _ = 1, 2000 do
+        if H4.roomyPick(list, w) == empty then n = n + 1 end
+    end
+    check(n > 1900, 'the monster 300 yalms from any camp is drawn far more than the one 10 yalms from one', n)
+    camps = {}
+    w = H4.roomWeights(list, function() return math.huge end)
+    check(w[1] == w[2], 'no other camp: every monster the same weight')
+    check(H4.spawnOf(empty).x == 300, 'a monster counts where it spawns')
 end
 
 print(string.format('%d passed, %d failed', passed, failed))

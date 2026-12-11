@@ -1174,6 +1174,16 @@ local function freePoints(zone, kind, botId)
     return out
 end
 
+-- (2026-12-11) how many items its bag holds (the gather lines: what a trip brought)
+function C.bagCount(bot)
+    local n = 0
+    for _, q in pairs(inventory(bot)) do
+        n = n + q
+    end
+
+    return n
+end
+
 local function startGather(bot, st, p)
     local kind = p.helm
     local zoneId = gatherZone(bot, kind)
@@ -1184,6 +1194,7 @@ local function startGather(bot, st, p)
 
     local info = helmInfo(kind)
     if not zoneId or not info then
+        note(string.format('%s would go %s, but there is no area for it', bot:getName(), string.lower(tostring(kind))))
         return false
     end
 
@@ -1193,6 +1204,8 @@ local function startGather(bot, st, p)
         local n = rnd(TOOLS_BUY[1], TOOLS_BUY[2])
         local price = TOOL_PRICE[tool] or 300
         if bot:getGil() < price * n + 200 or bot:getFreeSlotsCount() < 3 then
+            note(string.format('%s would go %s, but %s', bot:getName(), string.lower(kind),
+                bot:getFreeSlotsCount() < 3 and 'its bag is full' or string.format('it cannot pay %d gil for tools (it has %d)', price * n, bot:getGil())))
             return false
         end
 
@@ -1203,6 +1216,8 @@ local function startGather(bot, st, p)
     local zone = GetZone(zoneId)
     local points = zone and freePoints(zone, kind, bot:getID()) or {}
     if #points == 0 then
+        note(string.format('%s would go %s in %s, but every point there is taken or seen by a player', bot:getName(),
+            string.lower(kind), zone and zone:getName() or tostring(zoneId)))
         return false
     end
 
@@ -1211,6 +1226,9 @@ local function startGather(bot, st, p)
     st.task = { kind = 'gather', helm = kind, tool = tool, zone = zoneId, point = npc:getID(), tries = rnd(GATHER_TRIES[1], GATHER_TRIES[2]),
                 at = now() + 4, untilT = now() + rnd(GATHER_MIN[1], GATHER_MIN[2]) * 60, lastHP = 100 }
     busyPoint[npc:getID()] = bot:getID()
+    st.task.trades, st.task.items0, st.task.since = 0, C.bagCount(bot), now()
+    note(string.format('%s goes %s in %s (%d points free there, %d tools)', bot:getName(), string.lower(kind),
+        zone:getName(), #points, (inventory(bot)[tool] or 0)))
     BotHeal(bot:getID(), false)
     st.life = nil
     local a = math.random() * 2 * math.pi
@@ -1223,10 +1241,17 @@ local function startGather(bot, st, p)
     return true
 end
 
-local function endGather(bot, st)
+local function endGather(bot, st, why)
     local task = st.task
     if task and task.point and busyPoint[task.point] == bot:getID() then
         busyPoint[task.point] = nil
+    end
+
+    -- (2026-12-11, Meli: "make sure we have a lot of logs data to pinpoint everything a bot does")
+    if task then
+        note(string.format('%s stops %s after %d min: %s | %d tries, %d items more in its bag', bot:getName(),
+            string.lower(tostring(task.helm)), math.floor((now() - (task.since or now())) / 60), why or '?', task.trades or 0,
+            C.bagCount(bot) - (task.items0 or C.bagCount(bot))))
     end
 
     st.task = nil
@@ -1243,7 +1268,7 @@ local function thinkGather(bot, st)
     end
 
     if bot:isDead() then
-        endGather(bot, st)
+        endGather(bot, st, 'it was killed')
         return 'dead'
     end
 
@@ -1259,7 +1284,7 @@ local function thinkGather(bot, st)
     end
 
     if t >= task.untilT then
-        return endGather(bot, st)
+        return endGather(bot, st, 'its time is up')
     end
 
     if BotIsMoving(id) or t < task.at then
@@ -1268,11 +1293,11 @@ local function thinkGather(bot, st)
 
     local count = inventory(bot)
     if (count[task.tool] or 0) == 0 then
-        return endGather(bot, st) -- out of tools: home to sell what it found
+        return endGather(bot, st, 'out of tools') -- out of tools: home to sell what it found
     end
 
     if bot:getFreeSlotsCount() == 0 then
-        return endGather(bot, st)
+        return endGather(bot, st, 'its bag is full')
     end
 
     local npc = GetNPCByID and GetNPCByID(task.point) or nil
@@ -1281,7 +1306,7 @@ local function thinkGather(bot, st)
         busyPoint[task.point] = nil
         local points = freePoints(zone, task.helm, id)
         if #points == 0 then
-            return endGather(bot, st)
+            return endGather(bot, st, 'no free point left')
         end
 
         npc = pick(points)
@@ -1301,6 +1326,7 @@ local function thinkGather(bot, st)
     end
 
     BotTrade(id, npc, task.tool, 1)
+    task.trades = (task.trades or 0) + 1
     task.tries = task.tries - 1
     task.at = t + rnd(5, 9)
 end
