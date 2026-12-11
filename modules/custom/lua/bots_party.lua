@@ -12,7 +12,14 @@
 -- Mages that do not melee (WHM, BLM, SMN, BRD) stay behind you instead of running to the monster.
 -----------------------------------
 require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
+require('modules/custom/v2/member') -- (Squadmates V2 step 3) xi.v2.member: where its settings live, control, perks
 local P = {}
+
+-- (Squadmates V2 step 3) the id the leader's SQUAD_*_<id> settings for this bot are stored under: a squad mate's body
+-- reads its card's (one set of settings, no copy), any other bot its character id as before
+local function settingsId(bot, leader)
+    return xi.v2.member.settingsId(bot, leader)
+end
 
 local CHECK_EVERY = 2      -- seconds between two decisions
 local CAST_WAIT   = 5      -- seconds after a spell before the next action
@@ -73,7 +80,7 @@ end
 local function squadRange(bot)
     local leaderId = bot:getLocalVar('GAMBIT_LEADER')
     local leader = leaderId ~= 0 and bot:getGambitsEnabled() and GetPlayerByID(leaderId) or nil
-    local choice = leader and leader:getCharVar('SQUAD_RANGE_' .. bot:getID()) or 0
+    local choice = leader and leader:getCharVar('SQUAD_RANGE_' .. settingsId(bot, leader)) or 0
     if choice == 0 or SQUAD_RANGE_SPEC == nil then
         return nil
     end
@@ -1819,7 +1826,7 @@ end
 
 local function pullSpell(bot, leader)
     -- (a chosen spell that cannot go on a monster is refused by the server: the 3 tries in P.pullOpen end that)
-    local chosen = leader:getCharVar('SQUAD_PULLSPELL_' .. bot:getID())
+    local chosen = leader:getCharVar('SQUAD_PULLSPELL_' .. settingsId(bot, leader))
     if chosen > 0 and pullReady(bot, chosen) then
         return chosen
     end
@@ -1873,7 +1880,7 @@ function P.pullOpen(bot, leader, mob, p)
         return xi.bots.isCasting(bot) -- (casting its opener: it stands; farther: it walks on)
     end
 
-    local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. id)
+    local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. settingsId(bot, leader))
     local spell, shoot = pullSpell(bot, leader), canShoot(bot) and BotShoot ~= nil
     local useProvoke = choice == 3 and provokeReady(bot)
     local useSpell = not useProvoke and spell ~= nil and not (choice == 1 and shoot) and (p.casts or 0) < 3

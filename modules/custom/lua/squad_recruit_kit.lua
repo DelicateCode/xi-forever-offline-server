@@ -3,6 +3,8 @@
 -- What an ENLISTED squad mate brings to its character, so that it plays as the mate you set up and not as a bot
 -- player off the shelf:
 --
+--   (Squadmates V2 step 3: the settings below are no longer copied. The body reads its card's settings itself,
+--   xi.v2.member.settingsId; K.settingsHome moves what an older server left under the character id home once.)
 --   * its settings: the owner's variables that are named for the mate (SQUAD_<LETTERS>_<mate id>[_<n>], the co-op
 --     passport's own rule, launcher_passport.py MATE_VAR) are kept the same as the ones with its character id, which is
 --     where a bot player's rules and settings are read (gambits_member.lua): its Rule Set choice per job, weapon skill
@@ -188,12 +190,35 @@ K.settingsOut = function(owner, botId, mateId)
 end
 
 -- before it leaves (a dismissal): what was changed for the recruit since the last look still reaches the mate
+-- (Squadmates V2 step 3: nothing is copied any more, see K.settingsHome; kept for a caller from before)
 K.settle = function(botId, owner, mateId)
     if seen[botId] ~= nil then
         return K.syncVars(owner, botId, mateId)
     end
 
     return 0
+end
+
+-- (Squadmates V2 step 3, design 5.1: "reads them directly, no second set") The body reads its card's settings itself
+-- (xi.v2.member.settingsId: bots_party.lua, gambits_member.lua), so nothing is copied between the two ids any more.
+-- What still lies under the character id (written by a server from before this) goes home to the card once per stay:
+-- a setting the card does not have is moved over, one the card has is kept as the card says; then the character id's
+-- copy is removed. -> how many variables were written
+K.settingsHome = function(owner, botId, mateId)
+    local mate, bot = sides(owner, mateId, botId)
+    local n = 0
+    for key, value in pairs(bot) do
+        if (mate[key] or 0) == 0 then
+            owner:setCharVar(nameOf(key, mateId), value)
+            n = n + 1
+        end
+
+        owner:setCharVar(nameOf(key, botId), 0)
+        n = n + 1
+    end
+
+    seen[botId] = nil
+    return n
 end
 
 -- its character logged out: the next look is a first look again
@@ -561,12 +586,12 @@ local dressed = {} -- [bot id] = true: the mate has an outfit for its job, so th
 -- after its row was put on it (why 'apply': its log in or a job change) and at each look ('sync')
 K.pass = function(bot, owner, e, mate, why)
     local id = bot:getID()
-    if why == 'apply' and bot:getLocalVar('[Recruit]KitVars') == 0 then
-        K.forget(id) -- (a new stay: the mate's side is written over the character's)
+    -- (Squadmates V2 step 3) its settings are read from its card; leftovers under the character id go home once a stay
+    if bot:getLocalVar('[Recruit]KitVars') == 0 then
+        K.settingsHome(owner, id, mate.id)
     end
 
     bot:setLocalVar('[Recruit]KitVars', 1)
-    K.syncVars(owner, id, mate.id)
     -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header)
     if K.levelThree() then
         local okE, engaged = pcall(bot.isEngaged, bot)
@@ -635,16 +660,34 @@ end
 -----------------------------------
 -- the bots' own systems leave an enlisted mate's outfit alone, and every recruit has free supplies
 -----------------------------------
-local function enlisted(bot)
-    local ok, id = pcall(bot.getID, bot)
-    return ok and type(R.mateOf) == 'function' and R.mateOf(id) ~= nil
+-- (Squadmates V2 step 3, design 3.2) not "is it a squad mate?" but "who decides what it wears?" (xi.v2.member.control;
+-- its owner, for every squad mate's body until autonomy is switched on for it)
+pcall(require, 'modules/custom/v2/member')
+local function ownerDresses(bot)
+    local v2 = rawget(xi, 'v2')
+    if type(v2) ~= 'table' or type(v2.member) ~= 'table' or type(v2.member.control) ~= 'function' then
+        local ok, id = pcall(bot.getID, bot)
+        return ok and type(R.mateOf) == 'function' and R.mateOf(id) ~= nil -- (a server without the V2 folder)
+    end
+
+    return v2.member.control(bot, 'gear') == 'owner'
 end
 
--- an enlisted mate whose squad outfit is on it: the bots' own shopping and dressing keep off. A mate with no outfit
--- for its job is dressed by the bots' own lists, as any bot player.
+local function perkOn(bot, name)
+    local v2 = rawget(xi, 'v2')
+    if type(v2) ~= 'table' or type(v2.member) ~= 'table' or type(v2.member.perk) ~= 'function' then
+        local ok, id = pcall(bot.getID, bot)
+        return ok and type(R.isRecruit) == 'function' and R.isRecruit(id) and R.ownerOf(id) ~= nil
+    end
+
+    return v2.member.perk(bot, name)
+end
+
+-- its owner dresses it and its squad outfit is on it: the bots' own shopping and dressing keep off. A mate with no
+-- outfit for its job is dressed by the bots' own lists, as any bot player.
 -- (2026-12-11) A recruit that carries its owner's things (owned) is never dressed, stocked or sold for by them either.
 local function outfitted(bot)
-    return enlisted(bot) and (dressed[bot:getID()] == true or owned(bot))
+    return ownerDresses(bot) and (dressed[bot:getID()] == true or owned(bot))
 end
 
 K.wrap = function()
@@ -683,7 +726,7 @@ K.wrap = function()
     if okI and type(INV) == 'table' and type(INV.addNeeds) == 'function' then
         INV.addNeeds('recruit kit', function(bot)
             local out = {}
-            if enlisted(bot) then
+            if ownerDresses(bot) then
                 for id, kind in pairs(K.issued(bot)) do
                     out[id] = kind == 2 and K.AMMO_STACK or 2
                 end
@@ -777,8 +820,8 @@ K.wrap = function()
         L._recruitKit = true
         local base = L.supplyMode
         L.supplyMode = function(bot, ...)
-            local ok, id = pcall(bot.getID, bot)
-            if ok and type(R.isRecruit) == 'function' and R.isRecruit(id) and type(R.ownerOf) == 'function' and R.ownerOf(id) then
+            -- (Squadmates V2 step 3) the "Supplies" perk (design 3.3), not "is it a recruit?"
+            if perkOn(bot, 'supplies') then
                 return K.levelThree() and 'stocked' or 'free'
             end
 
