@@ -3140,6 +3140,30 @@ end
 local chatLastZone = nil
 local chatLastLevel = nil
 local chatLastContext = 0
+local chatLastStory = 0
+
+-- (2026-12-11, squad chat talekeeper) the leader's missions for the sidecar: current and completed, for the home
+-- nation, Rise of the Zilart, Chains of Promathia and Treasures of Aht Urhgan. Only these names reach the model, so the
+-- squad never talks about a mission the leader has not reached. "sandoria:12:0,1,2|zilart:65535:|..."
+local function chatStoryField(player)
+    local parts = {}
+    local logs = { player:getNation(), xi.mission.log_id.ZILART, xi.mission.log_id.COP, xi.mission.log_id.TOAU }
+    for _, logId in ipairs(logs) do
+        local area = xi.mission.area[logId]
+        local ids = area and xi.mission.id[area]
+        if ids then
+            local done = {}
+            for _, id in pairs(ids) do
+                if type(id) == 'number' and player:hasCompletedMission(logId, id) then
+                    table.insert(done, id)
+                end
+            end
+            table.sort(done)
+            table.insert(parts, string.format('%s:%d:%s', area, player:getCurrentMission(logId) or 65535, table.concat(done, ',')))
+        end
+    end
+    return table.concat(parts, '|')
+end
 
 local function chatPushContext(player)
     chatHookPlayer(player)
@@ -3153,6 +3177,14 @@ local function chatPushContext(player)
     chatSend('CTX', zone, level, player:isEngaged() and 1 or 0, chatActiveNames(player), player:getName(), player:getRace()) -- name and race: who the mates follow
     chatSend('CHAT_STATE', chatEnabled(player) and 1 or 0)
     chatLastContext = now
+
+    if zone ~= chatLastZone or now - chatLastStory >= 300 then
+        local ok, field = pcall(chatStoryField, player)
+        if ok and field ~= '' then
+            chatSend('STORY', field)
+        end
+        chatLastStory = now
+    end
 
     -- The first poll only records where you are; the sidecar should not announce the zone you logged in at.
     if chatLastZone ~= nil and zone ~= chatLastZone then
