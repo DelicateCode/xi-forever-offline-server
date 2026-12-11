@@ -651,12 +651,13 @@ void CParty::AddMember(CBattleEntity* PEntity)
     // XI: Forever Offline (2026-11-23): Steel and Silver characters only party with hardcore characters (hardcoreutils.h).
     // The invite packets are refused with a message by modules/custom/cpp/hardcore.cpp; this catches every other way in
     // (bot players joining, co-op).
-    if (const auto* PNew = dynamic_cast<const CCharEntity*>(PEntity); PNew != nullptr && m_PartyType == PARTY_PCS)
+    // (2026-12-10) bot players party with every mode: one that joins is not asked, and one in the party is not counted
+    if (const auto* PNew = dynamic_cast<const CCharEntity*>(PEntity); PNew != nullptr && m_PartyType == PARTY_PCS && !hardcoreutils::isBotPlayer(PNew))
     {
         const int32 newMode = hardcoreutils::mode(PNew);
         for (const auto* PMember : members)
         {
-            if (const auto* POld = dynamic_cast<const CCharEntity*>(PMember); POld != nullptr && !hardcoreutils::canGroup(newMode, hardcoreutils::mode(POld)))
+            if (const auto* POld = dynamic_cast<const CCharEntity*>(PMember); POld != nullptr && !hardcoreutils::isBotPlayer(POld) && !hardcoreutils::canGroup(newMode, hardcoreutils::mode(POld)))
             {
                 ShowInfoFmt("CParty::AddMember() - {} cannot join {}'s party (hardcore mode)", PNew->getName(), POld->getName());
                 return;
@@ -755,11 +756,12 @@ void CParty::AddMember(uint32 id)
         // FFXI Offline: allowed with trusts out (see AddMember above); IsFull() counts them
 
         // XI: Forever Offline (2026-11-23): the hardcore party rule, for a member joining from another area
+        if (!hardcoreutils::isBotPlayerId(id)) // (2026-12-10) bot players party with every mode
         {
             const int32 newMode = hardcoreutils::modeOf(id);
             for (const auto* PMember : members)
             {
-                if (const auto* POld = dynamic_cast<const CCharEntity*>(PMember); POld != nullptr && !hardcoreutils::canGroup(newMode, hardcoreutils::mode(POld)))
+                if (const auto* POld = dynamic_cast<const CCharEntity*>(PMember); POld != nullptr && !hardcoreutils::isBotPlayer(POld) && !hardcoreutils::canGroup(newMode, hardcoreutils::mode(POld)))
                 {
                     ShowInfoFmt("CParty::AddMember() - character {} cannot join {}'s party (hardcore mode)", id, POld->getName());
                     return;
@@ -1292,7 +1294,8 @@ void CParty::SetSyncTarget(const std::string& MemberName, MsgStd message)
         {
             const uint8 syncLevel = mateLevel > 0 ? mateLevel : PChar->GetMLevel();
             // enable level sync
-            if (syncLevel < 10)
+            // (XI: Forever Offline, 2026-12-10, Hurami: no level 10 minimum any more; this was syncLevel < 10)
+            if (syncLevel < 1)
             {
                 static_cast<CCharEntity*>(GetLeader())->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(static_cast<CCharEntity*>(GetLeader()), static_cast<CCharEntity*>(GetLeader()), 0, 10, MsgStd::LevelSyncDesigneeBelowMin);
                 return;
@@ -1491,7 +1494,7 @@ void CParty::RefreshSync()
 {
     CCharEntity* sync      = static_cast<CCharEntity*>(m_PSyncTarget);
     uint8        syncLevel = GetSyncLevel(); // (a squad mate's level when synced to one)
-    if (syncLevel < 10)
+    if (syncLevel < 1) // (XI: Forever Offline, 2026-12-10: no level 10 minimum any more; this was syncLevel < 10)
     {
         SetSyncTarget("", MsgStd::LevelSyncRemoveLowLevel);
     }

@@ -83,6 +83,7 @@
 #include "map/packets/c2s/0x0e8_camp.h"
 #include "map/item_container.h"
 #include "map/linkshell.h"
+#include "map/merit.h" // (2026-12-10, recruits) CMeritPoints::GetLimitPoints
 #include "map/items/item.h"
 #include "map/packets/c2s/validation.h"
 #include "map/party.h"
@@ -3557,6 +3558,58 @@ class BotsModule : public CPPModule
                                GP_CLI_COMMAND_TROPHY_ABSENCE pkt{};
                                pkt.TrophyItemIndex = slot;
                                return inject(b, pkt);
+                           });
+
+        // (2026-12-10, recruits) the exp a bot character has on a job, or -1. squad_recruits.lua writes an enlisted squad
+        // mate's exp back to its squad row with it (Lua has no other way to read a character's exp).
+        ::lua.set_function("BotJobExp", [](uint32 charId, uint8 job) -> int32
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || job >= MAX_JOBTYPE)
+                               {
+                                   return -1;
+                               }
+
+                               return static_cast<int32>(PChar->jobs.exp[job]);
+                           });
+
+        // (2026-12-10, recruits earn their own merits) Does this character earn limit points in place of exp at 75 (the
+        // game's own switch, packet 0x0BE ChangeMode)? BotMeritMode(charId) answers for any character in the world, a
+        // real player too; BotMeritMode(botId, true | false) also sets it for a bot character, as the packet does.
+        // squad_recruit_merits.lua keeps a recruit on its owner's choice with it. -> the mode afterwards
+        ::lua.set_function("BotMeritMode", [](uint32 charId, sol::object const& on) -> bool
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = b ? charOf(b) : zoneutils::GetChar(charId);
+                               if (!PChar || (b && !b->online))
+                               {
+                                   return false;
+                               }
+
+                               if (b && on.is<bool>() && PChar->MeritMode != on.as<bool>())
+                               {
+                                   const bool want = on.as<bool>();
+                                   if (db::preparedStmt("UPDATE char_exp SET mode = ? WHERE charid = ? LIMIT 1", want ? 1 : 0, PChar->id))
+                                   {
+                                       PChar->MeritMode = want;
+                                   }
+                               }
+
+                               return PChar->MeritMode;
+                           });
+
+        // the limit points a bot character has toward its next merit point (0-9999), or -1
+        ::lua.set_function("BotLimitPoints", [](uint32 charId) -> int32
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || PChar->PMeritPoints == nullptr)
+                               {
+                                   return -1;
+                               }
+
+                               return static_cast<int32>(PChar->PMeritPoints->GetLimitPoints());
                            });
     }
 

@@ -1,0 +1,1695 @@
+-----------------------------------
+-- Recruits (plan: claude/PLAN-recruits-and-bot-alliance-2026-12-10.md in the project).
+-- A recruit is a bot player that belongs to you. It stays in your Squads menu while it is away, comes when you call it
+-- and goes when you dismiss it, and the bot roster (bots_life.lua) leaves it alone. In your party it plays by your
+-- squad's rules, as every bot player in a real player's party does (gambits_member.lua, bots_party.lua), with its
+-- settings under its character id.
+--
+--   !recruit                      your recruits
+--   !recruit add <Name>           a bot player in your party becomes your recruit
+--   !recruit call <Name|all>      it logs in beside you and joins your party
+--   !recruit dismiss <Name|all>   it leaves your party and logs out
+--   !recruit release <Name>       it is a free bot player again (an enlisted squad mate: a squad mate again)
+--   (a last word "panel" also answers with the Squads menu's lines, squadpanel:rec|... and squadpanel:recend|...)
+--
+-- Stage 2 (2026-12-10), the record: a squad mate can be ENLISTED. A character is made from its squad row (name, race,
+-- face, nation, jobs, levels, exp) and the row stays the record: what the row says is put on the character when it logs
+-- in, and the levels the character gains are written back to squad_job. Still a trial, so it is switched on per world:
+--   !recruit enlistment on|off    (GM) allow !recruit enlist in this world; off by default
+--   !recruit enlist <slot|Name>   that squad mate becomes a recruit (it must be dismissed, and not on a venture)
+-- While it is enlisted, the squad's Call for that mate calls the recruit (squad.lua callMate asks xi.recruits.callMate).
+-- Release undoes it: the mate is a squad mate again with the levels it gained; its character is kept for the next time.
+--
+-- Borrowed from its owner while it is a recruit (decided in the plan): the level cap (never under the limit breaks of
+-- the bot's own level) and the quested weapon skills (given at a sync, taken back at release).
+--
+-- Stage 3 (2026-12-10), player rules: a recruit takes no loot (it passes on everything in its pool, and the bots' own
+-- loot rules leave it out: bots_live_loot.lua readPool), and a world setting gives recruits max skills:
+--   !recruit maxskills on|off     (GM) recruits' combat and magic skills are kept at their caps; off by default
+-- Mob gil (2026-12-10): the gil a recruit gains while it is in your party is handed to you at the next pass (handGil).
+-- The conversion (2026-12-10): a world switch (!recruit conversion on | off, GM; check; undo). While it is on, every
+-- squad mate is enlisted the first time it is called. The squad's own Call, Dismiss and "dismiss all" reach an enlisted
+-- mate's recruit (squad.lua asks R.callMate, R.dismissMate, R.dismissAllMates, R.mateOut).
+-- The kit of an enlisted mate (2026-12-10): its settings, outfit, ammunition and automaton, squad_recruit_kit.lua.
+-- Merits (2026-12-10): squad_recruit_merits.lua (!recruit merits <Name>, !recruit merit <Name> <merit> [down] [n]).
+--
+-- NOT yet: the big conversion, a recruit's squad settings and gear (an enlisted mate starts on its job's stock rules and
+-- the gear a new character gets), a lost level in the record (the record only ever goes up; exp inside a level is read
+-- only on a map server that has BotJobExp), skills and merits in the record, co-op travel. A recruited bot player has
+-- no squad row yet. (Hardcore: bot players party with every mode on a map server built with the recruits batch.)
+-- Who is whose is kept in squad_recruits_state.lua, a file of this world only.
+--
+-- Wiring: one init.txt line after custom/lua/bots.lua (custom/lua/squad_recruits.lua); bots_life.lua calls
+-- xi.recruits.tick and xi.recruits.isRecruit (three marked places); squad.lua's callMate asks xi.recruits.callMate.
+-- Lua only: a restart, no rebuild.
+-----------------------------------
+require('modules/module_utils')
+-----------------------------------
+local m = Module:new('squad_recruits')
+
+xi = xi or {}
+xi.recruits = xi.recruits or {}
+local R = xi.recruits
+
+R.STATE_PATH   = R.STATE_PATH or 'modules/custom/lua/squad_recruits_state.lua'
+R.MAX_OWNED    = 18  -- recruits one character may have (your party still has six places); 9 until 2026-12-10, the owner: "we're upping it to 18"
+R.TICK_EVERY   = 5   -- seconds between passes
+R.TICK_BUSY    = 2   -- ... while a recruit is on its way in or out
+R.OWNER_GONE_S = 60  -- its owner is not in the world this long: it logs out (a zone change is much shorter)
+R.JOIN_TRIES   = 12  -- passes a called recruit keeps trying to join before it gives up and goes home
+R.LOGIN_EVERY  = 20  -- seconds between two tries to log a called recruit in
+R.MOVE_EVERY   = 15  -- seconds between two tries to bring a called recruit to its owner's area
+R.SYNC_EVERY   = 60  -- seconds between two looks at the owner's level cap and weapon skills, and at the record
+R.SETTLE_S     = 4   -- seconds a character is in the world before its row is put on it (its log in is finished first)
+R.ENLIST_VAR   = '[Recruit]Enlistment' -- server variable: 1 = !recruit enlist is allowed in this world
+R.SKILLS_VAR   = '[Recruit]MaxSkills'  -- server variable: 1 = recruits' skills are kept at their caps
+R.CONVERT_VAR  = '[Recruit]Converted'  -- server variable: 1 = the conversion: every squad mate is a recruit in this world
+R.GIL_MAX      = 999999999 -- the most gil a character carries (a recruit keeps its share while its owner is there)
+R.NAME_LETTERS = { 'a', 'o', 'e', 'i', 'u' } -- a taken name gets "a", then "o" ... (the plan's name rule)
+
+-- [bot character id] = {
+--   owner = character id (0: released, its borrowed weapon skills still to take back), at = when it was recruited,
+--   out = 1 called / 0 dismissed, name, mj / ml / sj / sl = its jobs and levels when last seen (the menu shows them
+--   while it is away), ws = { the weapon skill unlock ids it borrowed },
+--   mate = the squad mate it was made from (squad_mate.id; 0 = a recruited bot player), built = 1 once its jobs, levels,
+--   skills and spells were put on it and checked, off = 1 a discharged mate's character, kept for the next enlistment,
+--   snap = the mate's "job:level:exp" rows when it was enlisted (for a look, should a record ever need repair) }
+local state    = nil
+local run      = {} -- [bot id] = what only matters while the server runs (tries, timers); never saved
+local lastTick = 0
+local busy     = false
+
+-----------------------------------
+-- the state file
+-----------------------------------
+local function load()
+    if state then
+        return state
+    end
+
+    state = {}
+    local f = io.open(R.STATE_PATH, 'r')
+    if not f then
+        return state
+    end
+
+    local text = f:read('*a') or ''
+    f:close()
+    -- read as text, never run: a damaged file loses entries, it cannot do anything else
+    for id, body in text:gmatch('%[(%d+)%]%s*=%s*{(.-)}') do
+        local e = { ws = {} }
+        for key, value in body:gmatch('(%a+)%s*=%s*(%d+)') do
+            e[key] = tonumber(value)
+        end
+
+        for key, value in body:gmatch("(%a+)%s*=%s*'([^']*)'") do
+            if key == 'name' then
+                e.name = value
+            elseif key == 'snap' then
+                e.snap = value
+            elseif key == 'ws' then
+                for n in value:gmatch('%d+') do
+                    e.ws[#e.ws + 1] = tonumber(n)
+                end
+            end
+        end
+
+        if e.owner ~= nil then
+            e.at, e.out, e.name = e.at or 0, e.out or 0, e.name or '?'
+            e.mj, e.ml, e.sj, e.sl = e.mj or 0, e.ml or 0, e.sj or 0, e.sl or 0
+            e.mate, e.built, e.off, e.snap = e.mate or 0, e.built or 0, e.off or 0, e.snap or ''
+            state[tonumber(id)] = e
+        end
+    end
+
+    return state
+end
+
+local function save()
+    local st = load()
+    local f = io.open(R.STATE_PATH, 'w')
+    if not f then
+        print('[recruits] could not write ' .. tostring(R.STATE_PATH))
+        return false
+    end
+
+    local ids = {}
+    for id in pairs(st) do
+        ids[#ids + 1] = id
+    end
+
+    table.sort(ids)
+    f:write('-- The recruits of this world: which bot player belongs to which character (squad_recruits.lua writes this file).\n')
+    f:write('return {\n')
+    for _, id in ipairs(ids) do
+        local e = st[id]
+        f:write(string.format(
+            "    [%d] = { owner = %d, at = %d, out = %d, name = '%s', mj = %d, ml = %d, sj = %d, sl = %d, ws = '%s', " ..
+            "mate = %d, built = %d, off = %d, snap = '%s' },\n",
+            id, e.owner, e.at or 0, e.out or 0, (tostring(e.name or '?'):gsub('[^%a?]', '')), e.mj or 0, e.ml or 0, e.sj or 0,
+            e.sl or 0, table.concat(e.ws or {}, ','), e.mate or 0, e.built or 0, e.off or 0,
+            (tostring(e.snap or ''):gsub('[^%d:;]', ''))))
+    end
+
+    f:write('}\n')
+    f:close()
+    return true
+end
+
+-----------------------------------
+-- small helpers
+-----------------------------------
+local function ready()
+    return type(BotIsBot) == 'function' and type(BotList) == 'function' and type(BotJoinParty) == 'function' and
+        type(BotLogin) == 'function' and type(BotLogout) == 'function'
+end
+
+local function tell(player, text)
+    pcall(function()
+        local channel = xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3
+        if channel ~= nil then
+            player:printToPlayer('[Recruit] ' .. text, channel)
+        else
+            player:printToPlayer('[Recruit] ' .. text)
+        end
+    end)
+end
+
+local jobNames = nil
+local function jobName(id)
+    if jobNames == nil then
+        jobNames = {}
+        for name, value in pairs(type(xi.job) == 'table' and xi.job or {}) do
+            if type(value) == 'number' and type(name) == 'string' and #name == 3 then
+                jobNames[value] = name
+            end
+        end
+    end
+
+    return jobNames[id or 0] or '-'
+end
+
+local function inParty(bot, owner)
+    local ok, party = pcall(function()
+        return owner:getParty()
+    end)
+
+    for _, member in pairs((ok and type(party) == 'table') and party or {}) do
+        if member:getID() == bot:getID() then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- a recruit never arrives inside a Mog House
+local function canArrive(owner)
+    local ok, inside = pcall(function()
+        return owner:isInMogHouse()
+    end)
+
+    return not (ok and inside)
+end
+
+local function remember(bot, e)
+    local mj, ml, sj, sl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
+    if e.mj == mj and e.ml == ml and e.sj == sj and e.sl == sl then
+        return false
+    end
+
+    e.mj, e.ml, e.sj, e.sl = mj, ml, sj, sl
+    return true
+end
+
+local function wsMax()
+    local top = 0
+    for _, value in pairs(type(xi.wsUnlock) == 'table' and xi.wsUnlock or {}) do
+        if type(value) == 'number' and value > top then
+            top = value
+        end
+    end
+
+    return top > 0 and top or 64
+end
+
+-- what it borrowed goes back (its own quested weapon skills, if it ever earns any, are not in e.ws and stay)
+local function unborrow(bot, e)
+    for _, w in ipairs(e.ws or {}) do
+        pcall(function()
+            bot:delLearnedWeaponskill(w)
+        end)
+    end
+
+    e.ws = {}
+end
+
+local function logout(id)
+    pcall(function()
+        if type(BotHeal) == 'function' then
+            BotHeal(id, false)
+        end
+    end)
+
+    BotLogout(id)
+end
+
+-- a spot beside its owner
+local function spotBy(owner)
+    local pos, zone = owner:getPos(), owner:getZoneID()
+    local x, y, z = pos.x + 1, pos.y, pos.z + 1
+    if xi.navguard and xi.navguard.spot then
+        local ok, nx, ny, nz = pcall(xi.navguard.spot, zone, x, y, z, pos) -- (beside the owner, never in a wall)
+        if ok and nx and ny and nz then
+            x, y, z = nx, ny, nz
+        end
+    end
+
+    return zone, x, y, z, pos.rot or 0
+end
+
+-- beside its owner, for a recruit that is offline
+local function place(id, owner)
+    local zone, x, y, z, rot = spotBy(owner)
+    return BotPlace(id, zone, x, y, z, rot)
+end
+
+-- to its owner's area, for a recruit that is online somewhere else (as !bots come does)
+local function bring(bot, owner)
+    local pos, zone = owner:getPos(), owner:getZoneID()
+    if xi.navguard and xi.navguard.setPos then
+        xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, zone, pos)
+    else
+        bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot, zone)
+    end
+end
+
+-----------------------------------
+-- who is whose
+-----------------------------------
+-- (a discharged mate's kept character counts: the roster must leave it alone too)
+R.isRecruit = function(id)
+    local e = load()[id]
+    return e ~= nil and e.owner ~= 0
+end
+
+R.ownerOf = function(id)
+    local e = load()[id]
+    return (e ~= nil and e.owner ~= 0) and e.owner or nil
+end
+
+-- a character's recruits: bot character ids, oldest first (not the kept characters of discharged mates)
+R.of = function(ownerId)
+    local st, ids = load(), {}
+    for id, e in pairs(st) do
+        if e.owner == ownerId and ownerId ~= 0 and e.off ~= 1 then
+            ids[#ids + 1] = id
+        end
+    end
+
+    table.sort(ids, function(a, b)
+        if st[a].at ~= st[b].at then
+            return st[a].at < st[b].at
+        end
+
+        return a < b
+    end)
+
+    return ids
+end
+
+local function findMine(player, word)
+    local key = string.lower(tostring(word or ''))
+    local st = load()
+    for _, id in ipairs(R.of(player:getID())) do
+        if string.lower(st[id].name) == key or tostring(id) == key then
+            return id, st[id]
+        end
+    end
+
+    return nil
+end
+
+-- the recruit an owner's squad mate was enlisted as: its bot id and entry (a kept character too when `kept`)
+local function ofMate(ownerId, mateId, kept)
+    for id, e in pairs(load()) do
+        if e.owner == ownerId and e.mate == mateId and mateId ~= 0 and (kept or e.off ~= 1) then
+            return id, e
+        end
+    end
+
+    return nil
+end
+
+-- for squad_recruit_merits.lua and squad_recruit_kit.lua
+R.tell, R.jobName, R.find = tell, jobName, findMine
+
+R.mateRow = mateRow -- (squad_recruit_kit.lua: the mate's row for its automaton)
+
+R.mateOf = function(id)
+    local e = load()[id]
+    return (e ~= nil and e.owner ~= 0 and e.off ~= 1 and (e.mate or 0) ~= 0) and e.mate or nil
+end
+
+-----------------------------------
+-- the record: the squad rows of an enlisted mate (squad.cpp: GetSquad, SetSquadJob)
+-----------------------------------
+-- an owner's squad rows, or nil when they could not be read (then nothing is concluded from them)
+local function squadOf(ownerId, cache)
+    if cache and cache[ownerId] ~= nil then
+        return cache[ownerId] or nil
+    end
+
+    local squad = nil
+    if type(GetSquad) == 'function' then
+        local ok, rows = pcall(GetSquad, ownerId)
+        if ok and type(rows) == 'table' then
+            squad = rows
+        end
+    end
+
+    if cache then
+        cache[ownerId] = squad or false
+    end
+
+    return squad
+end
+
+-- is this mate away on a venture? (squad_ventures.lua)
+local function onVenture(player, mate)
+    if type(xi.squad) == 'table' and type(xi.squad.ventures) == 'table' and type(xi.squad.ventures.away) == 'function' then
+        local okA, away = pcall(xi.squad.ventures.away, player, mate)
+        return okA and away and true or false
+    end
+
+    return false
+end
+
+-- a visitor from another world (co-op, the hub): its squad mates travel as squad mates; recruits stay in their own world
+local function isGuest(player)
+    local ok, yes = pcall(function()
+        return xi.coop ~= nil and type(xi.coop.isGuest) == 'function' and xi.coop.isGuest(player)
+    end)
+
+    return ok and yes and true or false
+end
+
+-- the mate's row: mate, true | nil, true (the squad was read and the mate is not in it) | nil, false (not read)
+local function mateRow(ownerId, mateId, cache)
+    local squad = squadOf(ownerId, cache)
+    if not squad then
+        return nil, false
+    end
+
+    for _, mate in pairs(squad) do
+        if type(mate) == 'table' and mate.id == mateId then
+            return mate, true
+        end
+    end
+
+    return nil, true
+end
+
+local function rowLevel(mate, job)
+    local info = mate.jobs and mate.jobs[job]
+    return info and tonumber(info.level) or 0, info and tonumber(info.exp) or 0
+end
+
+-- the exp a character has on a job, or nil when this map server cannot say (BotJobExp comes with the rebuild batch)
+local function jobExp(bot, job)
+    if type(BotJobExp) ~= 'function' then
+        return nil
+    end
+
+    local ok, exp = pcall(BotJobExp, bot:getID(), job)
+    exp = ok and tonumber(exp) or nil
+    return (exp ~= nil and exp >= 0) and exp or nil
+end
+
+local function snapshot(mate)
+    local jobs, parts = {}, {}
+    for job in pairs(mate.jobs or {}) do
+        jobs[#jobs + 1] = job
+    end
+
+    table.sort(jobs)
+    for _, job in ipairs(jobs) do
+        local level, exp = rowLevel(mate, job)
+        parts[#parts + 1] = string.format('%d:%d:%d', job, level, exp)
+    end
+
+    return table.concat(parts, ';')
+end
+
+-- one job on the character as its row says: unlocked, at that level, with that exp
+local function putJob(bot, job, level, exp)
+    bot:unlockJob(job)
+    if bot:getMainJob() ~= job then
+        bot:changeJob(job)
+    end
+
+    bot:setLevel(level)
+    -- setLevel leaves the exp one point under the next level (it is the GM command's): back down to the row's
+    local okN, needed = pcall(GetSquadExpNeeded, level)
+    needed = okN and tonumber(needed) or 0
+    if needed > 1 then
+        local del = (needed - 1) - math.max(0, math.min(tonumber(exp) or 0, needed - 1))
+        while del > 0 do
+            local part = math.min(del, 60000)
+            bot:delExp(part)
+            del = del - part
+        end
+
+        pcall(function()
+            bot:setCharVar('expLost', 0) -- (delExp notes it as lost exp, which a Raise would give back)
+        end)
+    end
+end
+
+-- The row's jobs onto the character. all: every job of the row (a build); otherwise only a job whose row is above
+-- the character (a venture or the launcher raised it while it was away). Main and support job as the row says.
+local function applyJobs(bot, mate, all)
+    local main = tonumber(mate.mjob) or 0
+    if main == 0 then
+        return false
+    end
+
+    local todo, mainTodo = {}, false
+    for job in pairs(mate.jobs or {}) do
+        local level, exp = rowLevel(mate, job)
+        local has = tonumber(bot:getJobLevel(job)) or 0
+        local hasExp = (not all and level == has) and jobExp(bot, job) or nil
+        -- (where the exp can be read: also a row that is ahead inside the same level, a venture's exp)
+        if level > 0 and (all or level > has or (hasExp ~= nil and exp > hasExp)) then
+            if job == main then
+                mainTodo = true
+            else
+                todo[#todo + 1] = job
+            end
+        end
+    end
+
+    table.sort(todo)
+    for _, job in ipairs(todo) do
+        putJob(bot, job, rowLevel(mate, job))
+    end
+
+    -- the main job last, so the character ends on it
+    if mainTodo then
+        putJob(bot, main, rowLevel(mate, main))
+    elseif bot:getMainJob() ~= main then
+        bot:unlockJob(main)
+        bot:changeJob(main)
+    end
+
+    local sub = tonumber(mate.sjob) or 0
+    if bot:getSubJob() ~= sub then
+        if sub ~= 0 then
+            bot:unlockJob(0) -- (job 0: the support job itself)
+        end
+
+        bot:changesJob(sub)
+    end
+
+    return #todo > 0 or mainTodo
+end
+
+-- combat and magic skills at the cap of its jobs and levels (decided: a converted mate starts capped, then skills up)
+local function capSkills(bot, mate)
+    local last = (type(xi.skill) == 'table' and tonumber(xi.skill.HANDBELL)) or 45
+    for skill = 1, last do
+        local best = 0
+        for job in pairs(mate.jobs or {}) do
+            local level = rowLevel(mate, job)
+            local ok, cap = pcall(function()
+                return bot:getMaxSkillLevel(level, job, skill)
+            end)
+
+            if ok and (tonumber(cap) or 0) > best then
+                best = tonumber(cap)
+            end
+        end
+
+        if best > 0 then
+            pcall(function()
+                bot:setSkillLevel(skill, best * 10)
+            end)
+        end
+    end
+end
+
+-- its spells: the ones a bot of its jobs and levels knows (bots_party.lua P.learn: every one, or with "spells from
+-- scrolls" on the ones under the scroll level), and the scrolls the squad has learned (squad_unlock 60000 + spell id)
+local function learnSpells(bot, owner)
+    pcall(function()
+        local P = require('modules/custom/lua/bots_party')
+        if type(P) == 'table' and type(P.learn) == 'function' then
+            P.learn(bot)
+        end
+    end)
+
+    pcall(function()
+        if type(GetSquadUnlocks) ~= 'function' or type(GetSpell) ~= 'function' then
+            return
+        end
+
+        local key = tonumber(rawget(_G, 'SQUAD_SPELL_KEY')) or 60000
+        local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
+        for itemId in pairs(GetSquadUnlocks(owner:getID()) or {}) do
+            local spellId = (tonumber(itemId) or 0) - key
+            if spellId > 0 and not bot:hasSpell(spellId) then
+                local sp = GetSpell(spellId)
+                local a = sp and main ~= 0 and sp:getLevel(main) or 0
+                local b = sp and sub ~= 0 and sp:getLevel(sub) or 0
+                if (a > 0 and a < 255 and a <= mlvl) or (b > 0 and b < 255 and b <= slvl) then
+                    bot:addSpell(spellId, { silentLog = true })
+                end
+            end
+        end
+    end)
+end
+
+-- The levels the character has gained go into the row. The record only ever goes UP in this stage: a lost level
+-- (a death) is not written, and neither is anything from a character that was never built properly. Exp inside a
+-- level: written when this map server can read it (jobExp); otherwise a job that rose starts its new level's row at 0.
+local function record(bot, e, mate)
+    if e.built ~= 1 or type(SetSquadJob) ~= 'function' then
+        return false
+    end
+
+    local wrote = false
+    for job in pairs(mate.jobs or {}) do
+        local level, exp = rowLevel(mate, job)
+        local now = tonumber(bot:getJobLevel(job)) or 0
+        local nowExp = jobExp(bot, job)
+        if level > 0 and (now > level or (now == level and nowExp ~= nil and nowExp > exp)) then
+            SetSquadJob(mate.id, job, now, nowExp or 0)
+            mate.jobs[job].level, mate.jobs[job].exp = now, nowExp or 0
+            wrote = true
+        end
+    end
+
+    return wrote
+end
+
+-- The row and the character, brought together (at its log in, and when the row's jobs changed while it is out).
+-- First time: the build, checked before `built` is set. True when the saved entry changed.
+local function applyRecord(bot, owner, e, mate)
+    if e.built ~= 1 then
+        applyJobs(bot, mate, true)
+        capSkills(bot, mate)
+        learnSpells(bot, owner)
+        local wantLevel = math.max(1, (rowLevel(mate, mate.mjob)))
+        if bot:getMainJob() == mate.mjob and bot:getMainLvl() == wantLevel then
+            e.built = 1
+            remember(bot, e)
+            tell(owner, string.format('%s is ready: %s%d.', e.name, jobName(mate.mjob), wantLevel))
+        else
+            print(string.format('[recruits] %s could not be built from squad mate %d: it is %s%d, the row says %s%d',
+                tostring(e.name), mate.id, jobName(bot:getMainJob()), bot:getMainLvl(), jobName(mate.mjob), wantLevel))
+            tell(owner, string.format('%s could not be made ready (the map server log says why). Its squad row is untouched.', e.name))
+        end
+
+        return true
+    end
+
+    local changed = applyJobs(bot, mate, false)
+    if changed then
+        learnSpells(bot, owner)
+    end
+
+    record(bot, e, mate)
+    return remember(bot, e)
+end
+
+-- the record of an enlisted recruit that is online: nil when it is not one, else true when the saved entry changed
+local function syncRecord(bot, owner, e, cache, why)
+    if (e.mate or 0) == 0 or e.off == 1 then
+        return nil
+    end
+
+    local mate, read = mateRow(e.owner, e.mate, cache)
+    if not read then
+        return false -- (the squad could not be read now: nothing is concluded)
+    end
+
+    if not mate then
+        -- its squad mate was deleted: there is no record any more, so it is a plain recruit from here on
+        e.mate, e.snap = 0, ''
+        if owner then
+            tell(owner, string.format('%s has no squad mate any more (it was deleted): it stays your recruit.', e.name))
+        end
+
+        return true
+    end
+
+    if why == 'leave' then
+        record(bot, e, mate)
+        -- (what was changed for the recruit in its last minute still reaches the mate: squad_recruit_kit.lua)
+        if owner and R.kit and R.kit.settle then
+            pcall(R.kit.settle, bot:getID(), owner, mate.id)
+        end
+
+        return false
+    end
+
+    -- at its log in (the build, the first time); later only when the row's main or support job was changed. A build that
+    -- failed is tried again at the next log in, not every minute.
+    local changed = false
+    if why == 'apply' or (e.built == 1 and (bot:getMainJob() ~= mate.mjob or bot:getSubJob() ~= (tonumber(mate.sjob) or 0))) then
+        if bot:isEngaged() then
+            return false
+        end
+
+        changed = applyRecord(bot, owner, e, mate)
+        why = 'apply'
+    else
+        record(bot, e, mate)
+    end
+
+    -- a venture began while it is out: it heads off, as a squad mate does (squad_ventures.lua V.look)
+    if owner and e.out == 1 and onVenture(owner, mate) then
+        tell(owner, string.format('%s heads off on a venture.', e.name))
+        R.dismiss(owner, tostring(bot:getID()))
+        return true
+    end
+
+    -- what an enlisted mate brings to its character: its settings, its outfit, its ammunition (squad_recruit_kit.lua)
+    if owner and e.built == 1 and R.kit and R.kit.pass then
+        local okK, whyK = pcall(R.kit.pass, bot, owner, e, mate, why)
+        if not okK then
+            print('[recruits] kit: ' .. tostring(whyK))
+        end
+    end
+
+    return changed
+end
+
+-- before any log out: what it gained goes into its row
+local function retire(id, e, bot, cache)
+    if bot and (e.mate or 0) ~= 0 then
+        pcall(syncRecord, bot, nil, e, cache, 'leave')
+    end
+
+    logout(id)
+end
+
+-----------------------------------
+-- player rules (stage 3)
+-----------------------------------
+-- A recruit takes no loot (decided: it goes to the player): it passes on everything in its pool, whatever the bots'
+-- own loot rules say. An item it has passed already costs nothing to ask again (bots.cpp BotPass).
+local function passLoot(id, bot)
+    if type(BotPass) ~= 'function' then
+        return
+    end
+
+    local okP, pool = pcall(bot.getTreasurePool, bot)
+    if not okP or not pool then
+        return
+    end
+
+    local okI, items = pcall(pool.getItems, pool)
+    for _, it in ipairs((okI and type(items) == 'table') and items or {}) do
+        if it.id and it.id ~= 0 and it.slotId ~= nil then
+            pcall(BotPass, id, it.slotId)
+        end
+    end
+end
+
+-- Mob gil (2026-12-10, Hurami: a recruit hands its share to its owner). The game splits mob gil with a recruit as with
+-- any party member (charutils::DistributeGil), where a Trust mate got none. Whatever a recruit has more than at the
+-- last look, while it is in its owner's party, goes to the owner; what it had before it joined stays its own.
+-- r.gil = what it had at the last look (nil = not in the party at the last look).
+local function handGil(bot, owner, r)
+    local have = tonumber(bot:getGil()) or 0
+    if r.gil == nil or have <= r.gil then
+        r.gil = have -- (the first look in this party, or it spent some)
+        return 0
+    end
+
+    local gained = have - r.gil
+    if (tonumber(owner:getGil()) or 0) + gained > R.GIL_MAX then
+        return 0 -- (the owner's purse is full: it waits on the recruit)
+    end
+
+    if bot:delGil(gained) ~= true then
+        return 0
+    end
+
+    owner:addGil(gained)
+    return gained
+end
+
+R.maxSkillsOn = function()
+    return type(GetServerVariable) == 'function' and GetServerVariable(R.SKILLS_VAR) == 1
+end
+
+-- the world's "max skills" setting: its combat and magic skills up to the cap of its main and support job, never down
+local function maxSkills(bot)
+    local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
+    local last = (type(xi.skill) == 'table' and tonumber(xi.skill.HANDBELL)) or 45
+    for skill = 1, last do
+        pcall(function()
+            local want = tonumber(bot:getMaxSkillLevel(mlvl, main, skill)) or 0
+            if sub ~= 0 then
+                want = math.max(want, tonumber(bot:getMaxSkillLevel(slvl, sub, skill)) or 0)
+            end
+
+            if want > 0 and (tonumber(bot:getCharSkillLevel(skill)) or 0) < want * 10 then
+                bot:setSkillLevel(skill, want * 10)
+            end
+        end)
+    end
+end
+
+-----------------------------------
+-- borrowed from the owner: level cap and quested weapon skills. True when the saved entry changed.
+-----------------------------------
+R.sync = function(bot, owner, e)
+    pcall(function()
+        local ownerCap, botCap = tonumber(owner:getLevelCap()) or 0, tonumber(bot:getLevelCap()) or 0
+        if ownerCap > 0 then
+            -- its owner's limit breaks, but never under the ones a character of its own level has done: a level 62 recruit
+            -- of an owner still capped at 50 keeps 65 (it cannot be put back to 50)
+            local own = math.ceil(bot:getMainLvl() / 5) * 5
+            local want = math.max(ownerCap, own)
+            if want ~= botCap then
+                bot:setLevelCap(want)
+            end
+        end
+    end)
+
+    local changed = false
+    pcall(function()
+        local listed = {}
+        for _, w in ipairs(e.ws) do
+            listed[w] = true
+        end
+
+        for w = 1, wsMax() do
+            if owner:hasLearnedWeaponskill(w) and not bot:hasLearnedWeaponskill(w) then
+                bot:addLearnedWeaponskill(w)
+                if not listed[w] then
+                    e.ws[#e.ws + 1] = w
+                    changed = true
+                end
+            end
+        end
+    end)
+
+    local okSeen, seen = pcall(remember, bot, e)
+    return changed or (okSeen and seen) or false
+end
+
+-----------------------------------
+-- one recruit, one pass. True when the saved state changed.
+-----------------------------------
+local function step(id, e, list, t, cache)
+    local row = list[id]
+    if not row then
+        return false -- (its character is not in this world: a restored database, a deleted bot)
+    end
+
+    local r = run[id] or {}
+    run[id] = r
+    local gilSeen = r.gil
+    r.gil = nil -- (kept only while it is in its owner's party, below)
+    local bot = row.online and GetPlayerByID(id) or nil
+    if not row.online then
+        r.applied, r.onlineSince = nil, nil -- (the row is looked at again at its next log in)
+    end
+
+    -- released while it was away: what it borrowed goes back the next time it is on, then it is forgotten
+    if e.owner == 0 then
+        if bot then
+            unborrow(bot, e)
+            load()[id] = nil
+            run[id] = nil
+            return true
+        end
+
+        return false
+    end
+
+    local owner = GetPlayerByID(e.owner)
+    if not owner then
+        if row.online then
+            r.gone = r.gone or t
+            if t - r.gone >= R.OWNER_GONE_S and not (bot and bot:isEngaged()) then
+                retire(id, e, bot, cache)
+                r.gone = nil
+            end
+        end
+
+        return false
+    end
+
+    r.gone = nil
+
+    -- dismissed: out of the party first, then off
+    if e.out ~= 1 then
+        if not row.online then
+            r.leftAt = nil
+            return false
+        end
+
+        if bot and bot:isEngaged() then
+            return false
+        end
+
+        busy = true
+        if bot and bot:getPartyLeader() ~= nil and not r.leftAt then
+            r.leftAt = t
+            pcall(syncRecord, bot, owner, e, cache, 'leave')
+            BotLeaveParty(id) -- (a packet: the log out waits a pass for it)
+        else
+            retire(id, e, bot, cache)
+            r.leftAt = nil
+        end
+
+        return false
+    end
+
+    -- called
+    if not row.online then
+        busy = true
+        if t >= (r.loginAt or 0) and canArrive(owner) then
+            r.loginAt = t + R.LOGIN_EVERY
+            place(id, owner)
+            local ok, why = BotLogin(id)
+            if not ok then
+                print(string.format('[recruits] %s could not log in: %s', tostring(e.name), tostring(why)))
+            end
+        end
+
+        return false
+    end
+
+    if not bot then
+        busy = true -- (between two areas)
+        return false
+    end
+
+    -- an enlisted mate: its row onto the character, once per log in (the build the first time)
+    local changed = false
+    if (e.mate or 0) ~= 0 and not r.applied and not bot:isEngaged() then
+        r.onlineSince = r.onlineSince or t
+        if t - r.onlineSince >= R.SETTLE_S then
+            local ok, did = pcall(syncRecord, bot, owner, e, cache, 'apply')
+            if not ok then
+                print('[recruits] ' .. tostring(did))
+            end
+
+            r.applied = true
+            changed = (ok and did) and true or false
+        else
+            busy = true -- (a few seconds for its log in to finish)
+        end
+    end
+
+    -- its merits: the owner's exp / limit points switch, wishes from the launcher and the app, its sheet for them
+    -- (squad_recruit_merits.lua). An enlisted mate first gets its row.
+    local together = inParty(bot, owner)
+    if R.merits and R.merits.pass and ((e.mate or 0) == 0 or r.applied) then
+        local okM, whyM = pcall(R.merits.pass, id, bot, owner, e, t, together)
+        if not okM then
+            print('[recruits] merits: ' .. tostring(whyM))
+        end
+    end
+
+    if together then
+        r.tries = 0
+        pcall(passLoot, id, bot)
+        r.gil = gilSeen
+        pcall(handGil, bot, owner, r)
+        if t >= (r.syncAt or 0) then
+            r.syncAt = t + R.SYNC_EVERY
+            local borrowed = R.sync(bot, owner, e)
+            if R.maxSkillsOn() then
+                pcall(maxSkills, bot)
+            end
+
+            local okRec, rec = pcall(syncRecord, bot, owner, e, cache, 'sync')
+            return changed or borrowed or (okRec and rec) or false
+        end
+
+        return changed
+    end
+
+    busy = true
+    if bot:getZoneID() ~= owner:getZoneID() then
+        if canArrive(owner) and t >= (r.moveAt or 0) then
+            r.moveAt = t + R.MOVE_EVERY
+            bring(bot, owner)
+        end
+
+        return changed
+    end
+
+    -- still in a party of its own (one it led before): that one goes first, the join waits a pass
+    if bot:getPartyLeader() ~= nil then
+        BotLeaveParty(id)
+        return changed
+    end
+
+    if BotJoinParty(id, owner:getID()) then
+        r.tries = 0
+        r.syncAt = t + R.SYNC_EVERY
+        tell(owner, string.format('%s joined your party.', e.name))
+        R.sync(bot, owner, e)
+        return true
+    end
+
+    r.tries = (r.tries or 0) + 1
+    if r.tries >= R.JOIN_TRIES then
+        e.out = 0
+        r.tries = 0
+        tell(owner, string.format(
+            '%s could not join your party (it is full, or you are not its leader) and went home. !recruit call %s tries again.',
+            e.name, e.name))
+        return true
+    end
+
+    return changed
+end
+
+-- once a second from bots_life.lua (L.tick); it does something every R.TICK_EVERY seconds
+R.tick = function(t)
+    t = t or os.time()
+    local st = load()
+    if next(st) == nil then
+        return
+    end
+
+    if t - lastTick < (busy and R.TICK_BUSY or R.TICK_EVERY) or not ready() then
+        return
+    end
+
+    lastTick = t
+    busy = false
+    local list, dirty, cache = BotList(), false, {}
+    local ids = {}
+    for id in pairs(st) do
+        ids[#ids + 1] = id
+    end
+
+    for _, id in ipairs(ids) do
+        local e = st[id]
+        if e ~= nil then
+            local ok, changed = pcall(step, id, e, list, t, cache)
+            if not ok then
+                print('[recruits] ' .. tostring(changed))
+            elseif changed then
+                dirty = true
+            end
+        end
+    end
+
+    if dirty then
+        save()
+    end
+end
+
+-----------------------------------
+-- what the commands do
+-----------------------------------
+R.add = function(player, name)
+    local key = string.lower(tostring(name or ''))
+    local found = nil
+    local ok, party = pcall(function()
+        return player:getParty()
+    end)
+
+    for _, member in pairs((ok and type(party) == 'table') and party or {}) do
+        if member:getID() ~= player:getID() and BotIsBot(member:getID()) and string.lower(member:getName()) == key then
+            found = member
+        end
+    end
+
+    if key == '' or not found then
+        tell(player, 'Usage: !recruit add <Name>  (a bot player in your party; invite one with /tell <Name> join my party)')
+        return false
+    end
+
+    local st, id, pid = load(), found:getID(), player:getID()
+    local e = st[id]
+    if e and e.owner == pid then
+        tell(player, string.format('%s is your recruit already.', found:getName()))
+        return false
+    end
+
+    if e and e.owner ~= 0 then
+        tell(player, string.format('%s is the recruit of another adventurer.', found:getName()))
+        return false
+    end
+
+    if #R.of(pid) >= R.MAX_OWNED then
+        tell(player, string.format('You have %d recruits, which is the most one adventurer may have. Release one first.', R.MAX_OWNED))
+        return false
+    end
+
+    if e then
+        unborrow(found, e) -- (released a moment ago by someone: what it borrowed there goes back first)
+    end
+
+    e = { owner = pid, at = os.time(), out = 1, name = found:getName(), mj = 0, ml = 0, sj = 0, sl = 0, ws = {},
+        mate = 0, built = 0, off = 0, snap = '' }
+    st[id] = e
+    run[id] = { tries = 0, syncAt = os.time() + R.SYNC_EVERY }
+    R.sync(found, player, e)
+    save()
+    tell(player, string.format('%s is your recruit now: !recruit dismiss %s sends it home, !recruit call %s brings it back.',
+        e.name, e.name, e.name))
+    return true
+end
+
+-- a recruited bot player: free again. An enlisted squad mate: a squad mate again, with the levels it gained in its
+-- row; its character is kept (never called, left alone by the roster) and used again if the mate is enlisted again.
+R.release = function(player, word)
+    local id, e = findMine(player, word)
+    if not id then
+        tell(player, 'Usage: !recruit release <Name>  (one of your recruits: !recruit lists them)')
+        return false
+    end
+
+    local row = ready() and BotList()[id] or nil
+    local bot = row and row.online and GetPlayerByID(id) or nil
+    if (e.mate or 0) ~= 0 then
+        if bot then
+            pcall(syncRecord, bot, player, e, nil, 'leave')
+            unborrow(bot, e)
+            if bot:getPartyLeader() ~= nil and not bot:isEngaged() then
+                run[id] = { leftAt = os.time() }
+                BotLeaveParty(id)
+            end
+        end
+
+        -- its settings go back to the mate and its issued gear is taken back (squad_recruit_kit.lua)
+        if R.kit and R.kit.leave then
+            local okK, whyK = pcall(R.kit.leave, id, bot, player, e)
+            if not okK then
+                print('[recruits] kit: ' .. tostring(whyK))
+            end
+        end
+
+        e.off, e.out = 1, 0
+        save()
+        if R.merits and R.merits.forget then
+            pcall(R.merits.forget, id) -- (its sheet for the launcher and the app; the merits stay on its character)
+        end
+
+        busy, lastTick = true, 0
+        tell(player, string.format('%s is a squad mate again, with the levels it has now.', e.name))
+        return true
+    end
+
+    if bot then
+        unborrow(bot, e)
+        load()[id] = nil
+    elseif row and #e.ws > 0 then
+        e.owner, e.out = 0, 0 -- (what it borrowed goes back the next time it is on: step)
+    else
+        load()[id] = nil
+    end
+
+    run[id] = nil
+    save()
+    if R.merits and R.merits.forget then
+        pcall(R.merits.forget, id)
+    end
+
+    tell(player, string.format('%s is a free bot player again%s.', e.name, bot and inParty(bot, player) and ' (it stays in your party until it leaves)' or ''))
+    return true
+end
+
+local function each(player, word, what)
+    if string.lower(tostring(word or '')) == 'all' then
+        local st, n = load(), 0
+        for _, id in ipairs(R.of(player:getID())) do
+            if what(id, st[id]) then
+                n = n + 1
+            end
+        end
+
+        return n
+    end
+
+    local id, e = findMine(player, word)
+    if not id then
+        return nil
+    end
+
+    return what(id, e) and 1 or 0
+end
+
+R.call = function(player, word)
+    if not canArrive(player) then
+        tell(player, 'A recruit cannot be called inside a Mog House.')
+        return false
+    end
+
+    local list = BotList()
+    local n = each(player, word, function(id, e)
+        local row = list[id]
+        if not row then
+            tell(player, string.format('%s is not in this world any more: !recruit release %s forgets it.', e.name, e.name))
+            return false
+        end
+
+        local bot = row.online and GetPlayerByID(id) or nil
+        if bot and inParty(bot, player) then
+            e.out = 1
+            tell(player, string.format('%s is with you already.', e.name))
+            return false
+        end
+
+        e.out = 1
+        run[id] = { tries = 0, applied = run[id] and run[id].applied or nil }
+        tell(player, string.format('%s is on the way.', e.name))
+        return true
+    end)
+
+    if n == nil then
+        tell(player, 'Usage: !recruit call <Name|all>  (one of your recruits: !recruit lists them)')
+        return false
+    end
+
+    save()
+    busy, lastTick = true, 0 -- (the next pass is now)
+    return n > 0
+end
+
+R.dismiss = function(player, word)
+    local list = BotList()
+    local n = each(player, word, function(id, e)
+        local row = list[id]
+        local wasOut = e.out == 1 or (row and row.online)
+        e.out = 0
+        run[id] = run[id] or {}
+        local bot = row and row.online and GetPlayerByID(id) or nil
+        if bot and bot:getPartyLeader() ~= nil and not bot:isEngaged() then
+            run[id].leftAt = os.time()
+            pcall(syncRecord, bot, player, e, nil, 'leave')
+            BotLeaveParty(id)
+        end
+
+        if wasOut then
+            tell(player, string.format('%s goes home.', e.name))
+        end
+
+        return wasOut and true or false
+    end)
+
+    if n == nil then
+        tell(player, 'Usage: !recruit dismiss <Name|all>  (one of your recruits: !recruit lists them)')
+        return false
+    end
+
+    save()
+    busy, lastTick = true, 0
+    return n > 0
+end
+
+-----------------------------------
+-- enlisting a squad mate
+-----------------------------------
+local function isGM(player)
+    local ok, level = pcall(function()
+        return player:getGMLevel()
+    end)
+
+    return ok and (tonumber(level) or 0) > 0
+end
+
+-- The conversion (plan: "the big conversion"): a world switch. While it is on, every squad mate is a recruit: a mate
+-- that is not enlisted yet is enlisted the first time it is called, and comes as a character from then on. Nothing is
+-- moved or deleted (the squad rows stay the record), so switching it off and releasing the recruits is the way back.
+R.convertedOn = function()
+    return type(GetServerVariable) == 'function' and GetServerVariable(R.CONVERT_VAR) == 1
+end
+
+R.enlistmentOn = function()
+    return type(GetServerVariable) == 'function' and (GetServerVariable(R.ENLIST_VAR) == 1 or GetServerVariable(R.CONVERT_VAR) == 1)
+end
+
+
+-- the squad's Call for a mate (squad.lua callMate): true when the mate is enlisted, and its recruit was called instead
+R.callMate = function(player, mate)
+    if type(mate) ~= 'table' or not ready() then
+        return false
+    end
+
+    local id = ofMate(player:getID(), mate.id, false)
+    if not id and R.convertedOn() and not onVenture(player, mate) and not isGuest(player) then
+        -- the conversion: a mate that is not a recruit yet becomes one now. When that is refused (it says why: a full
+        -- list, no name left, a Mog House), it still comes as the squad mate it is.
+        if R.enlist(player, tostring(mate.slot)) then
+            id = ofMate(player:getID(), mate.id, false)
+        end
+    end
+
+    if not id then
+        return false
+    end
+
+    if onVenture(player, mate) then
+        tell(player, string.format('%s is away on a venture.', tostring(mate.name)))
+        return true
+    end
+
+    R.call(player, tostring(id))
+    return true
+end
+
+-- the squad's Dismiss for a mate (squad.lua): true when the mate is enlisted, and its recruit was dismissed instead
+R.dismissMate = function(player, mate)
+    if type(mate) ~= 'table' or not ready() then
+        return false
+    end
+
+    local id = ofMate(player:getID(), mate.id, false)
+    if not id then
+        return false
+    end
+
+    R.dismiss(player, tostring(id))
+    return true
+end
+
+-- the squad's "dismiss all": every enlisted mate of this player that is out goes too. -> how many
+R.dismissAllMates = function(player)
+    if not ready() then
+        return 0
+    end
+
+    local st, n = load(), 0
+    for _, id in ipairs(R.of(player:getID())) do
+        local e = st[id]
+        if e and (e.mate or 0) ~= 0 and e.out == 1 then
+            R.dismiss(player, tostring(id))
+            n = n + 1
+        end
+    end
+
+    return n
+end
+
+-- is this mate out as a recruit (called, on its way or with its owner)? For the Squads menu's mate list.
+R.mateOut = function(player, mate)
+    if type(mate) ~= 'table' then
+        return false
+    end
+
+    local id, e = ofMate(player:getID(), mate.id, false)
+    return id ~= nil and e ~= nil and e.out == 1
+end
+
+-- what the conversion would do with each of this player's squad mates: lines for the player
+R.conversionCheck = function(player)
+    local squad = type(GetSquad) == 'function' and squadOf(player:getID()) or nil
+    if not squad then
+        tell(player, 'Your squad could not be read.')
+        return 0
+    end
+
+    local list = ready() and BotList() or {}
+    local taken = {}
+    for _, row in pairs(list) do
+        taken[string.lower(tostring(row.name or ''))] = true
+    end
+
+    local mine, n, would = #R.of(player:getID()), 0, 0
+    for _, mate in pairs(squad) do
+        if type(mate) == 'table' and mate.id then
+            n = n + 1
+            local name = tostring(mate.name)
+            local text
+            if ofMate(player:getID(), mate.id, false) then
+                text = 'is a recruit already'
+            elseif mine + would >= R.MAX_OWNED then
+                text = string.format('would stay a squad mate: you would have more than %d recruits', R.MAX_OWNED)
+            else
+                would = would + 1
+                local notes = {}
+                if not string.match(name, '^%a%a%a+$') or #name > 15 then
+                    notes[#notes + 1] = 'its name is not one a character can have: it could not be enlisted'
+                elseif taken[string.lower(name)] then
+                    notes[#notes + 1] = 'a bot player has its name: it would get a letter added (' .. name .. 'a ...)'
+                end
+
+                if (tonumber(mate.race) or 0) == 0 then
+                    notes[#notes + 1] = 'it has a story character\'s look: as a recruit it is a Hume'
+                end
+
+                if onVenture(player, mate) then
+                    notes[#notes + 1] = 'it is on a venture: enlisted when it is back and called'
+                end
+
+                text = 'becomes a recruit when you call it' .. (#notes > 0 and (' (' .. table.concat(notes, '; ') .. ')') or '')
+            end
+
+            tell(player, string.format('%s: %s.', name, text))
+        end
+    end
+
+    tell(player, string.format('%d squad mate%s. The conversion is %s in this world.', n, n == 1 and '' or 's', R.convertedOn() and 'ON' or 'off'))
+    return n
+end
+
+-- The names to try for its character: its own, then with "a", "o" ... (15 letters: the last one replaced). A name a
+-- bot player has is never tried: BotCreate takes an offline bot's name by deleting that bot.
+local function nameChoices(name, list)
+    local taken = {}
+    for _, row in pairs(list) do
+        taken[string.lower(tostring(row.name or ''))] = true
+    end
+
+    local out, seen = {}, {}
+    local function try(candidate)
+        local key = string.lower(candidate)
+        if not seen[key] and not taken[key] then
+            out[#out + 1] = candidate
+        end
+
+        seen[key] = true
+    end
+
+    try(name)
+    for _, letter in ipairs(R.NAME_LETTERS) do
+        try(#name >= 15 and (name:sub(1, 14) .. letter) or (name .. letter))
+    end
+
+    return out
+end
+
+R.enlist = function(player, word)
+    if isGuest(player) then
+        tell(player, 'Your squad mates travel as squad mates: a recruit is made in your own world only.')
+        return false
+    end
+
+    if not (R.enlistmentOn() or isGM(player)) then
+        tell(player, 'Enlisting squad mates is switched off in this world (a trial: !recruit enlistment on, GM).')
+        return false
+    end
+
+    if type(GetSquad) ~= 'function' or type(BotCreate) ~= 'function' or type(SetSquadJob) ~= 'function' then
+        tell(player, 'This server cannot enlist squad mates (the squad or the bot module is not built).')
+        return false
+    end
+
+    local pid = player:getID()
+    local squad = squadOf(pid)
+    local key, mate = string.lower(tostring(word or '')), nil
+    for _, one in pairs(squad or {}) do
+        if type(one) == 'table' and (tostring(one.slot) == key or string.lower(tostring(one.name)) == key) then
+            mate = mate or one
+        end
+    end
+
+    if key == '' or not mate then
+        tell(player, 'Usage: !recruit enlist <slot|Name>  (one of your squad mates: !squad lists them)')
+        return false
+    end
+
+    if ofMate(pid, mate.id, false) then
+        tell(player, string.format('%s is enlisted already.', mate.name))
+        return false
+    end
+
+    if not canArrive(player) then
+        tell(player, 'A squad mate cannot be enlisted inside a Mog House.')
+        return false
+    end
+
+    -- not while it is out as a squad mate, and not while it is away on a venture
+    local okP, party = pcall(function()
+        return player:getPartyWithTrusts()
+    end)
+
+    for _, member in pairs((okP and type(party) == 'table') and party or {}) do
+        local okV, squadId = pcall(function()
+            return member:getLocalVar('SQUAD_ID')
+        end)
+
+        if okV and squadId == mate.id and member:getID() ~= pid then
+            tell(player, string.format('Dismiss %s first (!squad dismiss), then enlist it.', mate.name))
+            return false
+        end
+    end
+
+    if type(xi.squad) == 'table' and type(xi.squad.ventures) == 'table' and type(xi.squad.ventures.away) == 'function' then
+        local okA, away = pcall(xi.squad.ventures.away, player, mate)
+        if okA and away then
+            tell(player, tostring(away))
+            return false
+        end
+    end
+
+    if #R.of(pid) >= R.MAX_OWNED then
+        tell(player, string.format('You have %d recruits, which is the most one adventurer may have. Release one first.', R.MAX_OWNED))
+        return false
+    end
+
+    local st = load()
+    -- enlisted before: its kept character serves again (and is built again from the row as it is now)
+    local keptId, kept = ofMate(pid, mate.id, true)
+    if keptId and BotList()[keptId] then
+        kept.off, kept.out, kept.built, kept.at, kept.snap = 0, 1, 0, os.time(), snapshot(mate)
+        run[keptId] = { tries = 0 }
+        save()
+        busy, lastTick = true, 0
+        tell(player, string.format('%s is enlisted again and on the way.', kept.name))
+        return true
+    elseif keptId then
+        st[keptId] = nil -- (its kept character is gone from this world)
+    end
+
+    local zone, x, y, z = spotBy(player)
+    local race = (tonumber(mate.race) or 0) > 0 and mate.race or 1 -- (race 0 is drawn as race 1 for a squad mate too)
+    local id, name, why = 0, nil, 'every name was taken'
+    for _, candidate in ipairs(nameChoices(tostring(mate.name), BotList())) do
+        local newId, message = BotCreate(candidate, race, tonumber(mate.face) or 0, tonumber(mate.mjob) or 1,
+            tonumber(mate.nation) or 0, zone, x, y, z)
+        if (tonumber(newId) or 0) ~= 0 then
+            id, name = newId, candidate
+            break
+        end
+
+        why = tostring(message)
+        if why ~= 'that name is taken' then
+            break
+        end
+    end
+
+    if id == 0 then
+        tell(player, string.format('%s could not be enlisted: %s.', mate.name, why))
+        return false
+    end
+
+    st[id] = { owner = pid, at = os.time(), out = 1, name = name, mj = tonumber(mate.mjob) or 0,
+        ml = (rowLevel(mate, mate.mjob)), sj = tonumber(mate.sjob) or 0, sl = 0, ws = {},
+        mate = mate.id, built = 0, off = 0, snap = snapshot(mate) }
+    run[id] = { tries = 0 }
+    save()
+    busy, lastTick = true, 0
+    tell(player, string.format('%s is enlisted%s and on the way. !recruit release %s makes it a squad mate again.',
+        mate.name, name ~= mate.name and string.format(' (as %s: the name %s is taken)', name, mate.name) or '', name))
+    return true
+end
+
+-- 0 away, 1 with you, 2 on its way, 3 not in this world any more
+local function status(player, id, e, list)
+    local row = list[id]
+    if not row then
+        return 3
+    end
+
+    local bot = row.online and GetPlayerByID(id) or nil
+    if bot then
+        pcall(remember, bot, e)
+        if inParty(bot, player) then
+            return 1
+        end
+    end
+
+    return e.out == 1 and 2 or 0
+end
+
+R.STATUS_WORDS = { [0] = 'away', [1] = 'with you', [2] = 'on its way', [3] = 'not in this world any more' }
+
+R.list = function(player)
+    local st, list = load(), ready() and BotList() or {}
+    local ids = R.of(player:getID())
+    if #ids == 0 then
+        tell(player, 'You have no recruits. A bot player in your party becomes one with !recruit add <Name>.')
+        return
+    end
+
+    for _, id in ipairs(ids) do
+        local e = st[id]
+        local s = status(player, id, e, list)
+        tell(player, string.format('%s %s%d%s: %s%s', e.name, jobName(e.mj), e.ml,
+            e.sj ~= 0 and string.format('/%s%d', jobName(e.sj), e.sl) or '', R.STATUS_WORDS[s],
+            (e.mate or 0) ~= 0 and ' (an enlisted squad mate)' or ''))
+    end
+
+    tell(player, string.format('%d of %d. !recruit call | dismiss | release <Name>', #ids, R.MAX_OWNED))
+end
+
+-- the Squads menu's lines: squadpanel:rec|<id>|<name>|<JOB>|<level>|<SUB or ->|<sub level>|<status 0-3>, then
+-- squadpanel:recend|<how many>|<the most allowed>
+R.panel = function(player)
+    local st, list = load(), ready() and BotList() or {}
+    local ids = R.of(player:getID())
+    for _, id in ipairs(ids) do
+        local e = st[id]
+        local s = status(player, id, e, list)
+        player:printToPlayer(string.format('squadpanel:rec|%d|%s|%s|%d|%s|%d|%d', id, e.name, jobName(e.mj), e.ml,
+            e.sj ~= 0 and jobName(e.sj) or '-', e.sl, s))
+    end
+
+    player:printToPlayer(string.format('squadpanel:recend|%d|%d', #ids, R.MAX_OWNED))
+end
+
+-----------------------------------
+-- a recruit does not live a bot's own life: no head start, no "what it did while you were away" (bots_growth.lua)
+-----------------------------------
+R.wrapGrowth = function()
+    local ok, G = pcall(require, 'modules/custom/lua/bots_growth')
+    if not ok or type(G) ~= 'table' or G.recruitsWrapped then
+        return
+    end
+
+    G.recruitsWrapped = true
+    for _, name in ipairs({ 'headStart', 'catchUp', 'seen' }) do
+        local before = G[name]
+        if type(before) == 'function' then
+            G[name] = function(bot, ...)
+                local okId, id = pcall(function()
+                    return bot:getID()
+                end)
+
+                if okId and xi.recruits.isRecruit(id) then
+                    return
+                end
+
+                return before(bot, ...)
+            end
+        end
+    end
+end
+
+pcall(R.wrapGrowth)
+
+-----------------------------------
+-- !recruit
+-----------------------------------
+R.command = function(player, action, a1, a2, a3, a4)
+    -- co-op: a visitor cannot use the host's bot commands (modules/custom/late/coop.lua); recruits travel in a later stage
+    if xi.coop and xi.coop.blockGuest and xi.coop.blockGuest(player, 'bots', action) then
+        return
+    end
+
+    if not ready() then
+        tell(player, 'Bot players are not available on this server (the bot module is not built).')
+        return
+    end
+
+    action = string.lower(tostring(action or ''))
+    if action == 'merits' or action == 'merit' then
+        if R.merits and R.merits.command then
+            R.merits.command(player, action, { a1, a2, a3, a4 })
+        else
+            tell(player, 'Merits for recruits are not loaded in this world.')
+        end
+
+        return
+    end
+
+    local panel = action == 'panel' or string.lower(tostring(a1 or '')) == 'panel' or string.lower(tostring(a2 or '')) == 'panel'
+    if action == 'add' then
+        R.add(player, a1)
+    elseif action == 'call' then
+        R.call(player, a1)
+    elseif action == 'dismiss' then
+        R.dismiss(player, a1)
+    elseif action == 'release' or action == 'discharge' then
+        R.release(player, a1)
+    elseif action == 'enlist' then
+        R.enlist(player, a1)
+    elseif action == 'enlistment' then
+        local want = string.lower(tostring(a1 or ''))
+        if (want == 'on' or want == 'off') and not isGM(player) then
+            tell(player, 'Only a GM can switch enlisting on or off.')
+        elseif (want == 'on' or want == 'off') and type(SetServerVariable) == 'function' then
+            SetServerVariable(R.ENLIST_VAR, want == 'on' and 1 or 0)
+            tell(player, 'Enlisting squad mates is ' .. (want == 'on' and 'ON' or 'off') .. ' in this world.')
+        else
+            tell(player, 'Enlisting squad mates is ' .. (R.enlistmentOn() and 'ON' or 'off') .. ' in this world (!recruit enlistment on | off, GM).')
+        end
+    elseif action == 'maxskills' then
+        local want = string.lower(tostring(a1 or ''))
+        if (want == 'on' or want == 'off') and not isGM(player) then
+            tell(player, 'Only a GM can switch max skills for recruits on or off.')
+        elseif (want == 'on' or want == 'off') and type(SetServerVariable) == 'function' then
+            SetServerVariable(R.SKILLS_VAR, want == 'on' and 1 or 0)
+            tell(player, want == 'on' and 'Max skills for recruits is ON in this world: their skills are raised to their caps within a minute.'
+                or 'Max skills for recruits is off in this world: they skill up as players do (what they have, they keep).')
+        else
+            tell(player, 'Max skills for recruits is ' .. (R.maxSkillsOn() and 'ON' or 'off') .. ' in this world (!recruit maxskills on | off, GM).')
+        end
+    elseif action == 'conversion' then
+        local want = string.lower(tostring(a1 or ''))
+        if want == 'check' then
+            R.conversionCheck(player)
+        elseif want == 'undo' then
+            -- every enlisted mate of this player is a squad mate again (the world's switch is a GM's)
+            local st, names = load(), {}
+            for _, id in ipairs(R.of(player:getID())) do
+                if st[id] and (st[id].mate or 0) ~= 0 then
+                    names[#names + 1] = st[id].name
+                end
+            end
+
+            for _, name in ipairs(names) do
+                R.release(player, name)
+            end
+
+            tell(player, #names == 0 and 'None of your squad mates is a recruit.'
+                or (R.convertedOn() and 'The conversion is still ON in this world: a squad mate becomes a recruit again when it is called (!recruit conversion off, GM).'
+                    or string.format('%d squad mate%s back as squad mates.', #names, #names == 1 and '' or 's')))
+        elseif (want == 'on' or want == 'off') and not isGM(player) then
+            tell(player, 'Only a GM can switch the conversion on or off.')
+        elseif (want == 'on' or want == 'off') and type(SetServerVariable) == 'function' then
+            SetServerVariable(R.CONVERT_VAR, want == 'on' and 1 or 0)
+            tell(player, want == 'on'
+                and 'The conversion is ON in this world: every squad mate becomes a recruit (a real character) the first time it is called. Back up the database first if you have not. !recruit conversion off stops it; !recruit conversion undo makes your recruits squad mates again.'
+                or 'The conversion is off in this world: squad mates that are recruits stay recruits until they are released (!recruit conversion undo, or !recruit release <Name>); the others come as squad mates.')
+        else
+            tell(player, 'The conversion is ' .. (R.convertedOn() and 'ON' or 'off') .. ' in this world. !recruit conversion check: what it would do with your squad. !recruit conversion undo: your recruits back as squad mates. !recruit conversion on | off (GM).')
+        end
+    elseif action == '' or action == 'list' then
+        R.list(player)
+    elseif action ~= 'panel' then
+        tell(player, '!recruit | !recruit add <Name> | !recruit call <Name|all> | !recruit dismiss <Name|all> | !recruit release <Name> | !recruit merits <Name>')
+    end
+
+    if panel then
+        R.panel(player)
+    end
+end
+
+if xi.module ~= nil and xi.module.registerCommand ~= nil then
+    pcall(function()
+        local command = { cmdprops = { permission = 0, parameters = 'sssss' } }
+        command.onTrigger = function(player, action, a1, a2, a3, a4)
+            R.command(player, action, a1, a2, a3, a4)
+        end
+
+        xi.module.registerCommand('recruit', command)
+    end)
+end
+
+return m

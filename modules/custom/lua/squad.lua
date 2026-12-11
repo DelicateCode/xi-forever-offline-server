@@ -4375,6 +4375,12 @@ xi.squad.fallenWait = function(player, mate)
 end
 
 local function callMate(player, mate, opts)
+    -- (2026-12-10, recruits stage 2) a mate that was enlisted is a recruit: it comes as a character, not as a Trust
+    -- (squad_recruits.lua, !recruit enlist; on a server without that module nothing happens here)
+    if xi.recruits ~= nil and type(xi.recruits.callMate) == 'function' and xi.recruits.callMate(player, mate) then
+        return
+    end
+
     -- (2026-12-09) a fallen mate waits (xi.squad.fallenWait); a Raise does not
     if not (opts and opts.raised) then
         local wait = xi.squad.fallenWait(player, mate)
@@ -6541,6 +6547,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-12-03) !squad cipher ...: a mate drawn as a story character of its own race, once its Cipher was given to the
     -- squad or the story unlocked it (squad_ciphers.lua; the Squads menu's Gear view, Look)
     if action == 'cipher' or action == 'ciphers' then
+        -- (2026-12-10, recruits: the conversion) a recruit is a real character: it looks like its race, face and gear, so
+        -- Cipher looks are off while this world's squad mates are recruits (!recruit conversion)
+        if xi.recruits ~= nil and type(xi.recruits.convertedOn) == 'function' and xi.recruits.convertedOn() then
+            say(player, 'Cipher looks are switched off in this world: its squad mates are recruits (real characters), who look like their race, face and gear.')
+            return
+        end
+
         if rawget(_G, 'SQUAD_CIPHERS') == nil then
             say(player, 'Cipher looks are not available (squad_ciphers.lua did not load).')
             return
@@ -6824,7 +6837,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local main, sub, subLevel = levelsFor(mate, nil, player)
             local role, mode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
             say(player, string.format('squadpanel:%d|%s|%s|%d|%s|%d|%s|%s|%d|%d', mate.slot, mate.name, jobNames[mate.mjob] or '???', main,
-                sub ~= 0 and jobNames[sub] or '-', subLevel, role, mode, isSummoned(player, mate.id) and 1 or 0,
+                sub ~= 0 and jobNames[sub] or '-', subLevel, role, mode,
+                -- (2026-12-10, recruits) an enlisted mate is out as a character, not as a Trust (squad_recruits.lua)
+                (isSummoned(player, mate.id) or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))) and 1 or 0,
                 switchesOf(player, mate.id)))
             -- (2026-11-23, Dugahst) jl|<slot>|<JOB>:<level>,...: each job's own level, for the Job and Sub lists
             -- (servermenu 1.26m shows "WHM (34)"); an older menu ignores the line
@@ -7018,7 +7033,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-10, Discord #suggestions) the cap2 line is full too: cap3 (servermenu 1.68+ reads it, an older menu ignores it).
         -- behindtank = !squad position <slot> tank; foodforget = !squad food forget and the Forget button (Food tab);
         -- perjob = Range / Attack / Position / Rest kept per job
-        say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob')
+        say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob'
+            -- (2026-12-10, recruits stage 1) recruits = !recruit and the rec| / recend| lines (squad_recruits.lua; servermenu 1.69)
+            .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil) and ',recruits' or '')
+            -- (2026-12-10, recruits: merits) recmerits = !recruit merits | merit and the recm| / recmi| / recmend| lines
+            -- (squad_recruit_merits.lua; servermenu 1.70)
+            .. ((xi.recruits ~= nil and xi.recruits.merits ~= nil and xi.recruits.merits.command ~= nil) and ',recmerits' or ''))
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -7738,6 +7758,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action == 'dismiss' and arg1 ~= nil and string.lower(arg1) ~= 'all' then
         -- one mate leaves, the others stay (needs the squad.cpp of v0.1.27: SquadDismissMate)
         local mate = findMate(squad, tonumber(arg1) or 0)
+        -- (2026-12-10, recruits) an enlisted mate is out as a character: its recruit is dismissed (squad_recruits.lua)
+        if mate ~= nil and xi.recruits ~= nil and type(xi.recruits.dismissMate) == 'function' and xi.recruits.dismissMate(player, mate) then
+            return
+        end
+
         local trust = mate and summonedMate(player, mate.id)
         if mate == nil then
             say(player, 'No squad mate in that slot. Use !squad to list them.')
@@ -7775,6 +7800,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
         player:clearTrusts()
+        -- (2026-12-10, recruits) squad mates that are out as characters go too (squad_recruits.lua)
+        if xi.recruits ~= nil and type(xi.recruits.dismissAllMates) == 'function' then
+            pcall(xi.recruits.dismissAllMates, player)
+        end
+
         chatSend('CTX', player:getZoneName(), player:getMainLvl(), 0, '', player:getName(), player:getRace())
         say(player, 'Your trusts and squad mates have been dismissed.')
         return

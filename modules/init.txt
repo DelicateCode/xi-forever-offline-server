@@ -279,6 +279,11 @@ custom/lua/bots_live_loot.lua
 custom/lua/bots_live_market.lua
 custom/lua/bots_live_quests.lua
 custom/lua/bots_live_turnins.lua
+# Recruits (stage 1): a bot player you own, in the Squads menu while it is away too (!recruit). Needs custom/lua/bots.lua above;
+# bots_life.lua asks it who is a recruit
+custom/lua/squad_recruits.lua
+custom/lua/squad_recruit_merits.lua
+custom/lua/squad_recruit_kit.lua
 # An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
 # Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.

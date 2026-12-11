@@ -177,7 +177,9 @@ local function turnover(list)
     local candidates = {}
     for id, row in pairs(list) do
         -- (a bot on a real player's friend list never stops playing: bots_friends.lua sets L.keep)
-        if not row.online and not loadRetired()[id] and not (L.keep and L.keep(id)) then
+        -- (2026-12-10, recruits) nor does a recruit: it is its owner's (squad_recruits.lua)
+        if not row.online and not loadRetired()[id] and not (L.keep and L.keep(id)) and
+            not (xi and xi.recruits and xi.recruits.isRecruit and xi.recruits.isRecruit(id)) then
             candidates[#candidates + 1] = id
         end
     end
@@ -410,6 +412,13 @@ function L.tick()
 
     local t = now()
     lastList = BotList()
+    -- (2026-12-10, recruits) a recruit belongs to its owner (squad_recruits.lua): it is called and dismissed there
+    local recruits = xi and xi.recruits
+    if recruits and recruits.tick then
+        local okR, errR = pcall(recruits.tick, t)
+        if not okR then print('[bots] recruits: ' .. tostring(errR)) end
+    end
+
     local total, online, offline = 0, {}, {}
     for z in pairs(perZone) do
         perZone[z] = nil
@@ -422,7 +431,9 @@ function L.tick()
 
     local gone = loadRetired()
     for id, row in pairs(lastList) do
-        if gone[id] and not row.online then
+        if recruits and recruits.isRecruit and recruits.isRecruit(id) then
+            -- (recruits) not counted, and the roster never logs it in or out
+        elseif gone[id] and not row.online then
             -- (stopped playing: not counted, never logs in again)
         elseif row.online then
             total = total + 1

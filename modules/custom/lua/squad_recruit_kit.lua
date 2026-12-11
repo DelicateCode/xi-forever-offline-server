@@ -1,0 +1,539 @@
+-----------------------------------
+-- Recruits, the kit (plan: claude/PLAN-recruits-and-bot-alliance-2026-12-10.md, build order steps 3 and 7).
+-- What an ENLISTED squad mate brings to its character, so that it plays as the mate you set up and not as a bot
+-- player off the shelf:
+--
+--   * its settings: the owner's variables that are named for the mate (SQUAD_<LETTERS>_<mate id>[_<n>], the co-op
+--     passport's own rule, launcher_passport.py MATE_VAR) are kept the same as the ones with its character id, which is
+--     where a bot player's rules and settings are read (gambits_member.lua): its Rule Set choice per job, weapon skill
+--     settings, range, position, delay, role, avatar and automaton setup. Both ways, at each look (once a minute): a
+--     change on the mate's own card reaches the recruit, and one made for the recruit reaches the mate. The mate's side
+--     is the record (it is what a backup and a co-op passport carry); at release nothing stays under the character id.
+--   * its outfit: the pieces the mate wears on its job (squad_equip, world gear levels 1 and 2) are ISSUED to the
+--     character and put on. An issued piece cannot leave it: the bots' own keep list holds it (never sold, never given),
+--     the bots' own gear shopping and dressing leave an enlisted mate alone while it has an outfit for its job (a mate
+--     with none is dressed as any bot player), and at release every issued piece is taken back. When the mate's job or
+--     outfit changes, pieces it no longer wears are taken back too.
+--   * ammunition that does not run out: the ammunition of its outfit is issued as a full stack and filled up again; and
+--     EVERY recruit (a recruited bot player too) gets its job supplies free and topped up in the field (ammunition,
+--     ninja tools, cards), whatever the owner's "!bots supplies" says.
+--   * its automaton: a Puppetmaster's frame, head and attachments are the squad setup of the mate (squad_puppet.lua,
+--     the Squads menu's Automaton view and the launcher's Automaton page), not a bot's own random build.
+-- A Beastmaster needs nothing here: a bot calls a jug pet for its level, or the one a rule names, without a jug item.
+--
+-- NOT here: gear of world gear level 3 (the squad bag's real items; that outfit is left to a later stage), and the
+-- mate's body size.
+--
+-- Wiring: one init.txt line after custom/lua/squad_recruits.lua; squad_recruits.lua calls xi.recruits.kit.pass (after a
+-- mate's row was put on its character, and at each look) and .leave (release); bots_pets.lua asks .automaton (one
+-- marked place). Lua only.
+-----------------------------------
+require('modules/module_utils')
+-----------------------------------
+local m = Module:new('squad_recruit_kit')
+
+xi = xi or {}
+xi.recruits = xi.recruits or {}
+local R = xi.recruits
+R.kit = R.kit or {}
+local K = R.kit
+
+K.GEAR_PREFIX = '[RG]'             -- bot var [RG]<item id> = 1 an issued piece, 2 issued ammunition (a stack)
+K.AMMO_STACK  = 99
+K.AMMO_LOW    = 50                 -- issued ammunition is filled up again below this
+K.NOT_MATE    = { SQUAD_FOODU_ = true, SQUAD_FOODX_ = true, SQUAD_FOODD_ = true, SQUAD_BLUB_ = true } -- (not mate ids)
+K.RANGED, K.AMMO = 2, 3
+K.SLOTS       = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } -- main first: a two-handed weapon decides the sub slot
+K.AMMO_SKILLS = { [25] = true, [26] = true, [27] = true } -- archery, marksmanship, throwing: ammunition that is used up
+
+local function tell(player, text)
+    if type(R.tell) == 'function' then
+        R.tell(player, text)
+    end
+end
+
+-----------------------------------
+-- settings
+-----------------------------------
+-- a variable that is named for a mate: its prefix, the id and the tail ('' or _<n>), or nil
+K.mateVar = function(name)
+    local prefix, id = string.match(name, '^(SQUAD_[A-Z_]*_)(%d+)$')
+    local tail = ''
+    if not prefix then
+        prefix, id, tail = string.match(name, '^(SQUAD_[A-Z_]*_)(%d+)(_%d+)$')
+    end
+
+    if not prefix or K.NOT_MATE[prefix] then
+        return nil
+    end
+
+    return prefix, tonumber(id), tail
+end
+
+-- The mate's variables and its character's are kept the same, both ways (the mate's card and the recruit are two
+-- doors to one set of settings):
+--   * the first look after it logged in (and after a restart): the MATE'S side is the record and is written over the
+--     character's. What was changed on the recruit in an earlier stay was written to the mate then.
+--   * every later look: a variable that changed on one side since the last look is written to the other. Changed on
+--     both: the mate's card wins.
+-- A variable that is gone counts as 0. -> how many variables were written
+local seen = {} -- [bot id] = { [prefix .. '#' .. tail] = value } as both sides stood after the last look
+
+local function sides(owner, mateId, botId)
+    local okV, vars = pcall(owner.getCharVarsWithPrefix, owner, 'SQUAD_')
+    local mate, bot = {}, {}
+    for name in pairs((okV and type(vars) == 'table') and vars or {}) do
+        local prefix, id, tail = K.mateVar(name)
+        if prefix and (id == mateId or id == botId) then
+            -- (asked of the character, not taken from the list: what it holds now is what counts)
+            local value = owner:getCharVar(name)
+            if value ~= 0 then
+                (id == mateId and mate or bot)[prefix .. '#' .. tail] = value
+            end
+        end
+    end
+
+    return mate, bot
+end
+
+local function nameOf(key, id)
+    local prefix, tail = string.match(key, '^(.-)#(.*)$')
+    return prefix .. id .. tail
+end
+
+K.syncVars = function(owner, botId, mateId)
+    local mate, bot = sides(owner, mateId, botId)
+    local last = seen[botId]
+    local keys, now, n = {}, {}, 0
+    for key in pairs(mate) do keys[key] = true end
+    for key in pairs(bot) do keys[key] = true end
+    for key in pairs(last or {}) do keys[key] = true end
+
+    for key in pairs(keys) do
+        local mv, bv = mate[key] or 0, bot[key] or 0
+        local want = mv
+        if last ~= nil then
+            local sv = last[key] or 0
+            if mv == sv and bv ~= sv then
+                want = bv -- (changed for the recruit only)
+            end
+        end
+
+        if mv ~= want then
+            owner:setCharVar(nameOf(key, mateId), want)
+            n = n + 1
+        end
+
+        if bv ~= want then
+            owner:setCharVar(nameOf(key, botId), want)
+            n = n + 1
+        end
+
+        if want ~= 0 then
+            now[key] = want
+        end
+    end
+
+    seen[botId] = now
+    return n
+end
+
+-- at release: one last look, then nothing stays under the character id
+K.settingsOut = function(owner, botId, mateId)
+    if seen[botId] ~= nil then
+        K.syncVars(owner, botId, mateId) -- (what was changed on the recruit in its last minute)
+    end
+
+    local _, bot = sides(owner, mateId, botId)
+    local n = 0
+    for key in pairs(bot) do
+        owner:setCharVar(nameOf(key, botId), 0)
+        n = n + 1
+    end
+
+    seen[botId] = nil
+    return n
+end
+
+-- before it leaves (a dismissal): what was changed for the recruit since the last look still reaches the mate
+K.settle = function(botId, owner, mateId)
+    if seen[botId] ~= nil then
+        return K.syncVars(owner, botId, mateId)
+    end
+
+    return 0
+end
+
+-- its character logged out: the next look is a first look again
+K.forget = function(botId)
+    seen[botId] = nil
+end
+
+-----------------------------------
+-- the outfit
+-----------------------------------
+-- what the mate wears on its main job: { [slot] = item id }
+K.wanted = function(mate)
+    local out = {}
+    local list = type(mate.equip) == 'table' and mate.equip[mate.mjob] or nil
+    for slot, id in pairs(type(list) == 'table' and list or {}) do
+        slot, id = tonumber(slot), tonumber(id)
+        if slot and slot >= 0 and slot <= 15 and id and id > 0 then
+            out[slot] = id
+        end
+    end
+
+    return out
+end
+
+-- what was issued to this character: { [item id] = 1 | 2 }
+K.issued = function(bot)
+    local out = {}
+    local okV, vars = pcall(bot.getCharVarsWithPrefix, bot, K.GEAR_PREFIX)
+    for name in pairs((okV and type(vars) == 'table') and vars or {}) do
+        local id = tonumber(string.match(name, '^%[RG%](%d+)$'))
+        if id then
+            local kind = bot:getCharVar(name)
+            if kind ~= 0 then
+                out[id] = kind
+            end
+        end
+    end
+
+    return out
+end
+
+-- is this ammunition that is used up (arrows, bolts, bullets, things thrown from the ammunition slot)?
+local function usedUp(id)
+    local ok, yes = pcall(function()
+        return K.AMMO_SKILLS[GetReadOnlyItem(id):getSkillType()] == true
+    end)
+
+    return ok and yes
+end
+
+-- where a copy of the item is that is not worn (else where a worn one is): its container, or nil
+local function whereIs(bot, id)
+    local ok, items = pcall(bot.findItems, bot, id)
+    local worn
+    for _, it in ipairs((ok and type(items) == 'table') and items or {}) do
+        local okL, loc, state = pcall(function()
+            return it:getLocationID(), it:state()
+        end)
+        if okL then
+            if state ~= (xi.itemState and xi.itemState.EQUIPPED) then
+                return loc
+            end
+
+            worn = worn or loc
+        end
+    end
+
+    return worn
+end
+
+-- every copy it has of an issued item is taken back (off first)
+local function takeBack(bot, id)
+    for _, slot in ipairs(K.SLOTS) do
+        if bot:getEquipID(slot) == id then
+            pcall(bot.unequipItem, bot, slot)
+        end
+    end
+
+    for _ = 1, 20 do -- (a piece may sit in more than one bag)
+        local loc = whereIs(bot, id)
+        local have = tonumber(bot:getItemCount(id)) or 0
+        if not loc or have <= 0 then
+            break
+        end
+
+        local ok, done = pcall(bot.delItem, bot, id, have, loc)
+        if not ok or not done then
+            -- (not that many in this one bag: one at a time)
+            ok, done = pcall(bot.delItem, bot, id, 1, loc)
+            if not ok or not done then
+                break
+            end
+        end
+    end
+
+    bot:setCharVar(K.GEAR_PREFIX .. id, 0)
+end
+
+-- The mate's outfit on its character. full: every slot is looked at (its log in, a job change); else only what is
+-- missing is put right, and the ranged and ammunition slots are left alone while something is worn there (a puller's
+-- own pull weapon). -> true when something was issued, taken back or put on
+K.outfit = function(bot, mate, full)
+    local okE, engaged = pcall(bot.isEngaged, bot)
+    if okE and engaged then
+        return false
+    end
+
+    local want, need = K.wanted(mate), {}
+    for _, id in pairs(want) do
+        need[id] = (need[id] or 0) + 1
+    end
+
+    local changed = false
+    local have = K.issued(bot)
+    for id in pairs(have) do
+        if not need[id] then
+            takeBack(bot, id)
+            changed = true
+        end
+    end
+
+    local missing = 0
+    for id, n in pairs(need) do
+        local stack = want[K.AMMO] == id and usedUp(id)
+        local count = tonumber(bot:getItemCount(id)) or 0
+        local add = 0
+        if stack then
+            add = (count < K.AMMO_LOW) and (K.AMMO_STACK - count) or 0
+        elseif count < n then
+            add = n - count
+        end
+
+        if add > 0 then
+            local free = tonumber(bot:getFreeSlotsCount()) or 0
+            if free < (stack and 1 or add) then
+                missing = missing + 1
+            elseif stack then
+                if pcall(bot.addItem, bot, id, add) then
+                    bot:setCharVar(K.GEAR_PREFIX .. id, 2)
+                    changed = true
+                end
+            else
+                for _ = 1, add do -- (a piece does not stack: one at a time)
+                    pcall(bot.addItem, bot, id, 1)
+                end
+
+                bot:setCharVar(K.GEAR_PREFIX .. id, 1)
+                changed = true
+            end
+        elseif have[id] == nil and count > 0 then
+            -- (it had one already, its starting gear: from now on it is the outfit's, and goes with it)
+            bot:setCharVar(K.GEAR_PREFIX .. id, stack and 2 or 1)
+        end
+    end
+
+    for _, slot in ipairs(K.SLOTS) do
+        local id = want[slot]
+        if id then
+            local worn = bot:getEquipID(slot)
+            local leave = not full and worn ~= 0 and (slot == K.RANGED or slot == K.AMMO)
+            if worn ~= id and not leave then
+                local loc = whereIs(bot, id)
+                if loc ~= nil then
+                    pcall(bot.equipItem, bot, id, loc, slot)
+                    if bot:getEquipID(slot) == id then
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+
+    return changed, missing
+end
+
+-- at release: every issued piece is taken back
+K.strip = function(bot)
+    local n = 0
+    for id in pairs(K.issued(bot)) do
+        takeBack(bot, id)
+        n = n + 1
+    end
+
+    return n
+end
+
+-----------------------------------
+-- its automaton: the squad setup of the mate (squad_puppet.lua PU.record), asked by bots_pets.lua before it would fit
+-- a bot's own build. True when it was taken care of here.
+-----------------------------------
+local fitted = {} -- [bot id] = what its automaton was last built from
+
+K.automaton = function(bot)
+    local id = bot:getID()
+    local mateId = type(R.mateOf) == 'function' and R.mateOf(id) or nil
+    local ownerId = type(R.ownerOf) == 'function' and R.ownerOf(id) or nil
+    if not mateId or not ownerId or type(SQUAD_PUPPET) ~= 'table' or type(SQUAD_PUPPET.record) ~= 'function' or
+        type(R.mateRow) ~= 'function' or type(BotSetAttachments) ~= 'function'
+    then
+        return false
+    end
+
+    local owner = GetPlayerByID(ownerId)
+    local mate = owner and R.mateRow(ownerId, mateId, nil) or nil
+    if not owner or not mate then
+        return false
+    end
+
+    local okR, rec = pcall(SQUAD_PUPPET.record, owner, mate)
+    if not okR or type(rec) ~= 'table' or type(rec.frame) ~= 'string' or type(rec.head) ~= 'string' then
+        return false
+    end
+
+    local built = rec.built or (rec.frame .. '|' .. rec.head .. '|' .. table.concat(rec.attach or {}, ','))
+    if fitted[id] == built then
+        return true
+    end
+
+    local frame, head = string.upper(rec.frame), string.upper(rec.head)
+    local frameId, headId = xi.automaton.frame[frame], xi.automaton.head[head]
+    if not frameId or not headId then
+        return false
+    end
+
+    for _, item in ipairs({ frame .. '_FRAME', head .. '_HEAD' }) do
+        if xi.item[item] and not bot:hasAttachment(xi.item[item]) then
+            bot:unlockAttachment(xi.item[item])
+        end
+    end
+
+    if bot:getAutomatonFrame() ~= frameId then
+        bot:setAutomatonFrame(frameId)
+    end
+
+    if bot:getAutomatonHead() ~= headId then
+        bot:setAutomatonHead(headId)
+    end
+
+    local list = {}
+    for i, item in ipairs(rec.attach or {}) do
+        list[i] = item
+        if not bot:hasAttachment(item) then
+            bot:unlockAttachment(item)
+        end
+    end
+
+    BotSetAttachments(id, list, 12)
+    fitted[id] = built
+    return true
+end
+
+-----------------------------------
+-- called by squad_recruits.lua
+-----------------------------------
+local told = {} -- [bot id] = true: its owner was told once that its bag is full
+local dressed = {} -- [bot id] = true: the mate has an outfit for its job, so the bots' own dressing keeps off
+
+-- after its row was put on it (why 'apply': its log in or a job change) and at each look ('sync')
+K.pass = function(bot, owner, e, mate, why)
+    local id = bot:getID()
+    if why == 'apply' and bot:getLocalVar('[Recruit]KitVars') == 0 then
+        K.forget(id) -- (a new stay: the mate's side is written over the character's)
+    end
+
+    bot:setLocalVar('[Recruit]KitVars', 1)
+    K.syncVars(owner, id, mate.id)
+    dressed[id] = next(K.wanted(mate)) ~= nil
+    local full = why == 'apply' or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
+    local changed, missing = K.outfit(bot, mate, full)
+    if full then
+        bot:setLocalVar('[Recruit]KitJob', mate.mjob)
+    end
+
+    if (missing or 0) > 0 and not told[id] then
+        told[id] = true
+        tell(owner, string.format('%s has no room for %d piece%s of its outfit (its bag is full).', e.name, missing, missing == 1 and '' or 's'))
+    end
+
+    return changed
+end
+
+-- release: its settings back to the mate, its issued gear taken back (when it is in the world)
+K.leave = function(id, bot, owner, e)
+    local mateId = e.mate or 0
+    if owner and mateId ~= 0 then
+        K.settingsOut(owner, id, mateId)
+    end
+
+    if bot then
+        K.strip(bot)
+    end
+
+    fitted[id], told[id], dressed[id] = nil, nil, nil
+end
+
+-----------------------------------
+-- the bots' own systems leave an enlisted mate's outfit alone, and every recruit has free supplies
+-----------------------------------
+local function enlisted(bot)
+    local ok, id = pcall(bot.getID, bot)
+    return ok and type(R.mateOf) == 'function' and R.mateOf(id) ~= nil
+end
+
+-- an enlisted mate whose squad outfit is on it: the bots' own shopping and dressing keep off. A mate with no outfit
+-- for its job is dressed by the bots' own lists, as any bot player.
+local function outfitted(bot)
+    return enlisted(bot) and dressed[bot:getID()] == true
+end
+
+K.wrap = function()
+    -- bots_gear.lua: no shopping, no dressing from its own lists
+    local okG, GR = pcall(require, 'modules/custom/lua/bots_gear')
+    if okG and type(GR) == 'table' and not GR._recruitKit then
+        GR._recruitKit = true
+        local quiet = { check = false, equipOwned = 0, catchUp = 0, fillEmpty = 0, weaponFirst = false }
+        for name, answer in pairs(quiet) do
+            local base = GR[name]
+            if type(base) == 'function' then
+                GR[name] = function(bot, ...)
+                    if outfitted(bot) then
+                        return answer
+                    end
+
+                    return base(bot, ...)
+                end
+            end
+        end
+
+        local forRole = GR.forRole
+        if type(forRole) == 'function' then
+            GR.forRole = function(bot, ...)
+                if outfitted(bot) then
+                    return type(GR.hasWeapon) ~= 'function' or GR.hasWeapon(bot)
+                end
+
+                return forRole(bot, ...)
+            end
+        end
+    end
+
+    -- bots_inventory.lua: an issued piece is kept, never sold or given
+    local okI, INV = pcall(require, 'modules/custom/lua/bots_inventory')
+    if okI and type(INV) == 'table' and type(INV.addNeeds) == 'function' then
+        INV.addNeeds('recruit kit', function(bot)
+            local out = {}
+            if enlisted(bot) then
+                for id, kind in pairs(K.issued(bot)) do
+                    out[id] = kind == 2 and K.AMMO_STACK or 2
+                end
+            end
+
+            return out
+        end)
+    end
+
+    -- bots_live_fixes.lua: job supplies are free for a recruit (ammunition, ninja tools, cards), in the field too
+    -- (bots_live_fixes.lua puts supplyMode on the bot-live module's own table, bots_live.lua)
+    local okL, L = pcall(require, 'modules/custom/lua/bots_live')
+    if okL and type(L) == 'table' and type(L.supplyMode) == 'function' and not L._recruitKit then
+        L._recruitKit = true
+        local base = L.supplyMode
+        L.supplyMode = function(bot, ...)
+            local ok, id = pcall(bot.getID, bot)
+            if ok and type(R.isRecruit) == 'function' and R.isRecruit(id) and type(R.ownerOf) == 'function' and R.ownerOf(id) then
+                return 'free'
+            end
+
+            return base(bot, ...)
+        end
+    end
+end
+
+pcall(K.wrap)
+
+return m
