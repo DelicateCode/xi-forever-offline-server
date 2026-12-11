@@ -281,6 +281,10 @@ custom/lua/bots_live_quests.lua
 custom/lua/bots_live_turnins.lua
 # Recruits (stage 1): a bot player you own, in the Squads menu while it is away too (!recruit). Needs custom/lua/bots.lua above;
 # bots_life.lua asks it who is a recruit
+# Squadmates V2 (2026-12-11): who is whose is kept in the database (table squad_body), not in a file; squad_recruits.lua
+# reads the old file once. The .cpp needs a rebuilt map server (an older one: the file is used, as before)
+custom/cpp/squad_body.cpp
+custom/sql/squad_body.sql
 custom/lua/squad_recruits.lua
 custom/lua/squad_recruit_merits.lua
 custom/lua/squad_recruit_kit.lua

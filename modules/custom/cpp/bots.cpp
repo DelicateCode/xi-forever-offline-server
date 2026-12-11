@@ -1863,7 +1863,18 @@ class BotsModule : public CPPModule
                                        return { 0, "that name is taken" };
                                    }
 
-                                   // a bot of ours with that name (e.g. left half-made by an earlier attempt): remove it and make it again.
+                                   // (2026-12-11, Squadmates V2 piece 5) a bot player's character is permanent: an offline bot is never
+                                   // removed to free its name (it may be a recruit, a set-aside squad mate, a body with a history).
+                                   // Only one left half-made by an earlier attempt (no look or no stats row) is made again.
+                                   const auto whole = db::preparedStmt("SELECT (SELECT COUNT(*) FROM char_look WHERE charid = ?) AS l, "
+                                                                       "(SELECT COUNT(*) FROM char_stats WHERE charid = ?) AS s",
+                                                                       oldChar, oldChar);
+                                   if (!whole || !whole->next() || (whole->get<uint32>("l") > 0 && whole->get<uint32>("s") > 0))
+                                   {
+                                       return { 0, "that name is taken" };
+                                   }
+
+                                   // a bot of ours with that name left half-made by an earlier attempt: remove it and make it again.
                                    // Deleting the account removes the character and all its rows (database triggers account_delete/char_delete).
                                    db::preparedStmt("DELETE FROM accounts_sessions WHERE charid = ?", oldChar);
                                    db::preparedStmt("DELETE FROM accounts WHERE id = ?", oldAcc);
