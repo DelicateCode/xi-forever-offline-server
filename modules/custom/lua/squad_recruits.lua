@@ -522,11 +522,13 @@ local function noteFall(bot, owner, e, r)
         local pos = bot:getPos()
         r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
         owner:setCharVar('SQUAD_FELL_' .. e.mate, os.time())
+        pcall(R.chargeFall, bot, e, r) -- (Squadmates V2 step 3: its fall's exp is taken from its row)
     elseif not dead and r.fell then
         local pos, at = bot:getPos(), r.fell
         r.fell = nil
         if bot:getZoneID() == at.zone and (pos.x - at.x) ^ 2 + (pos.z - at.z) ^ 2 <= R.RAISED_NEAR ^ 2 then
             owner:setCharVar('SQUAD_FELL_' .. e.mate, 0)
+            pcall(R.returnFall, bot, e, at.charge) -- (raised: what the Raise gave back goes back to the row)
         end
     end
 end
@@ -944,8 +946,13 @@ local function putJob(bot, job, level, exp)
     end
 end
 
--- The row's jobs onto the character. all: every job of the row (a build); otherwise only a job whose row is above
--- the character (a venture or the launcher raised it while it was away). Main and support job as the row says.
+-- The row's jobs onto the character. all: every job of the row (a build); otherwise only a job whose level on the
+-- character is not the row's. Main and support job as the row says.
+-- (Squadmates V2 step 3, design 5.1) The row is the one home of levels and exp: the body is BUILT from it and never
+-- written back (the old `record`, character -> row once a minute, is gone). Exp is paid straight into the row
+-- (modules/custom/v2/body.lua) and a fall is charged to it (noteFall), so a body whose level is not the row's is put
+-- back to the row's: up after a payment, a venture or the launcher, up again after a fall cost it a level. Exp inside
+-- a level is the row's alone (the body's exp bar is not looked at, so it is not set at every kill).
 local function applyJobs(bot, mate, all)
     local main = tonumber(mate.mjob) or 0
     if main == 0 then
@@ -954,11 +961,9 @@ local function applyJobs(bot, mate, all)
 
     local todo, mainTodo = {}, false
     for job in pairs(mate.jobs or {}) do
-        local level, exp = rowLevel(mate, job)
+        local level = rowLevel(mate, job)
         local has = tonumber(bot:getJobLevel(job)) or 0
-        local hasExp = (not all and level == has) and jobExp(bot, job) or nil
-        -- (where the exp can be read: also a row that is ahead inside the same level, a venture's exp)
-        if level > 0 and (all or level > has or (hasExp ~= nil and exp > hasExp)) then
+        if level > 0 and (all or level ~= has) then
             if job == main then
                 mainTodo = true
             else
@@ -1047,50 +1052,71 @@ local function learnSpells(bot, owner)
     end)
 end
 
--- [bot id] = { [job] = { level, exp } }: its character's jobs at the last record, while it is in the world (record)
+-- [bot id] = true while it is in the world (kept for the places that forget a stay: retire, the strip pass)
 local seenJobs = {}
+R.HOME_VAR = '[V2]Home' -- (on the character: 1 once its row is the one home of its levels, applyRecord)
 
--- The levels the character has gained go into the row; nothing from a character that was never built properly. Exp
--- inside a level: written when this map server can read it (jobExp); otherwise a job that rose starts its new level's
--- row at 0.
--- (2026-12-11) What the character LOSES goes into the row too (a death: exp, or a level). Until then the record only
--- went up, so the next log in (applyJobs) raised the character back to the row and a lost level came back. A loss is
--- written only when the row and the character stood together at the last record and the character went down from
--- there: a row that is ahead for another reason (a venture, the launcher) is never written down. Needs jobExp.
-local function record(bot, e, mate)
-    if e.built ~= 1 or type(SetSquadJob) ~= 'function' then
-        return false
+-- (Squadmates V2 step 3) A fall is charged to the row, not read back from the character later (the old `record`,
+-- character -> row once a minute, is gone: design 5.1, one home for each fact). The game takes its fall's exp from the
+-- character (charutils DelExperiencePoints, char var expLost); the same exp is taken from the row's main job when the
+-- fall is noticed (noteFall). With the "keep its level" perk (xi.v2.member, design 3.3; on for every squad mate in
+-- step 3) never below the start of its level, as Classic: the character, put down a level by the game, is put back to
+-- the row's level once it is up (syncRecord). A Raise gives back part of it (char_entity.cpp: 50% or 90% of expLost):
+-- what came back on the character is given back to the row, never more than was taken. Needs jobExp for the Raise part.
+R.chargeFall = function(bot, e, r)
+    local mate, read = mateRow(e.owner, e.mate, nil)
+    if not read or not mate or type(SetSquadJob) ~= 'function' then
+        return
     end
 
-    local id = bot:getID()
-    local last, seen = seenJobs[id] or {}, {}
-    local wrote = false
-    for job in pairs(mate.jobs or {}) do
-        local level, exp = rowLevel(mate, job)
-        local now = tonumber(bot:getJobLevel(job)) or 0
-        local nowExp = jobExp(bot, job)
-        local was = last[job]
-        if level > 0 and (now > level or (now == level and nowExp ~= nil and nowExp > exp)) then
-            SetSquadJob(mate.id, job, now, nowExp or 0)
-            mate.jobs[job].level, mate.jobs[job].exp = now, nowExp or 0
-            wrote = true
-        elseif level > 0 and now >= 1 and nowExp ~= nil and was ~= nil and was.level == level and was.exp == exp and
-            (now < level or (now == level and nowExp < exp))
-        then
-            SetSquadJob(mate.id, job, now, nowExp)
-            mate.jobs[job].level, mate.jobs[job].exp = now, nowExp
-            wrote = true
-        end
-
-        if nowExp ~= nil then
-            seen[job] = { level = now, exp = nowExp }
-        end
+    local job = tonumber(mate.mjob) or 0
+    local level, exp = rowLevel(mate, job)
+    local lost = tonumber(bot:getCharVar('expLost')) or 0
+    if level <= 0 or lost <= 0 then
+        return
     end
 
-    seenJobs[id] = seen
-    return wrote
+    -- (the "keep its level" perk is on for every squad mate in step 3; step 5 decides "levels too" for it off)
+    local take = math.min(lost, exp)
+    SetSquadJob(mate.id, job, level, exp - take)
+    r.fell.charge = { job = job, level = level, rowExp = exp, taken = take,
+        bodyLevel = tonumber(bot:getJobLevel(job)) or 0, bodyExp = jobExp(bot, job) }
 end
 
+-- up again where it fell: the exp the Raise gave back on the character goes back to the row too
+R.returnFall = function(bot, e, charge)
+    if not charge or charge.taken <= 0 or charge.bodyExp == nil or type(SetSquadJob) ~= 'function' then
+        return
+    end
+
+    local nowLevel, nowExp = tonumber(bot:getJobLevel(charge.job)) or 0, jobExp(bot, charge.job)
+    if nowExp == nil then
+        return
+    end
+
+    local back = 0
+    if nowLevel == charge.bodyLevel then
+        back = nowExp - charge.bodyExp
+    elseif nowLevel == charge.bodyLevel + 1 then
+        local okN, needed = pcall(GetSquadExpNeeded, charge.bodyLevel)
+        back = nowExp + math.max(0, (okN and tonumber(needed) or 0) - charge.bodyExp)
+    end
+
+    back = math.max(0, math.min(back, charge.taken))
+    if back == 0 then
+        return
+    end
+
+    local mate, read = mateRow(e.owner, e.mate, nil)
+    if not read or not mate then
+        return
+    end
+
+    local level, exp = rowLevel(mate, charge.job)
+    if level == charge.level then
+        SetSquadJob(mate.id, charge.job, level, math.min(charge.rowExp, exp + back))
+    end
+end
 -- The row and the character, brought together (at its log in, and when the row's jobs changed while it is out).
 -- First time: the build, checked before `built` is set. True when the saved entry changed.
 local function applyRecord(bot, owner, e, mate)
@@ -1101,6 +1127,7 @@ local function applyRecord(bot, owner, e, mate)
         local wantLevel = math.max(1, (rowLevel(mate, mate.mjob)))
         if bot:getMainJob() == mate.mjob and bot:getMainLvl() == wantLevel then
             e.built = 1
+            pcall(bot.setCharVar, bot, R.HOME_VAR, 1) -- (built from its row: the row is its one home from the start)
             remember(bot, e)
             tell(owner, string.format('%s is ready: %s%d.', e.name, jobName(mate.mjob), wantLevel))
         else
@@ -1112,15 +1139,33 @@ local function applyRecord(bot, owner, e, mate)
         return true
     end
 
-    -- (2026-12-11) what it lost since the last record goes into the row first, so that applyJobs does not give it back
-    -- (a death, then a job change on the mate's card within the minute)
-    record(bot, e, mate)
+    -- (Squadmates V2 step 3) once per body, the move to one home: a character that is above its row (it earned by the
+    -- game's rules on a server from before this, and the minute's record had not caught up) gives its row those levels
+    -- once ([V2]Home on the character marks it done). From then on nothing is read back from the character: its exp is
+    -- paid into the row (modules/custom/v2/body.lua) and a fall is charged to the row (noteFall).
+    local okH, home = pcall(bot.getCharVar, bot, R.HOME_VAR)
+    if okH and tonumber(home) == 0 and type(SetSquadJob) == 'function' then
+        for job in pairs(mate.jobs or {}) do
+            local level = rowLevel(mate, job)
+            local now = tonumber(bot:getJobLevel(job)) or 0
+            if level > 0 and now > level then
+                local nowExp = jobExp(bot, job) or 0
+                SetSquadJob(mate.id, job, now, nowExp)
+                mate.jobs[job].level, mate.jobs[job].exp = now, nowExp
+            end
+        end
+
+        pcall(bot.setCharVar, bot, R.HOME_VAR, 1)
+    end
+
     local changed = applyJobs(bot, mate, false)
     if changed then
         learnSpells(bot, owner)
+        if R.maxSkillsOn() then
+            pcall(R.maxSkills, bot) -- (the caps of its new level, laid over in memory: R.maxSkills)
+        end
     end
 
-    record(bot, e, mate)
     return remember(bot, e)
 end
 
@@ -1155,27 +1200,25 @@ local function syncRecord(bot, owner, e, cache, why)
     end
 
     if why == 'leave' then
-        record(bot, e, mate)
-        -- (what was changed for the recruit in its last minute still reaches the mate: squad_recruit_kit.lua)
-        if owner and R.kit and R.kit.settle then
-            pcall(R.kit.settle, bot:getID(), owner, mate.id)
-        end
-
+        -- (Squadmates V2 step 3) nothing to write back: the row is the home of its levels and exp, and its settings
         return false
     end
 
-    -- at its log in (the build, the first time); later only when the row's main or support job was changed. A build that
-    -- failed is tried again at the next log in, not every minute.
+    -- at its log in (the build, the first time); later when the row's main or support job was changed, or a job's level
+    -- on the character is not the row's (a payment, a venture, the launcher, a fall). A build that failed is tried again
+    -- at the next log in, not every minute. Never while it lies fallen: a Raise gives back part of what it lost first.
     local changed = false
-    if why == 'apply' or (e.built == 1 and (bot:getMainJob() ~= mate.mjob or bot:getSubJob() ~= (tonumber(mate.sjob) or 0))) then
-        if bot:isEngaged() then
+    local mainLevel = rowLevel(mate, mate.mjob)
+    if why == 'apply' or (e.built == 1 and (bot:getMainJob() ~= mate.mjob or bot:getSubJob() ~= (tonumber(mate.sjob) or 0) or
+        (mainLevel > 0 and (tonumber(bot:getJobLevel(mate.mjob)) or 0) ~= mainLevel)))
+    then
+        local okD, fallen = pcall(bot.isDead, bot)
+        if bot:isEngaged() or (okD and fallen) then
             return false
         end
 
         changed = applyRecord(bot, owner, e, mate)
         why = 'apply'
-    else
-        record(bot, e, mate)
     end
 
     -- a venture began while it is out: it heads off, as a squad mate does (squad_ventures.lua V.look)
@@ -1196,7 +1239,28 @@ local function syncRecord(bot, owner, e, cache, why)
     return changed
 end
 
--- before any log out: what it gained goes into its row
+-- (Squadmates V2 step 3) its exp was just paid into its row (modules/custom/v2/body.lua): when its main job's level in
+-- the row is no longer the character's, the character is built from the row now. Not while it fights or lies fallen
+-- (as a Classic mate that levelled comes back at its new level once the fight is over): then at its next pass.
+-- -> true when it was built
+R.rebuild = function(bot)
+    local id = bot:getID()
+    local e = load()[id]
+    if not e or (e.mate or 0) == 0 or e.off == 1 or e.built ~= 1 or bot:isEngaged() or bot:isDead() then
+        return false
+    end
+
+    local owner = GetPlayerByID(e.owner)
+    local mate, read = mateRow(e.owner, e.mate, nil)
+    if not owner or not read or not mate or rowLevel(mate, mate.mjob) == (tonumber(bot:getJobLevel(mate.mjob)) or 0) then
+        return false
+    end
+
+    applyRecord(bot, owner, e, mate)
+    return true
+end
+
+-- before any log out (the row is the home of what it gained: nothing is written back)
 local function retire(id, e, bot, cache)
     if bot and (e.mate or 0) ~= 0 then
         pcall(syncRecord, bot, nil, e, cache, 'leave')
@@ -1477,10 +1541,19 @@ R.maxSkillsOn = function()
     return type(GetServerVariable) == 'function' and GetServerVariable(R.SKILLS_VAR) == 1
 end
 
--- the world's "max skills" setting: its combat and magic skills up to the cap of its main and support job, never down
+-- (Squadmates V2 step 3, design 3.3: "nothing a perk gives is written to the character") a map server with
+-- v2_body.cpp lays the perks over in memory; an older one writes them, as before
+local function inMemory()
+    return type(V2BodyEngine) == 'function'
+end
+
+-- the world's "max skills" setting: its combat and magic skills up to the cap of its main and support job, never down.
+-- Laid over in memory (V2BodySkill): its own trained skills stay in the database and are its own again at its next log
+-- in, and after its release.
 local function maxSkills(bot)
     local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
     local last = (type(xi.skill) == 'table' and tonumber(xi.skill.HANDBELL)) or 45
+    local memory, id = inMemory(), bot:getID()
     for skill = 1, last do
         pcall(function()
             local want = tonumber(bot:getMaxSkillLevel(mlvl, main, skill)) or 0
@@ -1489,11 +1562,17 @@ local function maxSkills(bot)
             end
 
             if want > 0 and (tonumber(bot:getCharSkillLevel(skill)) or 0) < want * 10 then
-                bot:setSkillLevel(skill, want * 10)
+                if memory then
+                    V2BodySkill(id, skill, want * 10)
+                else
+                    bot:setSkillLevel(skill, want * 10)
+                end
             end
         end)
     end
 end
+
+R.maxSkills = maxSkills
 
 -----------------------------------
 -- borrowed from the owner: level cap and quested weapon skills. True when the saved entry changed.
@@ -1507,7 +1586,13 @@ R.sync = function(bot, owner, e)
             local own = math.ceil(bot:getMainLvl() / 5) * 5
             local want = math.max(ownerCap, own)
             if want ~= botCap then
-                bot:setLevelCap(want)
+                -- (Squadmates V2 step 3) in memory only (V2BodyLevelCap): the character's own limit stays in the
+                -- database, so a released bot no longer keeps its owner's limit breaks
+                if inMemory() then
+                    V2BodyLevelCap(bot:getID(), want)
+                else
+                    bot:setLevelCap(want)
+                end
             end
         end
     end)

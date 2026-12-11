@@ -9,7 +9,9 @@
 --   who answers a request       lineTaken, requestsOn, requestTaken
 --   passing on chat             onBotSay, shell
 --   a Rule Set into rules       spawnRules, profileFor, profileFromRules
--- (Attack and party orders, xi.bots.squadOrder / partyOrder, are bot code already; exp sharing is the squad's own.)
+--   exp paid into a record      grantExp (step 3, the owner 2026-12-11: a squadmate body earns by the squad's rules,
+--                               with the squad's level-up lines; modules/custom/v2/body.lua)
+-- (Attack and party orders, xi.bots.squadOrder / partyOrder, are bot code already.)
 --
 -- Loaded by the bot files: require('modules/custom/v2/party') (not through init.txt, so there is one copy).
 -- A name is looked up in xi.squad when it is used, so the load order does not matter and a world without the squad
@@ -35,6 +37,7 @@ xi.v2.SHARED =
     spawnRules       = true,
     profileFor       = true,
     profileFromRules = true,
+    grantExp         = true,
 }
 
 local warned = {}

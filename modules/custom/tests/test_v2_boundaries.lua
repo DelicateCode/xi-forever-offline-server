@@ -146,8 +146,15 @@ end
 -- (4) the cases where V2 code may tell a squad mate apart today, and why each is no squad-mate rule
 local ASKS_OK = {
     ['modules/custom/lua/bots.lua|xi.objType.TRUST'] = 'a spell request names a party member: a Trust goes by its own name (getPacketName)',
+    -- (step 3) found when the recruit record's questions were added: chat is two systems until step 6 (design 8, one
+    -- chat); a squad mate's body answers party chat through the squad's chat, not the bots'
+    ['modules/custom/lua/bots_chat.lua|mateOf'] = 'chat: two systems until step 6 (design 8); its body speaks as the squad mate',
 }
-local ASKS = { "'SQUAD_ID'", '"SQUAD_ID"', 'isSquadMate', 'IsSquadMate', 'xi.objType.TRUST', 'SquadMateUid', 'GetSquadBodies' }
+local ASKS = { "'SQUAD_ID'", '"SQUAD_ID"', 'isSquadMate', 'IsSquadMate', 'xi.objType.TRUST', 'SquadMateUid', 'GetSquadBodies',
+    -- (step 3) the recruit record's questions: asked in ONE place, modules/custom/v2/member.lua (THE_DOOR), which turns
+    -- them into control and perks (design 3.2, 3.3)
+    'mateOf', 'isRecruit', 'ownerOf' }
+local THE_DOOR = 'modules/custom/v2/member.lua'
 
 local usedParty = {}
 for _, rel in ipairs(v2files) do
@@ -165,7 +172,7 @@ for _, rel in ipairs(v2files) do
                 end
             end
             for _, ask in ipairs(ASKS) do
-                if line:find(ask, 1, true) and not ASKS_OK[rel .. '|' .. ask] then
+                if line:find(ask, 1, true) and not ASKS_OK[rel .. '|' .. ask] and rel ~= THE_DOOR then
                     check(false, rel .. ':' .. n .. ' asks whether a member is a squad mate (' .. ask .. '): ' .. line)
                 end
             end
@@ -178,7 +185,7 @@ end
 check(usedParty.campInfo and usedParty.lineTaken and usedParty.profileFor, 'the bot code does use xi.v2.party (campInfo, lineTaken, profileFor)')
 local okCount = 0
 for _ in pairs(ASKS_OK) do okCount = okCount + 1 end
-check(okCount <= 1, 'the allowed squad-mate questions are still only the one known case')
+check(okCount <= 2, 'the allowed squad-mate questions are still only the two known cases (a Trust\'s name; chat until step 6)')
 
 -- ---------------------------------------------------------------- 6. the closed list
 local listText = read('modules/custom/v1_closed.txt')
