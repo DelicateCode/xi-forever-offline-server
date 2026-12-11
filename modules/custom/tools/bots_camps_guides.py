@@ -189,4 +189,33 @@ CAMPS = [
     dict(zone='eastern_altepa_desert', name='Eastern Altepa Desert: Giant Spiders', mobs=['Giant_Spider'],
          parties=2, kind='alternate', near='korroloka_tunnel', guide=(27, 30), src='F',
          note='Earth Elemental in sandstorms'),
+
+    # ---------------------------------------------------------------- (2026-12-11) more of each zone's monsters
+    # Meli: "Other monsters in a zone should be fought as well and not also the lowest ... sheeps and damselfly ... We
+    # want zones to be diversified". Camps from our own spawn data (the guides name few camps per zone): families parties
+    # of the era fought there, at this server's levels.
+    dict(zone='valkurm_dunes', name='Valkurm Dunes: Thread Leeches and Snippers', mobs=['Thread_Leech', 'Snipper'],
+         parties=2, kind='alternate', guide=(17, 20), src='our data', note='leeches drain HP; Bogy at night on the sand'),
+    dict(zone='la_theine_plateau', name='La Theine Plateau: Rock Eaters and Huge Wasps', mobs=['Rock_Eater', 'Huge_Wasp'],
+         parties=2, kind='alternate', guide=(10, 11), src='our data', note='orcs and goblins walk the plateau'),
+    dict(zone='la_theine_plateau', name='La Theine Plateau: Grass Funguars and Thickshells',
+         mobs=['Grass_Funguar', 'Thickshell'], parties=2, kind='alternate', guide=(10, 12), src='our data',
+         note='funguar spores put to sleep'),
+    dict(zone='konschtat_highlands', name='Konschtat Highlands: Rock Eaters', mobs=['Rock_Eater'], fill=['Mist_Lizard'],
+         parties=2, kind='alternate', guide=(10, 11), src='our data', note='Quadav near the Gustaberg side'),
+    dict(zone='tahrongi_canyon', name='Tahrongi Canyon: Killer Bees and Akbaba', mobs=['Killer_Bee', 'Akbaba'],
+         parties=2, kind='alternate', guide=(10, 12), src='our data', note='bees poison; Yagudo near the Meriphataud side'),
+    dict(zone='jugner_forest', name='Jugner Forest: Wandering Saplings and Screamers',
+         mobs=['Wandering_Sapling', 'Screamer'], parties=2, kind='alternate', guide=(12, 15), src='our data',
+         note='orcs patrol the south of the forest'),
+    dict(zone='jugner_forest', name='Jugner Forest: Brutal Sheep and Forest Leeches', mobs=['Brutal_Sheep', 'Forest_Leech'],
+         parties=2, kind='alternate', guide=(16, 19), src='our data', note='Sheep Song (area sleep); Forest Tigers roam'),
+    dict(zone='pashhow_marshlands', name='Pashhow Marshlands: Bog Bunnies and Water Wasps',
+         mobs=['Water_Wasp', 'Bog_Bunny'], parties=2, kind='alternate', guide=(12, 15), src='our data',
+         note='Quadav by Beadeaux; bats come out in the evening'),
+    dict(zone='meriphataud_mountains', name='Meriphataud Mountains: Saplings and Jubjubs',
+         mobs=['Wandering_Sapling', 'Jubjub'], parties=2, kind='alternate', guide=(12, 15), src='our data',
+         note='Yagudo patrols near Castle Oztroja'),
+    dict(zone='meriphataud_mountains', name='Meriphataud Mountains: Stag Beetles', mobs=['Stag_Beetle'],
+         fill=['Crane_Fly'], parties=1, kind='alternate', guide=(18, 20), src='our data', note='Raptors roam the south'),
 ]
