@@ -332,6 +332,169 @@ M.spend = function(bot, meritId, n, lower)
     return made, count, why
 end
 
+-----------------------------------
+-- the merits in the record (2026-12-10, the owner: "merits shouldn't change based on the world, those should be
+-- attached to the recruit")
+-----------------------------------
+-- An enlisted squad mate's merits are kept on its OWNER, in variables named for the mate, so they are part of the
+-- record: the passport carries a mate's variables to another world and back (launcher_passport.py MATE_VAR), and a
+-- squad backup holds them.
+--   SQUAD_RMS_<mate id> = 1                       there is a record
+--   SQUAD_RMP_<mate id> = merit points not spent
+--   SQUAD_RM_<mate id>_<merit id> = upgrades of that merit
+-- In each world the mate's character is brought to the record when it logs in. After that, what changes on the
+-- character (a point earned, a merit raised or lowered) is ADDED to the record. Added, not copied: a world whose
+-- merit limits are lower cannot hold everything, and what it cannot hold stays in the record.
+-- Not in the record: limit points (the exp toward the next merit point; the server has no call that sets them), and
+-- a recruited bot player's merits (it is a character of one world).
+M.IN_VAR     = '[RM]in' -- a recruit's local variable: 1 = it was brought to the record since it logged in
+M.CARRY_EVERY = 30      -- seconds between two full looks at a character whose merit points did not change
+
+local base, lookedAt = {}, {} -- [bot id] = its character when the record was last brought in line: { points, m = { [merit id] = n } }
+
+local function snapshot(bot)
+    local snap = { points = tonumber(bot:getMeritCount()) or 0, m = {} }
+    for _, it in ipairs(merits()) do
+        local ok, u = pcall(bot.getMeritUpgrade, bot, it.id)
+        if ok and type(u) == 'table' and (tonumber(u.count) or 0) > 0 then
+            snap.m[it.id] = tonumber(u.count)
+        end
+    end
+
+    return snap
+end
+
+-- the record: { points, m } | nil (there is none yet) | false (it could not be read: nothing is concluded)
+local function recordOf(owner, mate)
+    local okS, has = pcall(owner.getCharVar, owner, 'SQUAD_RMS_' .. mate)
+    if not okS then
+        return false
+    end
+
+    if has ~= 1 then
+        return nil
+    end
+
+    local okV, vars = pcall(owner.getCharVarsWithPrefix, owner, 'SQUAD_RM_' .. mate .. '_')
+    if not okV or type(vars) ~= 'table' then
+        return false
+    end
+
+    local rec = { points = tonumber(owner:getCharVar('SQUAD_RMP_' .. mate)) or 0, m = {} }
+    for name, value in pairs(vars) do
+        -- (the names are checked whole: a prefix search also finds mate 310 when asked for mate 31)
+        local id, merit = string.match(tostring(name), '^SQUAD_RM_(%d+)_(%d+)$')
+        if tonumber(id) == mate and (tonumber(value) or 0) > 0 then
+            rec.m[tonumber(merit)] = tonumber(value)
+        end
+    end
+
+    return rec
+end
+
+-- its character brought to the record: down first (that gives points back), then up. A merit this world will not
+-- raise that far stays where the world allows; the record is not touched.
+local function bring(bot, rec)
+    local have = snapshot(bot).m
+    for merit, n in pairs(have) do
+        for _ = 1, n - (rec.m[merit] or 0) do
+            pcall(bot.raiseMerit, bot, merit, true)
+        end
+    end
+
+    for merit, want in pairs(rec.m) do
+        local count = math.min(have[merit] or 0, want)
+        while count < want do
+            pcall(bot.setMerits, bot, 250) -- (a raise costs merit points; what it really has is set below)
+            local ok, now = pcall(bot.raiseMerit, bot, merit)
+            now = ok and tonumber(now) or nil
+            if now == nil or now <= count then
+                break
+            end
+
+            count = now
+        end
+    end
+
+    pcall(bot.setMerits, bot, math.max(0, math.min(250, rec.points)))
+end
+
+local function add(owner, name, delta)
+    if delta ~= 0 then
+        owner:setCharVar(name, math.max(0, (tonumber(owner:getCharVar(name)) or 0) + delta))
+    end
+end
+
+-- each pass. True when its character was changed (its sheet is read again).
+M.carry = function(id, bot, owner, e, t)
+    local mate = tonumber(e.mate) or 0
+    if mate == 0 or e.off == 1 or e.built ~= 1 or type(owner.getCharVarsWithPrefix) ~= 'function' or
+        type(bot.getLocalVar) ~= 'function' then
+        return false
+    end
+
+    t = t or os.time()
+    local okL, inNow = pcall(bot.getLocalVar, bot, M.IN_VAR)
+    if not okL then
+        return false
+    end
+
+    if inNow ~= 1 or base[id] == nil then
+        local okE, engaged = pcall(bot.isEngaged, bot)
+        if okE and engaged then
+            return false -- (a raise fills its HP and MP: never in a fight. Nothing is recorded until it is done.)
+        end
+
+        local rec = recordOf(owner, mate)
+        if rec == false then
+            return false
+        end
+
+        if rec ~= nil then
+            if type(bot.setMerits) ~= 'function' or type(bot.raiseMerit) ~= 'function' then
+                return false -- (this map server cannot set merits: the character and the record are both left alone)
+            end
+
+            bring(bot, rec)
+        end
+
+        base[id], lookedAt[id] = snapshot(bot), t
+        if rec == nil then
+            -- the first time: the record is what its character has
+            owner:setCharVar('SQUAD_RMP_' .. mate, base[id].points)
+            for merit, n in pairs(base[id].m) do
+                owner:setCharVar(string.format('SQUAD_RM_%d_%d', mate, merit), n)
+            end
+
+            owner:setCharVar('SQUAD_RMS_' .. mate, 1)
+        end
+
+        pcall(bot.setLocalVar, bot, M.IN_VAR, 1)
+        return rec ~= nil
+    end
+
+    -- what changed on its character since the last look is added to the record (every change moves its merit points)
+    local was = base[id]
+    if (tonumber(bot:getMeritCount()) or 0) == was.points and t - (lookedAt[id] or 0) < M.CARRY_EVERY then
+        return false
+    end
+
+    local now = snapshot(bot)
+    add(owner, 'SQUAD_RMP_' .. mate, now.points - was.points)
+    for merit, n in pairs(now.m) do
+        add(owner, string.format('SQUAD_RM_%d_%d', mate, merit), n - (was.m[merit] or 0))
+    end
+
+    for merit, n in pairs(was.m) do
+        if now.m[merit] == nil then
+            add(owner, string.format('SQUAD_RM_%d_%d', mate, merit), -n)
+        end
+    end
+
+    base[id], lookedAt[id] = now, t
+    return false
+end
+
 -- its sheet read again from its character. True when it is not what the file has.
 local function refresh(id, bot, e, t)
     t = t or os.time()
@@ -361,6 +524,14 @@ M.pass = function(id, bot, owner, e, t, inParty)
         if (BotMeritMode(id) and true or false) ~= want then
             BotMeritMode(id, want)
         end
+    end
+
+    -- an enlisted mate's merits are its record's (M.carry): first its character to the record, then the wishes
+    local okC, brought = pcall(M.carry, id, bot, owner, e, t)
+    if not okC then
+        print('[recruits] merits record: ' .. tostring(brought))
+    elseif brought then
+        readAt[id] = 0 -- (its sheet is read again below)
     end
 
     -- wishes from the launcher and the app, in the order they were made
@@ -410,6 +581,7 @@ end
 M.forget = function(id)
     load()
     readAt[id] = nil
+    base[id], lookedAt[id] = nil, nil
     if sheets[id] ~= nil then
         sheets[id] = nil
         save()

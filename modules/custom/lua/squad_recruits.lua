@@ -84,6 +84,7 @@ local run      = {} -- [bot id] = what only matters while the server runs (tries
 local lastTick = 0
 local busy     = false
 local noted    = false -- an entry was changed outside a pass's own result: the next pass saves
+local chatOwners = {}  -- [owner id] = true: an enlisted mate is with it (squad chat is polled for it, R.tick)
 
 -----------------------------------
 -- the state file
@@ -1029,6 +1030,10 @@ local function step(id, e, list, t, cache)
     end
 
     if together then
+        if (e.mate or 0) ~= 0 and e.built == 1 then
+            chatOwners[e.owner] = true
+        end
+
         r.tries = 0
         pcall(passLoot, id, bot)
         r.gil = gilSeen
@@ -1103,12 +1108,24 @@ R.tick = function(t)
         return
     end
 
+    -- Squad chat (2026-12-10): a squad mate's own tick polls the chat helper, a recruit has none. So it is polled here
+    -- for every player who has a mate out as a recruit, at every call (squad.lua limits it to once a second).
+    if next(chatOwners) ~= nil and type(xi.squad) == 'table' and type(xi.squad.chatTickRecruit) == 'function' then
+        for ownerId in pairs(chatOwners) do
+            local player = GetPlayerByID(ownerId)
+            if player then
+                pcall(xi.squad.chatTickRecruit, player)
+            end
+        end
+    end
+
     if t - lastTick < (busy and R.TICK_BUSY or R.TICK_EVERY) or not ready() then
         return
     end
 
     lastTick = t
     busy = false
+    chatOwners = {}
     local list, dirty, cache = BotList(), false, {}
     local ids = {}
     for id in pairs(st) do
@@ -1421,6 +1438,30 @@ R.dismissAllMates = function(player)
     end
 
     return n
+end
+
+-- For squad chat (squad.lua) and the bots' chat (bots_chat.lua): the squad mates of this player that are with it as
+-- recruits now. A mate keeps its personality and its place in the squad's conversation when it is a character.
+-- -> their names as the squad knows them, { [the name of the character] = true }
+R.matesOut = function(player)
+    local names, chars = {}, {}
+    if not ready() then
+        return names, chars
+    end
+
+    local st, list = load(), BotList()
+    for _, id in ipairs(R.of(player:getID())) do
+        local e = st[id]
+        if e and (e.mate or 0) ~= 0 and e.out == 1 and e.built == 1 and list[id] and list[id].online then
+            local bot = GetPlayerByID(id)
+            if bot and inParty(bot, player) then
+                names[#names + 1] = (e.mn or '') ~= '' and e.mn or e.name
+                chars[tostring(bot:getName())] = true
+            end
+        end
+    end
+
+    return names, chars
 end
 
 -- is this mate out as a recruit (called, on its way or with its owner)? For the Squads menu's mate list.

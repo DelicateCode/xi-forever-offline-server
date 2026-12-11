@@ -2965,12 +2965,30 @@ local function chatActiveNames(player)
         end
     end
 
+    -- (2026-12-10, recruits) a mate that is out as a recruit is in the conversation under its own name
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, out = pcall(recruits.matesOut, player)
+        for _, name in ipairs((okR and type(out) == 'table') and out or {}) do
+            names[#names + 1] = name
+        end
+    end
+
     return table.concat(names, ',')
 end
 
 local function chatHasActive(player)
     for _, member in pairs(player:getPartyWithTrusts()) do
         if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then
+            return true
+        end
+    end
+
+    -- (2026-12-10, recruits) a mate that is out as a recruit counts: squad chat goes on with it
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, out = pcall(recruits.matesOut, player)
+        if okR and type(out) == 'table' and #out > 0 then
             return true
         end
     end
@@ -3157,6 +3175,23 @@ local function chatWorld(player)
         return
     end
 
+    -- (2026-12-10, recruits) a squad mate that is out as a recruit is a character in your party, but to the chat
+    -- helper it is the squad mate it always was, not a bot player who joined
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, _, chars = pcall(recruits.matesOut, player)
+        if okR and type(chars) == 'table' and next(chars) ~= nil then
+            local plain = {}
+            for _, b in ipairs(world.party or {}) do
+                if not chars[b.name] then
+                    plain[#plain + 1] = b
+                end
+            end
+
+            world.party = plain
+        end
+    end
+
     local inParty = {}
     for _, b in ipairs(world.party or {}) do
         inParty[b.name] = true
@@ -3311,6 +3346,27 @@ local function chatTick(mob)
     pcall(chatFight, master)
     pcall(chatWorld, master)
     chatRead(master)
+end
+
+-- (2026-12-10, recruits) The chat bridge is polled from a squad mate's own tick (above). A mate that is out as a
+-- recruit is a character and has no such tick, so squad_recruits.lua asks here for a player whose mates are out
+-- that way. The same poll and the same once-a-second limit; a visitor's mates stay out of the owner's chat as before.
+xi.squad.chatTickRecruit = function(player)
+    if not CHAT_ACTIVE or player == nil or xi.squad.visitor(player) then
+        return false
+    end
+
+    local now = os.time()
+    if now < chatNextPoll then
+        return false
+    end
+
+    chatNextPoll = now + CHAT_POLL_SEC
+    chatPushContext(player)
+    pcall(chatFight, player)
+    pcall(chatWorld, player)
+    chatRead(player)
+    return true
 end
 
 -- Called by squad.cpp for every party-chat line (after auto-translate is decoded).
@@ -11213,6 +11269,7 @@ if rawget(_G, '__SQUAD_TEST') ~= nil then
         ROLES = ROLES, MODES = MODES, SWITCHES = SWITCHES, SW_BIT = SW_BIT, SW_ALL = SW_ALL,
         switchesOf = switchesOf, withBit = withBit, switchSummary = switchSummary,
         chatFight = chatFight, chatWorld = chatWorld, chatHookPlayer = chatHookPlayer,
+        chatActiveNames = chatActiveNames, -- (2026-12-10, recruits: a mate out as a recruit is named)
         ruleCondition = ruleCondition, -- (Gambits WAR/PLD/RDM/WS batch tests)
         campTick = campTick, camps = camps, -- (community feedback milestone tests: B1, F5-F7)
     }

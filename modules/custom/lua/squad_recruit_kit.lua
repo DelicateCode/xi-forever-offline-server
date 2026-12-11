@@ -41,7 +41,9 @@ local K = R.kit
 K.GEAR_PREFIX = '[RG]'             -- bot var [RG]<item id> = 1 an issued piece, 2 issued ammunition (a stack)
 K.AMMO_STACK  = 99
 K.AMMO_LOW    = 50                 -- issued ammunition is filled up again below this
-K.NOT_MATE    = { SQUAD_FOODU_ = true, SQUAD_FOODX_ = true, SQUAD_FOODD_ = true, SQUAD_BLUB_ = true } -- (not mate ids)
+K.NOT_MATE    = { SQUAD_FOODU_ = true, SQUAD_FOODX_ = true, SQUAD_FOODD_ = true, SQUAD_BLUB_ = true, -- (not mate ids)
+    -- the mate's merit record (squad_recruit_merits.lua M.carry): the mate's own, never copied to its character's id
+    SQUAD_RM_ = true, SQUAD_RMS_ = true, SQUAD_RMP_ = true }
 K.RANGED, K.AMMO = 2, 3
 K.SLOTS       = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } -- main first: a two-handed weapon decides the sub slot
 K.AMMO_SKILLS = { [25] = true, [26] = true, [27] = true } -- archery, marksmanship, throwing: ammunition that is used up
