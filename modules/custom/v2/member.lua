@@ -48,6 +48,10 @@ M.PERKS =
     levelLimit    = true, -- never above your level
 }
 
+-- (step 4) every perk off at once: a squad mate's body plays by the normal rules, like an invited bot. Used by the twin
+-- tests (design 4.5.2, modules/custom/tests/test_v2_twins.lua); step 5 makes it the "Normal rules" preset of the world.
+M.allOff = M.allOff or false
+
 local warned = {}
 
 local function recruits()
@@ -160,6 +164,10 @@ M.perk = function(entity, name)
             print(string.format('[v2] xi.v2.member.perk: "%s" is not on the perk list (modules/custom/v2/member.lua)', tostring(name)))
         end
 
+        return false
+    end
+
+    if M.allOff then
         return false
     end
 
