@@ -2965,12 +2965,30 @@ local function chatActiveNames(player)
         end
     end
 
+    -- (2026-12-10, recruits) a mate that is out as a recruit is in the conversation under its own name
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, out = pcall(recruits.matesOut, player)
+        for _, name in ipairs((okR and type(out) == 'table') and out or {}) do
+            names[#names + 1] = name
+        end
+    end
+
     return table.concat(names, ',')
 end
 
 local function chatHasActive(player)
     for _, member in pairs(player:getPartyWithTrusts()) do
         if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then
+            return true
+        end
+    end
+
+    -- (2026-12-10, recruits) a mate that is out as a recruit counts: squad chat goes on with it
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, out = pcall(recruits.matesOut, player)
+        if okR and type(out) == 'table' and #out > 0 then
             return true
         end
     end
@@ -3157,6 +3175,23 @@ local function chatWorld(player)
         return
     end
 
+    -- (2026-12-10, recruits) a squad mate that is out as a recruit is a character in your party, but to the chat
+    -- helper it is the squad mate it always was, not a bot player who joined
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, _, chars = pcall(recruits.matesOut, player)
+        if okR and type(chars) == 'table' and next(chars) ~= nil then
+            local plain = {}
+            for _, b in ipairs(world.party or {}) do
+                if not chars[b.name] then
+                    plain[#plain + 1] = b
+                end
+            end
+
+            world.party = plain
+        end
+    end
+
     local inParty = {}
     for _, b in ipairs(world.party or {}) do
         inParty[b.name] = true
@@ -3311,6 +3346,27 @@ local function chatTick(mob)
     pcall(chatFight, master)
     pcall(chatWorld, master)
     chatRead(master)
+end
+
+-- (2026-12-10, recruits) The chat bridge is polled from a squad mate's own tick (above). A mate that is out as a
+-- recruit is a character and has no such tick, so squad_recruits.lua asks here for a player whose mates are out
+-- that way. The same poll and the same once-a-second limit; a visitor's mates stay out of the owner's chat as before.
+xi.squad.chatTickRecruit = function(player)
+    if not CHAT_ACTIVE or player == nil or xi.squad.visitor(player) then
+        return false
+    end
+
+    local now = os.time()
+    if now < chatNextPoll then
+        return false
+    end
+
+    chatNextPoll = now + CHAT_POLL_SEC
+    chatPushContext(player)
+    pcall(chatFight, player)
+    pcall(chatWorld, player)
+    chatRead(player)
+    return true
 end
 
 -- Called by squad.cpp for every party-chat line (after auto-translate is decoded).
@@ -4375,6 +4431,12 @@ xi.squad.fallenWait = function(player, mate)
 end
 
 local function callMate(player, mate, opts)
+    -- (2026-12-10, recruits stage 2) a mate that was enlisted is a recruit: it comes as a character, not as a Trust
+    -- (squad_recruits.lua, !recruit enlist; on a server without that module nothing happens here)
+    if xi.recruits ~= nil and type(xi.recruits.callMate) == 'function' and xi.recruits.callMate(player, mate) then
+        return
+    end
+
     -- (2026-12-09) a fallen mate waits (xi.squad.fallenWait); a Raise does not
     if not (opts and opts.raised) then
         local wait = xi.squad.fallenWait(player, mate)
@@ -6541,6 +6603,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-12-03) !squad cipher ...: a mate drawn as a story character of its own race, once its Cipher was given to the
     -- squad or the story unlocked it (squad_ciphers.lua; the Squads menu's Gear view, Look)
     if action == 'cipher' or action == 'ciphers' then
+        -- (2026-12-10, recruits: the conversion) a recruit is a real character: it looks like its race, face and gear, so
+        -- Cipher looks are off while this world's squad mates are recruits (!recruit conversion)
+        if xi.recruits ~= nil and type(xi.recruits.convertedOn) == 'function' and xi.recruits.convertedOn() then
+            say(player, 'Cipher looks are switched off in this world: its squad mates are recruits (real characters), who look like their race, face and gear.')
+            return
+        end
+
         if rawget(_G, 'SQUAD_CIPHERS') == nil then
             say(player, 'Cipher looks are not available (squad_ciphers.lua did not load).')
             return
@@ -6824,7 +6893,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local main, sub, subLevel = levelsFor(mate, nil, player)
             local role, mode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
             say(player, string.format('squadpanel:%d|%s|%s|%d|%s|%d|%s|%s|%d|%d', mate.slot, mate.name, jobNames[mate.mjob] or '???', main,
-                sub ~= 0 and jobNames[sub] or '-', subLevel, role, mode, isSummoned(player, mate.id) and 1 or 0,
+                sub ~= 0 and jobNames[sub] or '-', subLevel, role, mode,
+                -- (2026-12-10, recruits) an enlisted mate is out as a character, not as a Trust (squad_recruits.lua)
+                (isSummoned(player, mate.id) or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))) and 1 or 0,
                 switchesOf(player, mate.id)))
             -- (2026-11-23, Dugahst) jl|<slot>|<JOB>:<level>,...: each job's own level, for the Job and Sub lists
             -- (servermenu 1.26m shows "WHM (34)"); an older menu ignores the line
@@ -7018,7 +7089,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-10, Discord #suggestions) the cap2 line is full too: cap3 (servermenu 1.68+ reads it, an older menu ignores it).
         -- behindtank = !squad position <slot> tank; foodforget = !squad food forget and the Forget button (Food tab);
         -- perjob = Range / Attack / Position / Rest kept per job
-        say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob')
+        say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob'
+            -- (2026-12-10, recruits stage 1) recruits = !recruit and the rec| / recend| lines (squad_recruits.lua; servermenu 1.69)
+            .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil) and ',recruits' or '')
+            -- (2026-12-10, recruits: merits) recmerits = !recruit merits | merit and the recm| / recmi| / recmend| lines
+            -- (squad_recruit_merits.lua; servermenu 1.70)
+            .. ((xi.recruits ~= nil and xi.recruits.merits ~= nil and xi.recruits.merits.command ~= nil) and ',recmerits' or ''))
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -7738,6 +7814,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action == 'dismiss' and arg1 ~= nil and string.lower(arg1) ~= 'all' then
         -- one mate leaves, the others stay (needs the squad.cpp of v0.1.27: SquadDismissMate)
         local mate = findMate(squad, tonumber(arg1) or 0)
+        -- (2026-12-10, recruits) an enlisted mate is out as a character: its recruit is dismissed (squad_recruits.lua)
+        if mate ~= nil and xi.recruits ~= nil and type(xi.recruits.dismissMate) == 'function' and xi.recruits.dismissMate(player, mate) then
+            return
+        end
+
         local trust = mate and summonedMate(player, mate.id)
         if mate == nil then
             say(player, 'No squad mate in that slot. Use !squad to list them.')
@@ -7775,6 +7856,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
         player:clearTrusts()
+        -- (2026-12-10, recruits) squad mates that are out as characters go too (squad_recruits.lua)
+        if xi.recruits ~= nil and type(xi.recruits.dismissAllMates) == 'function' then
+            pcall(xi.recruits.dismissAllMates, player)
+        end
+
         chatSend('CTX', player:getZoneName(), player:getMainLvl(), 0, '', player:getName(), player:getRace())
         say(player, 'Your trusts and squad mates have been dismissed.')
         return
@@ -10429,20 +10515,20 @@ local m = Module:new('squad')
 -- Every trust script, because a squad mate can spawn from any of them. Normal trusts (no SQUAD_ID) are left exactly as they were.
 local templates =
 {
-   'aaev', 'aagk', 'aahm', 'aamr', 'aatt', 'abenzio', 'abquhbah', 'adelheid', 'ajido-marujido', 'aldo', 'aldo_uc',
+   'aaev', 'aagk', 'aahm', 'aamr', 'aatt', 'abenzio', 'abquhbah', 'adelheid', 'ajido_marujido', 'aldo', 'aldo_uc',
    'amchuchu', 'apururu_uc', 'arciela', 'arciela_ii', 'areuhat', 'august', 'ayame', 'ayame_uc', 'babban', 'balamor',
-   'brygid', 'chacharoon', 'cherukiki', 'cid', 'cornelia', 'curilla', 'd_shantotto', 'darrcuiln', 'elivira',
+   'brygid', 'chacharoon', 'cherukiki', 'cid', 'cornelia', 'curilla', 'domina_shantotto', 'darrcuiln', 'elivira',
    'excenmille', 'excenmille_s', 'fablinix', 'ferreous_coffin', 'flaviria_uc', 'gadalar', 'gessho', 'gilgamesh',
-   'halver', 'i_shield_uc', 'ingrid', 'ingrid_ii', 'iroha', 'iroha_ii', 'iron_eater', 'jakoh_uc', 'joachim',
-   'karaha-baruha', 'kayeel-payeel', 'king_of_hearts', 'klara', 'koru-moru', 'kukki-chebukki', 'kupipi', 'kupofried',
+   'halver', 'invincible_shield_uc', 'ingrid', 'ingrid_ii', 'iroha', 'iroha_ii', 'iron_eater', 'jakoh_uc', 'joachim',
+   'karaha_baruha', 'kayeel_payeel', 'king_of_hearts', 'klara', 'koru_moru', 'kukki_chebukki', 'kupipi', 'kupofried',
    'kuyin_hathdenna', 'lehko_habhoka', 'leonoyne', 'lhe_lhangavo', 'lhu_mhakaracca', 'lilisette', 'lilisette_ii',
-   'lion', 'lion_ii', 'luzaf', 'maat', 'maat_uc', 'makki-chebukki', 'margret', 'matsui-p', 'maximilian', 'mayakov',
+   'lion', 'lion_ii', 'luzaf', 'maat', 'maat_uc', 'makki_chebukki', 'margret', 'matsui_p', 'maximilian', 'mayakov',
    'mihli_aliapoh', 'mildaurion', 'mnejing', 'monberaux', 'moogle', 'morimar', 'mumor', 'mumor_ii', 'naja_salaheem',
    'naja_uc', 'najelith', 'naji', 'nanaa_mihgo', 'nashmeira', 'nashmeira_ii', 'noillurie', 'ovjang', 'pieuje_uc',
-   'prishe', 'prishe_ii', 'qultada', 'rahal', 'rainemard', 'robel-akbel', 'romaa_mihgo', 'rongelouts', 'rosulatia',
-   'rughadjeen', 'sakura', 'selh_teus', 'semih_lafihna', 'shantotto', 'shantotto_ii', 'shikaree_z', 'star_sibyl',
+   'prishe', 'prishe_ii', 'qultada', 'rahal', 'rainemard', 'robel_akbel', 'romaa_mihgo', 'rongelouts', 'rosulatia',
+   'rughadjeen', 'sakura', 'selhteus', 'semih_lafihna', 'shantotto', 'shantotto_ii', 'shikaree_z', 'star_sibyl',
    'sylvie_uc', 'tenzen', 'tenzen_ii', 'teodor', 'trion', 'uka_totlihn', 'ullegore', 'ulmia', 'valaineral', 'volker',
-   'ygnas', 'yoran-oran_uc', 'zazarg', 'zeid', 'zeid_ii',
+   'ygnas', 'yoran_oran_uc', 'zazarg', 'zeid', 'zeid_ii',
 }
 
 for _, name in ipairs(templates) do
@@ -11183,6 +11269,7 @@ if rawget(_G, '__SQUAD_TEST') ~= nil then
         ROLES = ROLES, MODES = MODES, SWITCHES = SWITCHES, SW_BIT = SW_BIT, SW_ALL = SW_ALL,
         switchesOf = switchesOf, withBit = withBit, switchSummary = switchSummary,
         chatFight = chatFight, chatWorld = chatWorld, chatHookPlayer = chatHookPlayer,
+        chatActiveNames = chatActiveNames, -- (2026-12-10, recruits: a mate out as a recruit is named)
         ruleCondition = ruleCondition, -- (Gambits WAR/PLD/RDM/WS batch tests)
         campTick = campTick, camps = camps, -- (community feedback milestone tests: B1, F5-F7)
     }

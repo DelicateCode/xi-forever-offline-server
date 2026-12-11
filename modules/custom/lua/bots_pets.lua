@@ -193,6 +193,12 @@ local function automatonReady(bot)
             end
         end
 
+        -- (2026-12-10, recruits) an enlisted squad mate's automaton is the squad setup of that mate (frame, head and
+        -- attachments: squad_recruit_kit.lua asks squad_puppet.lua), not a bot's own build
+        if xi.recruits and xi.recruits.kit and xi.recruits.kit.automaton and xi.recruits.kit.automaton(bot) then
+            return
+        end
+
         local build = bot:getCharVar('[Bot]Puppet')
         if build == 0 then
             build = math.random(1, #FRAMES) * 10 + math.random(1, #HEADS)

@@ -521,7 +521,11 @@ local function readPool(bot, cover)
 
         if okId and id then
             view.key = math.min(view.key, id)
-            if isBot(id) then
+            if xi.recruits and xi.recruits.isRecruit and xi.recruits.isRecruit(id) then
+                -- (2026-12-10, recruits stage 3) a recruit takes no loot: it is neither one of the bots that may want a
+                -- drop nor a player they wait for. squad_recruits.lua passes everything for it.
+                view.recruits = (view.recruits or 0) + 1
+            elseif isBot(id) then
                 local okF, free = pcall(function()
                     return m:getFreeSlotsCount()
                 end)

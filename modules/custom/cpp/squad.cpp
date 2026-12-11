@@ -1179,7 +1179,7 @@ auto squadScrollSpell(const uint32 itemId) -> sol::object
         return sol::lua_nil;
     }
 
-    CSpell* PSpell = spell::GetSpell(static_cast<SpellID>(itemId - 4608));
+    CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(itemId - 4608));
     if (PSpell == nullptr)
     {
         return sol::lua_nil;
@@ -1227,7 +1227,7 @@ auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         const auto spellId = rset->get<uint16>("spellid");
-        CSpell*    PSpell  = spell::GetSpell(static_cast<SpellID>(spellId));
+        CSpell*    PSpell  = spell::GetSpell(static_cast<xi::Spell>(spellId));
         if (PSpell == nullptr)
         {
             continue;
@@ -1279,7 +1279,7 @@ auto squadKnownBlue(CLuaBaseEntity* mate, bool scrolls) -> sol::table
     int index = 1;
     for (uint16 id = 0x200; id < 0x300; ++id)
     {
-        auto* PBlue = dynamic_cast<CBlueSpell*>(spell::GetSpell(static_cast<SpellID>(id)));
+        auto* PBlue = dynamic_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(id)));
         if (PBlue == nullptr)
         {
             continue;
@@ -1673,9 +1673,9 @@ void squadPetAttack(CLuaBaseEntity* mate, CLuaBaseEntity* target)
 
 // ---- Spells ----
 
-bool isLearnableGroup(const SPELLGROUP group)
+bool isLearnableGroup(const xi::SpellGroup group)
 {
-    return group != SPELLGROUP_TRUST && group != SPELLGROUP_BLUE && group != SPELLGROUP_SUMMONING && group != SPELLGROUP_GEOMANCY;
+    return group != xi::SpellGroup::Trust && group != xi::SpellGroup::Blue && group != xi::SpellGroup::Summoning && group != xi::SpellGroup::Geomancy;
 }
 
 // Names of the spells a job learns when going from oldLevel to newLevel
@@ -1690,7 +1690,7 @@ auto squadNewSpells(const int job, const int oldLevel, const int newLevel) -> so
     int count = 1;
     for (uint16 id = 1; id < MAX_SPELL_ID; ++id)
     {
-        CSpell* PSpell = spell::GetSpell(static_cast<SpellID>(id));
+        CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
         if (PSpell == nullptr || !isLearnableGroup(PSpell->getSpellGroup()))
         {
             continue;
@@ -1698,7 +1698,7 @@ auto squadNewSpells(const int job, const int oldLevel, const int newLevel) -> so
 
         // (2026-11-18) the level-up line only names spells a player could learn: no Trust-only ones without a scroll
         // (Diaga II), like the known-spell list itself (trustutils)
-        if (PSpell->getSpellGroup() != SPELLGROUP_BLUE && xi::items::lookup(static_cast<uint16>(0x1200 + id)) == nullptr)
+        if (PSpell->getSpellGroup() != xi::SpellGroup::Blue && xi::items::lookup(static_cast<uint16>(0x1200 + id)) == nullptr)
         {
             continue;
         }
@@ -1745,7 +1745,7 @@ auto spellResultName(const SpellCastResult result) -> const char*
 
 // Asks one squad mate to cast a spell: beneficial spells go on the player (or on the party member named in the chat,
 // e.g. "Kasumi cure Momo"), attack and debuff spells on their enemy
-auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellId, CBattleEntity* PNamed = nullptr) -> SpellCastResult
+auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const xi::Spell spellId, CBattleEntity* PNamed = nullptr) -> SpellCastResult
 {
     CSpell* PSpell = spell::GetSpell(spellId);
     if (PSpell == nullptr || !spell::CanUseSpell(PTrust, PSpell))
@@ -1822,7 +1822,7 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
     // (B9, 2026-11-27) a single-target spell on someone else, out of its reach: before, the cast was refused at its start and
     // the answer was "busy" for 12 s. Out of a fight the mate walks in (bounded, squad_cast_approach.h); otherwise "far",
     // with the distance and the reach (tenths of a yalm) on the mate for the answer.
-    if (PTarget != PTrust && !PSpell->canTargetEnemy() && PSpell->getAOE() != SPELLAOE_RADIAL)
+    if (PTarget != PTrust && !PSpell->canTargetEnemy() && PSpell->getAOE() != xi::SpellAoe::Radial)
     {
         namespace ca      = squad::castapproach;
         const float dist  = distance(PTrust->loc.p, PTarget->loc.p);
@@ -2226,7 +2226,7 @@ auto squadCastSpell(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 s
     }
 
     auto* PNamed = target != nullptr ? dynamic_cast<CBattleEntity*>(target->GetBaseEntity()) : nullptr;
-    return spellResultName(trySquadCast(PChar, PTrust, static_cast<SpellID>(spellId), PNamed));
+    return spellResultName(trySquadCast(PChar, PTrust, static_cast<xi::Spell>(spellId), PNamed));
 }
 
 // Lua: SquadSpellKind(spellId) -> "enemy" | "dead" | "party" | "self" | "" (unknown spell)
@@ -2238,11 +2238,11 @@ static_assert(squad::spellkind::TargetSelf == static_cast<uint16_t>(xi::TargetTy
               squad::spellkind::TargetParty == static_cast<uint16_t>(xi::TargetType::PlayerParty) &&
               squad::spellkind::TargetAlliance == static_cast<uint16_t>(xi::TargetType::PlayerAlliance) &&
               squad::spellkind::TargetDead == static_cast<uint16_t>(xi::TargetType::PlayerDead));
-static_assert(squad::spellkind::AoeRadial == SPELLAOE_RADIAL && squad::spellkind::AoePianissimo == SPELLAOE_PIANISSIMO);
+static_assert(squad::spellkind::AoeRadial == static_cast<uint8_t>(xi::SpellAoe::Radial) && squad::spellkind::AoePianissimo == static_cast<uint8_t>(xi::SpellAoe::Pianissimo));
 
 auto squadSpellKind(const uint16 spellId) -> std::string
 {
-    CSpell* PSpell = spell::GetSpell(static_cast<SpellID>(spellId));
+    CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(spellId));
     if (PSpell == nullptr)
     {
         return "";
@@ -2251,9 +2251,9 @@ auto squadSpellKind(const uint16 spellId) -> std::string
     const squad::spellkind::Facts facts{
         .canTargetEnemy = PSpell->canTargetEnemy(),
         .validTargets   = static_cast<uint16_t>(PSpell->getValidTarget()),
-        .aoe            = PSpell->getAOE(),
+        .aoe            = static_cast<uint8_t>(PSpell->getAOE()),
         .radius         = PSpell->getRadius(),
-        .song           = PSpell->getSpellGroup() == SPELLGROUP_SONG,
+        .song           = PSpell->getSpellGroup() == xi::SpellGroup::Song,
     };
 
     return squad::spellkind::Name(squad::spellkind::Classify(facts));
@@ -2264,13 +2264,13 @@ auto squadSpellKind(const uint16 spellId) -> std::string
 // (2026-11-28) bots_party.lua aims such a spell at the bot itself instead of the party member its rule names.
 auto squadSpellOnCaster(const uint16 spellId) -> bool
 {
-    const CSpell* PSpell = spell::GetSpell(static_cast<SpellID>(spellId));
+    const CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(spellId));
     if (PSpell == nullptr || PSpell->canTargetEnemy())
     {
         return false;
     }
 
-    return PSpell->getSpellGroup() == SPELLGROUP_SONG || PSpell->getValidTarget() == xi::TargetType::Self;
+    return PSpell->getSpellGroup() == xi::SpellGroup::Song || PSpell->getValidTarget() == xi::TargetType::Self;
 }
 
 // Lua: SquadPathLength(player, x1, y1, z1, x2, y2, z2) -> yalms walked along the navmesh from the first point to the second;
@@ -2583,17 +2583,19 @@ class SquadModule : public CPPModule
         // actually has usable weapon skills: Lhu Mhakaracca (the first BST trust) points at a skill list
         // with no rows, while Aamr has axe weapon skills, so without this a squad BST would get TP settings
         // with no skills behind them. The subquery counts real rows because a non-zero list id can be empty.
-        const auto rset = db::preparedStmt("SELECT sl.spellid AS spellid, mp.mJob AS mjob, mp.name AS name, "
+        // (XI: Forever Offline, 2026-12-10) LandSandBoat dropped the spell_list table (spells come from data/spells.yaml
+        // now): a trust's pool is its spell id + 5000, and the trust pools are 5896-6019 (the 122 trust spells 896-1019;
+        // 6040 is the Luopan), so mob_pools alone gives the same rows the spell_list join did, before and after.
+        const auto rset = db::preparedStmt("SELECT mp.poolid AS poolid, mp.mJob AS mjob, mp.name AS name, "
                                            "mp.skill_list_id AS skill_list_id, "
                                            "(SELECT COUNT(*) FROM mob_skill_lists msl WHERE msl.skill_list_id = mp.skill_list_id) AS skill_count "
-                                           "FROM spell_list sl INNER JOIN mob_pools mp ON mp.poolid = sl.spellid + 5000 "
-                                           "WHERE sl.spellid >= 896 ORDER BY sl.spellid");
+                                           "FROM mob_pools mp WHERE mp.poolid BETWEEN 5896 AND 6039 ORDER BY mp.poolid");
 
         std::map<int, uint16> templateSkillCounts;
 
         FOR_DB_MULTIPLE_RESULTS(rset)
         {
-            const auto spellId    = rset->get<uint32>("spellid");
+            const auto spellId    = rset->get<uint32>("poolid") - 5000;
             const auto job        = static_cast<int>(rset->get<uint8>("mjob"));
             const auto name       = rset->get<std::string>("name");
             const auto skillCount = rset->get<uint16>("skill_count");

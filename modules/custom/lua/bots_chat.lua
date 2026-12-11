@@ -157,6 +157,21 @@ end
 
 -- you said something in party chat with bots in your party (not an order)
 function B.onParty(player, text, bots)
+    -- (2026-12-10, recruits) a squad mate that is out as a recruit answers as the squad mate it is (squad chat,
+    -- squad.lua), not as a bot player
+    local recruits = xi and xi.recruits
+    if recruits and recruits.mateOf then
+        local plain = {}
+        for _, b in ipairs(bots) do
+            local okM, mate = pcall(recruits.mateOf, b:getID())
+            if not (okM and mate) then
+                plain[#plain + 1] = b
+            end
+        end
+
+        bots = plain
+    end
+
     if #bots == 0 then
         return
     end

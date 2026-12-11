@@ -8,7 +8,7 @@
 --           characters; parties with anyone.
 --   Steel   the Steel profile; the same blocks, no Home Point / Survival Guide teleports; when it is knocked out, the
 --           job it was on goes back to level 1 (everything completed stays; squad mates keep their levels);
---           only parties with hardcore characters, so no bot players.
+--           only parties with hardcore characters and with bot players (bot players and recruits since 2026-12-10).
 --   Silver  the Silver profile; the same as Steel, but when it is knocked out the character is locked for good: it can't
 --           log in, it is on the memorial, and the launcher deletes it after 7 days (a GM can restore it in that time).
 --
@@ -2399,8 +2399,10 @@ m:addOverride('xi.server.onServerStart', function(...)
         end
     end
 
-    guard('BotJoinParty', 2)
-    guard('BotInvite', 2)
+    -- (2026-12-10, Hurami: every mode may party with bot players now, recruits included) the guards are not set any
+    -- more: the core lets a bot player into a Steel or Silver party (hardcoreutils.h isBotPlayer). They were:
+    --   guard('BotJoinParty', 2)
+    --   guard('BotInvite', 2)
 
     return result
 end)
