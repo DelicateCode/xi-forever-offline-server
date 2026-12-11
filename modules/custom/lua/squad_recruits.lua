@@ -34,8 +34,8 @@
 -- Merits (2026-12-10): squad_recruit_merits.lua (!recruit merits <Name>, !recruit merit <Name> <merit> [down] [n]).
 --
 -- NOT yet: the big conversion, a recruit's squad settings and gear (an enlisted mate starts on its job's stock rules and
--- the gear a new character gets), a lost level in the record (the record only ever goes up; exp inside a level is read
--- only on a map server that has BotJobExp), skills and merits in the record, co-op travel. A recruited bot player has
+-- the gear a new character gets), skills and merits in the record, co-op travel. (Exp inside a level, and since
+-- 2026-12-11 a lost level, are read only on a map server that has BotJobExp.) A recruited bot player has
 -- no squad row yet. (Hardcore: bot players party with every mode on a map server built with the recruits batch.)
 -- Who is whose is kept in squad_recruits_state.lua, a file of this world only.
 --
@@ -78,7 +78,9 @@ R.GUEST_KEEP_S = 100 * 86400 -- a visitor's recruit character is kept this long 
 --   snap = the mate's "job:level:exp" rows when it was enlisted (for a look, should a record ever need repair),
 --   travel (2026-12-10): g = 1 its owner is a visitor from another world, seen = when its owner was last in the world,
 --   on = its owner's name, mn = its mate's name, lk = its mate's race * 256 + face (who it was made from: a visit
---   numbers a squad anew, so a visitor's recruits are found again by these names) }
+--   numbers a squad anew, so a visitor's recruits are found again by these names),
+--   strip (2026-12-11) = 1 a discharged mate's character that was away at its release: it logs in once by itself so
+--   that its issued gear and borrowed weapon skills are taken back (step), then logs out }
 local state    = nil
 local run      = {} -- [bot id] = what only matters while the server runs (tries, timers); never saved
 local lastTick = 0
@@ -130,6 +132,7 @@ local function load()
             e.mj, e.ml, e.sj, e.sl = e.mj or 0, e.ml or 0, e.sj or 0, e.sl or 0
             e.mate, e.built, e.off, e.snap = e.mate or 0, e.built or 0, e.off or 0, e.snap or ''
             e.g, e.seen, e.lk, e.on, e.mn = e.g or 0, e.seen or 0, e.lk or 0, e.on or '', e.mn or ''
+            e.strip = e.strip or 0
             state[tonumber(id)] = e
         end
     end
@@ -157,11 +160,11 @@ local function save()
         local e = st[id]
         f:write(string.format(
             "    [%d] = { owner = %d, at = %d, out = %d, name = '%s', mj = %d, ml = %d, sj = %d, sl = %d, ws = '%s', " ..
-            "mate = %d, built = %d, off = %d, snap = '%s', g = %d, seen = %d, lk = %d, on = '%s', mn = '%s' },\n",
+            "mate = %d, built = %d, off = %d, snap = '%s', g = %d, seen = %d, lk = %d, on = '%s', mn = '%s', strip = %d },\n",
             id, e.owner, e.at or 0, e.out or 0, (tostring(e.name or '?'):gsub('[^%a?]', '')), e.mj or 0, e.ml or 0, e.sj or 0,
             e.sl or 0, table.concat(e.ws or {}, ','), e.mate or 0, e.built or 0, e.off or 0,
             (tostring(e.snap or ''):gsub('[^%d:;]', '')), e.g or 0, e.seen or 0, e.lk or 0,
-            (tostring(e.on or ''):gsub('[^%a]', '')), (tostring(e.mn or ''):gsub('[^%a]', ''))))
+            (tostring(e.on or ''):gsub('[^%a]', '')), (tostring(e.mn or ''):gsub('[^%a]', '')), e.strip or 0))
     end
 
     f:write('}\n')
@@ -357,8 +360,6 @@ end
 -- for squad_recruit_merits.lua and squad_recruit_kit.lua
 R.tell, R.jobName, R.find = tell, jobName, findMine
 
-R.mateRow = mateRow -- (squad_recruit_kit.lua: the mate's row for its automaton)
-
 R.mateOf = function(id)
     local e = load()[id]
     return (e ~= nil and e.owner ~= 0 and e.off ~= 1 and (e.mate or 0) ~= 0) and e.mate or nil
@@ -501,6 +502,10 @@ local function mateRow(ownerId, mateId, cache)
 
     return nil, true
 end
+
+-- (squad_recruit_kit.lua: the mate's row for its automaton). (2026-12-11) Set here, below mateRow: above it, the name
+-- was still the global mateRow (nil), so an enlisted Puppetmaster never got the mate's automaton.
+R.mateRow = mateRow
 
 local function rowLevel(mate, job)
     local info = mate.jobs and mate.jobs[job]
@@ -661,26 +666,47 @@ local function learnSpells(bot, owner)
     end)
 end
 
--- The levels the character has gained go into the row. The record only ever goes UP in this stage: a lost level
--- (a death) is not written, and neither is anything from a character that was never built properly. Exp inside a
--- level: written when this map server can read it (jobExp); otherwise a job that rose starts its new level's row at 0.
+-- [bot id] = { [job] = { level, exp } }: its character's jobs at the last record, while it is in the world (record)
+local seenJobs = {}
+
+-- The levels the character has gained go into the row; nothing from a character that was never built properly. Exp
+-- inside a level: written when this map server can read it (jobExp); otherwise a job that rose starts its new level's
+-- row at 0.
+-- (2026-12-11) What the character LOSES goes into the row too (a death: exp, or a level). Until then the record only
+-- went up, so the next log in (applyJobs) raised the character back to the row and a lost level came back. A loss is
+-- written only when the row and the character stood together at the last record and the character went down from
+-- there: a row that is ahead for another reason (a venture, the launcher) is never written down. Needs jobExp.
 local function record(bot, e, mate)
     if e.built ~= 1 or type(SetSquadJob) ~= 'function' then
         return false
     end
 
+    local id = bot:getID()
+    local last, seen = seenJobs[id] or {}, {}
     local wrote = false
     for job in pairs(mate.jobs or {}) do
         local level, exp = rowLevel(mate, job)
         local now = tonumber(bot:getJobLevel(job)) or 0
         local nowExp = jobExp(bot, job)
+        local was = last[job]
         if level > 0 and (now > level or (now == level and nowExp ~= nil and nowExp > exp)) then
             SetSquadJob(mate.id, job, now, nowExp or 0)
             mate.jobs[job].level, mate.jobs[job].exp = now, nowExp or 0
             wrote = true
+        elseif level > 0 and now >= 1 and nowExp ~= nil and was ~= nil and was.level == level and was.exp == exp and
+            (now < level or (now == level and nowExp < exp))
+        then
+            SetSquadJob(mate.id, job, now, nowExp)
+            mate.jobs[job].level, mate.jobs[job].exp = now, nowExp
+            wrote = true
+        end
+
+        if nowExp ~= nil then
+            seen[job] = { level = now, exp = nowExp }
         end
     end
 
+    seenJobs[id] = seen
     return wrote
 end
 
@@ -705,6 +731,9 @@ local function applyRecord(bot, owner, e, mate)
         return true
     end
 
+    -- (2026-12-11) what it lost since the last record goes into the row first, so that applyJobs does not give it back
+    -- (a death, then a job change on the mate's card within the minute)
+    record(bot, e, mate)
     local changed = applyJobs(bot, mate, false)
     if changed then
         learnSpells(bot, owner)
@@ -792,6 +821,7 @@ local function retire(id, e, bot, cache)
         pcall(syncRecord, bot, nil, e, cache, 'leave')
     end
 
+    seenJobs[id] = nil -- (its next stay starts from its log in: record)
     logout(id)
 end
 
@@ -919,6 +949,48 @@ local function step(id, e, list, t, cache)
     local bot = row.online and GetPlayerByID(id) or nil
     if not row.online then
         r.applied, r.onlineSince = nil, nil -- (the row is looked at again at its next log in)
+    end
+
+    -- (2026-12-11) a discharged mate's character that was away at its release: it logs in where it last was, its
+    -- issued gear and borrowed weapon skills are taken back once its log in has settled, and it logs out again. (Never
+    -- called after that, so without this they stayed on it.)
+    if e.off == 1 and e.strip == 1 and e.owner ~= 0 then
+        busy = true
+        if not row.online then
+            r.onlineSince = nil
+            if t >= (r.loginAt or 0) then
+                r.loginAt = t + R.LOGIN_EVERY
+                local ok, why = BotLogin(id)
+                if not ok then
+                    print(string.format('[recruits] %s could not log in to give back its issued gear: %s', tostring(e.name), tostring(why)))
+                end
+            end
+
+            return false
+        end
+
+        if not bot then
+            return false
+        end
+
+        r.onlineSince = r.onlineSince or t
+        if t - r.onlineSince < R.SETTLE_S or bot:isEngaged() then
+            return false
+        end
+
+        unborrow(bot, e)
+        if R.kit and R.kit.strip then
+            local okK, whyK = pcall(R.kit.strip, bot)
+            if not okK then
+                print('[recruits] kit: ' .. tostring(whyK))
+                return false -- (tried again at the next pass)
+            end
+        end
+
+        e.strip, r.onlineSince, r.loginAt = 0, nil, nil
+        seenJobs[id] = nil
+        logout(id)
+        return true
     end
 
     -- released while it was away: what it borrowed goes back the next time it is on, then it is forgotten
@@ -1239,6 +1311,8 @@ R.release = function(player, word)
         end
 
         e.off, e.out = 1, 0
+        -- (2026-12-11) away now: its issued gear and borrowed weapon skills are taken back at a log in of its own (step)
+        e.strip = (not bot and row ~= nil and e.built == 1) and 1 or 0
         save()
         if R.merits and R.merits.forget then
             pcall(R.merits.forget, id) -- (its sheet for the launcher and the app; the merits stay on its character)
@@ -1655,6 +1729,7 @@ R.enlist = function(player, word)
 
     if keptId and BotList()[keptId] then
         kept.off, kept.out, kept.built, kept.at, kept.snap = 0, 1, 0, now, snapshot(mate)
+        kept.strip = 0 -- (2026-12-11: serving again; its kit puts right what it carries, squad_recruit_kit.lua K.outfit)
         kept.g, kept.seen, kept.on, kept.mn, kept.lk = guest and 1 or 0, now, ownerName, mateName, lookOf(mate)
         run[keptId] = { tries = 0 }
         save()

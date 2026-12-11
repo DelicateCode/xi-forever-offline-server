@@ -16,13 +16,17 @@
 --     outfit changes, pieces it no longer wears are taken back too.
 --   * ammunition that does not run out: the ammunition of its outfit is issued as a full stack and filled up again; and
 --     EVERY recruit (a recruited bot player too) gets its job supplies free and topped up in the field (ammunition,
---     ninja tools, cards), whatever the owner's "!bots supplies" says.
+--     ninja tools, cards), whatever the owner's "!bots supplies" says (world gear levels 1 and 2; level 3: below).
 --   * its automaton: a Puppetmaster's frame, head and attachments are the squad setup of the mate (squad_puppet.lua,
 --     the Squads menu's Automaton view and the launcher's Automaton page), not a bot's own random build.
 -- A Beastmaster needs nothing here: a bot calls a jug pet for its level, or the one a rule names, without a jug item.
 --
 -- NOT here: gear of world gear level 3 (the squad bag's real items; that outfit is left to a later stage), and the
 -- mate's body size.
+-- (2026-12-11) World level 3, "nothing is free" (squad_bags.lua B.worldOn): nothing is issued, and pieces issued
+-- before are taken back. At level 3 the mate's squad_equip lists pieces that lie in its bag (squad_bag_gear.lua), so
+-- issuing them made free copies while the originals stayed in the bag. Until the bag reaches recruits, a recruit at
+-- level 3 is dressed by the bots' own lists, as any bot player, and buys its job supplies ('stocked', not 'free').
 --
 -- Wiring: one init.txt line after custom/lua/squad_recruits.lua; squad_recruits.lua calls xi.recruits.kit.pass (after a
 -- mate's row was put on its character, and at each look) and .leave (release); bots_pets.lua asks .automaton (one
@@ -52,6 +56,16 @@ local function tell(player, text)
     if type(R.tell) == 'function' then
         R.tell(player, text)
     end
+end
+
+-- (2026-12-11) is this world at gear level 3, "nothing is free"? (squad_bags.lua; no bags module: not level 3)
+K.levelThree = function()
+    local ok, on = pcall(function()
+        local B = require('modules/custom/lua/squad_bags')
+        return type(B) == 'table' and type(B.worldOn) == 'function' and B.worldOn() == true
+    end)
+
+    return ok and on == true
 end
 
 -----------------------------------
@@ -430,6 +444,17 @@ K.pass = function(bot, owner, e, mate, why)
 
     bot:setLocalVar('[Recruit]KitVars', 1)
     K.syncVars(owner, id, mate.id)
+    -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header)
+    if K.levelThree() then
+        dressed[id] = false
+        local okE, engaged = pcall(bot.isEngaged, bot)
+        if okE and engaged then
+            return false
+        end
+
+        return K.strip(bot) > 0
+    end
+
     dressed[id] = next(K.wanted(mate)) ~= nil
     local full = why == 'apply' or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
     local changed, missing = K.outfit(bot, mate, full)
@@ -520,7 +545,8 @@ K.wrap = function()
     end
 
     -- bots_live_fixes.lua: job supplies are free for a recruit (ammunition, ninja tools, cards), in the field too
-    -- (bots_live_fixes.lua puts supplyMode on the bot-live module's own table, bots_live.lua)
+    -- (bots_live_fixes.lua puts supplyMode on the bot-live module's own table, bots_live.lua). (2026-12-11) Not at
+    -- world level 3: there nothing is free, and a recruit buys them ('stocked'), whatever the owner's "!bots supplies".
     local okL, L = pcall(require, 'modules/custom/lua/bots_live')
     if okL and type(L) == 'table' and type(L.supplyMode) == 'function' and not L._recruitKit then
         L._recruitKit = true
@@ -528,7 +554,7 @@ K.wrap = function()
         L.supplyMode = function(bot, ...)
             local ok, id = pcall(bot.getID, bot)
             if ok and type(R.isRecruit) == 'function' and R.isRecruit(id) and type(R.ownerOf) == 'function' and R.ownerOf(id) then
-                return 'free'
+                return K.levelThree() and 'stocked' or 'free'
             end
 
             return base(bot, ...)
