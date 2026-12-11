@@ -3103,6 +3103,23 @@ end
 -- hitting it, since partyThreat takes such a monster up again at any camp in its reach. A bot alone ends its hunt.
 -- (A function of H, not a local: the main chunk is at Lua's 200-local limit, H.think at the 60-upvalue limit.)
 -- Returns true when it gave the fight up.
+-- (2026-12-11, the 13:40 session: Lorin's party gave up 9 fights in an hour with no kill) the monster the leader
+-- fights, once the pull landed (it is on someone). Members took the leader's target only when the leader was engaged,
+-- and a leader that stays back to cast (WHM, BLM, BRD, SMN, a RDM set to range) never is: the melee stood at camp
+-- while the monster chewed on the healer. (Still out pulling, far from camp: the member code holds the camp.)
+function H.leaderFight(lh)
+    if not (lh and lh.phase == 'fight' and lh.target) then
+        return nil
+    end
+
+    local mob = GetMobByID(lh.target)
+    if mob and mob:isAlive() and mob:getTarget() ~= nil then
+        return mob
+    end
+
+    return nil
+end
+
 H.FIGHT_STALL = 120 -- s
 function H.fightStall(bot, st, h, party, target, t)
     local tid = target:getID()
@@ -3116,7 +3133,8 @@ function H.fightStall(bot, st, h, party, target, t)
         return false
     end
 
-    print(string.format('[bots] %s%s gives up its fight with %s Lv%d: it lost no HP in %d s (still %d%%), nobody can get at it',
+    -- (no percent sign in a print: the server's logger takes it for a format and the whole line is lost)
+    print(string.format('[bots] %s%s gives up its fight with %s Lv%d: it lost no HP in %d s (still at %d of 100), nobody can get at it',
         bot:getName(), #party > 1 and "'s party" or '', target:getName(), target:getMainLvl(), t - h.stallAt, hpp))
     h.skip = h.skip or {}
     h.skip[tid] = t + 600
@@ -3329,7 +3347,7 @@ function H.think(bot, st)
             partyFoe = nil -- (2026-12-05: too strong on the way to camp: the party walks on)
         end
 
-        local target = mob or (leader:isEngaged() and leader:getTarget()) or partyFoe or nil
+        local target = mob or (leader:isEngaged() and leader:getTarget()) or H.leaderFight(lh) or partyFoe or nil
         local camp = (lh and lh.camp) or h.camp
         if target and target:isAlive() then
             BotHeal(id, false)
