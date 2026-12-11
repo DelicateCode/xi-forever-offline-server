@@ -3894,6 +3894,20 @@ function squadAutoSkips(name)
     return low:find('^judges_') ~= nil or SQUAD_AUTO_NEVER[low] == true
 end
 
+-- (2026-12-11, Jaymz, FalconX51: an Animator in Ranged on a mate with a throwing weapon in Ammo) every job can wear
+-- the Animator at level 1, so auto-equip put it into an empty Ranged slot, where it does nothing for a job that is
+-- not a Puppetmaster. Never put on by itself unless the mate's main or support job is Puppetmaster; it can still be
+-- put on by hand.
+function squadAutoAnimatorFits(info, mate)
+    local name = type(info) == 'table' and type(info.name) == 'string' and info.name:lower() or ''
+    if name:find('animator', 1, true) == nil then
+        return true
+    end
+
+    local pup = xi.job and xi.job.PUP or 18
+    return type(mate) == 'table' and (mate.mjob == pup or mate.sjob == pup)
+end
+
 function squadAutoPoolFits(info, race, job)
     local skill = info.skill or 0
     if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0) then
@@ -4097,7 +4111,8 @@ function squadAutoEquip(player, mate, sync)
             SQUAD_ITEM_INFO[itemId] = info
         end
 
-        if info and info.valid and info.level <= lvl and hasBit(info.jobs, job - 1) and squadRaceFits(info, mate.race) then
+        if info and info.valid and info.level <= lvl and hasBit(info.jobs, job - 1) and squadRaceFits(info, mate.race) and
+            squadAutoAnimatorFits(info, mate) then
             local score = nil
             if scored then
                 local ok, value = pcall(rate, info, job, lvl)
@@ -4114,7 +4129,8 @@ function squadAutoEquip(player, mate, sync)
     if pool then
         local race = (mate.race or 0) > 0 and mate.race or 1 -- (a mate with no race chosen is a Hume male)
         for itemId, info in pairs(pool) do
-            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) and squadGearEraFits(itemId) then
+            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) and squadGearEraFits(itemId) and
+                squadAutoAnimatorFits(info, mate) then
                 local ok, value = pcall(rate, info, job, lvl)
                 if ok and type(value) == 'number' and value > (info.level or 0) * 0.005 + 0.0001 then
                     cand[#cand + 1] = { id = itemId, info = info, score = value }

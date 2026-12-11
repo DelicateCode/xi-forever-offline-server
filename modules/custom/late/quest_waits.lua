@@ -11,6 +11,7 @@
 --   * ENMs (2026-12-05, Phenomffxi): era = 5 days before the same key item again (Monarch Beard, Censers, Zephyr Fan,
 --     Miasma Filter, Astral Covenant, Gate Dial / Operating Lever); short = 1 hour.
 --   * A Thief in Norg!? (SAM AF3, 2026-12-07, Jaymz): era = the helm is repaired at Japanese midnight; short = 1 minute.
+--   * Chasing Quotas (DRG AF2, 2026-12-11, Minx): era = Ceraulian waits for Japanese midnight; short = 1 minute.
 --   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
@@ -199,6 +200,31 @@ m:addOverride('xi.server.onServerStart', function()
             print('[quest_waits] A Thief in Norg not changed: ' .. tostring(errT))
         elseif ourThief then
             dropOtherCopies(ourThief)
+        end
+    end
+
+    -- (2026-12-11, Minx) Chasing Quotas (DRG AF2): the era module makes Ceraulian wait for the next Japanese midnight
+    -- after the Gold Hairpin is traded (retail has waited a minute since February 2015). With short waits it is the
+    -- minute again, and a wait already running on the era clock is over at once. Only touched with short waits:
+    -- loading the quest again here replaces the era copy.
+    if short then
+        local ourQuotas = nil
+        local okQ, errQ = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/sandoria/Chasing_Quotas', function(quest)
+            ourQuotas = quest
+            local port = quest.sections[2][xi.zone.PORT_SAN_DORIA]
+            local base = port['Ceraulian'].onTrigger
+            port['Ceraulian'].onTrigger = function(player, npc)
+                if quest:getVar(player, 'Prog') == 1 and quest:getVar(player, 'Wait') > GetSystemTime() + 60 then
+                    quest:setVar(player, 'Wait', GetSystemTime())
+                end
+
+                return base(player, npc)
+            end
+        end)
+        if not okQ then
+            print('[quest_waits] Chasing Quotas not changed: ' .. tostring(errQ))
+        elseif ourQuotas then
+            dropOtherCopies(ourQuotas)
         end
     end
 
