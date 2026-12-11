@@ -61,6 +61,8 @@ R.LOGIN_EVERY  = 20  -- seconds between two tries to log a called recruit in
 R.MOVE_EVERY   = 15  -- seconds between two tries to bring a called recruit to its owner's area
 R.SYNC_EVERY   = 60  -- seconds between two looks at the owner's level cap and weapon skills, and at the record
 R.SETTLE_S     = 4   -- seconds a character is in the world before its row is put on it (its log in is finished first)
+R.STRIP_TRIES  = 10  -- (2026-12-11) failed log ins to give back issued gear before it is tried only every R.STRIP_SLOW_S
+R.STRIP_SLOW_S = 600
 R.ENLIST_VAR   = '[Recruit]Enlistment' -- server variable: 1 = !recruit enlist is allowed in this world
 R.SKILLS_VAR   = '[Recruit]MaxSkills'  -- server variable: 1 = recruits' skills are kept at their caps
 R.CONVERT_VAR  = '[Recruit]Converted'  -- server variable: 1 = the conversion: every squad mate is a recruit in this world
@@ -98,6 +100,14 @@ local function load()
 
     state = {}
     local f = io.open(R.STATE_PATH, 'r')
+    if not f then
+        -- (2026-12-11) save() was stopped between its two renames: the copy before it is the file
+        f = io.open(R.STATE_PATH .. '.bak', 'r')
+        if f then
+            print('[recruits] ' .. tostring(R.STATE_PATH) .. ' is missing: read from its .bak')
+        end
+    end
+
     if not f then
         return state
     end
@@ -142,9 +152,10 @@ end
 
 local function save()
     local st = load()
-    local f = io.open(R.STATE_PATH, 'w')
+    local tmp = tostring(R.STATE_PATH) .. '.tmp'
+    local f = io.open(tmp, 'w')
     if not f then
-        print('[recruits] could not write ' .. tostring(R.STATE_PATH))
+        print('[recruits] could not write ' .. tmp)
         return false
     end
 
@@ -168,7 +179,31 @@ local function save()
     end
 
     f:write('}\n')
+    -- (2026-12-11) the whole file or none of it: written to .tmp first, the old file kept as .bak. A file cut short by a
+    -- crash lost the entries after the cut, and a lost entry is a bot player again (bots_life.lua), with the mate's name.
+    local okW = f:flush()
     f:close()
+    if not okW then
+        print('[recruits] could not write ' .. tmp)
+        os.remove(tmp)
+        return false
+    end
+
+    local path, bak = R.STATE_PATH, R.STATE_PATH .. '.bak'
+    local hadOld = io.open(path, 'r')
+    if hadOld then
+        hadOld:close()
+        os.remove(bak)
+        if not os.rename(path, bak) then
+            os.remove(path) -- (no .bak this time; the new file still replaces it whole)
+        end
+    end
+
+    if not os.rename(tmp, path) then
+        print('[recruits] could not put ' .. tmp .. ' in place of ' .. tostring(path))
+        return false
+    end
+
     return true
 end
 
@@ -424,6 +459,12 @@ end
 -- Its squad mate is not the mate it was made from: the character is set aside and never called again. (Its name is
 -- free for a new character: spare.)
 local function unlink(id, e)
+    -- (2026-12-11) what it was issued and borrowed as that mate goes back, at a log in of its own (step), as at a release
+    -- while it is away
+    if e.off ~= 1 and e.built == 1 then
+        e.strip = 1
+    end
+
     e.off, e.out, e.mate, e.snap = 1, 0, 0, ''
     noted = true
     if R.merits and R.merits.forget then
@@ -959,10 +1000,14 @@ local function step(id, e, list, t, cache)
         if not row.online then
             r.onlineSince = nil
             if t >= (r.loginAt or 0) then
-                r.loginAt = t + R.LOGIN_EVERY
+                -- (2026-12-11) a log in that keeps failing: tried every R.LOGIN_EVERY, after R.STRIP_TRIES tries every
+                -- R.STRIP_SLOW_S, and written to the log the first time and at each slow try only
+                r.stripTries = (r.stripTries or 0) + 1
+                r.loginAt = t + (r.stripTries >= R.STRIP_TRIES and R.STRIP_SLOW_S or R.LOGIN_EVERY)
                 local ok, why = BotLogin(id)
-                if not ok then
-                    print(string.format('[recruits] %s could not log in to give back its issued gear: %s', tostring(e.name), tostring(why)))
+                if not ok and (r.stripTries == 1 or r.stripTries >= R.STRIP_TRIES) then
+                    print(string.format('[recruits] %s could not log in to give back its issued gear (try %d): %s',
+                        tostring(e.name), r.stripTries, tostring(why)))
                 end
             end
 
@@ -987,7 +1032,7 @@ local function step(id, e, list, t, cache)
             end
         end
 
-        e.strip, r.onlineSince, r.loginAt = 0, nil, nil
+        e.strip, r.onlineSince, r.loginAt, r.stripTries = 0, nil, nil, nil
         seenJobs[id] = nil
         logout(id)
         return true
@@ -1110,6 +1155,14 @@ local function step(id, e, list, t, cache)
         pcall(passLoot, id, bot)
         r.gil = gilSeen
         pcall(handGil, bot, owner, r)
+        -- (2026-12-11) world level 3: its owner pays for its job supplies (squad_recruit_kit.lua K.allowance); that gil
+        -- is not its earnings, so it is not handed back at the next look
+        if R.kit and R.kit.allowance then
+            local okA, gave = pcall(R.kit.allowance, bot, owner)
+            if okA and (tonumber(gave) or 0) > 0 then
+                r.gil = tonumber(bot:getGil()) or r.gil
+            end
+        end
         if t >= (r.syncAt or 0) then
             r.syncAt = t + R.SYNC_EVERY
             local borrowed = R.sync(bot, owner, e)

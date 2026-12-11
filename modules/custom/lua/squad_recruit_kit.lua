@@ -27,6 +27,12 @@
 -- before are taken back. At level 3 the mate's squad_equip lists pieces that lie in its bag (squad_bag_gear.lua), so
 -- issuing them made free copies while the originals stayed in the bag. Until the bag reaches recruits, a recruit at
 -- level 3 is dressed by the bots' own lists, as any bot player, and buys its job supplies ('stocked', not 'free').
+-- Its owner pays for those supplies (the owner, 2026-12-11): the gil a recruit earns in its owner's party goes to the
+-- owner (squad_recruits.lua handGil), so when it cannot afford its next stack of ammunition or tools, what it lacks
+-- comes from its owner's purse (K.allowance). Gear it buys with its own gil, as before.
+-- (2026-12-11) A piece the character had already when the outfit wanted it (its starting gear) is marked 3: at
+-- release, a job change or level 3 it is only taken off, never deleted. An issued piece is deleted as many times as
+-- it was issued ([RN]<item id>), not every copy the character has.
 --
 -- Wiring: one init.txt line after custom/lua/squad_recruits.lua; squad_recruits.lua calls xi.recruits.kit.pass (after a
 -- mate's row was put on its character, and at each look) and .leave (release); bots_pets.lua asks .automaton (one
@@ -42,7 +48,11 @@ local R = xi.recruits
 R.kit = R.kit or {}
 local K = R.kit
 
-K.GEAR_PREFIX = '[RG]'             -- bot var [RG]<item id> = 1 an issued piece, 2 issued ammunition (a stack)
+K.GEAR_PREFIX = '[RG]'             -- bot var [RG]<item id> = 1 an issued piece, 2 issued ammunition (a stack),
+                                   -- 3 (2026-12-11) a piece it had already: the outfit's while it serves, never deleted
+K.COUNT_PREFIX = '[RN]'            -- (2026-12-11) bot var [RN]<item id> = how many of a piece (kind 1) were issued
+K.ALLOWANCE_MAX = 30000            -- (2026-12-11) the most gil one hand-out for supplies takes from the owner
+K.SHORT_TELL_S  = 600              -- (2026-12-11) an owner who cannot pay is told at most this often per recruit
 K.AMMO_STACK  = 99
 K.AMMO_LOW    = 50                 -- issued ammunition is filled up again below this
 K.NOT_MATE    = { SQUAD_FOODU_ = true, SQUAD_FOODX_ = true, SQUAD_FOODD_ = true, SQUAD_BLUB_ = true, -- (not mate ids)
@@ -250,30 +260,46 @@ end
 
 -- every copy it has of an issued item is taken back (off first)
 local function takeBack(bot, id)
+    local kind = bot:getCharVar(K.GEAR_PREFIX .. id)
     for _, slot in ipairs(K.SLOTS) do
         if bot:getEquipID(slot) == id then
             pcall(bot.unequipItem, bot, slot)
         end
     end
 
+    -- (2026-12-11) a piece it had already (3) stays its own; an issued piece goes as many times as it was issued (a
+    -- mark from before [RN]: every copy, as before); issued ammunition (2) goes whole
+    local count = bot:getCharVar(K.COUNT_PREFIX .. id)
+    local left = math.huge
+    if kind ~= 2 and count > 0 then
+        left = count
+    elseif kind == 3 then
+        left = 0
+    end
     for _ = 1, 20 do -- (a piece may sit in more than one bag)
         local loc = whereIs(bot, id)
         local have = tonumber(bot:getItemCount(id)) or 0
-        if not loc or have <= 0 then
+        if left <= 0 or not loc or have <= 0 then
             break
         end
 
-        local ok, done = pcall(bot.delItem, bot, id, have, loc)
-        if not ok or not done then
+        local n = math.min(have, left)
+        local ok, done = pcall(bot.delItem, bot, id, n, loc)
+        if ok and done then
+            left = left - n
+        else
             -- (not that many in this one bag: one at a time)
             ok, done = pcall(bot.delItem, bot, id, 1, loc)
             if not ok or not done then
                 break
             end
+
+            left = left - 1
         end
     end
 
     bot:setCharVar(K.GEAR_PREFIX .. id, 0)
+    bot:setCharVar(K.COUNT_PREFIX .. id, 0)
 end
 
 -- The mate's outfit on its character. full: every slot is looked at (its log in, a job change); else only what is
@@ -320,16 +346,25 @@ K.outfit = function(bot, mate, full)
                     changed = true
                 end
             else
+                local given = 0
                 for _ = 1, add do -- (a piece does not stack: one at a time)
-                    pcall(bot.addItem, bot, id, 1)
+                    if pcall(bot.addItem, bot, id, 1) then
+                        given = given + 1
+                    end
                 end
 
-                bot:setCharVar(K.GEAR_PREFIX .. id, 1)
+                -- (2026-12-11) how many were issued, on top of what it had (its own copies stay its own)
+                if have[id] ~= 3 then
+                    bot:setCharVar(K.GEAR_PREFIX .. id, 1)
+                end
+
+                bot:setCharVar(K.COUNT_PREFIX .. id, bot:getCharVar(K.COUNT_PREFIX .. id) + given)
                 changed = true
             end
         elseif have[id] == nil and count > 0 then
-            -- (it had one already, its starting gear: from now on it is the outfit's, and goes with it)
-            bot:setCharVar(K.GEAR_PREFIX .. id, stack and 2 or 1)
+            -- (it had one already, its starting gear: the outfit's while it serves; 2026-12-11: marked 3, it is only
+            -- taken off at release, never deleted)
+            bot:setCharVar(K.GEAR_PREFIX .. id, stack and 2 or 3)
         end
     end
 
@@ -427,6 +462,46 @@ K.automaton = function(bot)
     BotSetAttachments(id, list, 12)
     fitted[id] = built
     return true
+end
+
+-----------------------------------
+-- (2026-12-11, the owner: option c) world level 3: its owner pays for its job supplies. When it cannot afford its next
+-- stack of ammunition or tools (bots_live_fixes.lua L.supplyNeed: what it lacks, its keep-back included), that much
+-- goes from the owner's purse to it; it buys them itself in town, as any bot player. -> gil handed over
+-----------------------------------
+local short = {} -- [bot id] = os.time() its owner was last told it could not pay
+
+K.allowance = function(bot, owner)
+    if not K.levelThree() or not owner then
+        return 0
+    end
+
+    local okL, L = pcall(require, 'modules/custom/lua/bots_live')
+    if not okL or type(L) ~= 'table' or type(L.supplyNeed) ~= 'function' then
+        return 0
+    end
+
+    local okN, need = pcall(L.supplyNeed, bot)
+    local gil = (okN and type(need) == 'table') and math.min(tonumber(need.gil) or 0, K.ALLOWANCE_MAX) or 0
+    if gil <= 0 then
+        return 0
+    end
+
+    local id = bot:getID()
+    local what = need.what == 'ammo' and 'ammunition' or 'ninja tools'
+    if (tonumber(owner:getGil()) or 0) < gil or owner:delGil(gil) ~= true then
+        if os.time() - (short[id] or 0) >= K.SHORT_TELL_S then
+            short[id] = os.time()
+            tell(owner, string.format('%s needs %d gil for its %s, and you do not have it.', bot:getName(), gil, what))
+        end
+
+        return 0
+    end
+
+    bot:addGil(gil)
+    short[id] = nil
+    tell(owner, string.format('%s: %d gil from you for its %s.', bot:getName(), gil, what))
+    return gil
 end
 
 -----------------------------------
