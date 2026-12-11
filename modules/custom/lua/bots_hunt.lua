@@ -3095,6 +3095,49 @@ function H.noWayEscape(bot, st, h, why)
     return 'zoning'
 end
 
+-- (2026-12-11, the 11:22 session: with Meli in Valkurm, a party pulled a flying Night_Bats with a spell; at its camp the
+-- melee could not walk to it (bots.cpp's strict walk near a real player) and never hit it, the leader stood, and the RDM
+-- and WHM fell 23 times in 70 minutes: Home Point, back, fall again. The pull give-up never saw it: the pull had landed.)
+-- A fight whose monster has lost no HP for H.FIGHT_STALL s is one this party cannot win. It lets the monster be and
+-- leaves for a camp in another zone (H.noWayEscape's last step): the only sure way to shake off a monster that keeps
+-- hitting it, since partyThreat takes such a monster up again at any camp in its reach. A bot alone ends its hunt.
+-- (A function of H, not a local: the main chunk is at Lua's 200-local limit, H.think at the 60-upvalue limit.)
+-- Returns true when it gave the fight up.
+H.FIGHT_STALL = 120 -- s
+function H.fightStall(bot, st, h, party, target, t)
+    local tid = target:getID()
+    local hpp = target:getHPP()
+    if h.stallId ~= tid or hpp < (h.stallHPP or 101) then
+        h.stallId, h.stallHPP, h.stallAt = tid, hpp, t -- (a new fight, or it lost HP: the wait starts over)
+        return false
+    end
+
+    if t - (h.stallAt or t) < H.FIGHT_STALL then
+        return false
+    end
+
+    print(string.format('[bots] %s%s gives up its fight with %s Lv%d: it lost no HP in %d s (still %d%%), nobody can get at it',
+        bot:getName(), #party > 1 and "'s party" or '', target:getName(), target:getMainLvl(), t - h.stallAt, hpp))
+    h.skip = h.skip or {}
+    h.skip[tid] = t + 600
+    claimed[tid] = nil
+    for _, m in ipairs(party) do
+        if m:isEngaged() then
+            BotAttackOff(m:getID())
+        end
+
+        BotStop(m:getID())
+    end
+
+    h.target, h.attacking, h.fightAt, h.pullPhase, h.pullRanged = nil, nil, nil, nil, nil
+    h.stallId, h.stallHPP, h.stallAt = nil, nil, nil
+    h.bad, h.holdSince = nil, nil
+    h.phase = 'find'
+    h.noWayMoves = 2 -- (straight to the last step: another zone)
+    H.noWayEscape(bot, st, h, string.format('a fight with %s it could not win', target:getName()))
+    return true
+end
+
 function H.think(bot, st)
     local h = st.hunt
     local id = bot:getID()
@@ -3477,6 +3520,11 @@ function H.think(bot, st)
             h.fightAt = h.fightAt or t
             sleepTurn(bot, h, party, target, t) -- (2026-12-05, stage 3: an add is put to sleep)
             local untouched = target:getHPP() >= 100 and target:getTarget() == nil
+            -- (2026-12-11) the pull landed, but nobody takes HP off it: a fight this party cannot win (H.fightStall)
+            if not untouched and H.fightStall(bot, st, h, party, target, t) then
+                return
+            end
+
             -- (2026-12-05, the 13:10 session: 12 parties sent their puller out 10 to 19 times each and never touched a
             -- monster, 40 s a try) out to pull and no nearer after PULL_STALL s, not in range yet: no way there
             local stalled, dNow = false, nil
