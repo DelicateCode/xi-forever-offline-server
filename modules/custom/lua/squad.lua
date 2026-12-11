@@ -4423,6 +4423,7 @@ function squadAutoEquip(player, mate, sync)
     return changed
 end
 
+-- V1 BEGIN: a squad Trust's once-a-second team tick (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- (2026-11-19, from Jon Tanta's Squad Update) once a second per mate: its range from the foe (squad_space.lua) and the
 -- skillchain wait (squad_chain.lua). A module that is missing is skipped; an error is printed at most every 20 seconds.
 SQUAD_TEAM_ERR = SQUAD_TEAM_ERR or 0
@@ -4458,6 +4459,7 @@ function squadTeamTick(mob)
         end
     end
 end
+-- V1 END: a squad Trust's once-a-second team tick
 
 -- (2026-12-09, the user: "if your squaddies die ... I don't want the player to just be able to re summon them, that
 -- sounds really unbalanced") a mate that fell stays down: it cannot be called back (by !squad call, the menu, a reapply,
@@ -4517,6 +4519,7 @@ xi.squad.fallenWait = function(player, mate)
     return nil
 end
 
+-- V1 BEGIN: calling a squad mate as a Trust (closed: serious fixes only, see modules/custom/v1_closed.txt)
 local function callMate(player, mate, opts)
     -- (2026-12-10, recruits stage 2) a mate that was enlisted is a recruit: it comes as a character, not as a Trust
     -- (squad_recruits.lua, !recruit enlist; on a server without that module nothing happens here)
@@ -4903,7 +4906,9 @@ local function callMate(player, mate, opts)
 
     return trust
 end
+-- V1 END: calling a squad mate as a Trust
 
+-- V1 BEGIN: hiding Trusts in a cutscene (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- (2026-11-21, lilibun: mates standing in the middle of cutscenes) while you are in a cutscene or talking to an NPC for
 -- more than a moment, your squad mates are hidden; they show again the moment it ends. (The short wait keeps them from
 -- blinking out for a one-line chat.) A global: squad.lua is near Lua's 200-local limit.
@@ -4966,7 +4971,9 @@ function squadCutsceneTick(mob, owner)
         end
     end
 end
+-- V1 END: hiding Trusts in a cutscene
 
+-- V1 BEGIN: the call timer (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Summon cooldown: after a squad mate is called with !squad call, that mate cannot be called again for
 -- the call timer (each mate has their own timer, kept across logouts): the launcher's "Squad call timer" (squad_config.lua,
 -- minutes, 0-30, default 5). Following your level, a mate's level up, zoning and the Squad menu's "Apply now"
@@ -4979,6 +4986,7 @@ local function callCooldownSec()
     local minutes = ok and type(c) == 'table' and tonumber(c.call_cooldown_min) or 5
     return math.max(0, math.min(30, minutes)) * 60
 end
+-- V1 END: the call timer
 
 -- (2026-11-17) the launcher's "Squad mates learn spells from scrolls (18+)" switch (squad_config.lua spell_scrolls,
 -- off by default). On: spells a mate's jobs learn at level 18 or above need their scroll given to the squad once
@@ -5340,6 +5348,7 @@ function squadLearnScroll(owner, tell, itemId, takeOne)
     return true
 end
 
+-- V1 BEGIN: the call timer (closed: serious fixes only, see modules/custom/v1_closed.txt)
 local function cooldownLeft(player, mate)
     local calledAt = player:getCharVar('SQUAD_CALLED_' .. mate.id)
     if calledAt <= 0 then
@@ -5365,7 +5374,9 @@ local function callWithCooldown(player, mate)
 
     return trust
 end
+-- V1 END: the call timer
 
+-- V1 BEGIN: resting with you (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
 -- Resting with you (v1.8): while you rest (/heal), mates who are not fighting sit down too and recover HP and MP:
 -- the first time after REST_FIRST_SEC, then every REST_EVERY_SEC. They stand up when you do.
@@ -5395,6 +5406,7 @@ function SQUAD_REST.amounts(mob, tick)
         grow * (1 + mod('CLEAR_MIND')) + mod('MPHEAL')
     return hp, mp
 end
+-- V1 END: resting with you
 
 -- your camp, if it is in the zone you are in
 local function campHere(player)
@@ -5486,6 +5498,7 @@ xi.squad.attackOrder = function(player, stop)
     return true
 end
 
+-- V1 BEGIN: rest in fights (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
 -- (F18, 2026-11-27) Rest in fights (!squad restfight, the Squads menu). Global table: this file is at Lua's limit for locals.
 -- Below its MP setting, with nothing attacking it, a mate sits down while the party fights (at its camp, or near you when it
@@ -5663,6 +5676,7 @@ function SQUAD_F18.tick(mob, master, campHere)
     print(string.format('[squad] %s rests in the fight (MP %d of 100, setting %d)', mob:getPacketName(), mpp, threshold))
     return true
 end
+-- V1 END: rest in fights
 
 -----------------------------------
 -- (2026-11-28, Discord "Rest in Fights": TheGreatCacnea, Tetsu) Rest when idle: out of a fight, once you have stood still
@@ -5691,6 +5705,7 @@ function SQUAD_DELAY.secs(player, mateId, job)
     return SQUAD_DELAY.MAGE_JOBS[job or 0] and SQUAD_DELAY.MAGE_SECS or 0
 end
 
+-- V1 BEGIN: the rest pose (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
 -- (2026-11-30, Discord: "there are no animations for /heal") The rest pose. A resting mate has the HEALING pose (with you,
 -- Rest in fights, idle rest), and the game client never shows a pose on a squad mate: it drops the pose from the
@@ -5737,7 +5752,9 @@ function SQUAD_RESTPOSE.tick(mob, owner)
 
     say(owner, string.format('squadpanel:rest|%d|%d', mob:getTargID(), pose))
 end
+-- V1 END: the rest pose
 
+-- V1 BEGIN: idle life and idle rest of a Trust, its rest tick (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
 -- (2026-11-30) Idle: out of a fight, while you stand still, the squad looks alive. After IDLE_EMOTE_AFTER seconds a
 -- mate now and then does a calm emote (one mate every EMOTE_GAP seconds, for the whole squad; motion only, nothing in
@@ -6235,7 +6252,9 @@ restTick = function(mob)
         mob:addMP(mp)
     end
 end
+-- V1 END: idle life and idle rest of a Trust, its rest tick
 
+-- V1 BEGIN: calling the squad again after a level change (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Called from each mate's tick: when your level no longer matches the level the squad came out at, or a mate who is out
 -- levelled up (SQUAD_RELEVEL = their new level, set by grantSquadExp), call everyone again once the fight is over
 resyncSquad = function(mob)
@@ -6309,6 +6328,7 @@ resyncSquad = function(mob)
         end)
     end
 end
+-- V1 END: calling the squad again after a level change
 
 -- Trading gear to a squad mate: every new piece of equipment is kept by the squad for good and every mate can
 -- wear it (the same collection !squad give fills). Called from squad.cpp when you trade with one of your mates.
@@ -9750,6 +9770,7 @@ jobs[jobIds.RDM] =
 -- Thief: Sneak Attack and Trick Attack are handled by squadThiefTick below (main THF or /THF), the rest is melee
 jobs[jobIds.THF] = {}
 
+-- V1 BEGIN: the squad Thief's Sneak/Trick Attack tick (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Squad thieves (main or sub THF), every tick: Sneak Attack from behind the target, Trick Attack from behind
 -- whoever the target is fighting. SQUAD_FLANK tells the trust controller where to stand (1 behind the target,
 -- 2 behind the tank); it is cleared once the hit lands or the fight ends. (global: squad.lua is at the local limit)
@@ -9842,6 +9863,7 @@ function squadThiefTick(mob)
         mob:setLocalVar('SQUAD_FLANK', flank)
     end
 end
+-- V1 END: the squad Thief's Sneak/Trick Attack tick
 
 -- Paladin: Holy Circle 5, Sentinel 30; Flash and Cure come from the spell list
 jobs[jobIds.PLD] =
@@ -9881,6 +9903,7 @@ SQUAD_BRD_SONG_INFO =
     MARCH  = { level = 29, effect = 'MARCH',  family = 'MARCH' },
 }
 
+-- V1 BEGIN: the squad Bard's party songs (closed: serious fixes only, see modules/custom/v1_closed.txt)
 function squadBardParty(mob)
     local ok, kind = pcall(function()
         local master = mob:getMaster()
@@ -9913,6 +9936,7 @@ function squadBardParty(mob)
     end)
     return ok and kind or 'melee'
 end
+-- V1 END: the squad Bard's party songs
 
 jobs[jobIds.BRD] =
 {
@@ -10634,6 +10658,7 @@ end
 
 local m = Module:new('squad')
 
+-- V1 BEGIN: the Trust templates' spawn, despawn and death (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Every trust script, because a squad mate can spawn from any of them. Normal trusts (no SQUAD_ID) are left exactly as they were.
 local templates =
 {
@@ -10717,6 +10742,7 @@ for _, name in ipairs(templates) do
         end
     end)
 end
+-- V1 END: the Trust templates' spawn, despawn and death
 
 -- Template trust speeches (like Naji's battle cries) are skipped for squad mates, whatever their job
 -- (2026-11-21, sparkiie: a Ninja mate's Mijin Gakure did its damage but the mate lived) the ability ends with
@@ -10731,6 +10757,7 @@ m:addOverride('xi.job_utils.ninja.useMijinGakure', function(player, target, abil
     return dmg
 end)
 
+-- V1 BEGIN: template Trust speeches (closed: serious fixes only, see modules/custom/v1_closed.txt)
 m:addOverride('xi.trust.message', function(mob, messageOffset)
     if mob:getLocalVar('SQUAD_ID') > 0 then
         return
@@ -10746,6 +10773,7 @@ m:addOverride('xi.trust.teamworkMessage', function(mob, teamworkMessages)
 
     return super(mob, teamworkMessages)
 end)
+-- V1 END: template Trust speeches
 
 -----------------------------------
 -- Experience (v0.3)
@@ -10935,6 +10963,7 @@ grantSquadExp = function(master, mate, squadId, gain)
     end
 end
 
+-- V1 BEGIN: zoning: the Trusts come back in the new area (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Zoning takes the Trusts away (the game's rule): the mates who were out come back by themselves in the new area, a
 -- moment after you arrive, without the call timer. Through your Mog House (no Trusts inside) they wait for the next area.
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
@@ -11094,6 +11123,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
 
     return result
 end)
+-- V1 END: zoning: the Trusts come back in the new area
 
 -- (F13, 2026-11-25) a squad Summoner's Blood Pact went off (the player's own MP and recast code just ran on the
 -- primary target): squad_summoner.lua starts the recast only now, so a pact that never went costs neither MP nor time
