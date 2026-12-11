@@ -69,7 +69,9 @@ local SYNC_SPAN     = 10
 -- to be idle for no reason") it never waits in town for one: it hunts alone or does its own things, and the party that
 -- forms invites it from there, as players soloed with their seek flag up.
 -- (2026-12-05: "keeping the encouraging parties of 6 most of the time after level 10 or 11": was 0.35 at 10-14, 0.65 at 15-19)
-local PARTY_WANT    = { { 25, 1.0 }, { 20, 0.9 }, { 15, 0.85 }, { PARTY_MIN_LVL, 0.75 } }
+-- (2026-12-11, Meli: "Over level 15, solo becomes inefficient so why are they soloing at all?") from 15 every bot that
+-- wants exp seeks a party (a Beastmaster still seldom), and it does not hunt alone meanwhile (H.soloBlocked)
+local PARTY_WANT    = { { 15, 1.0 }, { PARTY_MIN_LVL, 0.75 } }
 local SOLO_JOBS     = { BST = 0.25 }
 -- the fewest bots a party sets out with, by the first one's level (always a tank, a healer and a damage dealer)
 -- (2026-12-05: "bots are encouraged to be a party of 6 members in priority, and only 5 and lower if no other bots
@@ -722,6 +724,47 @@ end
 
 H.levelRange = levelRange
 
+-- (2026-12-11, Meli: "Hunting alone the higher level you are, you should take easy prey and decent challenge at most and
+-- even that is scary for a solo bot depending on the job") a bot alone (or two) takes what its own /check calls
+-- "decent challenge" at most (was: up to its own level, "even match", one over under Lv6: the 13:40 and 15:22 sessions'
+-- Lv1-4 bots alone died 3-3.6 times an hour, 80 of 88 to a monster one level over them, a third Black Mages); a job that
+-- does not melee (WHM, BLM, BRD, SMN) "easy prey" at most from Lv5. Never "too weak" (no exp). The fit: the toughest
+-- allowed first (decent challenge, then easy prey, ...), the nearest among them.
+-- /check (EMobDifficulty): 0 too weak, 1 incredibly easy prey, 2 easy prey, 3 decent challenge, 4 even match, 5 tough
+H.SOLO_CHECK = 3
+H.SOLO_CHECK_WEAK = 2
+H.SOLO_WEAK_JOBS = { [3] = true, [4] = true, [10] = true, [15] = true }
+function H.soloCheckCap(bot)
+    if H.SOLO_WEAK_JOBS[bot:getMainJob()] and bot:getMainLvl() >= 5 then
+        return H.SOLO_CHECK_WEAK
+    end
+
+    return H.SOLO_CHECK
+end
+
+function H.soloFit(bot, mob)
+    local ok, c = pcall(function()
+        return bot:checkDifficulty(mob)
+    end)
+    if not ok or type(c) ~= 'number' then
+        return 0 -- (cannot tell: as before, its level window)
+    end
+
+    local cap = H.soloCheckCap(bot)
+    if c < 1 or c > cap then
+        return nil
+    end
+
+    return cap - c
+end
+
+-- (2026-12-11) from SOLO_STOP a bot seeking a party does not hunt alone meanwhile: it crafts, gathers, fishes, sells
+-- or stays in town (a party can take it from any of those, freeForParty) - a Beastmaster still hunts alone
+H.SOLO_STOP = 15
+function H.soloBlocked(bot, st)
+    return st ~= nil and st.seek ~= nil and bot:getMainLvl() >= H.SOLO_STOP and bot:getMainJob() ~= 9
+end
+
 -- how well a monster fits a party of `size` (`lvl`: its lowest member's level): nil too tough or too easy, else its
 -- levels over the weakest member (lower first: the lowest monsters are taken first)
 local function partyFit(probe, mob, size, lvl, levels)
@@ -1054,6 +1097,18 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         end
     end
 
+    -- (2026-12-11) a bot alone camps only by monsters it would fight (H.soloFit: decent challenge at most)
+    if not partyLvl and probe ~= nil and type(probe) ~= 'number' and #candidates > 0 then
+        local fit = {}
+        for _, m in ipairs(candidates) do
+            if H.soloFit(probe, m) ~= nil then
+                fit[#fit + 1] = m
+            end
+        end
+
+        candidates = fit
+    end
+
     -- (2026-12-05, 17:06: a party in Tahrongi Canyon pulled nothing for 5 minutes: its camp was by the lowest
     -- monsters there, Lv9-11, easier than "decent challenge" to its Lv12, which it never pulls) a party camps only by
     -- monsters it would pull (partyFit by its weakest member)
@@ -1265,7 +1320,7 @@ function H.start(bot, st, minutes)
         end
     end
 
-    local camp = findCamp(zoneId, lvl)
+    local camp = findCamp(zoneId, lvl, nil, bot)
     -- ... and not a camp next to where it died within the hour
     if camp and extras and extras.campOk then
         for _ = 1, 3 do
@@ -1274,7 +1329,7 @@ function H.start(bot, st, minutes)
                 break
             end
 
-            camp = findCamp(zoneId, lvl) or camp
+            camp = findCamp(zoneId, lvl, nil, bot) or camp
         end
     end
 
@@ -1299,7 +1354,7 @@ function H.start(bot, st, minutes)
             local zone = GetZone(zoneId)
             for _, p in ipairs(zone and realPlayersIn(zone) or {}) do
                 if d2(p:getPos(), h.camp) <= (CAMP_SPACE + 20) ^ 2 then
-                    h.camp = findCamp(zoneId, lvl) or h.camp
+                    h.camp = findCamp(zoneId, lvl, nil, bot) or h.camp
                     break
                 end
             end
@@ -3936,6 +3991,8 @@ function H.think(bot, st)
                 local fit = 0
                 if sizeProbe then
                     fit = partyFit(sizeProbe, mob, #party, lvl, levels)
+                elseif #party <= 2 then
+                    fit = H.soloFit(bot, mob) -- (2026-12-11: alone, easy prey to decent challenge at most)
                 end
 
                 if fit then
