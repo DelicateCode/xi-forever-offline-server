@@ -9,8 +9,9 @@
 --     SQUAD_AUTOG_<mate id> (gear) and SQUAD_AUTOL_<mate id> (away), 0 = the owner decides (the default), 1 = itself.
 --     Nothing sets them yet (no menu); they are named like every per-mate setting, so backups and co-op visits carry them.
 --   * perks: comforts a squad mate gets (3.3). xi.v2.member.perk(entity, name) -> true | false
---     Step 3: all fixed, ON for a squad mate ("Squadmate comforts"), OFF for everyone else. Step 5 makes them world
---     options with two presets. A name not on the list is false, with one line in the log.
+--     World options (step 5): the preset "Squadmate comforts" (all on) or "Normal rules" (all off), and a GM's setting
+--     per perk (M.worldOn). Always OFF for everyone who is not a squad mate's body. A name not on the list is false, with
+--     one line in the log.
 -- And where its settings live: xi.v2.member.settingsId(entity, leader) -> the id the leader's SQUAD_*_<id> settings for
 -- this member are stored under: a squad mate's card (squad_mate.id), so the card and the body read ONE set of
 -- settings (no copy between the mate id and the character id any more); otherwise as before (the character id, or the
@@ -48,9 +49,65 @@ M.PERKS =
     levelLimit    = true, -- never above your level
 }
 
--- (step 4) every perk off at once: a squad mate's body plays by the normal rules, like an invited bot. Used by the twin
--- tests (design 4.5.2, modules/custom/tests/test_v2_twins.lua); step 5 makes it the "Normal rules" preset of the world.
+-- (step 4) every perk off at once, whatever the world says: the twin tests (design 4.5.2, tests/test_v2_twins.lua)
 M.allOff = M.allOff or false
+
+-- (step 5) the perks are WORLD options (design 3.3). Two presets; the world's preset comes from the launcher
+-- (modules/custom/lua/perks_config.lua, written at every PLAY: { preset = 'comforts' | 'normal' }, read once when the
+-- server starts, so a change takes effect at the next PLAY as the other world rules do). A GM may set one perk apart
+-- from the preset (!recruit perk <name> on | off | preset): the server variable '[V2]Perk_<name>', 1 on, 2 off, 0 the
+-- preset. Without a config file the world is on "Squadmate comforts" (the suggested default).
+M.PRESETS =
+{
+    comforts = 'Squadmate comforts',
+    normal   = 'Normal rules',
+}
+M.CONFIG_PATH = M.CONFIG_PATH or 'modules/custom/lua/perks_config'
+M.PERK_VAR = '[V2]Perk_'
+
+local preset = nil
+
+M.preset = function()
+    if preset == nil then
+        local ok, cfg = pcall(require, M.CONFIG_PATH)
+        local want = ok and type(cfg) == 'table' and cfg.preset or nil
+        preset = M.PRESETS[want] and want or 'comforts'
+    end
+
+    return preset
+end
+
+-- (tests, and the GM command's "preset" answer) read the config file again
+M.reload = function()
+    preset = nil
+    package.loaded[M.CONFIG_PATH] = nil
+    return M.preset()
+end
+
+-- what a GM set for one perk: 'on' | 'off' | nil (the preset)
+M.override = function(name)
+    if type(GetServerVariable) ~= 'function' then
+        return nil
+    end
+
+    local ok, v = pcall(GetServerVariable, M.PERK_VAR .. tostring(name))
+    v = ok and tonumber(v) or 0
+    return (v == 1 and 'on') or (v == 2 and 'off') or nil
+end
+
+-- is this perk on in this world (for a squad mate's body)?
+M.worldOn = function(name)
+    if not M.PERKS[name] then
+        return false
+    end
+
+    local own = M.override(name)
+    if own ~= nil then
+        return own == 'on'
+    end
+
+    return M.preset() == 'comforts'
+end
 
 local warned = {}
 
@@ -167,7 +224,7 @@ M.perk = function(entity, name)
         return false
     end
 
-    if M.allOff then
+    if M.allOff or not M.worldOn(name) then
         return false
     end
 

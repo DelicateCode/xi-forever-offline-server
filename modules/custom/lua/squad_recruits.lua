@@ -54,6 +54,41 @@ local m = Module:new('squad_recruits')
 xi = xi or {}
 xi.recruits = xi.recruits or {}
 local R = xi.recruits
+local okMember, MEMBER = pcall(require, 'modules/custom/v2/member')
+
+-- xi.v2.member, or nil on a server without the V2 folder
+local function member()
+    local v2 = rawget(xi, 'v2')
+    local M = type(v2) == 'table' and v2.member or nil
+    if type(M) ~= 'table' and okMember and type(MEMBER) == 'table' then
+        M = MEMBER
+    end
+
+    return type(M) == 'table' and M or nil
+end
+
+-- (Squadmates V2 step 5, design 3.3) is this perk on for this body (the world's preset and a GM's setting,
+-- xi.v2.member)? A server without the V2 folder: on, as before the perks were options.
+local function perkOn(bot, name)
+    local M = member()
+    if not M or type(M.perk) ~= 'function' then
+        return true
+    end
+
+    return M.perk(bot, name) == true
+end
+
+R.perkOn = perkOn
+
+-- ... and in this world, for a place with no body at hand (a command's answer)
+local function perkWorld(name)
+    local M = member()
+    if not M or type(M.worldOn) ~= 'function' then
+        return true
+    end
+
+    return M.worldOn(name) == true
+end
 
 R.STATE_PATH   = R.STATE_PATH or 'modules/custom/lua/squad_recruits_state.lua'
 R.MAX_OWNED    = 18  -- recruits one character may have (your party still has six places); 9 until 2026-12-10, the owner: "we're upping it to 18"
@@ -540,6 +575,13 @@ local function heldAfterFall(bot, owner, e, t)
         return false
     end
 
+    -- (Squadmates V2 step 5) "Back after a fall" off: no squad wait and no call. It comes back as any bot player does,
+    -- once the bots' own wait at its Home Point is over ([Bot]BackAt, bots.lua: set when it homepoints), or with a Raise
+    -- where it fell.
+    if not perkOn(bot, 'callBack') then
+        return (tonumber(bot:getCharVar('[Bot]BackAt')) or 0) > t
+    end
+
     if fallWait(owner, e) ~= nil then
         bot:setCharVar('[Bot]BackAt', t + R.HOLD_STEP_S)
         return true
@@ -551,6 +593,8 @@ local function heldAfterFall(bot, owner, e, t)
 
     return false
 end
+
+R.heldAfterFall = heldAfterFall
 
 -----------------------------------
 -- (2026-12-11, recruits' bags; plan recruit-bags-s1-plan-2026-12-11.md) at world level 3 an enlisted mate's things are
@@ -1032,7 +1076,9 @@ local function learnSpells(bot, owner)
     end)
 
     pcall(function()
-        if type(GetSquadUnlocks) ~= 'function' or type(GetSpell) ~= 'function' then
+        -- (Squadmates V2 step 5) "Spells" off: what a bot player of its jobs and levels learns (above), not the
+        -- scrolls its squad learned
+        if type(GetSquadUnlocks) ~= 'function' or type(GetSpell) ~= 'function' or not perkOn(bot, 'spells') then
             return
         end
 
@@ -1076,11 +1122,35 @@ R.chargeFall = function(bot, e, r)
         return
     end
 
-    -- (the "keep its level" perk is on for every squad mate in step 3; step 5 decides "levels too" for it off)
-    local take = math.min(lost, exp)
-    SetSquadJob(mate.id, job, level, exp - take)
-    r.fell.charge = { job = job, level = level, rowExp = exp, taken = take,
-        bodyLevel = tonumber(bot:getJobLevel(job)) or 0, bodyExp = jobExp(bot, job) }
+    local charge = { job = job, level = level, rowExp = exp, bodyLevel = tonumber(bot:getJobLevel(job)) or 0,
+        bodyExp = jobExp(bot, job) }
+    if perkOn(bot, 'keepLevel') then
+        -- "Levels when it falls" on: never below the start of its level (Classic)
+        charge.taken = math.min(lost, exp)
+        SetSquadJob(mate.id, job, level, exp - charge.taken)
+    else
+        -- off (step 5): as a player, the whole loss, down a level when its exp in this level does not cover it (the
+        -- game's own rule, charutils DelExperiencePoints: never below level 1, and the exp of the level below is that
+        -- level's need minus what is still owed)
+        local newLevel, newExp, owed = level, exp - lost, 0
+        if newExp < 0 and level > 1 then
+            local okN, needed = pcall(GetSquadExpNeeded, level - 1)
+            needed = okN and tonumber(needed) or 0
+            newLevel, owed = level - 1, -newExp
+            newExp = math.max(0, needed - owed)
+        end
+
+        newExp = math.max(0, newExp)
+        charge.taken = lost
+        if newLevel == level then
+            charge.taken = math.min(lost, exp)
+        end
+
+        charge.toLevel, charge.toExp = newLevel, newExp
+        SetSquadJob(mate.id, job, newLevel, newExp)
+    end
+
+    r.fell.charge = charge
 end
 
 -- up again where it fell: the exp the Raise gave back on the character goes back to the row too
@@ -1115,6 +1185,16 @@ R.returnFall = function(bot, e, charge)
     local level, exp = rowLevel(mate, charge.job)
     if level == charge.level then
         SetSquadJob(mate.id, charge.job, level, math.min(charge.rowExp, exp + back))
+    elseif charge.toLevel ~= nil and level == charge.toLevel and level == charge.level - 1 then
+        -- (step 5, "Levels when it falls" off) it lost a level: what comes back may take it up again, never past where it was
+        local okN, needed = pcall(GetSquadExpNeeded, level)
+        needed = okN and tonumber(needed) or 0
+        local total = exp + back
+        if needed > 0 and total >= needed then
+            SetSquadJob(mate.id, charge.job, charge.level, math.min(charge.rowExp, total - needed))
+        else
+            SetSquadJob(mate.id, charge.job, level, total)
+        end
     end
 end
 -- The row and the character, brought together (at its log in, and when the row's jobs changed while it is out).
@@ -1122,7 +1202,10 @@ end
 local function applyRecord(bot, owner, e, mate)
     if e.built ~= 1 then
         applyJobs(bot, mate, true)
-        capSkills(bot, mate)
+        if perkOn(bot, 'maxSkills') then
+            capSkills(bot, mate) -- (step 5: "Skills" off, it starts with what it has and trains them)
+        end
+
         learnSpells(bot, owner)
         local wantLevel = math.max(1, (rowLevel(mate, mate.mjob)))
         if bot:getMainJob() == mate.mjob and bot:getMainLvl() == wantLevel then
@@ -1161,12 +1244,61 @@ local function applyRecord(bot, owner, e, mate)
     local changed = applyJobs(bot, mate, false)
     if changed then
         learnSpells(bot, owner)
-        if R.maxSkillsOn() then
+        if perkOn(bot, 'maxSkills') then
             pcall(R.maxSkills, bot) -- (the caps of its new level, laid over in memory: R.maxSkills)
         end
     end
 
     return remember(bot, e)
+end
+
+-- a town: a city zone (the capitals, Jeuno) or one with a Mog House menu (as bots_inventory.lua inTown)
+R.inTown = function(bot)
+    local okC, city = pcall(function()
+        return bit.band(bot:getZone():getTypeMask(), xi.zoneType.CITY) ~= 0
+    end)
+
+    if okC and city then
+        return true
+    end
+
+    local okM, moghouse = pcall(function()
+        return bot:canUseMisc(xi.zoneMisc.MOGMENU)
+    end)
+
+    return okM and moghouse == true
+end
+
+-- (Squadmates V2 step 5) "Changing jobs" off: a job change made on its card while it is out waits until it is in a
+-- town, as a player's (at its next log in it comes on the new jobs: it changed at home). Meanwhile the level of the job
+-- it is on follows its row. -> true while the change waits, and whether its jobs or levels were changed now
+local function jobsWait(bot, owner, e, mate)
+    if perkOn(bot, 'jobAnywhere') or R.inTown(bot) then
+        local r = run[bot:getID()]
+        if r then
+            r.jobTold = nil
+        end
+
+        return false, false
+    end
+
+    local moved = false
+    local okD, fallen = pcall(bot.isDead, bot)
+    local job = bot:getMainJob()
+    local level = rowLevel(mate, job)
+    if not bot:isEngaged() and not (okD and fallen) and level > 0 and level ~= (tonumber(bot:getMainLvl()) or 0) then
+        putJob(bot, job, level)
+        moved = remember(bot, e)
+    end
+
+    local r = run[bot:getID()] or {}
+    run[bot:getID()] = r
+    if owner and not r.jobTold then
+        r.jobTold = true
+        tell(owner, string.format('%s changes jobs the next time it is in a town.', e.name))
+    end
+
+    return true, moved
 end
 
 -- the record of an enlisted recruit that is online: nil when it is not one, else true when the saved entry changed
@@ -1209,7 +1341,16 @@ local function syncRecord(bot, owner, e, cache, why)
     -- at the next log in, not every minute. Never while it lies fallen: a Raise gives back part of what it lost first.
     local changed = false
     local mainLevel = rowLevel(mate, mate.mjob)
-    if why == 'apply' or (e.built == 1 and (bot:getMainJob() ~= mate.mjob or bot:getSubJob() ~= (tonumber(mate.sjob) or 0) or
+    local newJobs = bot:getMainJob() ~= mate.mjob or bot:getSubJob() ~= (tonumber(mate.sjob) or 0)
+    if why ~= 'apply' and e.built == 1 and newJobs then
+        local waits, moved = jobsWait(bot, owner, e, mate)
+        if waits then
+            changed = moved
+            newJobs, mainLevel = false, 0
+        end
+    end
+
+    if why == 'apply' or (e.built == 1 and (newJobs or
         (mainLevel > 0 and (tonumber(bot:getJobLevel(mate.mjob)) or 0) ~= mainLevel)))
     then
         local okD, fallen = pcall(bot.isDead, bot)
@@ -1252,7 +1393,20 @@ R.rebuild = function(bot)
 
     local owner = GetPlayerByID(e.owner)
     local mate, read = mateRow(e.owner, e.mate, nil)
-    if not owner or not read or not mate or rowLevel(mate, mate.mjob) == (tonumber(bot:getJobLevel(mate.mjob)) or 0) then
+    if not owner or not read or not mate then
+        return false
+    end
+
+    -- (step 5) a job change that waits for a town: only the level of the job it is on
+    local newJobs = bot:getMainJob() ~= mate.mjob or bot:getSubJob() ~= (tonumber(mate.sjob) or 0)
+    if newJobs then
+        local waits, moved = jobsWait(bot, owner, e, mate)
+        if waits then
+            return moved
+        end
+    end
+
+    if not newJobs and rowLevel(mate, mate.mjob) == (tonumber(bot:getJobLevel(mate.mjob)) or 0) then
         return false
     end
 
@@ -1533,12 +1687,28 @@ local function handGil(bot, owner, r)
     return gained
 end
 
+-- in its owner's party, at each pass: what it found and gained goes to its owner. (Squadmates V2 step 5) "Gil and
+-- drops" off: it keeps its share and takes part in the loot as any bot player (the world's loot option,
+-- bots_live_loot.lua). -> true when something was handed over
+R.handOver = function(id, bot, owner, r, gilSeen)
+    if not perkOn(bot, 'noShare') then
+        return false
+    end
+
+    pcall(passLoot, id, bot)
+    r.gil = gilSeen
+    local ok, gave = pcall(handGil, bot, owner, r)
+    return ok and (tonumber(gave) or 0) > 0
+end
+
 R.allowanceOn = function()
     return type(GetServerVariable) == 'function' and GetServerVariable(R.ALLOW_VAR) == 1
 end
 
+-- (Squadmates V2 step 5) the "Skills" perk of this world (design 3.3; !recruit perk maxSkills, or the old
+-- !recruit maxskills on | off, sets it apart from the preset). R.SKILLS_VAR is no longer read.
 R.maxSkillsOn = function()
-    return type(GetServerVariable) == 'function' and GetServerVariable(R.SKILLS_VAR) == 1
+    return perkWorld('maxSkills')
 end
 
 -- (Squadmates V2 step 3, design 3.3: "nothing a perk gives is written to the character") a map server with
@@ -1578,6 +1748,18 @@ R.maxSkills = maxSkills
 -- borrowed from the owner: level cap and quested weapon skills. True when the saved entry changed.
 -----------------------------------
 R.sync = function(bot, owner, e)
+    -- (Squadmates V2 step 5) "Limit breaks, quested weapon skills" off: nothing borrowed. What it borrowed goes back
+    -- (its level cap laid over in memory is its own again at its next log in: the database never had the owner's).
+    if not perkOn(bot, 'ownerProgress') then
+        local had = #(e.ws or {}) > 0
+        if had then
+            unborrow(bot, e)
+        end
+
+        local okSeen, seen = pcall(remember, bot, e)
+        return had or (okSeen and seen) or false
+    end
+
     pcall(function()
         local ownerCap, botCap = tonumber(owner:getLevelCap()) or 0, tonumber(bot:getLevelCap()) or 0
         if ownerCap > 0 then
@@ -1864,9 +2046,7 @@ local function step(id, e, list, t, cache)
         end
 
         r.tries = 0
-        pcall(passLoot, id, bot)
-        r.gil = gilSeen
-        pcall(handGil, bot, owner, r)
+        R.handOver(id, bot, owner, r, gilSeen)
         -- (2026-12-11) world level 3: its owner pays for its job supplies (squad_recruit_kit.lua K.allowance); that gil
         -- is not its earnings, so it is not handed back at the next look
         if R.kit and R.kit.allowance then
@@ -1884,7 +2064,7 @@ local function step(id, e, list, t, cache)
         if t >= (r.syncAt or 0) then
             r.syncAt = t + R.SYNC_EVERY
             local borrowed = R.sync(bot, owner, e)
-            if R.maxSkillsOn() then
+            if perkOn(bot, 'maxSkills') then
                 pcall(maxSkills, bot)
             end
 
@@ -2800,7 +2980,43 @@ R.panel = function(player)
         end
     end
 
+    -- (Squadmates V2 step 5) the world's perks: squadpanel:recperks|<comforts | normal | mixed>|<the perks that are on,
+    -- comma separated, or ->  (sent before recend; an older menu ignores it)
+    local perks = R.perksLine()
+    player:printToPlayer(string.format('squadpanel:recperks|%s|%s', perks.preset, perks.on))
     player:printToPlayer(string.format('squadpanel:recend|%d|%d', #ids, R.MAX_OWNED))
+end
+
+-- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
+-- list = { { name, on, own } } in the order of the design's table }
+R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare', 'noPlace',
+    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit' }
+R.perksLine = function()
+    local M = member()
+    local base = (type(M) == 'table' and type(M.preset) == 'function') and M.preset() or 'comforts'
+    local on, list, mixed = {}, {}, false
+    for _, name in ipairs(R.PERK_ORDER) do
+        local yes = perkWorld(name)
+        local own = (type(M) == 'table' and type(M.override) == 'function') and M.override(name) or nil
+        mixed = mixed or own ~= nil
+        list[#list + 1] = { name = name, on = yes, own = own }
+        if yes then
+            on[#on + 1] = name
+        end
+    end
+
+    return { preset = mixed and 'mixed' or base, base = base, on = #on > 0 and table.concat(on, ',') or '-', list = list }
+end
+
+-- (GM) one perk apart from the preset: 'on' | 'off' | 'preset'
+R.setPerk = function(name, want)
+    local M = member()
+    if type(M) ~= 'table' or not M.PERKS or not M.PERKS[name] or type(SetServerVariable) ~= 'function' then
+        return false
+    end
+
+    SetServerVariable(M.PERK_VAR .. name, (want == 'on' and 1) or (want == 'off' and 2) or 0)
+    return true
 end
 
 -----------------------------------
@@ -2881,16 +3097,43 @@ R.command = function(player, action, a1, a2, a3, a4)
         else
             tell(player, 'Enlisting squad mates is ' .. (R.enlistmentOn() and 'ON' or 'off') .. ' in this world (!recruit enlistment on | off, GM).')
         end
+    elseif action == 'perks' or action == 'perk' then
+        -- (Squadmates V2 step 5) the world's perks (design 3.3): the preset from the launcher, and a GM's own setting
+        local names = {}
+        for _, name in ipairs(R.PERK_ORDER) do
+            names[string.lower(name)] = name
+        end
+
+        local name = names[string.lower(tostring(a1 or ''))]
+        local want = string.lower(tostring(a2 or ''))
+        if name and (want == 'on' or want == 'off' or want == 'preset') then
+            if not isGM(player) then
+                tell(player, 'Only a GM can set a perk apart from the world\'s preset (the launcher chooses the preset).')
+            elseif R.setPerk(name, want) then
+                tell(player, string.format('The perk %s is %s in this world.', name,
+                    want == 'preset' and ('back to the preset: ' .. (perkWorld(name) and 'ON' or 'off')) or (want == 'on' and 'ON' or 'off')))
+            end
+        else
+            local p = R.perksLine()
+            local titles = { comforts = 'Squadmate comforts', normal = 'Normal rules', mixed = 'set by a GM' }
+            tell(player, string.format('Perks in this world: %s (preset from the launcher: %s).', titles[p.preset], titles[p.base]))
+            local parts = {}
+            for _, row in ipairs(p.list) do
+                parts[#parts + 1] = string.format('%s %s%s', row.name, row.on and 'ON' or 'off', row.own and '*' or '')
+            end
+
+            tell(player, table.concat(parts, ', ') .. '. (* set by a GM: !recruit perk <name> on | off | preset)')
+        end
     elseif action == 'maxskills' then
+        -- (step 5) the "Skills" perk, as !recruit perk maxSkills on | off
         local want = string.lower(tostring(a1 or ''))
         if (want == 'on' or want == 'off') and not isGM(player) then
             tell(player, 'Only a GM can switch max skills for recruits on or off.')
-        elseif (want == 'on' or want == 'off') and type(SetServerVariable) == 'function' then
-            SetServerVariable(R.SKILLS_VAR, want == 'on' and 1 or 0)
+        elseif (want == 'on' or want == 'off') and R.setPerk('maxSkills', want) then
             tell(player, want == 'on' and 'Max skills for recruits is ON in this world: their skills are raised to their caps within a minute.'
                 or 'Max skills for recruits is off in this world: they skill up as players do (what they have, they keep).')
         else
-            tell(player, 'Max skills for recruits is ' .. (R.maxSkillsOn() and 'ON' or 'off') .. ' in this world (!recruit maxskills on | off, GM).')
+            tell(player, 'Max skills for recruits is ' .. (R.maxSkillsOn() and 'ON' or 'off') .. ' in this world (the perk maxSkills: !recruit perks).')
         end
     elseif action == 'allowance' then
         -- (2026-12-11, the owner: D3) off by default: at level 3 a recruit uses what you put in its bags

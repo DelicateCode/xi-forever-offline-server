@@ -583,6 +583,17 @@ end
 local told = {} -- [bot id] = true: its owner was told once that its bag is full
 local dressed = {} -- [bot id] = true: the mate has an outfit for its job, so the bots' own dressing keeps off
 
+-- (Squadmates V2 step 5, design 3.3) the "Gear" perk: one collection worn by many (issued copies). Off: one item, one
+-- wearer, as at level 3: nothing is issued, what was issued goes back, and it wears what it carries.
+K.sharedGear = function(bot)
+    local v2 = rawget(xi, 'v2')
+    if type(v2) ~= 'table' or type(v2.member) ~= 'table' or type(v2.member.perk) ~= 'function' then
+        return true -- (a server without the V2 folder: as before)
+    end
+
+    return v2.member.perk(bot, 'sharedGear') == true
+end
+
 -- after its row was put on it (why 'apply': its log in or a job change) and at each look ('sync')
 K.pass = function(bot, owner, e, mate, why)
     local id = bot:getID()
@@ -592,8 +603,9 @@ K.pass = function(bot, owner, e, mate, why)
     end
 
     bot:setLocalVar('[Recruit]KitVars', 1)
-    -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header)
-    if K.levelThree() then
+    -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header). (Squadmates V2
+    -- step 5) the same with the "Gear" perk off, at any level.
+    if K.levelThree() or not K.sharedGear(bot) then
         local okE, engaged = pcall(bot.isEngaged, bot)
         if not owned(bot) then
             dressed[id] = false

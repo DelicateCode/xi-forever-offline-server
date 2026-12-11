@@ -108,6 +108,19 @@ do
     check(differ == 13, string.format('api: with the perks on all 13 perks answer otherwise for a squad mate (%d): the twin tells them apart', differ))
 end
 
+-- (step 5) the world on the preset "Normal rules": a squad mate's body answers as with every perk off
+do
+    local aB, aM = api('normal')
+    local same = 0
+    for k, v in pairs(aB) do
+        if k:match('^perk%.') and aM[k] == v and v == 'false' then
+            same = same + 1
+        end
+    end
+
+    check(same == 13, string.format('api: Normal rules: all 13 perks off for a squad mate, as for an invited bot (%d)', same))
+end
+
 -- 2. the behaviour tests, twice each
 local differences = {}
 local reached = { cardOf = 0, heldBy = 0, settingsId = 0, control = 0, perk = 0 }

@@ -48,7 +48,13 @@ package.preload['modules/custom/v2/member'] = function()
     xi = xi or {}
     local M = assert(loadfile(ROOT .. '/modules/custom/v2/member.lua'))()
     asked.loaded = asked.loaded + 1
-    M.allOff = (rawget(_G, 'V2_TWIN_PERKS') ~= 'on')
+    -- 'off' every perk off (allOff), 'on' the world's default preset, 'normal' the world on the preset "Normal rules"
+    local perks = rawget(_G, 'V2_TWIN_PERKS') or 'off'
+    M.allOff = (perks == 'off')
+    if perks == 'normal' and M.CONFIG_PATH then
+        package.preload[M.CONFIG_PATH] = function() return { preset = 'normal' } end
+        M.reload()
+    end
     if MODE == 'mate' then
         local function idOf(entity)
             if type(entity) == 'number' then
