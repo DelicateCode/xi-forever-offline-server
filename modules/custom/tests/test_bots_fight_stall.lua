@@ -150,6 +150,44 @@ do
     check(w.printed[1] and w.printed[1]:find('Bot7 gives up its fight', 1, true) ~= nil, 'its line names the bot alone', w.printed[1])
 end
 
+-- 6. no percent sign in its line (the server's logger drops a printed line that has one: the 13:40 session lost all 66)
+do
+    local w = world()
+    local party = { member(1, true), member(2, true) }
+    local h, mob = { phase = 'fight', target = 900 }, monster(900, 87)
+    w.H.fightStall(party[1], {}, h, party, mob, 0)
+    w.H.fightStall(party[1], {}, h, party, mob, w.H.FIGHT_STALL)
+    check(w.printed[1] and not w.printed[1]:find('%', 1, true), 'the give-up line has no percent sign', w.printed[1])
+    check(w.printed[1] and w.printed[1]:find('still at 87 of 100', 1, true) ~= nil, 'it still says how much HP is left', w.printed[1])
+end
+
+-- 7. H.leaderFight (the 13:40 session: a leader that stays back to cast pulled, and its melee never joined in)
+check(hunt:find('or (leader:isEngaged() and leader:getTarget()) or H.leaderFight(lh) or partyFoe or nil', 1, true) ~= nil,
+    "a member takes the leader's fight target, engaged or not")
+do
+    local la = assert(hunt:find('\nfunction H%.leaderFight%(', 1), 'H.leaderFight not found')
+    local _, lb = hunt:find('\nend\n', la)
+    local mobs = {}
+    local H2 = {}
+    assert((loadstring or load)('local H, GetMobByID = ...\n' .. hunt:sub(la, lb), '=bots_hunt.lua leaderFight'))(H2,
+        function(id) return mobs[id] end)
+    local function mob(alive, onSomeone)
+        return {
+            isAlive = function() return alive end,
+            getTarget = function() return onSomeone and {} or nil end,
+        }
+    end
+    mobs[900] = mob(true, true)
+    mobs[901] = mob(true, false)
+    mobs[902] = mob(false, true)
+    check(H2.leaderFight({ phase = 'fight', target = 900 }) == mobs[900], 'the pull landed: the members fight it')
+    check(H2.leaderFight({ phase = 'fight', target = 901 }) == nil, 'not touched yet: the members wait')
+    check(H2.leaderFight({ phase = 'fight', target = 902 }) == nil, 'dead: nothing to fight')
+    check(H2.leaderFight({ phase = 'fight', target = 903 }) == nil, 'gone: nothing to fight')
+    check(H2.leaderFight({ phase = 'rest', target = 900 }) == nil, 'the leader is not fighting: nothing')
+    check(H2.leaderFight(nil) == nil and H2.leaderFight({ phase = 'fight' }) == nil, 'no leader state, no target: nothing')
+end
+
 print(string.format('%d passed, %d failed', passed, failed))
 if failed > 0 then
     os.exit(1)
