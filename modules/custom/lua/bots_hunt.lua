@@ -3103,6 +3103,27 @@ end
 -- hitting it, since partyThreat takes such a monster up again at any camp in its reach. A bot alone ends its hunt.
 -- (A function of H, not a local: the main chunk is at Lua's 200-local limit, H.think at the 60-upvalue limit.)
 -- Returns true when it gave the fight up.
+-- (2026-12-11, the 15:22 session: 45 of 57 pull give-ups came after 13-18 s, the puller "0 nearer", a way there:
+-- the monster had walked off as the puller went for it, e.g. a Stink_Bats picked at 54 yalms was at 86. Each counted
+-- as "no way to it" (h.noWay, a camp given up after NO_WAY_MOVE of them) and was skipped 10 minutes.) The puller
+-- walked, and the monster is WANDER_FAR yalms or more from where it stood when it was picked: it wandered off. It is
+-- let go for WANDER_SKIP s only, and it says nothing about the camp.
+H.WANDER_FAR = 10
+H.WANDER_SKIP = 60
+function H.pullWandered(bot, h, target)
+    if not (h.pullMobAt and h.pullStartAt) then
+        return false
+    end
+
+    local m, b = target:getPos(), bot:getPos()
+    local function far(p, q, r)
+        local dx, dz = p.x - q.x, p.z - q.z
+        return dx * dx + dz * dz >= r * r
+    end
+
+    return far(m, h.pullMobAt, H.WANDER_FAR) and far(b, h.pullStartAt, 3)
+end
+
 -- (2026-12-11, the 13:40 session: Lorin's party gave up 9 fights in an hour with no kill) the monster the leader
 -- fights, once the pull landed (it is on someone). Members took the leader's target only when the leader was engaged,
 -- and a leader that stays back to cast (WHM, BLM, BRD, SMN, a RDM set to range) never is: the melee stood at camp
@@ -3562,7 +3583,11 @@ function H.think(bot, st)
             -- 40 s and it has not even been touched: no way to it (a ledge, a wall, water). Another one.
             if untouched and (stalled or t - h.fightAt >= 40) then
                 -- (2026-12-05) why, for the log: how far it got, and what the server says about the ground on each end
-                if h.pullPhase == 'out' then
+                local wandered = h.pullPhase == 'out' and H.pullWandered(bot, h, target)
+                if wandered then
+                    print(string.format('[bots] %s lets its pull of %s go after %d s: it wandered off (%.0f yalms away now, %.0f when picked)',
+                        bot:getName(), target:getName(), t - h.fightAt, dNow or 0, h.pullFrom or 0))
+                elseif h.pullPhase == 'out' then
                     local zone = bot:getZone()
                     local okR, reach = pcall(function()
                         return zone:canReach(bot:getPos(), target:getPos())
@@ -3577,7 +3602,7 @@ function H.think(bot, st)
 
                 h.pullBest, h.pullBestAt = nil, nil
                 h.skip = h.skip or {}
-                h.skip[h.target] = t + 600
+                h.skip[h.target] = t + (wandered and H.WANDER_SKIP or 600)
                 claimed[h.target] = nil
                 if bot:isEngaged() then
                     BotAttackOff(id)
@@ -3585,6 +3610,7 @@ function H.think(bot, st)
 
                 BotStop(id)
                 h.target, h.attacking, h.fightAt, h.pullPhase, h.pullRanged = nil, nil, nil, nil, nil
+                h.pullMobAt, h.pullStartAt = nil, nil
                 h.phase = 'find'
                 -- (2026-12-05) NO_WAY_MOVE pulls in a row it could not get to: this camp is cut off, a camp elsewhere
                 -- (2026-12-06: and then further, H.noWayEscape)
@@ -3991,6 +4017,7 @@ function H.think(bot, st)
         h.fightAt = t
         h.pullBest, h.pullBestAt = nil, nil
         h.pullFrom = math.sqrt(d2(best:getPos(), bot:getPos()))
+        h.pullMobAt, h.pullStartAt = best:getPos(), bot:getPos() -- (H.pullWandered)
         h.pullPhase = (#party >= 2) and 'out' or nil
         h.pulls = (h.pulls or 0) + (h.pullPhase and 1 or 0)
         h.pullRanged = (h.pullPhase and (canShoot(bot) or canProvoke(bot, h) or pullSpell(bot) ~= nil)) or nil
