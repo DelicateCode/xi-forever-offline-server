@@ -2826,6 +2826,20 @@ R.matesOut = function(player)
     return names, chars
 end
 
+-- (2026-12-11, squad chat emotes) the squad's name for a recruit's character (as matesOut names it), or nil
+R.mateNameOf = function(botId)
+    if not ready() then
+        return nil
+    end
+
+    local e = load()[botId]
+    if e and (e.mate or 0) ~= 0 and e.out == 1 then
+        return (e.mn or '') ~= '' and e.mn or e.name
+    end
+
+    return nil
+end
+
 -- is this mate out as a recruit (called, on its way or with its owner)? For the Squads menu's mate list.
 R.mateOut = function(player, mate)
     if type(mate) ~= 'table' then

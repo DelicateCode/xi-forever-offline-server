@@ -245,6 +245,13 @@ function B.onParty(player, text, bots)
     end
 end
 
+-- (2026-12-11, the shared chat brain's emote reactions) you did an emote at a bot player: it may answer in party chat
+function B.onEmote(player, bot, verb)
+    if bot and verb and math.random() < 0.8 then
+        request(bot, player:getName(), 'party', string.format('(%s %s at you)', player:getName(), verb))
+    end
+end
+
 -- you said something in your bot linkshell: one member may answer
 function B.onLs(player, text, members)
     local lower = string.lower(text)

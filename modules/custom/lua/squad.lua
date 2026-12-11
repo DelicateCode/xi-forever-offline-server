@@ -2209,8 +2209,34 @@ local function skillchainCall(mob, target, skill)
         local effect = target:getStatusEffect(xi.effect.SKILLCHAIN)
         return effect and effect:getTier() or -1
     end)
-    if not ok or tier ~= 0 then
-        return -- (it closed one: the game itself says "Skillchain: ...")
+    if not ok or tier < 0 then
+        return
+    end
+
+    if tier > 0 then
+        -- (2026-12-11, the shared chat brain: skillchain callouts from templates, an idea from Squad Chatter) it closed one:
+        -- the game says "Skillchain: ..."; now and then a mate also calls what to burst with, once per chain
+        local okP, kind = pcall(function()
+            return target:getStatusEffect(xi.effect.SKILLCHAIN):getPower() -- (a closed chain's power is its type)
+        end)
+        local t = xi.skillchainType
+        local burst = {
+            [t.LIQUEFACTION] = { 'Liquefaction', 'Fire' }, [t.SCISSION] = { 'Scission', 'Stone' },
+            [t.REVERBERATION] = { 'Reverberation', 'Water' }, [t.DETONATION] = { 'Detonation', 'Aero' },
+            [t.INDURATION] = { 'Induration', 'Blizzard' }, [t.IMPACTION] = { 'Impaction', 'Thunder' },
+            [t.TRANSFIXION] = { 'Transfixion', 'Banish' }, [t.COMPRESSION] = { 'Compression', 'Bio or Drain' },
+            [t.FUSION] = { 'Fusion', 'Fire or Light' }, [t.FRAGMENTATION] = { 'Fragmentation', 'Thunder or Aero' },
+            [t.GRAVITATION] = { 'Gravitation', 'Stone or Dark' }, [t.DISTORTION] = { 'Distortion', 'Blizzard or Water' },
+            [t.LIGHT] = { 'Light', 'Fire, Thunder or Aero' }, [t.DARKNESS] = { 'Darkness', 'Blizzard, Water or Stone' },
+        }
+        local chain = okP and burst[kind]
+        local now = os.time()
+        if chain and now >= target:getLocalVar('SQUAD_SC_CALLED') and math.random() < 0.4 then
+            target:setLocalVar('SQUAD_SC_CALLED', now + 10)
+            campSay(player, mob, ({ '%s! Burst %s!', '%s! MB %s now!', 'Nice, %s! %s!' })[math.random(1, 3)]:format(chain[1], chain[2]))
+        end
+
+        return
     end
 
     local now = os.time()
@@ -11050,6 +11076,83 @@ end
 -- V1 BEGIN: zoning: the Trusts come back in the new area (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Zoning takes the Trusts away (the game's rule): the mates who were out come back by themselves in the new area, a
 -- moment after you arrive, without the call timer. Through your Mog House (no Trusts inside) they wait for the next area.
+-- (2026-12-11, the shared chat brain: emote reactions, an idea from Squad Chatter) you /wave, /bow, /cheer... at a squad
+-- mate (out as a Trust or as a recruit) or at a bot player in your party: the mate answers in party chat through the
+-- chat helper (EMOTE line), a bot player through its own chat; a friendly emote is often returned with the same one.
+do -- (in a block: squad.lua is at Lua's local limit, these names stay inside it)
+local EMOTE_VERBS =
+{
+    [xi.emote.POINT] = 'points', [xi.emote.BOW] = 'bows', [xi.emote.SALUTE] = 'salutes', [xi.emote.KNEEL] = 'kneels',
+    [xi.emote.LAUGH] = 'laughs', [xi.emote.CRY] = 'cries', [xi.emote.NO] = 'shakes their head', [xi.emote.YES] = 'nods',
+    [xi.emote.WAVE] = 'waves', [xi.emote.GOODBYE] = 'waves goodbye', [xi.emote.WELCOME] = 'welcomes you',
+    [xi.emote.JOY] = 'jumps for joy', [xi.emote.CHEER] = 'cheers', [xi.emote.CLAP] = 'claps', [xi.emote.PRAISE] = 'praises',
+    [xi.emote.SMILE] = 'smiles', [xi.emote.POKE] = 'pokes', [xi.emote.SLAP] = 'slaps', [xi.emote.SIGH] = 'sighs',
+    [xi.emote.COMFORT] = 'comforts', [xi.emote.SURPRISED] = 'looks surprised', [xi.emote.AMAZED] = 'looks amazed',
+    [xi.emote.STARE] = 'stares', [xi.emote.BLUSH] = 'blushes', [xi.emote.ANGRY] = 'gets angry', [xi.emote.DOZE] = 'dozes off',
+    [xi.emote.GRIN] = 'grins', [xi.emote.DANCE] = 'dances', [xi.emote.THINK] = 'thinks', [xi.emote.HURRAY] = 'shouts hurray',
+    [xi.emote.DOUBT] = 'looks doubtful', [xi.emote.SULK] = 'sulks', [xi.emote.HUH] = 'looks puzzled',
+}
+local EMOTE_RETURNED = { [xi.emote.WAVE] = true, [xi.emote.BOW] = true, [xi.emote.SALUTE] = true, [xi.emote.CHEER] = true,
+    [xi.emote.CLAP] = true, [xi.emote.GOODBYE] = true, [xi.emote.SMILE] = true, [xi.emote.DANCE] = true, [xi.emote.JOY] = true,
+    [xi.emote.HURRAY] = true, [xi.emote.YES] = true }
+local chatLastEmote = {}
+
+local function chatOnEmote(player, emoteId)
+    local verb = EMOTE_VERBS[emoteId]
+    local target = verb and player:getCursorTarget()
+    if not target or target:getID() == player:getID() then
+        return
+    end
+
+    local now = os.time()
+    if (chatLastEmote[target:getID()] or 0) + 8 > now then -- (one reaction per mate every few seconds)
+        return
+    end
+
+    local mateName
+    if target:getObjType() == xi.objType.TRUST and target:getLocalVar('SQUAD_ID') > 0 and xi.squad.mine(player, target) then
+        mateName = target:getPacketName()
+    elseif target:getObjType() == xi.objType.PC and BotIsBot and BotIsBot(target:getID()) then
+        local recruits = rawget(xi, 'recruits')
+        if recruits and recruits.mateNameOf then
+            local okR, name = pcall(recruits.mateNameOf, target:getID())
+            mateName = okR and name or nil
+        end
+
+        if not mateName then -- a bot player of your party
+            local party = false
+            for _, member in pairs(player:getParty() or {}) do
+                party = party or member:getID() == target:getID()
+            end
+
+            local okT, talk = pcall(require, 'modules/custom/lua/bots_chat')
+            if party and okT and type(talk) == 'table' and talk.onEmote then
+                chatLastEmote[target:getID()] = now
+                talk.onEmote(player, target, verb)
+                if EMOTE_RETURNED[emoteId] and math.random() < 0.6 then
+                    target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
+                end
+            end
+
+            return
+        end
+    end
+
+    if mateName then
+        chatLastEmote[target:getID()] = now
+        chatSend('EMOTE', verb, mateName)
+        if EMOTE_RETURNED[emoteId] and math.random() < 0.6 then
+            target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
+        end
+    end
+end
+
+m:addOverride('xi.player.onPlayerEmote', function(player, emoteId)
+    super(player, emoteId)
+    pcall(chatOnEmote, player, emoteId)
+end)
+end
+
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
 
