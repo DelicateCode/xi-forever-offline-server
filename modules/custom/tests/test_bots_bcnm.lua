@@ -162,6 +162,20 @@ local first = BF.target(me, field, plans.TREASURE_AND_TRIBULATIONS, run)
 arena = { mob(5, 'Small_Box', 50, false), mob(6, 'Large_Box', 1, true) }
 GetMobByID = function(id) for _, x in ipairs(arena) do if x:getID() == id then return x end end end
 check(BF.target(me, field, plans.TREASURE_AND_TRIBULATIONS, run):getID() == first:getID(), 'one monster only: it keeps to the box it took')
+-- (evening session) the party keeps the leader's monster until it falls, even when another of the kill order is nearer
+arena = { mob(11, 'Furies', 5, false), mob(12, 'Furies', 40, true), mob(13, 'Colo-colo', 1, true) }
+check(BF.target(me, field, plans.WINGS_OF_FURY, { lastTarget = 12 }):getID() == 12, 'members fight the leader\'s Furies, not the nearer one')
+arena = { mob(11, 'Furies', 5, false), mob(13, 'Colo-colo', 1, true) }
+check(BF.target(me, field, plans.WINGS_OF_FURY, { lastTarget = 12 }):getID() == 11, '... once it fell: the kill order again')
+-- resting at the circle: below 90 of HP, or of MP when it has MP
+local function body(hp, mp, maxMp)
+    return { getHPP = function() return hp end, getMPP = function() return mp end, getMaxMP = function() return maxMp end,
+             getName = function() return 'X' end }
+end
+check(BF.low(body(100, 100, 200)) == false, 'full: ready')
+check(BF.low(body(74, 100, 200)) == true, 'HP 74: it rests first (Rana went in at 74 and fell in 25 s)')
+check(BF.low(body(100, 60, 200)) == true, 'MP 60: it rests first (Garikric went in at 60 and ran dry in 30 s)')
+check(BF.low(body(95, 0, 0)) == false, 'a Warrior (no MP) at 95 HP: ready')
 check(BF.flat("Chahnameed's Stomach") == BF.flat('Chahnameeds_Stomach'), 'names compared letters and digits only')
 
 print(string.format('%d passed, %d failed', passed, failed))

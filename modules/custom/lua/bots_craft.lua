@@ -55,12 +55,15 @@ local PLAYER_SPACE  = 40
 
 local HELM_TYPES = { 'MINING', 'LOGGING', 'HARVESTING', 'EXCAVATION' }
 local HELM_NPC = { MINING = 'Mining_Point', LOGGING = 'Logging_Point', HARVESTING = 'Harvesting_Point', EXCAVATION = 'Excavation_Point' }
--- era gathering areas and the level a bot wants before going there
+-- era gathering areas and the level a bot wants before going there. (2026-12-11 evening session: 43 of 97 deaths of
+-- bots alone were gatherers, Lv15 miners among Lv25 Seeker Bats in the Maze of Shakhrami) The level: the zone's
+-- aggressive monsters (9 in 10 of their spawns, data/zones/*/mobs.yaml, not the night ones) + 3, at most 75; the two
+-- starting areas a little under theirs (Lv5-8 goblins in East Ronfaure, Lv5-6 Yagudo in West Sarutabaruta).
 local HELM_ZONES = {
-    MINING     = { { 172, 1 }, { 143, 12 }, { 142, 20 }, { 196, 22 }, { 11, 35 }, { 12, 45 }, { 205, 55 } },  -- Zeruhn, Palborough, Yughott, Gusgen, Oldton, Newton, Ifrit's
-    LOGGING    = { { 101, 1 }, { 140, 8 }, { 104, 15 }, { 118, 18 }, { 123, 30 }, { 124, 35 } },             -- East Ronfaure, Ghelsba, Jugner, Buburimu, Yuhtunga, Yhoator
-    HARVESTING = { { 115, 1 }, { 145, 12 }, { 123, 30 }, { 124, 35 } },                                       -- West Sarutabaruta, Giddeus, Yuhtunga, Yhoator (Pashhow has no points here)
-    EXCAVATION = { { 117, 8 }, { 198, 15 }, { 173, 25 } },                                                    -- Tahrongi, Maze of Shakhrami, Korroloka
+    MINING     = { { 172, 1 }, { 143, 26 }, { 142, 26 }, { 196, 41 }, { 11, 47 }, { 12, 75 }, { 205, 75 } },  -- Zeruhn (none), Palborough (23), Yughott (23), Gusgen (38), Oldton (44), Newton (79), Ifrit's (78)
+    LOGGING    = { { 101, 6 }, { 140, 16 }, { 118, 28 }, { 104, 29 }, { 123, 50 }, { 124, 58 } },           -- East Ronfaure (8), Ghelsba (13), Buburimu (25), Jugner (26), Yuhtunga (47), Yhoator (55)
+    HARVESTING = { { 115, 4 }, { 145, 21 }, { 123, 50 }, { 124, 58 } },                                       -- West Sarutabaruta (6), Giddeus (18), Yuhtunga, Yhoator (Pashhow has no points here)
+    EXCAVATION = { { 117, 18 }, { 198, 38 }, { 173, 40 } },                                                   -- Tahrongi (15), Maze of Shakhrami (35), Korroloka (37)
 }
 local HOME = { [0] = { 230, 231, 232 }, [1] = { 234, 235, 236 }, [2] = { 238, 239, 240, 241 } }
 
