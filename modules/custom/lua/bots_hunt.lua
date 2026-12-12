@@ -799,12 +799,76 @@ end
 -- the bot is there; roamers wander NODE_ROAM yalms from their spawn), within its notice range. Unsafe: one of them at
 -- the bot's level or over (even match and up), or NODE_GANG of them within NODE_GANG_UNDER levels under it (gangs:
 -- three Lv14 Quadav killed Lv17 miners). Returns nil (safe) or the reason ('Seeker_Bats Lv25').
+-- (2026-12-12, the 15:58 session: Bogy Lv28-29, a night ghost, killed 27 bots at the camps of Lv17-22 parties that
+-- chose them in the day; a hunt lasts 30-90 min, more than a Vana'diel day. Meli: "The fix number 2 should be taken into
+-- account yes") the monsters that spawn only at night or in the evening (bots_night_data.lua, from the zone files:
+-- where they spawn, their levels). They count from NIGHT_AHEAD Vana'diel hours before their time (2.4 min each): the
+-- camp choice leaves their spots out, the camp watch moves a party away before they come, a gatherer leaves its point.
+-- NIGHT_NEAR: their spawn area's middle to the spot (they roam their area, and notice from there).
+H.NIGHT_AHEAD = 2
+H.NIGHT_NEAR = 80
+function H.nightNow(ahead)
+    local ok, hour = pcall(VanadielHour)
+    if not ok or type(hour) ~= 'number' then
+        return { at_night = false, at_evening = false }
+    end
+
+    local a = ahead or H.NIGHT_AHEAD
+    local function within(from, to) -- [from, to) around midnight, from `a` hours earlier
+        local h = (hour + a) % 24
+        return hour >= from - a or hour < to or h >= from or h < to
+    end
+
+    return { at_night = within(20, 4), at_evening = within(18, 6) }
+end
+
+-- the night / evening monsters of `zoneId` up now (or within NIGHT_AHEAD) of level `minLvl` and over: { {x, z, lo, hi, name, when} }
+function H.nightStrong(zoneId, minLvl, time)
+    if H.nightData == nil then
+        local ok, d = pcall(require, 'modules/custom/lua/bots_night_data')
+        H.nightData = (ok and type(d) == 'table') and d or false
+    end
+
+    local out = {}
+    local list = H.nightData and H.nightData[zoneId]
+    if not list then
+        return out
+    end
+
+    time = time or H.nightNow()
+    for _, n in ipairs(list) do
+        if time[n[6]] and n[4] >= minLvl then
+            out[#out + 1] = n
+        end
+    end
+
+    return out
+end
+
+-- one of them near `pos` (nil: none): 'Bogy Lv28-29 (at night)'
+function H.nightRisk(zoneId, pos, minLvl, time)
+    for _, n in ipairs(H.nightStrong(zoneId, minLvl, time)) do
+        if (n[1] - pos.x) ^ 2 + (n[2] - pos.z) ^ 2 <= H.NIGHT_NEAR * H.NIGHT_NEAR then
+            return string.format('%s Lv%d-%d (%s)', n[5], n[3], n[4], n[6] == 'at_night' and 'at night' or 'in the evening')
+        end
+    end
+
+    return nil
+end
+
 H.NODE_ROAM = 15
 H.NODE_GANG = 3
 H.NODE_GANG_UNDER = 3
 function H.nodeRisk(zone, pos, lvl)
     if not senses or not zone or not pos then
         return nil
+    end
+
+    local okN, night = pcall(function()
+        return H.nightRisk(zone:getID(), pos, lvl)
+    end)
+    if okN and night then
+        return night
     end
 
     local okM, mobs = pcall(mobsOf, zone)
@@ -1261,6 +1325,11 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
                 end)
                 strong[#strong + 1] = { p = m:getPos(), sp = okP and type(sp) == 'table' and sp.x ~= nil and sp or nil, r2 = r * r }
             end
+        end
+
+        -- (2026-12-12) and the night ones, from NIGHT_AHEAD before their time (H.nightStrong)
+        for _, n in ipairs(H.nightStrong(zoneId, lvl + over)) do
+            strong[#strong + 1] = { p = { x = n[1], y = 0, z = n[2] }, r2 = H.NIGHT_NEAR * H.NIGHT_NEAR }
         end
     end
 
@@ -2189,6 +2258,30 @@ local function campDanger(bot, h, party, t)
     local probe = senses.probe(party) or bot
     local plvl = probe:getMainLvl()
     local zone = bot:getZone()
+    -- (2026-12-12) night monsters far too strong about to spawn by the camp: a camp away from them, before they come
+    if t >= (h.nightAt or 0) then
+        h.nightAt = t + 30
+        local night = H.nightRisk(bot:getZoneID(), h.camp, plvl + (DANGER_LEVELS[#party] or 5))
+        if night then
+            local lvlN = math.min(bot:getMainLvl(), h.huntLvl or 99)
+            local campN = findCamp(bot:getZoneID(), lvlN, #party >= 3 and #party or nil, probe, nil, bot:getPos(), H.partyLevels(party, h))
+            if campN and not H.nightRisk(bot:getZoneID(), campN, plvl + (DANGER_LEVELS[#party] or 5)) then
+                print(string.format("[bots] %s%s moves camp before nightfall: %s spawns near it (the party's weakest is Lv%d)",
+                    bot:getName(), #party > 1 and "'s party" or '', night, plvl))
+                h.camp, h.phase, h.safeWalk, h.safeWalkAt, h.campMovedAt = campN, 'find', nil, 0, t
+                BotHeal(bot:getID(), false)
+                walkSafe(bot, h, campN)
+                return true
+            end
+
+            if not h.nightNoted then
+                h.nightNoted = true
+                print(string.format("[bots] %s%s would move camp before nightfall (%s), but finds no camp clear of it here",
+                    bot:getName(), #party > 1 and "'s party" or '', night))
+            end
+        end
+    end
+
     local ok, near = pcall(senses.watchers, h.camp, mobsOf(zone), probe, nil, DANGER_MARGIN)
     if not ok then
         return false
@@ -2749,7 +2842,26 @@ end
 
 local REST_MAX = 5 * 60 -- seconds: a party rest never lasts longer (a member that cannot get there does not hold it)
 
+-- (2026-12-12, Meli: "A bot should heal way more if it is alone. Even 100% would be fine") the 12:12 session: Lv5-9
+-- bots alone pulled again 2-3 s after a kill at 57-67% HP (the party rule below: rest only under 55%), two of them won
+-- against a Forest Funguar and died to its poison right after; 87 of the 132 deaths of bots alone were Lv5-9. Alone (a
+-- party of one, its pet aside): it rests under SOLO_REST_BELOW of its HP or MP, up to full, and while it is poisoned (no
+-- pull before the poison wears off: resting outheals it).
+H.SOLO_REST_BELOW = 95
+H.SOLO_REST_UNTIL = 100
+function H.poisoned(m)
+    local ok, yes = pcall(function()
+        return m:hasStatusEffect(xi.effect.POISON)
+    end)
+    return ok and yes == true
+end
+
 local function needsRest(bot, list)
+    if #list == 1 then
+        local m = list[1]
+        return m:getHPP() < H.SOLO_REST_BELOW or (H.usesMP(m) and m:getMPP() < H.SOLO_REST_BELOW) or H.poisoned(m)
+    end
+
     for _, m in ipairs(list) do
         if
             m:getHPP() < REST_BELOW_HP or
@@ -2763,6 +2875,11 @@ local function needsRest(bot, list)
 end
 
 local function rested(list)
+    if #list == 1 then
+        local m = list[1]
+        return m:getHPP() >= H.SOLO_REST_UNTIL and (not H.usesMP(m) or m:getMPP() >= H.SOLO_REST_UNTIL) and not H.poisoned(m)
+    end
+
     for _, m in ipairs(list) do
         if
             m:getHPP() < REST_UNTIL_HP or
@@ -2774,6 +2891,8 @@ local function rested(list)
 
     return true
 end
+
+H.needsRest, H.rested = needsRest, rested
 
 -- (2026-12-04) a mage with nothing to shoot pulls with a spell from range, as players did (Dia, Stone, Banish)
 local PULL_SPELLS = { 'dia', 'stone', 'banish' }
