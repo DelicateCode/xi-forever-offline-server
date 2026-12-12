@@ -23,8 +23,10 @@ Plates x12 (500), 66049 Dartorgor's Coif, 131585 Lamia No.3's Garland, 197121 Ca
 | Abhrem, Idjham, Biwhal, Whashai | Soul Reflector Manager: soul plate and ice crystal into a reflector | ? | chat lines, `lua/pankration_reflectors.lua` |
 | Kadjayhal, Ghalizham, Wharoub, Zhashdi | official soul screener: reflector into an official one | ? | chat lines |
 | Bebo Jhatabia, Masya Rhaliduva, Saco Alyahka, Vyki Parabuji | reflector forger (a guess: no source names the forgers) | ? | chat lines, `!pitname` |
-| Kaheema, Rayeewa, Tadeewa, Salyadh | Battlecage Registrar | ? | silent (phase 2) |
-| Kanawawa, Kumumu, Nalpupu, Niwawa | cage teleporter | ? | silent (phase 2) |
+| Kaheema | Battlecage Registrar, Annihilation | ? | chat lines: trade the official reflector to sign up, talk to confirm (phase 2) |
+| Rayeewa, Tadeewa, Salyadh | Battlecage Registrar | ? | silent |
+| Kanawawa | cage teleporter, Annihilation | ? | chat lines: starts the match (phase 2) |
+| Kumumu, Nalpupu, Niwawa | cage teleporter | ? | silent |
 
 ## How to map an event in game
 

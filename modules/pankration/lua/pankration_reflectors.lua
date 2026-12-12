@@ -121,6 +121,11 @@ local function reportProbe(player, csid, option, step)
     end
 end
 
+-- The match module's officers (pankration_match.lua) use these too.
+xi.pankration.enumName    = enumName
+xi.pankration.startProbe  = startProbe
+xi.pankration.reportProbe = reportProbe
+
 local function addProbeEvents(name)
     m:addOverride(string.format('xi.zones.The_Colosseum.npcs.%s.onEventUpdate', name), function(player, csid, option, npc)
         reportProbe(player, csid, option, 'update')
