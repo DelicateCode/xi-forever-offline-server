@@ -249,6 +249,9 @@ custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
 # Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
 custom/sql/all_jobs_crossbow.sql
+# 44 weapons below level 75 whose added effect did nothing (2026-12-12): the SQL marks them, the Lua has the effects
+custom/sql/weapon_added_effects.sql
+custom/lua/weapon_added_effects.lua
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua
