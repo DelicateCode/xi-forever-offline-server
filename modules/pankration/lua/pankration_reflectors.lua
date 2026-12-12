@@ -9,6 +9,8 @@
 -- Not retail yet: the managers, screeners and forgers speak in chat lines, not their retail scenes and menus, because
 -- the Pit's event IDs and menus are not decoded (see modules/pankration/EVENTS.md). !pitevent maps them in game.
 -- Which NPCs forge is a guess: the four with Hume names, one per cage (no source names them).
+-- Phase 4: a screener also teaches a soul plate's feral skill to the official reflector traded with it, and the
+-- forger's readout lists the skills (pankration_skills.lua).
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -32,7 +34,7 @@ xi.pankration.ENGLISH_NAMES = 31
 -- The highest raw temperament and aggressiveness (4 bits each).
 xi.pankration.MAX_TEMPER = 15
 
--- Feral skill slots 1-5 are equipped, 6 and 7 innate.
+-- Feral skill slots 1-5 are equipped, 6 is the innate skill and 7 the extra slot (pankration_skills.lua).
 xi.pankration.FERAL_SLOTS  = 7
 xi.pankration.INNATE_SLOT  = 6
 
@@ -219,9 +221,17 @@ end
 -- Official soul screeners: a Soul Reflector into an Official Soul Reflector
 -----------------------------------
 local function screenerTrade(player, npc, trade)
+    -- A soul plate with the official reflector teaches the plate's feral skill (pankration_skills.lua).
+    local plateSlot    = tradedSlot(trade, xi.item.SOUL_PLATE)
+    local officialSlot = tradedSlot(trade, xi.item.OFFICIAL_SOUL_REFLECTOR)
+    if plateSlot and officialSlot and trade:getItemCount() == 2 then
+        xi.pankration.teachSkill(player, npc, trade, plateSlot, officialSlot)
+        return
+    end
+
     local slot = tradedSlot(trade, xi.item.SOUL_REFLECTOR)
     if not slot or trade:getItemCount() ~= 1 then
-        say(player, npc, 'Hand me a single soul reflector to inspect.')
+        say(player, npc, 'Hand me a single soul reflector to inspect, or a soul plate with your official reflector to teach its skill.')
         return
     end
 
@@ -262,7 +272,7 @@ for _, name in ipairs(xi.pankration.screeners) do
             return
         end
 
-        say(player, npc, 'Only official soul reflectors may enter the Pit. Hand me a soul reflector and I will inspect it.')
+        say(player, npc, string.format('Only official soul reflectors may enter the Pit. Hand me a soul reflector and I will inspect it. Hand me a soul plate with your official reflector, and for %d jetton your monster learns the plate\'s skill.', xi.pankration.TEACH_JETTONS))
     end)
 
     m:addOverride(string.format('xi.zones.The_Colosseum.npcs.%s.onTrade', name), screenerTrade)
@@ -286,13 +296,6 @@ xi.pankration.describeReflector = function(data)
             enumName(xi.pankration.aggressiveness, math.floor(data.aggressiveness / 2))),
     }
 
-    for slot, skill in ipairs(data.feralSkills or {}) do
-        if skill.skillId > 0 then
-            local kind = slot >= xi.pankration.INNATE_SLOT and 'Innate' or 'Equipped'
-            table.insert(lines, string.format('%s: %s, skill level %d.', kind, enumName(xi.pankration.feralSkill, skill.skillId), skill.level))
-        end
-    end
-
     return lines
 end
 
@@ -303,7 +306,12 @@ local function forgerTrade(player, npc, trade)
         return
     end
 
-    for _, line in ipairs(xi.pankration.describeReflector(trade:getItem(slot):getExData())) do
+    local data = trade:getItem(slot):getExData()
+    for _, line in ipairs(xi.pankration.describeReflector(data)) do
+        say(player, npc, line)
+    end
+
+    for _, line in ipairs(xi.pankration.skillLines(player, data)) do
         say(player, npc, line)
     end
 

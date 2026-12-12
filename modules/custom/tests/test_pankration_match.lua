@@ -14,7 +14,7 @@ xi = {
     item = { SOUL_PLATE = 2477, SOUL_REFLECTOR = 2478, OFFICIAL_SOUL_REFLECTOR = OFFICIAL, ICE_CRYSTAL = 4097 },
     zone = { THE_COLOSSEUM = COLOSSEUM },
     msg = { channel = { SAY = 0, SYSTEM_3 = 29 } },
-    mobMod = { SKILL_LIST = 1, NO_DROPS = 2, NO_AGGRO = 3, NO_LINK = 4 },
+    mobMod = { SKILL_LIST = 1, NO_DROPS = 2, NO_AGGRO = 3, NO_LINK = 4, ADD_EFFECT = 45 },
     roamFlag = { SCRIPTED = 512 },
     allegiance = { MOB = MOB_SIDE, PLAYER = PLAYER_SIDE },
     action = { category = { NONE = 0, MAGIC_CASTING = 30, MOBABILITY_USING = 34 } },
@@ -22,6 +22,7 @@ xi = {
     module = {},
 }
 dofile(SERVER .. '/scripts/enum/pankration.lua')
+dofile(SERVER .. '/scripts/data/pankration.lua')
 xi.pankration.prohibitedFamilies = {}
 zones = { [COLOSSEUM] = { text = { ITEM_OBTAINED = 6395 } } }
 
@@ -37,7 +38,7 @@ package.preload['modules/module_utils'] = function()
 end
 
 -- The folder's files, in the order the module loader reads them.
-for _, file in ipairs({ 'pankration_data', 'pankration_door', 'pankration_match', 'pankration_orders', 'pankration_pools', 'pankration_reflectors' }) do
+for _, file in ipairs({ 'pankration_data', 'pankration_door', 'pankration_match', 'pankration_orders', 'pankration_pools', 'pankration_reflectors', 'pankration_skills' }) do
     if file ~= 'pankration_door' then
         dofile(string.format('%s/modules/pankration/lua/%s.lua', SERVER, file))
     end

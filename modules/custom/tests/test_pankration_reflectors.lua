@@ -31,7 +31,12 @@ package.preload['modules/module_utils'] = function()
     return true
 end
 
+dofile(SERVER .. '/scripts/data/pankration.lua')
+xi.pankration.PIT_MONSTER = 'Pit_Monster'
+xi.pankration.matches = {}
 dofile(SERVER .. '/modules/pankration/lua/pankration_reflectors.lua')
+-- The forger's readout lists the skills with phase 4's !pitskills lines.
+dofile(SERVER .. '/modules/pankration/lua/pankration_skills.lua')
 
 local function call(target, ...)
     local fn = assert(overrides[target], 'no override for ' .. target)
@@ -55,6 +60,7 @@ local function newPlayer(opts)
         if name then table.insert(self.said, { name, text }) else table.insert(self.lines, text) end
     end
     p.getFreeSlotsCount = function(self) return self.free end
+    p.getCharVar = function(self) return 0 end
     p.addItem = function(self, t)
         if self.free == 0 or (t.id == OFFICIAL and self:hasItem(OFFICIAL)) then return nil end
         local item = newItem(t.id)
@@ -140,12 +146,13 @@ check(not p.traded and #p.items == 0, 'an empty reflector fails')
 -- Forger: data, and !pitname
 p = newPlayer()
 local official = newItem(OFFICIAL, { poolId = 321, nameFirst = 1, nameLast = 1, level = 4, discipline = 40, temperament = 12, aggressiveness = 3,
-    feralSkills = { { skillId = 0, level = 0 }, { skillId = 0, level = 0 }, { skillId = 0, level = 0 }, { skillId = 0, level = 0 }, { skillId = 0, level = 0 }, { skillId = 1, level = 4 }, { skillId = 0, level = 0 } } })
+    feralSkills = { { skillId = 0, level = 0 }, { skillId = 0, level = 0 }, { skillId = 0, level = 0 }, { skillId = 0, level = 0 }, { skillId = 0, level = 0 }, { skillId = 149, level = 4 }, { skillId = 0, level = 0 } } })
 call('xi.zones.The_Colosseum.npcs.Bebo_Jhatabia.onTrade', p, npc, newTrade({ { OFFICIAL, official } }))
 check(not p.traded, 'showing the reflector does not take it')
 check(p.said[1][2]:find('^Bloody Beast, level 4'), 'name and level: ' .. tostring(p.said[1] and p.said[1][2]))
 check(p.said[2][2]:find('Discipline: Low') and p.said[2][2]:find('Very Wild') and p.said[2][2]:find('Very Defensive'), 'discipline and temper: ' .. tostring(p.said[2] and p.said[2][2]))
-check(p.said[3] and p.said[3][2]:find('^Innate: ') and p.said[3][2]:find('skill level 4'), 'innate skill line: ' .. tostring(p.said[3] and p.said[3][2]))
+check(p.said[3] and p.said[3][2] == 'Innate: Str Bonus, level 4.', 'innate skill line: ' .. tostring(p.said[3] and p.said[3][2]))
+check(p.said[4] and p.said[4][2] == 'Feral points: 0 of 48 used, across 5 skill slots.', 'feral points line: ' .. tostring(p.said[4] and p.said[4][2]))
 
 local pitname = assert(commands.pitname, '!pitname registered')
 p = newPlayer()

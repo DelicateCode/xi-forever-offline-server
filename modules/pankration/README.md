@@ -69,14 +69,39 @@ September 11, 2007 update, so it is in this server's era. On by default.
   - Not yet: retail's order scene (the tubes use a menu), a tame monster picking a stun or a defensive move to
     answer with (it uses whatever move it would have used).
 
+## Phase 4: feral skills
+
+- `lua/pankration_skills.lua`:
+  - Teaching (retail): trade a soul plate and your official reflector to an official soul screener (Kadjayhal or
+    any cage's screener). For 1 jetton your monster learns the plate's skill in the first free slot, and the plate is
+    used up. Refused, with the reason, during a match, for a skill it already knows, with no free slot, or past its
+    feral points.
+  - Feral points: each skill costs its retail amount (5 to 70). Your monster holds 40 plus 2 per level (42 at level
+    1, 140 at 50); the innate skill costs nothing. Not retail (unpublished), so ours, and the same for every family.
+  - Skills work in your matches: stat, attack, defense, magic and resistance skills add mods, instant skills are up
+    for the whole round, and added effect skills (poison, paralysis, drain, fire damage and so on) land on your
+    monster's hits. All come off at the gong.
+  - Leveling (retail): a skill that levels gains one a match, up to 50. Skills with a number in the name (STR +25),
+    job, resist, scroll, dice and tool skills don't level. A skill works at half strength at level 0 and full at 50
+    (ours). A taught skill starts at the plate's level (the captured monster's level / 10).
+  - `!pitskills` lists your monster's skills, feral points and slots. `!pitskills remove <slot>`, by a screener and
+    outside a match, removes one after a yes. The innate skill stays.
+  - Pit service: `!pitslot`, by Zandjarl, buys the extra slot (slot 7) for 5,000 jettons, once, for every monster you
+    raise (not retail: ours).
+  - Not retail (unpublished), so ours: the feral point formula, every effect's size, the 50% to 100% scaling, the
+    extra slot's price. Dia and Bio attacks lower defense and attack. All are values at the top of the file.
+  - Not yet: job, scroll, dice and tool skills (they can be taught and listed, and say they do nothing yet), skills
+    on the computer's monster, skill rings.
+
 Nothing in the core scripts changes, and no C++ or SQL: a server restart is enough. The Pit's NPCs (the speaking
 tubes too) have no core script, so the module makes the tables the map server reads for them.
 
 Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_reflectors.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_match.lua <server root>`,
-`luajit modules/custom/tests/test_pankration_orders.lua <server root>` and
-`luajit modules/custom/tests/test_pankration_shop.lua <server root>`.
+`luajit modules/custom/tests/test_pankration_orders.lua <server root>`,
+`luajit modules/custom/tests/test_pankration_shop.lua <server root>` and
+`luajit modules/custom/tests/test_pankration_skills.lua <server root>`.
 
 ## Zandjarl's own wares (the plan's phase 2 prizes)
 

@@ -8,7 +8,8 @@
 -- Not retail yet: the officers speak in chat lines, not their retail scenes and menus (see EVENTS.md); you sign up
 -- by trading the reflector to Kaheema; only Annihilation runs matches; the monsters' stats are the core's for their
 -- level; where the cage and platform are is a guess (pankration_data.lua). Orders and temperament (phase 3) are in
--- pankration_orders.lua, which this file calls when a match starts and ends.
+-- pankration_orders.lua, and feral skills (phase 4) in pankration_skills.lua; this file calls both when a match
+-- starts and ends.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -162,7 +163,8 @@ xi.pankration.endMatch = function(playerId, loserSide)
     end
 
     local player = GetPlayerByID(playerId)
-    local note   = xi.pankration.onMatchEnd(match, player)
+    local note      = xi.pankration.onMatchEnd(match, player)
+    local skillNote = xi.pankration.onSkillsEnd(match, player)
 
     despawnIfUp(match.allyId)
     despawnIfUp(match.foeId)
@@ -182,6 +184,10 @@ xi.pankration.endMatch = function(playerId, loserSide)
 
     if note then
         system(player, note)
+    end
+
+    if skillNote then
+        system(player, skillNote)
     end
 
     if player:getZoneID() == xi.zone.THE_COLOSSEUM then
@@ -270,6 +276,7 @@ local function startMatch(player, npc, cage)
     ally:addEnmity(foe, 1, 1)
     foe:addEnmity(ally, 1, 1)
     xi.pankration.onMatchStart(playerId, xi.pankration.matches[playerId], data, opponent)
+    xi.pankration.onSkillsStart(xi.pankration.matches[playerId], data)
 
     local roundMs   = xi.pankration.ROUND_SECONDS * 1000
     local warningMs = (xi.pankration.ROUND_SECONDS - xi.pankration.WARNING_SECONDS) * 1000
