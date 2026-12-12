@@ -791,6 +791,70 @@ function H.soloFit(bot, mob)
     return cap - c
 end
 
+-- (2026-12-11, Meli: "Gatherers shouldn't be able to go in a zone if monsters are too high level compared to their range,
+-- that's why they die. Before going to gather, the bot should check if they can survive at the nodes and cross reference
+-- the monsters levels spawns around it") the evening session: 43 of 97 bots that died alone were gatherers, Lv15-20
+-- miners among Lv25 bats. A gathering point is unsafe for a bot of `lvl` alone when an aggressive monster that would
+-- attack it (not "too weak" for it) can reach it: where it stands now, or where it spawns (a dead one comes back while
+-- the bot is there; roamers wander NODE_ROAM yalms from their spawn), within its notice range. Unsafe: one of them at
+-- the bot's level or over (even match and up), or NODE_GANG of them within NODE_GANG_UNDER levels under it (gangs:
+-- three Lv14 Quadav killed Lv17 miners). Returns nil (safe) or the reason ('Seeker_Bats Lv25').
+H.NODE_ROAM = 15
+H.NODE_GANG = 3
+H.NODE_GANG_UNDER = 3
+function H.nodeRisk(zone, pos, lvl)
+    if not senses or not zone or not pos then
+        return nil
+    end
+
+    local okM, mobs = pcall(mobsOf, zone)
+    if not okM or type(mobs) ~= 'table' then
+        return nil
+    end
+
+    local gang, worst, worstLvl = 0, nil, -1
+    for _, m in ipairs(mobs) do
+        local okR, near, ml = pcall(function()
+            if not isEnemy(m) or not senses.aggroesOn(m, lvl) then
+                return false
+            end
+
+            local r = senses.noticeRange(senses.info(m))
+            local close = false
+            if m:isAlive() then
+                local r2 = (r + 5) ^ 2
+                close = d2(m:getPos(), pos) <= r2
+            end
+
+            if not close then
+                local sp = m:getSpawnPos()
+                local r2 = (r + H.NODE_ROAM) ^ 2
+                close = type(sp) == 'table' and sp.x ~= nil and d2(sp, pos) <= r2
+            end
+
+            return close, m:getMainLvl()
+        end)
+        if okR and near and type(ml) == 'number' then
+            if ml >= lvl - H.NODE_GANG_UNDER then
+                gang = gang + 1
+            end
+
+            if ml > worstLvl then
+                worst, worstLvl = m, ml
+            end
+        end
+    end
+
+    if worst and (worstLvl >= lvl or gang >= H.NODE_GANG) then
+        local okN, name = pcall(function()
+            return worst:getName()
+        end)
+        return string.format('%s Lv%d%s', okN and name or '?', worstLvl, gang >= H.NODE_GANG and string.format(', %d aggressive ones near', gang) or '')
+    end
+
+    return nil
+end
+
 -- (2026-12-11) from SOLO_STOP a bot seeking a party does not hunt alone meanwhile: it crafts, gathers, fishes, sells
 -- or stays in town (a party can take it from any of those, freeForParty) - a Beastmaster still hunts alone
 H.SOLO_STOP = 15
@@ -4820,6 +4884,101 @@ function H.missionParty(leader, minutes, what)
 
     print(string.format('[bots] %s gets help for %s: a party of %d (%d min): %s', leader:getName(), what or 'its mission',
         #members + 1, minutes, table.concat(roles, ' ')))
+    if leader:getZoneID() ~= zoneId then
+        local g = grounded(GetZone(zoneId), camp)
+        leader:setPos(g.x, g.y, g.z, 0, zoneId)
+        return 'zoning'
+    end
+
+    H.moveTo(id, camp.x, camp.y, camp.z)
+    return true
+end
+
+-----------------------------------
+-- (2026-12-11, Meli: "if they are doing quests, bots can invite one or two other bots to tag along, a bit like real
+-- players. They don't need a full party if they can do it but if they are on quests that are hard or if some bots are
+-- doing the same quests, they can group together") a quest group: the quest bot, the bots on the same quest that waited
+-- with it at the questgiver (bots_quests.lua), and up to `extra` idle bots of its level (QUEST_HELP_LEVELS) that tag
+-- along. They go out as one small party for the errand: the camp for its size, its lowest level. The quest bots keep
+-- their quest (back to the questgiver after it, credit for each); the helpers go home.
+-----------------------------------
+H.QUEST_HELP_LEVELS = 4
+
+-- idle bots that could tag along (as lonely, but one looking for an exp party may come too), nearest level first
+function H.questHelpers(leader, n)
+    local out, lvl, id = {}, leader:getMainLvl(), leader:getID()
+    if n <= 0 or H.warmingUp() then
+        return out
+    end
+
+    for bid, st in pairs(state) do
+        if bid ~= id then
+            local b = GetPlayerByID(bid)
+            local ok = b and st and b:isAlive() and b:getPartySize() <= 1 and not b:isEngaged() and not (st.hunt or st.task or
+                st.quest or st.bf or st.errand or st.trip) and weaponOn(b) and math.abs(b:getMainLvl() - lvl) <= H.QUEST_HELP_LEVELS
+            if ok then
+                out[#out + 1] = b
+            end
+        end
+    end
+
+    table.sort(out, function(x, y)
+        local dx, dy = math.abs(x:getMainLvl() - lvl), math.abs(y:getMainLvl() - lvl)
+        if dx ~= dy then
+            return dx < dy
+        end
+
+        return x:getID() < y:getID()
+    end)
+    while #out > n do
+        table.remove(out)
+    end
+
+    return out
+end
+
+-- out together: 'zoning' / true, or false (no camp for them: each goes on alone)
+function H.questParty(leader, members, minutes, what)
+    if #members == 0 then
+        return false
+    end
+
+    local t, id = now(), leader:getID()
+    local huntLvl = leader:getMainLvl()
+    for _, m in ipairs(members) do
+        huntLvl = math.min(huntLvl, m:getMainLvl())
+    end
+
+    local zoneId, camp = H.partyCamp(huntLvl, #members + 1, leader)
+    if not camp then
+        print(string.format('[bots] %s\'s quest group for %s finds no camp for %d at Lv%d', leader:getName(), what or '?', #members + 1, huntLvl))
+        return false
+    end
+
+    local lst = state[id]
+    local roles = { jobOf(leader) .. leader:getMainLvl() }
+    for _, m in ipairs({ leader, unpack(members) }) do
+        prepare(m)
+        BotHeal(m:getID(), false)
+    end
+
+    lst.life, lst.seek = nil, nil
+    lst.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = t + minutes * 60, scanAt = t + 30, leaderOf = true, invite = {},
+                 huntLvl = huntLvl, questGroup = true }
+    for _, m in ipairs(members) do
+        local mst = state[m:getID()]
+        freeUp(m, mst)
+        mst.life, mst.seek = nil, nil
+        mst.hunt = { zone = zoneId, camp = camp, phase = 'member', untilT = lst.hunt.untilT }
+        lst.hunt.invite[#lst.hunt.invite + 1] = m:getID()
+        roles[#roles + 1] = jobOf(m) .. m:getMainLvl() .. (mst.quest and ' (same quest)' or ' (tags along)')
+    end
+
+    local okZ, zName = pcall(function()
+        return GetZone(zoneId):getName()
+    end)
+    print(string.format('[bots] %s goes out for %s with a group of %d in %s (%d min, camp for Lv%d): %s', leader:getName(), what or '?',
+        #members + 1, okZ and zName or tostring(zoneId), minutes, huntLvl, table.concat(roles, ', ')))
     if leader:getZoneID() ~= zoneId then
         local g = grounded(GetZone(zoneId), camp)
         leader:setPos(g.x, g.y, g.z, 0, zoneId)

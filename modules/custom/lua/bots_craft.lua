@@ -55,15 +55,13 @@ local PLAYER_SPACE  = 40
 
 local HELM_TYPES = { 'MINING', 'LOGGING', 'HARVESTING', 'EXCAVATION' }
 local HELM_NPC = { MINING = 'Mining_Point', LOGGING = 'Logging_Point', HARVESTING = 'Harvesting_Point', EXCAVATION = 'Excavation_Point' }
--- era gathering areas and the level a bot wants before going there. (2026-12-11 evening session: 43 of 97 deaths of
--- bots alone were gatherers, Lv15 miners among Lv25 Seeker Bats in the Maze of Shakhrami) The level: the zone's
--- aggressive monsters (9 in 10 of their spawns, data/zones/*/mobs.yaml, not the night ones) + 3, at most 75; the two
--- starting areas a little under theirs (Lv5-8 goblins in East Ronfaure, Lv5-6 Yagudo in West Sarutabaruta).
+-- era gathering areas and the level a bot wants before going there (a first gate: each gathering point is then checked
+-- for the monsters around it, safePoints)
 local HELM_ZONES = {
-    MINING     = { { 172, 1 }, { 143, 26 }, { 142, 26 }, { 196, 41 }, { 11, 47 }, { 12, 75 }, { 205, 75 } },  -- Zeruhn (none), Palborough (23), Yughott (23), Gusgen (38), Oldton (44), Newton (79), Ifrit's (78)
-    LOGGING    = { { 101, 6 }, { 140, 16 }, { 118, 28 }, { 104, 29 }, { 123, 50 }, { 124, 58 } },           -- East Ronfaure (8), Ghelsba (13), Buburimu (25), Jugner (26), Yuhtunga (47), Yhoator (55)
-    HARVESTING = { { 115, 4 }, { 145, 21 }, { 123, 50 }, { 124, 58 } },                                       -- West Sarutabaruta (6), Giddeus (18), Yuhtunga, Yhoator (Pashhow has no points here)
-    EXCAVATION = { { 117, 18 }, { 198, 38 }, { 173, 40 } },                                                   -- Tahrongi (15), Maze of Shakhrami (35), Korroloka (37)
+    MINING     = { { 172, 1 }, { 143, 12 }, { 142, 20 }, { 196, 22 }, { 11, 35 }, { 12, 45 }, { 205, 55 } },  -- Zeruhn, Palborough, Yughott, Gusgen, Oldton, Newton, Ifrit's
+    LOGGING    = { { 101, 1 }, { 140, 8 }, { 104, 15 }, { 118, 18 }, { 123, 30 }, { 124, 35 } },             -- East Ronfaure, Ghelsba, Jugner, Buburimu, Yuhtunga, Yhoator
+    HARVESTING = { { 115, 1 }, { 145, 12 }, { 123, 30 }, { 124, 35 } },                                       -- West Sarutabaruta, Giddeus, Yuhtunga, Yhoator (Pashhow has no points here)
+    EXCAVATION = { { 117, 8 }, { 198, 15 }, { 173, 25 } },                                                    -- Tahrongi, Maze of Shakhrami, Korroloka
 }
 local HOME = { [0] = { 230, 231, 232 }, [1] = { 234, 235, 236 }, [2] = { 238, 239, 240, 241 } }
 
@@ -1119,10 +1117,12 @@ local function helmInfo(kind)
     return ok and info or nil
 end
 
-local function gatherZone(bot, kind)
+-- the areas open to its level, in the order it tries them: one of the two highest first, then down (2026-12-11: each one
+-- is checked for safe points, safePoints; was: one of the two highest, unchecked)
+local function gatherZones(bot, kind)
     local info = helmInfo(kind)
     if not info or not info.zone then
-        return nil
+        return {}
     end
 
     local lvl, options = bot:getMainLvl(), {}
@@ -1132,7 +1132,16 @@ local function gatherZone(bot, kind)
         end
     end
 
-    return #options > 0 and options[#options - math.min(#options - 1, rnd(0, 1))] or nil
+    local out = {}
+    for k = #options, 1, -1 do
+        out[#out + 1] = options[k]
+    end
+
+    if #out >= 2 and math.random() < 0.5 then
+        out[1], out[2] = out[2], out[1]
+    end
+
+    return out
 end
 
 local function realPlayersIn(zone)
@@ -1177,6 +1186,29 @@ local function freePoints(zone, kind, botId)
     return out
 end
 
+-- (2026-12-11, Meli: "the bot should check if they can survive at the nodes and cross reference the monsters levels
+-- spawns around it") the free points no monster around would kill it at (bots_hunt.lua nodeRisk); and why the others
+-- are not (the first reason, for the log)
+local function safePoints(zone, points, lvl)
+    if not hunt or not hunt.nodeRisk then
+        return points, nil
+    end
+
+    local out, why = {}, nil
+    for _, npc in ipairs(points) do
+        local okR, risk = pcall(hunt.nodeRisk, zone, npc:getPos(), lvl)
+        if not okR or risk == nil then
+            out[#out + 1] = npc
+        else
+            why = why or risk
+        end
+    end
+
+    return out, why
+end
+
+C.safePoints = safePoints
+
 -- (2026-12-11) how many items its bag holds (the gather lines: what a trip brought)
 function C.bagCount(bot)
     local n = 0
@@ -1189,15 +1221,37 @@ end
 
 local function startGather(bot, st, p)
     local kind = p.helm
-    local zoneId = gatherZone(bot, kind)
-    if not zoneId then
+    local zones = gatherZones(bot, kind)
+    if #zones == 0 then
         kind = 'LOGGING' -- every nation has an easy logging area nearby
-        zoneId = gatherZone(bot, kind)
+        zones = gatherZones(bot, kind)
     end
 
     local info = helmInfo(kind)
-    if not zoneId or not info then
+    if #zones == 0 or not info then
         note(string.format('%s would go %s, but there is no area for it', bot:getName(), string.lower(tostring(kind))))
+        return false
+    end
+
+    -- the first area with a free point it can survive at
+    local zoneId, zone, points, allFree = nil, nil, {}, 0
+    local refused = {}
+    for _, zid in ipairs(zones) do
+        local z = GetZone(zid)
+        local free = z and freePoints(z, kind, bot:getID()) or {}
+        local safe, why = safePoints(z, free, bot:getMainLvl())
+        if #safe > 0 then
+            zoneId, zone, points, allFree = zid, z, safe, #free
+            break
+        end
+
+        refused[#refused + 1] = string.format('%s (%s)', z and z:getName() or tostring(zid),
+            #free == 0 and 'every point taken or seen by a player' or ('no point safe: ' .. (why or '?')))
+    end
+
+    if not zoneId then
+        note(string.format('%s would go %s, but finds no place it would live through: %s', bot:getName(), string.lower(kind),
+            table.concat(refused, '; ')))
         return false
     end
 
@@ -1216,22 +1270,15 @@ local function startGather(bot, st, p)
         bot:addItem(tool, n)
     end
 
-    local zone = GetZone(zoneId)
-    local points = zone and freePoints(zone, kind, bot:getID()) or {}
-    if #points == 0 then
-        note(string.format('%s would go %s in %s, but every point there is taken or seen by a player', bot:getName(),
-            string.lower(kind), zone and zone:getName() or tostring(zoneId)))
-        return false
-    end
-
     local npc = pick(points)
     local np = npc:getPos()
     st.task = { kind = 'gather', helm = kind, tool = tool, zone = zoneId, point = npc:getID(), tries = rnd(GATHER_TRIES[1], GATHER_TRIES[2]),
                 at = now() + 4, untilT = now() + rnd(GATHER_MIN[1], GATHER_MIN[2]) * 60, lastHP = 100 }
     busyPoint[npc:getID()] = bot:getID()
     st.task.trades, st.task.items0, st.task.since = 0, C.bagCount(bot), now()
-    note(string.format('%s goes %s in %s (%d points free there, %d tools)', bot:getName(), string.lower(kind),
-        zone:getName(), #points, (inventory(bot)[tool] or 0)))
+    note(string.format('%s goes %s in %s (%d points free there, %d safe for its Lv%d%s, %d tools)', bot:getName(), string.lower(kind),
+        zone:getName(), allFree, #points, bot:getMainLvl(), #refused > 0 and (', passed over: ' .. table.concat(refused, '; ')) or '',
+        (inventory(bot)[tool] or 0)))
     BotHeal(bot:getID(), false)
     st.life = nil
     local a = math.random() * 2 * math.pi
@@ -1307,9 +1354,9 @@ local function thinkGather(bot, st)
     if not npc or task.tries <= 0 then
         -- the next point
         busyPoint[task.point] = nil
-        local points = freePoints(zone, task.helm, id)
+        local points, why = safePoints(zone, freePoints(zone, task.helm, id), bot:getMainLvl())
         if #points == 0 then
-            return endGather(bot, st, 'no free point left')
+            return endGather(bot, st, why and ('no safe point left (' .. why .. ')') or 'no free point left')
         end
 
         npc = pick(points)

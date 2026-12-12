@@ -19,6 +19,10 @@ local BF = {}
 -- (2026-12-11: one try every 15 min at 60 percent, the orb carrier and its members all idle in town at that moment: 0-1
 -- runs a session for about 45 orbs bought) every 5 min, every time; bots hunting alone or busy in town count as free
 local CHECK_EVERY  = 300        -- seconds between two tries to start a battlefield run (server wide)
+-- (2026-12-11, Meli: "Maybe let's not tackle BCNM for now. Revert the changes that bots go to BCNM until we get a real
+-- strategy that we will check later") off: no bot trades seals for an orb, no bot run starts. A run already going ends as
+-- usual, a bot left in an arena still goes home (BF.stray). true again once the strategy is checked.
+BF.BOTS_RUN = false
 local MIN_LEVEL    = 20
 local GATHER_WAIT  = 70         -- seconds the leader waits at the circle for its members to join
 local RUN_LIMIT    = 45 * 60    -- a run that takes longer than this is over
@@ -126,7 +130,8 @@ function BF.catalog()
         return a.id < b.id
     end)
     catalogCache = out
-    note(string.format('battlefield catalog: %d orb battlefields bots run, %d held back (their plan says not yet, or no plan)', #out, held))
+    note(string.format('battlefield catalog: %d orb battlefields bots run, %d held back (their plan says not yet, or no plan)%s', #out, held,
+        BF.BOTS_RUN and '' or ' | bot runs are OFF for now (BF.BOTS_RUN): no orb trips, no runs'))
     return out
 end
 
@@ -351,6 +356,10 @@ local function orbTrips(onlineIds)
 end
 
 function BF.tick(onlineIds)
+    if not BF.BOTS_RUN then
+        return
+    end
+
     local t = now()
     if t >= nextOrbCheck then
         nextOrbCheck = t + ORB_EVERY
