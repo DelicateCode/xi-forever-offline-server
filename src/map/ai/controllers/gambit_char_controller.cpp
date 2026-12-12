@@ -513,6 +513,11 @@ private:
     }
 
 public:
+    void DropStepIn()
+    {
+        ClearStepIn();
+    }
+
     // every controller tick: the walk in goes on (bots.lua reads GAMBIT_STEPIN); once it stands right, after the wait (7 s, as a
     // squad mate), or as soon as a fight begins, the spell it waited for is cast from where it stands
     void StepInTick()
@@ -828,6 +833,20 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     auto* PChar = static_cast<CCharEntity*>(POwner);
     if (!m_Enabled || PChar->isDead() || PChar->loc.zone == nullptr || tick < m_PausedUntil)
     {
+        co_return;
+    }
+
+    // XI: Forever Offline (2026-12-12, Discord blitz; the owner: what you ask for in party chat always goes before the Gambits) a
+    // bot working on a request (bots.lua, custom/v2/requests.lua) runs none of its own rules, the wake pass and a walk-in cast
+    // included. Cast() below refused only spells: a weapon skill, an ability or a shot still got in between
+    // (2026-12-12, Discord Robbie) and the same while it is out on a camp pull (bots.lua xi.bots.holdForPull): a song or a cure
+    // of its own made it stand still with the monster on its tail
+    if (const auto now = static_cast<uint32>(std::time(nullptr)); PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > now || PChar->GetLocalVar("GAMBIT_PULLING") > now)
+    {
+        // a walk-in for an area spell of its own is off (it cast that spell again right after the one you asked for), and the
+        // pause of its swings for a Sneak / Trick Attack ends in time
+        static_cast<CharHost*>(m_Host)->DropStepIn();
+        m_Gambits->HeldTick(tick);
         co_return;
     }
 

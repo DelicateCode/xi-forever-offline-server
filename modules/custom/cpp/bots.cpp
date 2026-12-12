@@ -43,7 +43,9 @@
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
 #include "map/autotranslate.h"
+#include "map/ai/states/item_state.h"
 #include "map/ai/states/magic_state.h"
+#include "map/ai/states/range_state.h"
 #include "map/entities/char_entity.h"
 #include "map/entities/mob_entity.h"
 #include "map/items.h"
@@ -95,6 +97,7 @@
 #include "map/utils/blueutils.h"
 #include "map/utils/puppetutils.h"
 #include "map/utils/itemutils.h"
+#include "map/items/item_usable.h"
 #include "map/blue_spell.h"
 #include "map/spell.h"
 #include "map/utils/moduleutils.h"
@@ -860,8 +863,8 @@ void stepMovement(Bot* b, float dt)
         }
     }
 
-    // moving cancels a spell: a bot that is casting (a cure on you, say) stands still until the spell is out
-    if (PChar->PAI && PChar->PAI->IsCurrentState<CMagicState>())
+    // moving cancels a spell, a shot and an item: a bot that is casting (a cure on you, say) stands still until it is done
+    if (PChar->PAI && (PChar->PAI->IsCurrentState<CMagicState>() || PChar->PAI->IsCurrentState<CRangeState>() || PChar->PAI->IsCurrentState<CItemState>()))
     {
         return;
     }
@@ -1139,6 +1142,66 @@ void callLua(const char* fn, CCharEntity* PChar, const sol::object& arg)
         {
             sol::error err = result;
             ShowErrorFmt("[bots] xi.bots.{}: {}", fn, err.what());
+        }
+    }
+}
+
+// (Squadmates V2, 2026-12-12, Discord MisterProfane) the player pressed OK on a trade to a bot: Lua (xi.bots.onTradeOffer,
+// custom/v2/items.lua) names the trade slots the player keeps, gear given to a squad mate's body with "you keep the item" on or
+// one of a kind. Those are taken out of the trade, so the piece never leaves the player's bag (augments, signature and all).
+void releaseKeptGear(CCharEntity* PChar, CCharEntity* PBot, PlayerTradeTransaction* transaction)
+{
+    const sol::optional<sol::table> xiTable = ::lua["xi"].get<sol::optional<sol::table>>();
+    if (!xiTable)
+    {
+        return;
+    }
+
+    const sol::optional<sol::table> botsTable = (*xiTable)["bots"].get<sol::optional<sol::table>>();
+    if (!botsTable)
+    {
+        return;
+    }
+
+    sol::protected_function f = (*botsTable)["onTradeOffer"];
+    if (!f.valid())
+    {
+        return;
+    }
+
+    auto items = ::lua.create_table();
+    for (const auto& offer : transaction->offered(PChar))
+    {
+        auto row    = ::lua.create_table();
+        row["slot"] = offer.transactionSlot;
+        row["id"]   = offer.itemId;
+        row["qty"]  = offer.qty;
+        items.add(row);
+    }
+
+    auto info     = ::lua.create_table();
+    info["from"]  = std::string(PChar->getName());
+    info["items"] = items;
+
+    auto result = f(CLuaBaseEntity(PBot), info);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowErrorFmt("[bots] xi.bots.onTradeOffer: {}", err.what());
+        return;
+    }
+
+    if (result.get_type() != sol::type::table)
+    {
+        return;
+    }
+
+    const sol::table keep = result;
+    for (std::size_t i = 1; i <= keep.size(); ++i)
+    {
+        if (const sol::optional<int> slot = keep[i]; slot && *slot > 0 && *slot < static_cast<int>(PlayerTradeTransaction::MaxSlots))
+        {
+            transaction->setSlot(PChar, static_cast<uint8>(*slot), 0, 0, 0);
         }
     }
 }
@@ -1968,6 +2031,43 @@ class BotsModule : public CPPModule
         ::lua.set_function("BotIsBot", [](uint32 charId) -> bool
                            { return botOf(charId) != nullptr; });
 
+        // (Squadmates V2, 2026-12-12, the owner: every item can be unlocked for the squad by trading one) an Ex item may be
+        // given to a squad mate's body: Lua decides (SquadItemMayTradeEx in modules/custom/v2/items.lua: the receiver is a
+        // squad mate's body and the item can be unlocked). Any other trade keeps the retail rule.
+        PlayerTradeTransaction::AllowExclusive = [](CCharEntity* from, CCharEntity* to, CItem* item) -> bool
+        {
+            if (!from || !to || !item || !botOf(to->id) || botOf(from->id))
+            {
+                return false;
+            }
+
+            sol::object fn = ::lua["SquadItemMayTradeEx"];
+            if (fn.get_type() != sol::type::function)
+            {
+                return false;
+            }
+
+            auto result = fn.as<sol::protected_function>()(from->id, to->id, static_cast<uint32>(item->getID()));
+            return result.valid() && result.get_type() == sol::type::boolean && result.get<bool>();
+        };
+
+        // BotItemUseInfo(itemId) -> { targets, charges, useDelay, reuseDelay } (seconds; targets = xi.targetType bits), or nil
+        // when the item is not a usable item (Squadmates V2, 2026-12-12: what a squad mate's "Use item" rule may target)
+        ::lua.set_function("BotItemUseInfo", [](uint32 itemId) -> sol::object
+                           {
+                               const auto* PItem = xi::items::lookup<CItemUsable>(static_cast<uint16>(itemId));
+                               if (!PItem)
+                               {
+                                   return sol::lua_nil;
+                               }
+
+                               auto t          = ::lua.create_table();
+                               t["targets"]    = static_cast<uint32>(PItem->getValidTarget());
+                               t["charges"]    = PItem->getMaxCharges();
+                               t["useDelay"]   = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(PItem->getUseDelay()).count());
+                               t["reuseDelay"] = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(PItem->getReuseDelay()).count());
+                               return t;
+                           });
         ::lua.set_function("BotList", []() -> sol::table
                            {
                                auto t = ::lua.create_table();
@@ -2183,6 +2283,20 @@ class BotsModule : public CPPModule
         ::lua.set_function("BotAttackOff", [](uint32 charId) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::AttackOff, nullptr, 0); });
 
+        // (2026-12-12, Discord blitz: "Auto-attack On/Off does nothing") a bot's normal attacks on or off (gambits_member.lua
+        // M.autoAttack); CCharEntity::CanAttack reads it for bots only
+        ::lua.set_function("BotAutoAttack", [](uint32 charId, bool on) -> bool
+                           {
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (!PChar || !PChar->PAI || !PChar->PAI->GetController())
+                               {
+                                   return false;
+                               }
+
+                               PChar->PAI->GetController()->SetAutoAttackEnabled(on);
+                               return true;
+                           });
+
         // A spell is interrupted when the caster "started moving" (CMagicState reads m_lastMoveDistance, which only a
         // position packet updates). A bot sends position packets only while it walks, so after it stopped the last
         // step's distance stayed there and every spell it began was interrupted at once, even standing still
@@ -2203,6 +2317,19 @@ class BotsModule : public CPPModule
 
         ::lua.set_function("BotWeaponSkill", [](uint32 charId, uint32 wsId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill, targetOf(target), wsId); });
+
+        // (2026-12-12) does this ability only go on an enemy (BotAbility then needs the bot to fight one)?
+        ::lua.set_function("BotAbilityNeedsEnemy", [](uint32 abilityId) -> bool
+                           {
+                               const CAbility* PAbility = ability::GetAbility(static_cast<uint16>(abilityId));
+                               if (PAbility == nullptr)
+                               {
+                                   return false;
+                               }
+
+                               const uint16 valid = static_cast<uint16>(PAbility->getValidTarget());
+                               return (valid & static_cast<uint16>(xi::TargetType::Enemy)) && !(valid & static_cast<uint16>(xi::TargetType::Self));
+                           });
 
         ::lua.set_function("BotAbility", [](uint32 charId, uint32 abilityId, const sol::object& target) -> bool
                            {
@@ -2557,7 +2684,9 @@ class BotsModule : public CPPModule
         // through the game's own handler - its checks, the use animation, the item's script and the messages everyone
         // around sees ("<bot> uses a scroll of Aero III", "<bot> learns Aero III!"). ok: the use started (it completes
         // a moment later, or is interrupted); Lua checks the result (e.g. bot:hasSpell) afterwards.
-        ::lua.set_function("BotUseItem", [](uint32 charId, uint8 bag, uint8 slot) -> std::tuple<bool, std::string>
+        // (Squadmates V2, 2026-12-12) targetId / targetIndex (optional): the entity the item is used on (an enemy for an Anima,
+        // a party member), as the client names it in the packet; without them, on itself as before
+        ::lua.set_function("BotUseItem", [](uint32 charId, uint8 bag, uint8 slot, sol::optional<uint32> targetId, sol::optional<uint16> targetIndex) -> std::tuple<bool, std::string>
                            {
                                Bot*         b     = botOf(charId);
                                CCharEntity* PChar = charOf(b);
@@ -2588,9 +2717,10 @@ class BotsModule : public CPPModule
 
                                const uint16            itemId = PItem->getID(); // (read before: a use may finish at once)
                                GP_CLI_COMMAND_ITEM_USE pkt{};
-                               pkt.UniqueNo          = PChar->id;
+                               const bool other      = targetId.has_value() && targetIndex.has_value() && *targetId != 0 && *targetId != PChar->id;
+                               pkt.UniqueNo          = other ? *targetId : PChar->id;
                                pkt.ItemNum           = 0;
-                               pkt.ActIndex          = PChar->targid;
+                               pkt.ActIndex          = other ? *targetIndex : PChar->targid;
                                pkt.PropertyItemIndex = slot;
                                pkt.Category          = bag;
                                if (!inject(b, pkt))
@@ -3700,6 +3830,7 @@ class BotsModule : public CPPModule
                 {
                     if (auto* transaction = PChar->activePlayerTradeTransaction())
                     {
+                        releaseKeptGear(PChar, PBot, transaction); // (before the accepts: a changed slot clears them)
                         transaction->accept(PBot); // (the stock handler then accepts for the player and completes it)
                         g_gifts.push_back({ PBot->id, PChar->id, timer::now() + std::chrono::milliseconds(1000), true, inventoryCounts(PChar) });
                     }

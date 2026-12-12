@@ -464,6 +464,17 @@ local function canArrive(owner)
     return not (ok and inside)
 end
 
+-- (2026-12-12, Discord blitz) its owner is in a battlefield nobody can enter any more (begun, or full). -> why, or nil
+local function arenaClosed(owner)
+    local arena = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'arena') or nil
+    if type(arena) ~= 'table' then
+        return nil
+    end
+
+    local ok, why = pcall(arena.closed, owner)
+    return ok and why and (arena.WHY[why] or why) or nil
+end
+
 local function remember(bot, e)
     local mj, ml, sj, sl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
     if e.mj == mj and e.ml == ml and e.sj == sj and e.sl == sl then
@@ -2150,7 +2161,7 @@ local function step(id, e, list, t, cache)
     -- called
     if not row.online then
         busy = true
-        if t >= (r.loginAt or 0) and canArrive(owner) then
+        if t >= (r.loginAt or 0) and canArrive(owner) and not arenaClosed(owner) then
             r.loginAt = t + R.LOGIN_EVERY
             -- (2026-12-11, recruits' bags) world level 3: its squad bag into its own bags first (once per log in)
             if not r.filled then
@@ -2234,9 +2245,25 @@ local function step(id, e, list, t, cache)
             end
         end
 
+        -- (2026-12-12) its ammunition slot is empty: the next stack it carries goes on, in a fight too (K.reload)
+        if R.kit and R.kit.reload then
+            local okR, whyR = pcall(R.kit.reload, bot)
+            if not okR then
+                print('[recruits] reload: ' .. tostring(whyR))
+            end
+        end
+
         -- (2026-12-11) at its Home Point after a fall (still in the party): it waits there as a squad mate that fell
         if select(2, pcall(heldAfterFall, bot, owner, e, t)) == true then
             busy = true
+        end
+
+        -- (2026-12-12, the owner's DEV test) a new area: the look runs now, not up to a minute later (its free supplies,
+        -- a Rare one only in a town: squad_recruit_kit.lua K.supplyIssue; a short stop in a town is enough)
+        local zoneNow = tonumber(bot:getZoneID()) or 0
+        if r.zoneSeen ~= zoneNow then
+            r.zoneSeen = zoneNow
+            r.syncAt = 0
         end
 
         if t >= (r.syncAt or 0) then
@@ -2261,7 +2288,7 @@ local function step(id, e, list, t, cache)
     end
 
     if bot:getZoneID() ~= owner:getZoneID() then
-        if canArrive(owner) and t >= (r.moveAt or 0) then
+        if canArrive(owner) and t >= (r.moveAt or 0) and not arenaClosed(owner) then
             r.moveAt = t + R.MOVE_EVERY
             bring(bot, owner)
         end
@@ -2565,6 +2592,12 @@ end
 R.call = function(player, word)
     if not canArrive(player) then
         tell(player, 'A recruit cannot be called inside a Mog House.')
+        return false
+    end
+
+    local shut = arenaClosed(player)
+    if shut then
+        tell(player, string.format('Nobody can come to you now: %s.', shut))
         return false
     end
 
@@ -3199,7 +3232,7 @@ end
 
 -- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
 -- list = { { name, on, own } } in the order of the design's table }
-R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare', 'noPlace',
+R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare',
     'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'unseen' }
 R.perksLine = function()
     local M = member()

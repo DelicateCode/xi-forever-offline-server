@@ -2440,7 +2440,9 @@ void SetStyleLock(CCharEntity* PChar, bool isStyleLocked)
 
 void UpdateWeaponStyle(CCharEntity* PChar, uint8 equipSlotID, CItemEquipment* PItem)
 {
-    if (!PChar->getStyleLocked())
+    // XI: Forever Offline: a squad mate out as a character shows the look its owner chose (SquadBodyLook, squad.cpp), which it does
+    // not carry: that look stays as it is when it changes gear
+    if (!PChar->getStyleLocked() || hardcoreutils::isBotPlayer(PChar))
     {
         return;
     }
@@ -2542,7 +2544,9 @@ void UpdateWeaponStyle(CCharEntity* PChar, uint8 equipSlotID, CItemEquipment* PI
 
 void UpdateArmorStyle(CCharEntity* PChar, uint8 equipSlotID)
 {
-    if (!PChar->getStyleLocked())
+    // XI: Forever Offline: a squad mate out as a character shows the look its owner chose (SquadBodyLook, squad.cpp), which it does
+    // not carry: that look stays as it is when it changes gear
+    if (!PChar->getStyleLocked() || hardcoreutils::isBotPlayer(PChar))
     {
         return;
     }
@@ -2589,7 +2593,7 @@ void UpdateArmorStyle(CCharEntity* PChar, uint8 equipSlotID)
 /// <param name="PChar">Character to have Lockstyle look updated</param>
 void UpdateRemovedSlotsLookForLockStyle(CCharEntity* PChar)
 {
-    if (!PChar || !PChar->getStyleLocked())
+    if (!PChar || !PChar->getStyleLocked() || hardcoreutils::isBotPlayer(PChar))
     {
         return;
     }
