@@ -74,8 +74,23 @@ tubes too) have no core script, so the module makes the tables the map server re
 
 Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_reflectors.lua <server root>`,
-`luajit modules/custom/tests/test_pankration_match.lua <server root>` and
-`luajit modules/custom/tests/test_pankration_orders.lua <server root>`.
+`luajit modules/custom/tests/test_pankration_match.lua <server root>`,
+`luajit modules/custom/tests/test_pankration_orders.lua <server root>` and
+`luajit modules/custom/tests/test_pankration_shop.lua <server root>`.
+
+## Zandjarl's own wares (the plan's phase 2 prizes)
+
+- `lua/pankration_shop.lua`: `!pitshop`, said while standing by Zandjarl, opens a menu (his retail shop scene still
+  sells retail's 8 items):
+  - Experience bands for jettons, at about 25% over their conquest point prices: Empress Band 1,250, Emperor Band
+    1,375, Chariot Band 1,500. The same rules as at a Conquest Overseer (`modules/custom/late/exp_band.lua`): one band
+    at a time, and a purchase counts as that conquest period's purchase or recharge. Recharging stays with the
+    overseers, for conquest points.
+  - Costume belts that turn you into a monster for an hour: Mandragora, Goblin, Quadav and Worm, 500 jettons each
+    (not retail: our price). The items and their effects are the core's own. The Quadav Belt isn't rare; the others
+    are one per person.
+  - Each purchase asks for a yes first.
+- `exp_band.lua` shares its band list and rules as `xi.expBand` for this.
 
 ## Switch
 
