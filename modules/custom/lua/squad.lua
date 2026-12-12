@@ -414,6 +414,7 @@ local function usage(player)
     end
     say(player, '!squad lore <slot>   - write (or rewrite) that mate\'s backstory')
     say(player, '!squad chat [on|off|test]   - in-character party chat with your mates')
+    say(player, '!squad words   - what you can ask your squad for in party chat (/p): spells, abilities, orders, items')
     say(player, 'Party chat: /p !note <text>   - add a memory to their adventure journal')
     say(player, '!startergear   - basic level 1 gear for you and every squad mate   (!startergear me | !startergear squad)')
     say(player, 'Jobs: ' .. jobList)
@@ -9247,6 +9248,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         else
             local now = player:getCharVar('TrustEngageType') ~= 2 and 'first (as soon as you engage)' or 'normal (after your first swing)'
             say(player, '!squad engage first | normal   - when your mates join a fight. Now: ' .. now)
+        end
+
+        return
+    end
+
+    if action == 'words' then
+        -- (2026-12-12, the owner) what party chat understands (custom/v2/words.lua)
+        local words = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'words') or nil
+        for _, line in ipairs(words and words.LIST or { 'Not loaded.' }) do
+            say(player, line)
         end
 
         return

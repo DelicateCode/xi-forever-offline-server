@@ -35,6 +35,7 @@
 require('modules/module_utils')
 require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
 require('modules/custom/v2/arena') -- (Squadmates V2, 2026-12-12) xi.v2.arena: in a battlefield with you
+require('modules/custom/v2/words') -- (Squadmates V2, 2026-12-12) xi.v2.words: one reading of a party chat line
 require('modules/custom/v2/requests') -- (Squadmates V2) xi.v2.requests: what you ask for in party chat
 pcall(require, 'modules/custom/lua/nav_guard') -- (xi.navguard: keeps units out of walls, nav_guard.lua)
 -----------------------------------
@@ -924,7 +925,8 @@ xi.bots.fightOnTarget = function(bot, leader)
     if
         type(f) ~= 'function' or
         (not fallen and (leader:isEngaged() or not xi.bots.defends(bot, leader))) or
-        leader:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time()
+        leader:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() or
+        bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() -- ("stop" in party chat: partyOrder)
     then
         return nil
     end
@@ -3483,9 +3485,6 @@ end
 -- chat, the way squad mates do: "/p protect", "/p cure ii sunie", "/p haste me", "/p Belan protect". The bot has to
 -- know the spell, be able to use it on its current main or support job at its level, have the MP, and the spell must
 -- be off recast. Returns true when the line was a spell request (handled or answered).
-local REQUEST_FILLER = { please = true, pls = true, plz = true, can = true, could = true, you = true, someone = true,
-    cast = true, give = true, some = true, a = true, on = true, to = true, ['for'] = true }
-
 local function requestCanCast(bot, spellId)
     if not bot:hasSpell(spellId) then
         return false, 'unknown'
@@ -3886,36 +3885,28 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
     caster:timer(3500, after)
 end
 
-local function spellRequest(player, text)
-    local words = {}
-    -- (v0.3.3, G10) apostrophes disappear, the way the squad mates read a line ("Mage's Ballad" is MAGES_BALLAD; before it was the key MAGE'S_BALLAD)
-    local lowered, wordPattern = string.lower(text or ''), "[%a']+"
-    if
-        xi.v2.party ~= nil and xi.v2.party.requestsOn ~= nil and xi.v2.party.requestsOn(player)
-    then
-        lowered, wordPattern = lowered:gsub("'", ''), '%a+'
-    end
-
-    for w in string.gmatch(lowered, wordPattern) do
-        if not REQUEST_FILLER[w] then
-            words[#words + 1] = w
+-- is a Classic squad mate in your party? It has read the line too, and says why not itself
+local function classicHeard(player)
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        if member:getObjType() == xi.objType.TRUST then
+            return true
         end
     end
 
-    if #words == 0 or #words > 6 then
-        return false
-    end
+    return false
+end
 
-    local bots, people = {}, {}
+-- read: custom/v2/words.lua (2026-12-12: the words after the spell were skipped, so "sleep well everyone" was cast as Sleep)
+local function spellRequest(player, read)
+    local bots = {}
     for _, member in pairs(player:getPartyWithTrusts() or {}) do
-        if member:getZoneID() == player:getZoneID() then
-            people[string.lower(member:getName())] = member
-            if member:getObjType() == xi.objType.TRUST then
-                people[string.lower(member:getPacketName())] = member -- (a squad mate goes by its own name)
-            end
-            if member:getObjType() == xi.objType.PC and BotIsBot(member:getID()) and member:isAlive() then
-                bots[#bots + 1] = member
-            end
+        if
+            member:getZoneID() == player:getZoneID() and
+            member:getObjType() == xi.objType.PC and
+            BotIsBot(member:getID()) and
+            member:isAlive()
+        then
+            bots[#bots + 1] = member
         end
     end
 
@@ -3923,36 +3914,11 @@ local function spellRequest(player, text)
         return false
     end
 
-    -- an optional bot name first ("Belan protect")
-    local first, asked = 1, nil
-    local named = people[words[1]]
-    if named and named:getObjType() == xi.objType.PC and BotIsBot(named:getID()) then
-        asked, first = named, 2
-    end
-
-    -- the longest spell name from there (cure ii, protect, haste...)
-    local spellId, last = nil, nil
-    for n = math.min(3, #words - first + 1), 1, -1 do
-        local key = string.upper(table.concat(words, '_', first, first + n - 1))
-        if xi.magic.spell[key] then
-            spellId, last = xi.magic.spell[key], first + n - 1
-            break
-        end
-    end
-
-    if not spellId then
-        return false
-    end
-
-    -- who it is for: a party member's name after the spell, or you; (2026-12-06, parity audit: group targets, as the mates'
-    -- "haste all") "all", "us", "everyone", "party": every party member here in turn
-    local target = player
-    local rest = words[last + 1]
-    if rest and rest ~= 'me' and rest ~= 'myself' and people[rest] then
-        target = people[rest]
-    end
-
-    local group = rest == 'all' or rest == 'us' or rest == 'everyone' or rest == 'everybody' or rest == 'party' or rest == 'group'
+    -- who it is for: the member named, or you; (2026-12-06, parity audit: group targets, as the mates' "haste all") "all",
+    -- "us", "everyone", "party": every party member here in turn
+    local asked, spellId, spellName = read.asked, read.id, read.name
+    local target = read.who or player
+    local group = read.group or read.everyone
 
     -- (v0.3.3, G1/G16) a squad mate took this request (or the same one is on its way): one answerer, one cast
     local squad = xi.v2.party
@@ -3963,8 +3929,6 @@ local function spellRequest(player, text)
     then
         return true
     end
-
-    local spellName = table.concat(words, ' ', first, last)
 
     -- (v0.3.3, G9) a Raise goes on someone who is knocked out. "raise" with nobody named means the first fallen member of your party; a standing
     -- target is no Raise. Before the bot said "sure, raise coming" and cast it at you standing there.
@@ -4013,16 +3977,54 @@ local function spellRequest(player, text)
     -- (2026-12-12) an attack spell goes on what you target, as Classic squad mates cast it: it was sent at you, and refused
     local enemy = kind == 'enemy'
     if enemy then
-        target = player:getCursorTarget() or player:getTarget()
-        if target == nil or target:getObjType() ~= xi.objType.MOB or not target:isAlive() then
-            if asked then
-                chat(asked, 4, 'no enemy targeted for ' .. spellName)
+        target = read.foe
+        if target == nil and read.vague then
+            return false
+        elseif target == nil then
+            if asked or not classicHeard(player) then
+                chat(asked or bots[1], 4, 'no enemy targeted for ' .. spellName)
             end
 
             return true
         end
 
         group = false
+    end
+
+    -- (2026-12-12) "all stone": every one that can, as Classic squad mates; one of them answers
+    if enemy and read.everyone then
+        local casters = {}
+        for _, bot in ipairs(bots) do
+            if requestCanCast(bot, spellId) and bot:checkDistance(target) <= xi.v2.requests.REACH then
+                casters[#casters + 1] = bot
+            end
+        end
+
+        for n, bot in ipairs(casters) do
+            local run =
+            {
+                casterId = bot:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName,
+                queue = { target:getID() }, index = 1, tries = 0, rescanned = true, enemy = true,
+            }
+            local st = state[run.casterId] or {}
+            state[run.casterId] = st
+            st.partyWait = os.time() + 6
+            xi.v2.requests.hold(bot)
+            requestLog('%s asks %s of everyone, %s on %s', player:getName(), spellName, bot:getName(), target:getName())
+            requestBegin(run.casterId, function()
+                requestRun(run)
+            end)
+
+            if n == 1 then
+                bot:timer(math.random(700, 1500), function(b)
+                    chat(b, 4, string.format('%s on %s', spellName, target:getName()))
+                end)
+            end
+        end
+
+        if #casters > 0 then
+            return true
+        end
     end
 
     local caster, why, far = nil, nil, nil
@@ -4070,12 +4072,16 @@ local function spellRequest(player, text)
         return true
     end
 
-    if not caster then
-        -- only a bot you named answers "can't"; a general request nobody can do stays quiet
-        if asked then
+    if not caster and read.vague then
+        return false
+    elseif not caster then
+        -- the bot you named answers "can't"; a general request nobody can do: one of them, once (2026-12-12: it stayed quiet)
+        local speaker = asked or (not classicHeard(player) and bots[1]) or nil
+        if speaker then
             local line = ({ job = "can't cast " .. spellName .. ' on this job', mp = 'not enough mp for that',
-                            recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName })[why or 'unknown']
-            asked:timer(math.random(800, 1600), function(b)
+                            recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName })[why or 'far'] or
+                'too far away for ' .. spellName
+            speaker:timer(math.random(800, 1600), function(b)
                 chat(b, 4, line)
             end)
         end
@@ -4215,38 +4221,9 @@ end
 local ONE_HOUR = { 'MIGHTY_STRIKES', 'HUNDRED_FISTS', 'BENEDICTION', 'MANAFONT', 'CHAINSPELL', 'PERFECT_DODGE', 'INVINCIBLE',
     'BLOOD_WEAPON', 'FAMILIAR', 'SOUL_VOICE', 'EAGLE_EYE_SHOT', 'MEIKYO_SHISUI', 'MIJIN_GAKURE', 'SPIRIT_SURGE', 'ASTRAL_FLOW',
     'AZURE_LORE', 'WILD_CARD', 'OVERDRIVE' }
--- (2026-12-12) is the line the name of a job ability, with or without a name before it? "sneak attack" was cast as Sneak
-local function abilityLine(text)
-    local words = {}
-    for w in string.gmatch(string.lower(text or ''):gsub("'", ''), '%a+') do
-        if not REQUEST_FILLER[w] then
-            words[#words + 1] = w
-        end
-    end
-
-    for first = 1, math.min(2, #words) do
-        local key = string.upper(table.concat(words, '_', first))
-        if xi.jobAbility ~= nil and xi.jobAbility[key] ~= nil and xi.magic.spell[key] == nil then
-            return true
-        end
-    end
-
-    return false
-end
-
-local function abilityRequest(player, text)
-    local words = {}
-    for w in string.gmatch(string.lower(text or ''):gsub("'", ''), '%a+') do
-        if not REQUEST_FILLER[w] then
-            words[#words + 1] = w
-        end
-    end
-
-    if #words == 0 or #words > 4 then
-        return false
-    end
-
-    local bots, named = {}, nil
+-- read: custom/v2/words.lua ("provoke", "Sten provoke Ouryu", "all 2hr")
+local function abilityRequest(player, read)
+    local bots, named, everyone = {}, read.asked, read.everyone
     for _, member in pairs(player:getParty() or {}) do
         if
             member:getObjType() == xi.objType.PC and
@@ -4255,29 +4232,15 @@ local function abilityRequest(player, text)
             member:getZoneID() == player:getZoneID()
         then
             bots[#bots + 1] = member
-            if string.lower(member:getName()) == words[1] then
-                named = member
-            end
         end
     end
 
-    -- (2026-12-12) "all provoke", "all 2hr": every bot that can, as Classic squad mates
-    local everyone = named == nil and words[1] == 'all'
-    local first = (named or everyone) and 2 or 1
-    if #bots == 0 or first > #words then
+    if #bots == 0 then
         return false
     end
 
-    local key = string.upper(table.concat(words, '_', first))
-    local oneHour = key == '2HR' or key == 'SP' or key == 'ONE_HOUR' or key == 'TWOHOUR' or key == 'HR' or key == 'TWO_HOUR' or
-        key == 'SP_ABILITY' or (key == 'HOUR' and text:find('%f[%d]2%f[%D]') ~= nil) -- ("2 hour": the digit is no word here)
-    if oneHour and string.lower(text):find('^%s*for%s') then
-        return false -- ("for 1 hour": talk)
-    end
-
-    if not oneHour and (xi.jobAbility == nil or xi.jobAbility[key] == nil) then
-        return false
-    end
+    local oneHour = read.key == '2HR'
+    local foeId, whoId = read.foe and read.foe:getID() or nil, read.who and read.who:getID() or nil
 
     -- (2026-12-06 review) which job and level each ability needs (squad_ja_jobs_data.lua, from abilities.sql): only a bot whose
     -- main job (or support job, where allowed) has it is asked; BotAbility only says the request was sent
@@ -4295,13 +4258,28 @@ local function abilityRequest(player, text)
         return not e.sp and not e.main and bot:getSubJob() == e[1] and e[2] > 0 and bot:getSubLvl() >= e[2]
     end
 
-    local E = { use = BotAbility, busy = function(b)
+    -- on the monster or the member you named; a monster's own ability else on what the bot fights, or what you target
+    local function use(botId, id, b)
+        local target = b
+        if foeId ~= nil and (type(BotAbilityNeedsEnemy) ~= 'function' or BotAbilityNeedsEnemy(id)) then
+            target = not read.named and b:getTarget() or xi.v2.requests.mob(b, foeId)
+            if target == nil or not target:isAlive() then
+                return false
+            end
+        elseif whoId ~= nil then
+            target = xi.bots.partyMember(player:getID(), whoId) or b
+        end
+
+        return BotAbility(botId, id, target)
+    end
+
+    local E = { use = use, busy = function(b)
         local bst = state[b:getID()]
         return bst ~= nil and bst.requestBusy ~= nil
     end }
     local can = {}
     for n, bot in ipairs(named and { named } or bots) do
-        local id = oneHour and xi.jobAbility[ONE_HOUR[bot:getMainJob()] or ''] or xi.jobAbility[key]
+        local id = oneHour and xi.jobAbility[ONE_HOUR[bot:getMainJob()] or ''] or (not oneHour and read.id or nil)
         local ability = id and canUse(bot, id) and GetAbility(id) or nil
         if ability then
             local okR, onRecast = pcall(function()
@@ -4310,9 +4288,10 @@ local function abilityRequest(player, text)
 
             -- (BotAbility aims an enemy-only ability at the monster the bot fights: one that fights nothing cannot use it)
             local needs = type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(id)
-            if not (okR and onRecast) and not (needs and bot:getTarget() == nil) then
+            if not (okR and onRecast) and not (needs and foeId == nil and bot:getTarget() == nil) then
                 local busy = not xi.v2.requests.free(bot) or E.busy(bot)
-                can[#can + 1] = { bot = bot, botId = bot:getID(), id = id, recastId = ability:getRecastID(), busy = busy and 1 or 0, n = n }
+                can[#can + 1] = { bot = bot, botId = bot:getID(), id = id, recastId = ability:getRecastID(), busy = busy and 1 or 0,
+                    idle = needs and bot:getTarget() == nil and 1 or 0, n = n }
             end
         end
     end
@@ -4321,6 +4300,8 @@ local function abilityRequest(player, text)
     table.sort(can, function(a, b)
         if a.busy ~= b.busy then
             return a.busy < b.busy
+        elseif a.idle ~= b.idle then
+            return a.idle < b.idle -- (one that fights before one that does not)
         end
 
         return a.n < b.n
@@ -4355,9 +4336,12 @@ local function abilityRequest(player, text)
         return true
     end
 
-    if named then
-        named:timer(math.random(800, 1600), function(b)
-            chat(b, 4, "can't do that right now")
+    -- (2026-12-12: only the bot you named said so) not for a name no job has, nor a word that is talk too ("ready?")
+    local known = oneHour or (okD and type(jaData) == 'table' and jaData.abilities and jaData.abilities[read.id] ~= nil)
+    local speaker = named or (known and not read.vague and not classicHeard(player) and bots[1]) or nil
+    if speaker then
+        speaker:timer(math.random(800, 1600), function(b)
+            chat(b, 4, named and "can't do that right now" or 'none of us can do ' .. read.name .. ' right now')
         end)
 
         return true
@@ -4438,21 +4422,58 @@ xi.bots.partyOrder = function(player, text)
     end
 
     -- (Squadmates V2, 2026-12-12) Classic's words, several spells in one line, a free caster first (custom/v2/requests.lua); a
-    -- spell it has no word for goes by its name, as before
-    local asked = bodyRequest(player, text)
-    if asked == true or (type(asked) == 'string' and spellRequest(player, asked)) or
-        (type(asked) ~= 'string' and not abilityLine(text) and spellRequest(player, text)) or itemRequest() then
+    -- spell it has no word for, an ability or an order: one reading for all of them (custom/v2/words.lua)
+    local function readLine(words)
+        local okR, read = pcall(xi.v2.words.read, player, words)
+        if not okR then
+            print('[bots] party line: ' .. tostring(read))
+        end
+
+        return okR and read or nil
+    end
+
+    local line = xi.v2.words.expand(text) -- ("c2", "sleep2")
+    local asked = bodyRequest(player, line)
+    if asked == true then
         return
     end
 
-    local word = string.lower((text or ''):match('^%s*(%a+)') or '')
-    -- (2026-12-06 review) the orders first: "stay" and "release" are also job ability names (pet commands)
-    local isOrder = word == 'follow' or word == 'stay' or word == 'attack' or word == 'stop' or word == 'release'
-    if not isOrder and abilityRequest(player, text) then
+    local read = readLine(type(asked) == 'string' and asked or line)
+    if read ~= nil and read.again ~= nil then -- ("cure him": the same line with the name in it)
+        if bodyRequest(player, read.again) == true then
+            return
+        end
+
+        read = readLine(read.again)
+    end
+
+    if read ~= nil and read.problem ~= nil then
+        local speaker = read.asked
+        for _, member in pairs(player:getParty() or {}) do
+            if speaker == nil and member:getObjType() == xi.objType.PC and BotIsBot(member:getID()) and member:getZoneID() == player:getZoneID() then
+                speaker = member
+            end
+        end
+
+        if speaker ~= nil then
+            speaker:timer(math.random(700, 1500), function(b)
+                chat(b, 4, read.problem)
+            end)
+        end
+
         return
     end
 
-    if word ~= 'follow' and word ~= 'stay' and word ~= 'attack' and word ~= 'stop' and word ~= 'release' then
+    if (read ~= nil and read.kind == 'spell' and spellRequest(player, read)) or itemRequest() then
+        return
+    end
+
+    if read ~= nil and read.kind == 'ability' and abilityRequest(player, read) then
+        return
+    end
+
+    local word = read ~= nil and read.kind == 'order' and read.key or nil
+    if word == nil then
         -- not an order: party talk (a bot may answer)
         if talk then
             local list = {}
@@ -4473,7 +4494,11 @@ xi.bots.partyOrder = function(player, text)
     local oneVoice = xi.v2.party ~= nil and xi.v2.party.requestsOn ~= nil and xi.v2.party.requestsOn(player)
     for _, member in pairs(player:getParty() or {}) do
         local id = member:getID()
-        if member:getObjType() == xi.objType.PC and BotIsBot(id) then
+        if
+            member:getObjType() == xi.objType.PC and
+            BotIsBot(id) and
+            (read.asked == nil or read.asked:getID() == id)
+        then
             local st = state[id] or {}
             state[id] = st
             if word == 'follow' then
@@ -4489,9 +4514,11 @@ xi.bots.partyOrder = function(player, text)
                 st.attacking = nil
                 BotAttackOff(id)
                 BotStop(id)
+                member:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30) -- (2026-12-12: as !squad stop, or "Defend the party" sends it back)
             elseif word == 'attack' then
-                local t = player:getCursorTarget() or player:getTarget()
-                if t and t:isAlive() and t:getObjType() == xi.objType.MOB then
+                local t = read.foe
+                if t then
+                    member:setLocalVar('SQUAD_FIGHT_ON_HOLD', 0)
                     st.attacking = t:getID()
                     BotAttack(id, t)
                     BotFollow(id, t, MELEE_STOP)

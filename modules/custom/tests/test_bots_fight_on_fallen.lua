@@ -148,6 +148,9 @@ you.alive, you.chars.SQUAD_FIGHT_OFF = true, nil
 you.vars.SQUAD_FIGHT_ON_HOLD = os.time() + 30
 check(now() == nil, '16. on from the start, and !squad stop calls it off')
 you.vars.SQUAD_FIGHT_ON_HOLD = 0
+mate.vars.SQUAD_FIGHT_ON_HOLD = os.time() + 30
+check(now() == nil, '16b. "stop" in party chat calls it off too')
+mate.vars.SQUAD_FIGHT_ON_HOLD = 0
 onParty = {}
 check(now() == nil, '17. on from the start: a monster nobody touched is left alone')
 onParty = { fly }

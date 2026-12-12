@@ -14,16 +14,16 @@ os.time = function() return math.floor(now) end
 math.random = function(a) return a or 0 end
 
 local IDS = { CURE = 1, CURE_II = 2, CURE_III = 3, SNEAK = 137, INVISIBLE = 136, HASTE = 57, BLINK = 53, RAISE = 12, STONE = 159, REPOSE = 98,
-    PROTECTRA = 125 }
+    PROTECTRA = 125, DISPEL = 260, SLEEP = 253, SLEEP_II = 259, SLOW = 56, STONESKIN = 54, PRISHE = 900 }
 local EFF = { SNEAK = 71, INVISIBLE = 69, HASTE = 33, BLINK = 36, PROTECT = 40, SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193 }
 local LEAVES = { [137] = 71, [136] = 69, [57] = 33, [53] = 36, [125] = 40 }
 xi = { objType = { PC = 1, TRUST = 2, MOB = 3 }, squad = {}, effect = EFF, magic = { spell = IDS }, recast = { MAGIC = 1, ABILITY = 2 },
     animation = { HEALING = 33 }, action = { category = { MAGIC_CASTING = 30 } }, bots = {}, v2 = {},
-    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44 }, effectFlag = { ERASABLE = 1 } }
+    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46 }, effectFlag = { ERASABLE = 1 } }
 package.preload['modules/module_utils'] = function() return true end
 package.preload['modules/custom/lua/squad_requests_data'] = function() return dofile(ROOT .. '/modules/custom/lua/squad_requests_data.lua') end
 package.preload['modules/custom/lua/squad_ja_jobs_data'] = function()
-    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 } } }
+    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 } } }
 end
 
 local COST = { [1] = 8, [2] = 24, [3] = 46 }
@@ -34,7 +34,7 @@ GetSpell = function(id)
 end
 GetAbility = function(id) return { getRecastID = function() return id end } end
 SquadSpellIdByName = function(name) return IDS[name:upper()] end
-SquadSpellKind = function(id) return id == 12 and 'dead' or (id == 159 or id == 98) and 'enemy' or id == 53 and 'self' or 'party' end
+SquadSpellKind = function(id) return id == 12 and 'dead' or (id == 159 or id == 98 or id == 260 or id == 253 or id == 259 or id == 56) and 'enemy' or id == 53 and 'self' or 'party' end
 SquadSpellOnCaster = function(id) return id == 125 end
 
 local all, timers, casts, said = {}, {}, {}, {}
@@ -69,6 +69,8 @@ local function entity(id, name, objType, job)
     function e:getPartyWithTrusts() return self.party end
     function e:getCursorTarget() return self.target end
     function e:getTarget() return self.fights end
+    function e:getNotorietyList() return self.foes or {} end
+    function e:getZone() return { getMobs = function() return self.near or {} end } end
     function e:getCurrentAction() return self.casting and 30 or (self.ability or 0) > now and 6 or 16 end
     return e
 end
@@ -76,7 +78,9 @@ end
 GetPlayerByID = function(id) return all[id] end
 GetMobByID = GetPlayerByID
 BotIsBot = function(id) return all[id].bot == true end
-BotStop, BotFollow, BotHeal, BotAttack, BotAttackOff = function() end, function() end, function() end, function() end, function() end
+BotStop, BotFollow, BotHeal, BotAttackOff = function() end, function() end, function() end, function() end
+local attacks = {}
+BotAttack = function(id, mob) attacks[#attacks + 1] = all[id].name .. '>' .. mob.name end
 local function startCast(e, id, target, seconds, own)
     e.casting = { id = id, target = target, done = now + seconds }
     casts[#casts + 1] = { who = e.name, id = id, target = target.name, at = now, own = own }
@@ -90,7 +94,7 @@ BotCast = function(id, spellId, target)
     return true -- (the packet was valid: that is all the real one says)
 end
 BotAbilityNeedsEnemy = function(id) return id == 35 end
-BotAbility = function(id, ability)
+BotAbility = function(id, ability, target)
     local e = all[id]
     if e.amnesia and not e.casting and now >= e.pause then
         e.tries, e.ability = (e.tries or 0) + 1, now + 0.4 -- (the state begins, and is left at the next tick)
@@ -98,7 +102,7 @@ BotAbility = function(id, ability)
     end
 
     if not e.casting and now >= e.pause and not e:hasRecast(2, ability) then
-        e.used[#e.used + 1] = { id = ability, at = now }
+        e.used[#e.used + 1] = { id = ability, at = now, on = target and target.name }
         e.ability, e.recast['2:' .. ability] = now + 1, now + 60
     end
 
@@ -136,10 +140,11 @@ local function load(rel) return assert(loadfile(ROOT .. '/modules/custom/' .. re
 load('lua/squad_requests.lua')
 load('v2/party.lua')
 local Q = load('v2/requests.lua')
+load('v2/words.lua')
 local file = assert(io.open(ROOT .. '/modules/custom/lua/bots.lua', 'rb'))
 local source = file:read('*a'):gsub('\r\n', '\n')
 file:close()
-local from = assert(source:find('local REQUEST_FILLER', 1, true))
+local from = assert(source:find('local function requestCanCast', 1, true))
 local order = assert(source:find('xi.bots.partyOrder = function', from, true))
 local to = select(2, source:find('\nend\n', order, true))
 local state, talked = {}, 0
@@ -322,6 +327,107 @@ check(gave == 'arena', 'a monster in an instance is looked for there')
 GetMobByID = plainMob
 world() mira.song = true run(1) mira.casting.done = now + 100 say('Mira 2hr') run(62)
 check(#mira.used == 0 and heard("can't do that right now") and mira:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time(), 'never free: says so, and lets go')
+
+-- ---------------------------------------------------------------- one reading of a line (custom/v2/words.lua; Discord Crea: "/p dispel <t>")
+local crab, ouryu, rat
+local function fight()
+    world()
+    ouryu, crab, rat = entity(9, 'Ouryu', 3), entity(10, 'Tiny_Crab', 3), entity(11, 'Wild_Rat', 3)
+    you.target, sten.fights, mira.foes, you.near = ouryu, ouryu, { crab, ouryu }, { ouryu, crab, rat }
+    sten.foes, attacks = {}, {}
+end
+local function one(line, id, on, who)
+    fight() say(line) run(6)
+    local c = asked()
+    check(#c == 1 and c[1].id == id and c[1].target == on and (who == nil or c[1].who == who), '"' .. line .. '": one cast, on ' .. on)
+end
+for _, line in ipairs({ 'dispel', 'dispel Ouryu', 'dispel on Ouryu!', 'dispel it', 'Dispel him please', 'can you dispel', 'i need dispel', 'hey dispel that now' }) do
+    one(line, 260, 'Ouryu')
+end
+one('Lina dispel Ouryu', 260, 'Ouryu', 'Lina')
+one('Lina can you dispel it', 260, 'Ouryu', 'Lina')
+one('dispel Tiny Crab', 260, 'Tiny_Crab')
+one('dispel crab', 260, 'Tiny_Crab')
+one('sleep 2', 259, 'Ouryu')
+one('sleep 2 crab', 259, 'Tiny_Crab')
+one('sleep 1', 253, 'Ouryu')
+one('stone', 159, 'Ouryu')
+
+-- short forms (Discord Dexee)
+one('c1', 1, 'Tester')
+one('C2 please', 2, 'Tester')
+one('Lina c3 Sten', 3, 'Sten', 'Lina')
+one('cure2 me', 2, 'Tester')
+one('sleep2', 259, 'Ouryu')
+for _, line in ipairs({ 'sneak/invis', 'Sneak / Invis pls' }) do
+    fight() say(line) run(15)
+    check(#asked() == 2 and you.effects[71] and you.effects[69], '"' .. line .. '": both')
+end
+
+-- talk stays talk: no cast, no order, and the bots may talk back
+for _, line in ipairs({ 'sleep well everyone', 'slow down', 'go slow', 'dispel was late', 'stone is the best spell', 'nice dispel', 'dont dispel yet',
+    'i need to sleep', 'we will sleep now', 'stop using dispel', 'can we stop', 'stay safe', 'attack of the clones', 'follow the quest', 'on stone',
+    'dispel 2 times', 'Prishe', 'provoke is on recast', 'haste was good', 'ready?', 'c u', 'c4 is a bomb', 'vitamin c2' }) do
+    fight() say(line) run(6)
+    check(#casts == 0 and #sten.used == 0 and #attacks == 0 and #said == 0 and talked == 1, '"' .. line .. '": talk')
+end
+
+-- a request that cannot be done is answered
+for line, answer in pairs({ ['haste Stne'] = 'did you mean Sten', ['sneak Ouryu'] = "sneak doesn't go on an enemy", ['cure Ouryu'] = "cure doesn't go on an enemy",
+    ['dispel Sten'] = 'dispel goes on an enemy, not on Sten', ['sleep me'] = 'not on you', ['dispel Wild Rat'] = "wild rat isn't fighting us",
+    ['dispel 2'] = 'there is no dispel 2', ['dispel Ouryuu'] = 'did you mean Ouryu', ['haste it'] = 'haste on who', ['provoke Sten'] = 'provoke goes on an enemy',
+    ['follow Sten'] = 'i only follow you' }) do
+    fight() say(line) run(6)
+    check(#casts == 0 and #sten.used == 0 and #said == 1 and heard(answer) and talked == 0, '"' .. line .. '": says why not, once')
+end
+world() say('dispel') run(3)
+check(#casts == 0 and #said == 1 and heard('no enemy targeted'), 'nothing to dispel: says so, also when nobody was named')
+world() say('attack') run(3)
+check(#said == 1 and heard('no enemy targeted'), '"attack" with no enemy: says so, not "on it"')
+fight() you.target = nil say('dispel') run(6)
+check(asked()[1] and asked()[1].target == 'Ouryu', 'you target nothing: what the bots fight')
+fight() mira.spells, lina.spells = {}, {} say('dispel') run(3)
+check(#said == 1 and heard("don't have dispel"), 'nobody has it: one of them says so')
+fight() sten.job = 3 say('provoke') run(3)
+check(#said == 1 and heard('none of us can do provoke'), 'nobody can provoke: one of them says so')
+
+-- "cure him": the member you target, with the best tier
+fight() you.target = sten say('cure him') run(6)
+check(#asked() == 1 and asked()[1].id == 3 and asked()[1].target == 'Sten', '"cure him": the member you target')
+
+-- all
+fight() say('all stone') run(6)
+check(#asked() == 2 and asked()[1].who ~= asked()[2].who and asked()[1].target == 'Ouryu' and asked()[2].target == 'Ouryu' and #said == 1, '"all stone": both mages, one voice')
+fight() say('all dispel crab') run(6)
+check(#asked() == 2 and asked()[2].target == 'Tiny_Crab', '"all dispel crab"')
+
+-- abilities on a target
+for line, on in pairs({ ['provoke'] = 'Ouryu', ['provoke it'] = 'Ouryu', ['provoke Ouryu'] = 'Ouryu', ['Sten provoke crab please'] = 'Tiny_Crab' }) do
+    fight() say(line) run(4)
+    check(#sten.used == 1 and sten.used[1].id == 35 and sten.used[1].on == on, '"' .. line .. '": Provoke on ' .. on)
+end
+fight() you.target, sten.fights = crab, ouryu say('provoke') run(4)
+check(#sten.used == 1 and sten.used[1].on == 'Ouryu', '"provoke": what it fights goes before what you target')
+fight() you.target, sten.fights = crab, ouryu say('provoke it') run(4)
+check(#sten.used == 1 and sten.used[1].on == 'Tiny_Crab', '"provoke it": what you target')
+fight() sten.fights = nil say('provoke') run(4)
+check(#sten.used == 1 and sten.used[1].on == 'Ouryu', 'it fights nothing: what you target')
+
+-- orders
+fight() say('attack') run(3)
+check(#attacks == 3 and attacks[1] == 'Mira>Ouryu', '"attack": all, on your target')
+fight() say('Sten attack crab') run(3)
+check(#attacks == 1 and attacks[1] == 'Sten>Tiny_Crab', '"Sten attack crab": only that one, on that monster')
+fight() say('Mira stay here') run(3)
+check(state[2].mode == 'stay' and state[3].mode == nil, '"Mira stay here": only that one')
+fight() say('follow me please') run(3)
+check(state[2].mode == 'follow' and state[4].mode == 'follow', '"follow me please"')
+fight() say('stop attacking') run(3)
+check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() + 20, '"stop attacking": Defend the party does not send it back at once')
+say('attack')
+check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') == 0, 'and "attack" ends that')
+
+for _, line in ipairs(xi.v2.words.LIST) do check(#line <= 170, 'a line of !squad words is not too long: ' .. line) end
 
 print = realPrint
 print(string.format('test_v2_requests: %d passed, %d failed', passed, failed))
