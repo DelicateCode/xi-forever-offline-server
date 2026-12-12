@@ -1337,6 +1337,30 @@ local function thinkGather(bot, st)
         return endGather(bot, st, 'its time is up')
     end
 
+    -- (2026-12-12) every half minute: its point still safe? (night monsters about to spawn there, H.nightRisk; or a
+    -- strong one come near) another safe point, else home
+    if hunt and hunt.nodeRisk and t >= (task.watchAt or 0) then
+        task.watchAt = t + 30
+        local here = GetNPCByID and GetNPCByID(task.point) or nil
+        local okR, risk = pcall(hunt.nodeRisk, zone, here and here:getPos() or bot:getPos(), bot:getMainLvl())
+        if okR and risk then
+            busyPoint[task.point] = nil
+            local points = safePoints(zone, freePoints(zone, task.helm, id), bot:getMainLvl())
+            if #points == 0 then
+                return endGather(bot, st, 'its point is no longer safe (' .. risk .. ') and no other is')
+            end
+
+            local npc = pick(points)
+            note(string.format('%s leaves its %s point: %s; another one', bot:getName(), string.lower(tostring(task.helm)), risk))
+            task.point, task.tries = npc:getID(), rnd(GATHER_TRIES[1], GATHER_TRIES[2])
+            busyPoint[task.point] = id
+            local np = npc:getPos()
+            BotMoveTo(id, np.x, np.y, np.z)
+            task.at = t + 2
+            return
+        end
+    end
+
     if BotIsMoving(id) or t < task.at then
         return
     end

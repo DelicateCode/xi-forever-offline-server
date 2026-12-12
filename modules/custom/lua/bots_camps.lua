@@ -60,7 +60,8 @@ function C.timeNow()
         return { at_night = false, at_evening = false }
     end
 
-    return { at_night = hour >= 20 or hour < 4, at_evening = hour >= 18 or hour < 6 }
+    -- (2026-12-12) from 2 Vana'diel hours before (5 min): a hunt lasts longer than that (bots_hunt.lua H.nightNow)
+    return { at_night = hour >= 18 or hour < 4, at_evening = hour >= 16 or hour < 6 }
 end
 
 -- the party's window: lowest useful monster level (for exp) and highest (safety); its guard (the lower of tank and healer)
