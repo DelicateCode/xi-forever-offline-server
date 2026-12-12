@@ -253,6 +253,65 @@ K.wanted = function(mate)
     return out
 end
 
+-- (2026-12-12, Discord blitz) what it wears NOW: Auto-equip picks again when it was called, levelled or changed jobs, and below
+-- its own level (a Level Sync, a level cap) the pieces it cannot wear are swapped until that ends (squad.lua xi.squad.bodyGear, a
+-- Classic squad mate's own choice). Nothing of the swap is saved. Out of a fight only (K.dress).
+K.PICKED = '[Recruit]KitPicked' -- local var: the job and level Auto-equip last picked for in this stay
+K.SWAP_KEEP_S = 600             -- the swapped outfit is chosen again at most this often while nothing changed
+local swaps = {}                -- [bot id] = { key, outfit, at }
+
+K.wearing = function(bot, mate, owner)
+    local want = K.wanted(mate)
+    local squad = rawget(xi, 'squad')
+    if owner == nil or type(squad) ~= 'table' or type(squad.bodyGear) ~= 'function' then
+        return want
+    end
+
+    local ok, live = pcall(function()
+        return { job = bot:getMainJob(), own = bot:getJobLevel(mate.mjob), level = bot:getMainLvl(), sub = bot:getSubJob(), subLevel = bot:getSubLvl() }
+    end)
+    local row = type(mate.jobs) == 'table' and mate.jobs[mate.mjob] or nil
+    if not ok or live.job ~= mate.mjob or not row or row.level ~= live.own then
+        return want -- (it is not built from its card yet: a job change that waits for a town, a level that waits for the fight to end)
+    end
+
+    local mark = live.job * 1000 + live.own
+    live.pick = bot:getLocalVar(K.PICKED) ~= mark
+    live.synced = live.level < live.own
+    if not live.pick and not live.synced then
+        swaps[bot:getID()] = nil
+        return want
+    end
+
+    local function key()
+        local parts = { live.job, live.level, live.sub, live.subLevel }
+        for slot = 0, 15 do
+            parts[#parts + 1] = K.wanted(mate)[slot] or 0
+        end
+
+        return table.concat(parts, ',')
+    end
+
+    local kept = swaps[bot:getID()]
+    if not live.pick and kept and kept.key == key() and os.time() - kept.at < K.SWAP_KEEP_S then
+        return kept.outfit
+    end
+
+    local okG, outfit = pcall(squad.bodyGear, owner, mate, live)
+    bot:setLocalVar(K.PICKED, mark)
+    if not okG or type(outfit) ~= 'table' then
+        print('[recruits] kit gear: ' .. tostring(outfit))
+        return K.wanted(mate)
+    end
+
+    if not live.synced then
+        return K.wanted(mate) -- (picked and saved: its card has it now)
+    end
+
+    swaps[bot:getID()] = { key = key(), outfit = outfit, at = os.time() }
+    return outfit
+end
+
 -- what was issued to this character: { [item id] = 1 | 2 }
 K.issued = function(bot)
     local out = {}
@@ -347,7 +406,7 @@ end
 -- set's own rules now (squad_wsset.lua W.check: given to the squad, its job and level, no Rare clash with the outfit):
 -- { [slot] = item id }. Issued with the outfit, so the body carries them; modules/custom/v2/wsset.lua puts them on for
 -- the weapon skill.
-K.wsPieces = function(owner, mate, bot)
+K.wsPieces = function(owner, mate, bot, want)
     local okW, W = pcall(require, 'modules/custom/lua/squad_wsset')
     if owner == nil or not okW or type(W) ~= 'table' or type(W.get) ~= 'function' or type(W.check) ~= 'function' then
         return {}
@@ -359,21 +418,26 @@ K.wsPieces = function(owner, mate, bot)
     end
 
     local okL, level = pcall(bot.getMainLvl, bot)
-    local ok, keep = pcall(W.check, owner, mate.mjob, set, K.wanted(mate), okL and level or mate.mlvl or 1, mate.race, mate.id)
+    local ok, keep = pcall(W.check, owner, mate.mjob, set, want or K.wanted(mate), okL and level or mate.mlvl or 1, mate.race, mate.id)
     return (ok and type(keep) == 'table') and keep or {}
+end
+
+-- it fights, so its gear is left alone. (2026-12-12) Not when a Level Sync took its weapon off in the fight and there is one for it
+K.fighting = function(bot, want)
+    local ok, engaged = pcall(bot.isEngaged, bot)
+    return ok and engaged and not (want and want[0] and bot:getEquipID(0) == 0)
 end
 
 -- The mate's outfit on its character. full: every slot is looked at (its log in, a job change); else only what is
 -- missing is put right, and the ranged and ammunition slots are left alone while something is worn there (a puller's
 -- own pull weapon). owner: its player, for the WS gear set's pieces (issued too, not put on). -> true when something
--- was issued, taken back or put on
-K.outfit = function(bot, mate, full, owner)
-    local okE, engaged = pcall(bot.isEngaged, bot)
-    if okE and engaged then
+-- was issued, taken back or put on. outfit: what it wears now (K.wearing); without it, its card's
+K.outfit = function(bot, mate, full, owner, outfit)
+    local want, need = outfit or K.wanted(mate), {}
+    if K.fighting(bot, want) then
         return false
     end
 
-    local want, need = K.wanted(mate), {}
     for _, id in pairs(want) do
         need[id] = (need[id] or 0) + 1
     end
@@ -384,7 +448,7 @@ K.outfit = function(bot, mate, full, owner)
         withSet[slot] = id
     end
 
-    for slot, id in pairs(K.wsPieces(owner, mate, bot)) do
+    for slot, id in pairs(K.wsPieces(owner, mate, bot, want)) do
         withSet[slot] = id
     end
 
@@ -672,6 +736,41 @@ K.townVisit = function(bot, owner)
     return true
 end
 
+local ownerDresses = nil -- (below)
+local worn = {} -- [bot id] = the outfit of its last look (K.list): another one is put on whole, the ranged slots too
+
+K.list = function(want)
+    local parts = {}
+    for slot = 0, 15 do
+        parts[#parts + 1] = want[slot] or 0
+    end
+
+    return table.concat(parts, ',')
+end
+
+-- (2026-12-12) its level just changed (bots.lua: a level up, a Level Sync that began, moved or ended): dressed now, not at the next
+-- look. -> false while it has to wait for the fight to end
+K.now = function(bot)
+    if not ownerDresses(bot) or type(R.mateRow) ~= 'function' or type(R.mateOf) ~= 'function' then
+        return true
+    end
+
+    local engaged = bot:isEngaged()
+    if engaged and bot:getEquipID(0) ~= 0 then
+        return false
+    end
+
+    local id = bot:getID()
+    local mateId, ownerId = R.mateOf(id), R.ownerOf(id)
+    local owner = ownerId and GetPlayerByID(ownerId) or nil
+    local mate = owner and mateId and R.mateRow(ownerId, mateId) or nil
+    if mate then
+        K.dress(bot, owner, { name = bot:getName() }, mate, 'apply')
+    end
+
+    return not engaged
+end
+
 K.pass = function(bot, owner, e, mate, why)
     local id = bot:getID()
     -- (2026-12-12, the owner) its ammunition, ninja tools and cards: used up or not (battleutils.cpp HasFreeSupplies)
@@ -700,6 +799,13 @@ K.pass = function(bot, owner, e, mate, why)
 
     bot:setLocalVar('[Recruit]KitVars', 1)
     K.townVisit(bot, owner)
+    return K.dress(bot, owner, e, mate, why)
+end
+
+-- its outfit, on its character (K.pass at each look, K.now at once). -> true when something changed
+K.dress = function(bot, owner, e, mate, why)
+    local id = bot:getID()
+    local last = worn[id]
     -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header). (Squadmates V2
     -- step 5) the same with the "Gear" perk off, at any level.
     if K.levelThree() or not K.sharedGear(bot) then
@@ -714,14 +820,20 @@ K.pass = function(bot, owner, e, mate, why)
         end
 
         -- (2026-12-11, recruits' bags) its owner's things are its own bags: the outfit is put on from them
-        local want = K.wanted(mate)
-        dressed[id] = next(want) ~= nil
-        if okE and engaged then
+        dressed[id] = next(K.wanted(mate)) ~= nil
+        if okE and engaged and bot:getEquipID(0) ~= 0 then
             return false
         end
 
+        local want = K.wearing(bot, mate, owner)
+        dressed[id] = dressed[id] or next(want) ~= nil
+        if K.fighting(bot, want) then
+            return false
+        end
+
+        worn[id] = K.list(want)
         local stripped = K.strip(bot) > 0
-        local full = why == 'apply' or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
+        local full = why == 'apply' or worn[id] ~= last or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
         local changed, missing = K.wear(bot, want, full)
         if full then
             bot:setLocalVar('[Recruit]KitJob', mate.mjob)
@@ -738,8 +850,20 @@ K.pass = function(bot, owner, e, mate, why)
     end
 
     dressed[id] = next(K.wanted(mate)) ~= nil
-    local full = why == 'apply' or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
-    local changed, missing = K.outfit(bot, mate, full, owner)
+    local okE, engaged = pcall(bot.isEngaged, bot)
+    if okE and engaged and bot:getEquipID(0) ~= 0 then
+        return false
+    end
+
+    local want = K.wearing(bot, mate, owner)
+    dressed[id] = dressed[id] or next(want) ~= nil
+    if K.fighting(bot, want) then
+        return false
+    end
+
+    worn[id] = K.list(want)
+    local full = why == 'apply' or worn[id] ~= last or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
+    local changed, missing = K.outfit(bot, mate, full, owner, want)
     if full then
         bot:setLocalVar('[Recruit]KitJob', mate.mjob)
     end
@@ -766,7 +890,7 @@ K.leave = function(id, bot, owner, e)
         pcall(K.suppliesBack, bot, owner, mateId) -- (2026-12-12) free items back, yours back to your count
     end
 
-    fitted[id], told[id], dressed[id] = nil, nil, nil
+    fitted[id], told[id], dressed[id], worn[id], swaps[id] = nil, nil, nil, nil, nil
 end
 
 -----------------------------------
@@ -775,7 +899,7 @@ end
 -- (Squadmates V2 step 3, design 3.2) not "is it a squad mate?" but "who decides what it wears?" (xi.v2.member.control;
 -- its owner, for every squad mate's body until autonomy is switched on for it)
 pcall(require, 'modules/custom/v2/member')
-local function ownerDresses(bot)
+ownerDresses = function(bot)
     local v2 = rawget(xi, 'v2')
     if type(v2) ~= 'table' or type(v2.member) ~= 'table' or type(v2.member.control) ~= 'function' then
         local ok, id = pcall(bot.getID, bot)

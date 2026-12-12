@@ -3924,6 +3924,46 @@ local function chatRoster(player, squad)
     end
 end
 
+-- (2026-12-12, Discord blitz: Auto-equip and Level Sync gear passed the new squad mates by) the same two steps a call of a
+-- Classic squad mate takes, for one that is a character (squad_recruit_kit.lua K.wearing). live = { pick, synced, level, sub,
+-- subLevel }: pick = it was called, levelled or changed jobs, so Auto-equip chooses again (saved, as at a call); synced = it plays
+-- below its own level, so the pieces above that level are swapped for this time only. -> { [slot] = item id } to wear now.
+xi.squad.bodyGear = function(player, mate, live)
+    if live.pick and player:getCharVar('SQUAD_AUTOEQUIP') == 1 then
+        -- (at level 3 the starter gear is real and goes into a bag at its enlistment, not while it is out)
+        if not (xi.squad.bagGear and xi.squad.bagGear.on(player)) then
+            ensureStarterGear(player, mate)
+        end
+
+        local ok, err = pcall(squadAutoEquip, player, mate)
+        if not ok then
+            print('[squad] auto-equip failed for ' .. tostring(mate.name) .. ': ' .. tostring(err))
+        end
+    end
+
+    local saved = mate.equip[mate.mjob] or {}
+    if not live.synced then
+        return saved
+    end
+
+    local dual = squadCanDualWield(mate.mjob, live.level, live.sub, live.subLevel)
+    local ok, swapped = pcall(squadAutoEquip, player, mate, { level = live.level, equip = saved, dual = dual })
+    if not ok then
+        print('[squad] level sync gear failed for ' .. tostring(mate.name) .. ': ' .. tostring(swapped))
+    end
+
+    -- (a character cannot wear a piece above its level at all: one with nothing to replace it is left out)
+    local outfit = {}
+    for slot, id in pairs((ok and type(swapped) == 'table') and swapped or saved) do
+        if slot >= 0 and slot <= 15 and id > 0 and itemLevel(id) <= live.level then
+            outfit[slot] = id
+        end
+    end
+
+    pcall(squadOutfitFix, outfit, dual, mate.race, nil)
+    return outfit
+end
+
 -- Auto-equip (SnkSyndicate's suggestion; the user's design, 2026-11-17): one squad-wide switch, !squad autoequip on.
 -- On: each mate wears the best gear you have given the squad that its job and level can use (highest item level
 -- first), picked again every time it is called (so after a level up or a job change too). Off: back to choosing by

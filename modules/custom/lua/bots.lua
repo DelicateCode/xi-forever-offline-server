@@ -1610,6 +1610,23 @@ think = function(bot, token)
         end
     end
 
+    -- (2026-12-12, Discord blitz) a squad mate's gear follows its level too, and at once: its owner's choice for that level
+    -- (squad_recruit_kit.lua K.now; in a fight it waits for the end, unless its weapon was taken off)
+    local gearLvl = bot:getMainLvl()
+    if gearLvl ~= st.gearLvl then
+        st.gearDue, st.gearLvl = (st.gearLvl ~= nil) and os.time() or nil, gearLvl
+    end
+
+    if st.gearDue ~= nil and os.time() >= st.gearDue then
+        local kit = xi.recruits ~= nil and xi.recruits.kit or nil
+        local okK, done = true, true
+        if kit ~= nil and type(kit.now) == 'function' then
+            okK, done = pcall(kit.now, bot)
+        end
+
+        st.gearDue = (okK and done == false) and os.time() + 3 or nil
+    end
+
     if bot:isDead() and not (st.hunt and hunt) then
         st.deadAt = st.deadAt or os.time()
         -- (2026-11-28, Discord "Telling a Squad member to raise is not working") a Raise (or its own Reraise) offered: accept it
