@@ -1189,14 +1189,14 @@ end
 -- (2026-12-11, Meli: "the bot should check if they can survive at the nodes and cross reference the monsters levels
 -- spawns around it") the free points no monster around would kill it at (bots_hunt.lua nodeRisk); and why the others
 -- are not (the first reason, for the log)
-local function safePoints(zone, points, lvl)
+local function safePoints(zone, points, lvl, opts)
     if not hunt or not hunt.nodeRisk then
         return points, nil
     end
 
     local out, why = {}, nil
     for _, npc in ipairs(points) do
-        local okR, risk = pcall(hunt.nodeRisk, zone, npc:getPos(), lvl)
+        local okR, risk = pcall(hunt.nodeRisk, zone, npc:getPos(), lvl, opts)
         if not okR or risk == nil then
             out[#out + 1] = npc
         else
@@ -1208,6 +1208,15 @@ local function safePoints(zone, points, lvl)
 end
 
 C.safePoints = safePoints
+
+-- (2026-12-12) the node check's options for this bot: a caster (it fights back with spells), the watch at its point
+function C.riskOpts(bot, watch)
+    local caster = false
+    pcall(function()
+        caster = hunt and hunt.usesMP and hunt.usesMP(bot) and true or false
+    end)
+    return { caster = caster, watch = watch }
+end
 
 -- (2026-12-11) how many items its bag holds (the gather lines: what a trip brought)
 function C.bagCount(bot)
@@ -1239,7 +1248,7 @@ local function startGather(bot, st, p)
     for _, zid in ipairs(zones) do
         local z = GetZone(zid)
         local free = z and freePoints(z, kind, bot:getID()) or {}
-        local safe, why = safePoints(z, free, bot:getMainLvl())
+        local safe, why = safePoints(z, free, bot:getMainLvl(), C.riskOpts(bot))
         if #safe > 0 then
             zoneId, zone, points, allFree = zid, z, safe, #free
             break
@@ -1342,10 +1351,10 @@ local function thinkGather(bot, st)
     if hunt and hunt.nodeRisk and t >= (task.watchAt or 0) then
         task.watchAt = t + 30
         local here = GetNPCByID and GetNPCByID(task.point) or nil
-        local okR, risk = pcall(hunt.nodeRisk, zone, here and here:getPos() or bot:getPos(), bot:getMainLvl())
+        local okR, risk = pcall(hunt.nodeRisk, zone, here and here:getPos() or bot:getPos(), bot:getMainLvl(), C.riskOpts(bot, true))
         if okR and risk then
             busyPoint[task.point] = nil
-            local points = safePoints(zone, freePoints(zone, task.helm, id), bot:getMainLvl())
+            local points = safePoints(zone, freePoints(zone, task.helm, id), bot:getMainLvl(), C.riskOpts(bot))
             if #points == 0 then
                 return endGather(bot, st, 'its point is no longer safe (' .. risk .. ') and no other is')
             end
@@ -1378,7 +1387,7 @@ local function thinkGather(bot, st)
     if not npc or task.tries <= 0 then
         -- the next point
         busyPoint[task.point] = nil
-        local points, why = safePoints(zone, freePoints(zone, task.helm, id), bot:getMainLvl())
+        local points, why = safePoints(zone, freePoints(zone, task.helm, id), bot:getMainLvl(), C.riskOpts(bot))
         if #points == 0 then
             return endGather(bot, st, why and ('no safe point left (' .. why .. ')') or 'no free point left')
         end

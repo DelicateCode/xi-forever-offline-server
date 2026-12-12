@@ -18,7 +18,7 @@ local H = {}
 local senses = {
     aggroesOn = function(m, lvl) return m.aggro and m.lv > lvl - 4 end,
     noticeRange = function(i) return i.r end,
-    info = function(m) return { r = m.aggro and 15 or 0 } end,
+    info = function(m) return { r = m.aggro and (m.magicOnly and 0 or 15) or 0, aggressive = m.aggro, detects = m.magic and 0x20 or 0x02, magic = 20 } end,
 }
 local mobs = {}
 local function mobsOf() return mobs end
@@ -48,6 +48,16 @@ mobs = { mob('Veteran_Quadav', 14, 10), mob('Veteran_Quadav', 15, 25) }
 check(H.nodeRisk(zone, node, 17) == nil, 'two of them: safe (it fights back)')
 mobs = { mob('Goblin_Thug', 17, 10) }
 check(H.nodeRisk(zone, node, 17) ~= nil, 'one at its own level (even match): unsafe')
+
+-- (evening fix) spells and roamers: the Poltergeist that came to a Black Mage casting Fire
+local polter = mob('Poltergeist', 19, 30)
+polter.magic, polter.magicOnly = true, true
+mobs = { polter }
+check(H.nodeRisk(zone, node, 13) == nil, 'a monster that notices only spells, 30 yalms off: a Warrior is safe')
+check(H.nodeRisk(zone, node, 13, { caster = true }) ~= nil, '... a Black Mage (it fights back with spells): unsafe')
+mobs = { mob('Poltergeist', 19, 45) }
+check(H.nodeRisk(zone, node, 13) == nil, 'a roamer up and about 45 yalms off: fine when choosing')
+check(H.nodeRisk(zone, node, 13, { watch = true }) ~= nil, '... the watch at its point: it leaves before it comes')
 
 print(string.format('%d passed, %d failed', passed, failed))
 if failed > 0 then
