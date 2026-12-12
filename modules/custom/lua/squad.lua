@@ -184,6 +184,39 @@ end
 xi = xi or {}
 xi.squad = xi.squad or {}
 xi.squad.MAX_ACTIVE = MAX_ACTIVE -- (Call all reads it here: its function is at Lua's 60-upvalue limit)
+-- (2026-12-11, Tetsu: "a setting to completely turn OFF chat from bots/squad members. Quiet is not enough") the world
+-- rule QUIET_CHATTER (launcher: RULES > Comforts > "No squad or bot chatter"): squad mates say nothing (greetings, fight
+-- and idle lines, camp callouts, the chat AI, linkshell lines) and bot players neither talk nor emote. System lines
+-- (what the puller waits for is in the Squads menu; "has fallen"; level ups) and a bot's /tell answers stay.
+xi.squad.quiet = function()
+    return (tonumber(xi.settings and xi.settings.main and xi.settings.main.QUIET_CHATTER) or 0) == 1
+end
+
+-- every line a bot player says, shouts or writes to its party or linkshell goes through BotChat, every emote through
+-- BotEmote (bots.cpp): with the rule on both do nothing. Put around them once, at the first log in (they exist by then).
+xi.squad.quietBots = function()
+    if rawget(_G, 'BotChatLoud') == nil and type(rawget(_G, 'BotChat')) == 'function' then
+        BotChatLoud = BotChat
+        BotChat = function(...)
+            if xi.squad.quiet() then
+                return false
+            end
+
+            return BotChatLoud(...)
+        end
+    end
+
+    if rawget(_G, 'BotEmoteLoud') == nil and type(rawget(_G, 'BotEmote')) == 'function' then
+        BotEmoteLoud = BotEmote
+        BotEmote = function(...)
+            if xi.squad.quiet() then
+                return false
+            end
+
+            return BotEmoteLoud(...)
+        end
+    end
+end
 xi.squad.MAX_SLOTS = MAX_SLOTS   -- (2026-11-29) read by hardcore.lua: a random squad fills every free slot
 do
     local okPack, pack = pcall(require, 'modules/custom/lua/squad_pack')
@@ -272,6 +305,10 @@ end
 -- Makes a squad mate say a line for this event in your party chat. The mate's own lines (edited in the launcher's
 -- Squad tab) come first; otherwise the lines of their voice are used. vars fills in {item}, {level}, {zone}, {job}, ...
 local function speak(player, name, event, vars)
+    if xi.squad.quiet() then
+        return
+    end
+
     local voiceName = voiceFor(name)
     local text
 
@@ -956,6 +993,8 @@ end
 xi = xi or {}
 xi.squad = xi.squad or {}
 xi.squad.eatNow = eatIfNeeded
+-- (2026-12-11) the squad's own meal for a job and level, for a squad mate's body (squad_recruit_kit.lua K.mealFor)
+xi.squad.chooseFood = chooseFood
 
 -- WAR MNK WHM BLM RDM THF (job ids 1-6) are available from the start. The other jobs are advanced jobs and
 -- only work for squad mates once your character has unlocked them (like the job unlock quests in the game).
@@ -1080,6 +1119,81 @@ end
 
 local function isSummoned(player, squadId)
     return summonedMate(player, squadId) ~= nil
+end
+
+-- (Squadmates V2, 2026-12-11, Discord bug reports) the character playing this mate's card (New): a member of the player's
+-- party in the player's zone whose card (xi.v2.member.cardOf) is this mate of this player. nil on Classic or when it is
+-- not out. summonedMate stays Trust-only for the V1 callers.
+local function mateBody(player, squadId)
+    local v2 = rawget(xi, 'v2')
+    if
+        type(v2) ~= 'table' or
+        type(v2.member) ~= 'table' or
+        type(v2.member.cardOf) ~= 'function'
+    then
+        return nil
+    end
+
+    local selfId, zoneId = player:getID(), player:getZoneID()
+    for _, member in pairs(player:getParty() or {}) do
+        if
+            member:getID() ~= selfId and
+            member:getObjType() ~= xi.objType.TRUST and
+            member:getZoneID() == zoneId
+        then
+            local mateId, ownerId = v2.member.cardOf(member)
+            if mateId == squadId and ownerId == selfId then
+                return member
+            end
+        end
+    end
+
+    return nil
+end
+
+-- (Squadmates V2, 2026-12-11, Discord bug reports) the spells and job abilities a mate's body can use now, for the profile
+-- window's list, in the shape SquadKnownActions gives for a Trust: { spells = { { name, mp } }, abilities = { { id, name,
+-- level } } }. SquadKnownActions reads a Trust's spell lists, so for a character it had nothing. Spells: the ones it has
+-- learned (hasSpell) that its main or support job reaches at its level now. Abilities: its main job's up to its level, its
+-- support job's up to that level (never a two hour); the sheet then applies SQ_LOGIC.mayUse as for a Trust.
+local function bodyKnownActions(body)
+    local out = { spells = {}, abilities = {} }
+    local okData, data = pcall(require, 'modules/custom/lua/core_spell_data')
+    if
+        not okData or
+        type(data) ~= 'table' or
+        type(data.SPELL) ~= 'table' or
+        type(data.ABILITY) ~= 'table'
+    then
+        return out
+    end
+
+    local mjob, mlvl = body:getMainJob(), body:getMainLvl()
+    local sjob, slvl = body:getSubJob() or 0, body:getSubLvl() or 0
+    for name, s in pairs(data.SPELL) do
+        local lv = type(s.lv) == 'table' and s.lv or {}
+        local reached = (lv[mjob] ~= nil and lv[mjob] <= mlvl) or (sjob ~= 0 and lv[sjob] ~= nil and lv[sjob] <= slvl)
+        if reached and body:hasSpell(s.id) then
+            table.insert(out.spells, { id = s.id, name = string.lower(name), mp = s.mp or 0 })
+        end
+    end
+
+    for name, a in pairs(data.ABILITY) do
+        local reached = (a.job == mjob and a.level <= mlvl) or (sjob ~= 0 and a.job == sjob and a.level > 0 and a.level <= slvl)
+        if reached then
+            table.insert(out.abilities, { id = a.id, name = string.lower(name), level = a.level })
+        end
+    end
+
+    table.sort(out.spells, function(x, y)
+        return x.id < y.id
+    end)
+
+    table.sort(out.abilities, function(x, y)
+        return x.level < y.level or (x.level == y.level and x.id < y.id)
+    end)
+
+    return out
 end
 
 -----------------------------------
@@ -2164,6 +2278,10 @@ local function campSay(player, mate, text)
         pcall(function()
             name = mate:getPacketName()
         end)
+    end
+
+    if xi.squad.quiet() then
+        return
     end
 
     if name then
@@ -3429,6 +3547,14 @@ local function chatRead(player)
         chatOutCount = 0
     end
 
+    -- (2026-12-11, Rysan) the chat changed hands (another character of this world now has its mates out): what the
+    -- helper wrote for the other character's mates is not said to this one
+    if chatFightState.skipOld then
+        chatFightState.skipOld = nil
+        chatOutCount = #lines
+        return
+    end
+
     -- (2026-11-28, Jaymz: a pile of lines on zone / spawn) lines that waited while no mate was out to read them are
     -- not all said at once: only the newest few
     local first, says = chatOutCount + 1, 0
@@ -3449,7 +3575,7 @@ local function chatRead(player)
             -- characters literally, so strip them before the line goes into party chat.
             text = chatClean(text):gsub('^%s+', ''):gsub('%s+$', '')
         end
-        if kind == 'SAY' and mate ~= '' and text ~= '' then
+        if kind == 'SAY' and mate ~= '' and text ~= '' and not xi.squad.quiet() then
             xi.squad.aiSaidAt = os.time() -- (the pack's fight and idle lines stay quiet while the AI talks)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
             local channel = type(xi.squad.shell) == 'table' and xi.squad.shell.channelForReply(player, mate) or 4
@@ -3465,6 +3591,25 @@ local function chatRead(player)
 end
 
 local chatNextPoll = 0
+
+-- (2026-12-11, Rysan: on a Randomized character, mates of his other characters called out low HP and MP) one chat
+-- helper serves the whole world, so one character at a time has the conversation: the one whose mates are out. Another
+-- character (an alt played at the same time, or the next one after a character change) takes over once the first has
+-- had no mate out for a minute, or has left; the lines written for the first one's mates are then dropped (chatRead).
+xi.squad.chatOwnerOk = function(player)
+    local id, now = player:getID(), os.time()
+    local owner = chatFightState.holder
+    if owner ~= nil and owner.id ~= id and now - owner.at < 60 and GetPlayerByID(owner.id) ~= nil then
+        return false
+    end
+
+    if owner == nil or owner.id ~= id then
+        chatFightState.skipOld = owner ~= nil
+    end
+
+    chatFightState.holder = { id = id, at = now }
+    return true
+end
 
 local function chatTick(mob)
     if not CHAT_ACTIVE then
@@ -3493,6 +3638,11 @@ local function chatTick(mob)
         return
     end
 
+    if not xi.squad.chatOwnerOk(master) then
+        chatNextPoll = 0 -- (the character that has the conversation polls at its next tick)
+        return
+    end
+
     chatPushContext(master)
     pcall(chatFight, master)
     pcall(chatWorld, master)
@@ -3512,6 +3662,10 @@ xi.squad.chatTickRecruit = function(player)
         return false
     end
 
+    if not xi.squad.chatOwnerOk(player) then
+        return false
+    end
+
     chatNextPoll = now + CHAT_POLL_SEC
     chatPushContext(player)
     pcall(chatFight, player)
@@ -3522,7 +3676,7 @@ end
 
 -- Called by squad.cpp for every party-chat line (after auto-translate is decoded).
 xi.squad.onPartyChat = function(player, text)
-    if xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) then
+    if xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) or not xi.squad.chatOwnerOk(player) then
         return
     end
 
@@ -3542,7 +3696,8 @@ end
 -- (2026-11-22; Truth, the user) squad mates on your linkshell: squad_shell.lua. A line you say on the linkshell goes to
 -- the chat helper like a party line when the AI can answer it (chat on, a mate out); true = it went.
 xi.squad.shellToAI = function(player, text)
-    if not CHAT_ACTIVE or xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) then
+    if not CHAT_ACTIVE or xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) or
+        not xi.squad.chatOwnerOk(player) then
         return false
     end
 
@@ -7168,6 +7323,17 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
 
+        -- (V2, Discord bug reports 12-11) a mate's body that pulls (as a bot puller) shows as that mate in the Puller list
+        local v2member = type(rawget(xi, 'v2')) == 'table' and xi.v2.member or nil
+        if c and c.pullerBot and v2member and type(v2member.cardOf) == 'function' then
+            local mateId, ownerId = v2member.cardOf(c.pullerBot)
+            for _, mate in ipairs(squad) do
+                if ownerId == charId and mate.id == mateId then
+                    pullerSlot = mate.slot
+                end
+            end
+        end
+
         say(player, string.format('squadpanel:camp|%d|%d|%d|%d', c and 1 or 0, pullerSlot, c and c.paused and 1 or 0, c and c.pulls or 0))
         -- (F5-F7, 2026-11-25) campst|...: the camp's state and the two pull settings, also said by itself when the camp changes
         -- (SQUAD_CAMPX.push) so the compact controls follow commands and the server; an older menu ignores the line
@@ -7197,7 +7363,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if BotIsBot then
             local botNames, pullerName = {}, '-'
             for _, member in pairs(player:getParty() or {}) do
-                if BotIsBot(member:getID()) and member:getZoneID() == player:getZoneID() then
+                -- (V2, Discord bug reports 12-11) a squad mate's body is in the mate list already: listing it here too put it
+                -- in the Puller list twice (and gave the menu a duplicate ImGui id)
+                local heldHere = v2member and type(v2member.heldBy) == 'function' and v2member.heldBy(member) == charId
+                if
+                    BotIsBot(member:getID()) and
+                    member:getZoneID() == player:getZoneID() and
+                    not heldHere
+                then
                     botNames[#botNames + 1] = member:getName()
                     if c and c.pullerBot == member:getID() then
                         pullerName = member:getName()
@@ -7388,7 +7561,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local main, sub, subLevel = levelsFor(mate, nil, player)
         local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-        local live               = summonedMate(player, mate.id)
+        -- (V2, Discord bug reports 12-11) a mate out as a character (New) has live stats too
+        local live               = summonedMate(player, mate.id) or mateBody(player, mate.id)
+        local liveBody           = live ~= nil and live:getObjType() ~= xi.objType.TRUST
         local clean              = function(text) return tostring(text or '?'):gsub('|', '/') end
         -- (2026-12-03) a Randomized squad mate's sheet shows its rolled race, not the placeholder Hume male
         local sheetRace          = mate.race
@@ -7492,6 +7667,23 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         local worn = mate.equip[mate.mjob] or {}
+        -- (V2, Discord bug reports 12-11) a mate out as a character wears real items: the sheet lists what it wears now
+        -- (level sync takes off pieces above the synced level), and names each saved piece that is not on
+        if liveBody then
+            local saved = worn
+            worn = {}
+            for slot = 0, 15 do
+                local okE, itemId = pcall(live.getEquipID, live, slot)
+                worn[slot] = okE and tonumber(itemId) or 0
+                local want = saved[slot]
+                if want ~= nil and want ~= 0 and want ~= worn[slot] then
+                    local info = GetSquadItemInfo(want)
+                    say(player, string.format('squadsheet:note|Saved %s %s is not worn now (it plays at level %d).', equipSlotNames[slot],
+                        clean(info.valid and info.name or want), live:getMainLvl()))
+                end
+            end
+        end
+
         for slot = 0, 15 do
             local itemId = worn[slot]
             if itemId ~= nil and itemId ~= 0 then
@@ -7516,8 +7708,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- (2026-11-23, Frost) the spells and job abilities a called mate can use now (squad.cpp SquadKnownActions):
         --   squadsheet:spell|<name>|<MP cost>      squadsheet:ability|<name>|<level>
-        if live ~= nil and SquadKnownActions then
-            local okKnown, known = pcall(SquadKnownActions, live)
+        -- (V2, Discord bug reports 12-11) a mate's body: from the character (SquadKnownActions knows only a Trust's lists)
+        if live ~= nil and (SquadKnownActions or liveBody) then
+            local okKnown, known = pcall(liveBody and bodyKnownActions or SquadKnownActions, live)
             if okKnown and type(known) == 'table' then
                 for _, sp in ipairs(known.spells or {}) do
                     say(player, string.format('squadsheet:spell|%s|%d', clean(sp.name), tonumber(sp.mp) or 0))
@@ -7948,6 +8141,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
 
+        -- (V2, Discord bug reports 12-11) a mate out as a character (New): !squad pull <slot|name> makes its body the puller,
+        -- as a bot player (before: "Call that mate first", the check only knew Trusts)
+        if pullBot == nil and who ~= 'me' and who ~= 'off' then
+            local byName = findMate(squad, tonumber(who) or -1)
+            for _, m in ipairs(squad) do
+                if byName == nil and string.lower(m.name) == who then
+                    byName = m
+                end
+            end
+
+            pullBot = byName and mateBody(player, byName.id) or nil
+        end
+
         if pullBot then
             local c = camps[charId]
             if c == nil then
@@ -8166,7 +8372,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- The Squad menu's "Apply now": the mates who are out come back with their new settings (no cooldown)
     -- (unified gambits) !squad reapply <bot|me|99|100+>: an engine-run member builds its rules again at once (it is not called)
     if
-        action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1))
+        action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1, action)) -- (V2 parity P2: a mate-body's card)
     then
         return
     end
@@ -11129,7 +11335,7 @@ local function chatOnEmote(player, emoteId)
             if party and okT and type(talk) == 'table' and talk.onEmote then
                 chatLastEmote[target:getID()] = now
                 talk.onEmote(player, target, verb)
-                if EMOTE_RETURNED[emoteId] and math.random() < 0.6 then
+                if EMOTE_RETURNED[emoteId] and math.random() < 0.6 and not xi.squad.quiet() then
                     target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
                 end
             end
@@ -11140,8 +11346,10 @@ local function chatOnEmote(player, emoteId)
 
     if mateName then
         chatLastEmote[target:getID()] = now
-        chatSend('EMOTE', verb, mateName)
-        if EMOTE_RETURNED[emoteId] and math.random() < 0.6 then
+        if xi.squad.chatOwnerOk(player) then -- (the character that has the conversation, chatOwnerOk)
+            chatSend('EMOTE', verb, mateName)
+        end
+        if EMOTE_RETURNED[emoteId] and math.random() < 0.6 and not xi.squad.quiet() then
             target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
         end
     end
@@ -11155,6 +11363,7 @@ end
 
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
+    pcall(xi.squad.quietBots)
 
     -- (spells from scrolls) a squad Blue Mage out with you may learn blue magic from what the party defeats
     if not (BotIsBot and BotIsBot(player:getID())) then

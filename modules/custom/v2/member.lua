@@ -47,6 +47,7 @@ M.PERKS =
     ownerProgress = true, -- your limit breaks, quested weapon skills and open jobs (laid over, never written)
     jobAnywhere   = true, -- changes jobs anywhere
     levelLimit    = true, -- never above your level
+    unseen        = true, -- (2026-12-11) monsters don't notice it, as a trust (a fight it is in counts it as before)
 }
 
 -- (step 4) every perk off at once, whatever the world says: the twin tests (design 4.5.2, tests/test_v2_twins.lua)
@@ -66,12 +67,16 @@ M.CONFIG_PATH = M.CONFIG_PATH or 'modules/custom/lua/perks_config'
 M.PERK_VAR = '[V2]Perk_'
 
 local preset = nil
+-- (2026-12-11, Hurami) the launcher's switch "Monsters notice squad mates" (perks_config.lua notice = true): the perk
+-- "unseen" is then off whatever the preset says; a GM's own setting for the perk still comes first
+local notice = false
 
 M.preset = function()
     if preset == nil then
         local ok, cfg = pcall(require, M.CONFIG_PATH)
         local want = ok and type(cfg) == 'table' and cfg.preset or nil
         preset = M.PRESETS[want] and want or 'comforts'
+        notice = ok and type(cfg) == 'table' and cfg.notice == true
     end
 
     return preset
@@ -125,7 +130,12 @@ M.worldOn = function(name)
         return own == 'on'
     end
 
-    return M.preset() == 'comforts'
+    local on = M.preset() == 'comforts'
+    if name == 'unseen' and notice then
+        return false
+    end
+
+    return on
 end
 
 local warned = {}

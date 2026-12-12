@@ -1352,6 +1352,12 @@ think = function(bot, token)
         end
     end
 
+    -- (2026-12-11, Gambits on bot bodies B) a squad mate's body: a WS gear set still on after an interrupted weapon skill
+    -- comes off (modules/custom/v2/wsset.lua)
+    if xi.v2 and xi.v2.wsset and xi.v2.wsset.tick then
+        pcall(xi.v2.wsset.tick, bot)
+    end
+
     -- asleep, petrified, stunned, terrorised, charmed: it can do nothing, and it must not walk either. (It kept
     -- trying to attack, cast and stand up every few seconds - the server refused each one - and its movement was
     -- still being sent, so a sleeping bot could slide along after its target.)
@@ -1590,10 +1596,17 @@ think = function(bot, token)
         -- pace: bots.cpp moves it by its own speed), as squad mates do; off when you get off or it fights (checked first:
         -- a mounted character cannot act)
         xi.bots.rideAlong(bot, leader)
-        local target
-        if camp then
+        -- (2026-12-11, Discord: petrified, the squad ignored !squad attack) your !squad attack order comes first and holds
+        -- until its monster is dead or you say !squad stop, also while you fight something else yourself: picking a target
+        -- and engaging it is not an order to the squad. Then your own target again. At a camp, within the camp's reach.
+        local target = xi.bots.orderedTarget(leader)
+        if target and camp and not nearCamp(camp, target, CAMP_FIGHT) then
+            target = nil
+        end
+
+        if target == nil and camp then
             target = campTarget(leader, camp, st)
-        else
+        elseif target == nil then
             target = leader:isEngaged() and leader:getTarget() or nil
             -- (2026-12-06, parity audit gap 9) !squad engage normal (TrustEngageType 2): it joins after your first action on
             -- the monster (its enmity on you), as the mates wait for your first swing
@@ -1609,10 +1622,10 @@ think = function(bot, token)
                 end
             end
 
-            -- (2026-12-06, parity audit gaps 1 and 6) you are not fighting: your !squad attack order, else (!squad fighton) a
-            -- monster fighting the party near you, as a squad mate takes them (CTrustController OrderedTarget / FightOnTarget)
+            -- (2026-12-06, parity audit gap 6) you are not fighting: (!squad fighton) a monster fighting the party near you, as
+            -- a squad mate takes them (CTrustController FightOnTarget)
             if target == nil and bot:getGambitsEnabled() then
-                target = xi.bots.orderedTarget(leader) or xi.bots.fightOnTarget(bot, leader)
+                target = xi.bots.fightOnTarget(bot, leader)
             end
         end
 
@@ -1727,6 +1740,12 @@ think = function(bot, token)
 
             st.attacking = nil
 
+            -- (2026-12-11, Gambits on bot bodies A) a Summoner: its Summoner section between fights (between pulls, the
+            -- chosen avatar back)
+            if petsMod and petsMod.idle then
+                pcall(petsMod.idle, bot, st)
+            end
+
             -- resting with you: when you /heal, or when it is low and you have stood still for a few seconds;
             -- up again when you move off or a fight starts
             local lp = leader:getPos()
@@ -1737,9 +1756,17 @@ think = function(bot, token)
             end
 
             -- (casters sit for MP too, and stay down until full: 2026-11-17)
-            local hurt = bot:getHPP() < 70 or (bot:getMaxMP() > 0 and bot:getMPP() < 75)
-            local full = bot:getHPP() >= 100 and (bot:getMaxMP() == 0 or bot:getMPP() >= 100)
-            local leaderRests = xi.animation and leader:getAnimation() == xi.animation.HEALING
+            -- (2026-12-11, A after v0.4.22) a Summoner keeping its avatar out does not sit for MP while its MP is above its
+            -- "Between pulls" line, nor with you, as a squad-mate trust (bots_pets.lua Pets.keepsAvatarUp)
+            local okKeep, keepUp = false, false
+            if petsMod and petsMod.keepsAvatarUp then
+                okKeep, keepUp = pcall(petsMod.keepsAvatarUp, bot)
+                keepUp = okKeep and keepUp == true
+            end
+
+            local hurt = bot:getHPP() < 70 or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < 75)
+            local full = bot:getHPP() >= 100 and (keepUp or bot:getMaxMP() == 0 or bot:getMPP() >= 100)
+            local leaderRests = xi.animation and leader:getAnimation() == xi.animation.HEALING and not keepUp
             -- (2026-11-22, K-Andy: "when you sit down your group should also") when you /heal the bot sits with you even
             -- at full HP and MP, and gets up when you do; on its own it still only sits when it is low
             -- (2026-12-06, parity audit gap 9) !squad idlerest off (SQUAD_IDLEREST_OFF): it sits only when you /heal, as the mates
@@ -1763,6 +1790,11 @@ think = function(bot, token)
             if wantRest and not st.resting then
                 st.resting = true
                 BotStop(id)
+                -- (A) a Summoner lets its avatar go before it sits (its upkeep costs MP), as a squad Summoner does
+                if petsMod and petsMod.rest then
+                    pcall(petsMod.rest, bot, st)
+                end
+
                 BotHeal(id, true)
             elseif st.resting and not camp and (moved or (full and not leaderRests)) then
                 st.resting = nil
@@ -1789,7 +1821,7 @@ think = function(bot, token)
                     -- (2026-11-18, Impending Descent: at camp they never sat) they also sit when you /heal, and when a
                     -- little low (the same as away from camp); a last step towards the spot no longer keeps them up
                     local restOn = not (xi.v2.party and xi.v2.party.campRestOn) or xi.v2.party.campRestOn(leader)
-                    local low = bot:getHPP() < 80 or (bot:getMaxMP() > 0 and bot:getMPP() < 75)
+                    local low = bot:getHPP() < 80 or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < 75)
                     -- (2026-11-22, K-Andy) with you at camp too: full or not, it sits while you /heal
                     if
                         restOn and
@@ -1799,6 +1831,11 @@ think = function(bot, token)
                     then
                         st.resting = true
                         BotStop(id)
+                        -- (A) a Summoner lets its avatar go before it sits at camp too
+                        if petsMod and petsMod.rest then
+                            pcall(petsMod.rest, bot, st)
+                        end
+
                         BotHeal(id, true)
                     elseif st.resting and full and not leaderRests then
                         st.resting = nil

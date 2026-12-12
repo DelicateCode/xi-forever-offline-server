@@ -102,13 +102,22 @@ local function newBody(id, name, main, sub, levels)
     b.getObjType = function() return 1 end
     b.getMainJob = function() return b.main end
     b.getSubJob = function() return b.sub end
-    b.getMainLvl = function() return (b.jobs[b.main] or { level = 1 }).level end
+    b.getMainLvl = function() return b.played or (b.jobs[b.main] or { level = 1 }).level end
     b.getSubLvl = function() return b.sub ~= 0 and math.floor(((b.jobs[b.sub] or { level = 1 }).level) / 2) or 0 end
     b.getJobLevel = function(_, job) return (b.jobs[job] or { level = 0 }).level end
     b.unlockJob = function(_, job) if job ~= 0 then b.jobs[job] = b.jobs[job] or { level = 1, exp = 0 } end end
     b.changeJob = function(_, job) b.main = job end
     b.changesJob = function(_, job) b.sub = job end
-    b.setLevel = function(_, level) b.jobs[b.main].level = level; b.jobs[b.main].exp = NEEDED - 1 end
+    b.setLevel = function(_, level) b.jobs[b.main].level = level; b.played = nil; b.jobs[b.main].exp = NEEDED - 1 end
+    -- as the binding: no argument reads the limit; a limit under its own level is the level it plays at
+    b.hasStatusEffect = function() return false end
+    b.levelRestriction = function(_, n)
+        if n == nil then return b.restrict or 0 end
+        local own = (b.jobs[b.main] or { level = 1 }).level
+        b.restrict = (n ~= 0) and n or nil
+        b.played = (n ~= 0 and n < own) and n or nil
+        return n
+    end
     b.delExp = function(_, n) b.jobs[b.main].exp = math.max(0, b.jobs[b.main].exp - n) end
     b.getCharVar = function(_, k) return b.vars[k] or 0 end
     b.setCharVar = function(_, k, v) b.vars[k] = (v ~= 0) and v or nil end
@@ -259,9 +268,31 @@ serverVars[M.PERK_VAR .. 'callBack'] = 0
 xi.squad.fallenWait = nil
 body.getZoneID = function() return 100 end
 
+-- ------------------------------------------------------------ 3b. a fallen body called back (Discord bug report 2026-12-11)
+local homepoints = {}
+BotHomepoint = function(id) homepoints[#homepoints + 1] = id end
+body.dead = true
+body.vars['[Bot]BackAt'] = 5000
+serverVars[M.PERK_VAR .. 'callBack'] = 1
+xi.squad.fallenWait = function() return 'wait' end
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 0, 'its wait is on (the default after a fall): it stays down')
+xi.squad.fallenWait = function() return nil end
+check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), 'its wait is over or "Call fallen mates anytime": it rises at its Home Point')
+check(body.vars['[Bot]BackAt'] == nil, 'and no bots\' wait keeps it there: the call brings it')
+serverVars[M.PERK_VAR .. 'callBack'] = 0
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '"Back after a fall" off: the bots\' own way, as any bot')
+serverVars[M.PERK_VAR .. 'callBack'] = 1
+body.dead = false
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, 'alive: nothing (a call never heals a living body)')
+serverVars[M.PERK_VAR .. 'callBack'] = 0
+xi.squad.fallenWait = nil
+BotHomepoint = nil
+
 -- ------------------------------------------------------------ 4. "Gil and drops" off: it keeps its share
-local passes = {}
+local passes, takes = {}, {}
 BotPass = function(id, slot) passes[#passes + 1] = slot end
+-- (2026-12-11, Discord bug report) bots.cpp BotOwnerTakes: the owner lots once everyone else passed (its own rules in C++)
+BotOwnerTakes = function(playerId, slot) takes[#takes + 1] = { playerId, slot }; return true end
 body.gil = 500
 body.getGil = function() return body.gil end
 body.delGil = function(_, n) body.gil = body.gil - n; return true end
@@ -272,9 +303,13 @@ owner.addGil = function(_, n) owner.gil = owner.gil + n end
 local rr = { }
 check(R.handOver(16000020, body, owner, rr, 300) == false and #passes == 0 and body.gil == 500 and owner.gil == 0,
     'off: nothing passed, its gil kept (the world\'s loot option, as any bot)')
+check(#takes == 0, 'off: nobody lots for you (the pool works as for any party)')
 serverVars[M.PERK_VAR .. 'noShare'] = 1
 check(R.handOver(16000020, body, owner, rr, 300) == true and #passes == 1 and owner.gil == 200 and body.gil == 300,
     'on: it passes its drops and hands you its gil (200 since the last look)')
+check(#takes == 1 and takes[1][1] == owner:getID() and takes[1][2] == 0,
+    'on: after its pass, you take the item when everyone else passed (BotOwnerTakes, your id and the slot)')
+BotOwnerTakes = nil
 serverVars[M.PERK_VAR .. 'noShare'] = 0
 
 -- ------------------------------------------------------------ 5. "Limit breaks, weapon skills" off: nothing borrowed
@@ -336,6 +371,10 @@ xi.effect = { LEVEL_RESTRICTION = 143, LEVEL_SYNC = 269, HEALING = 2, DISEASE = 
 local effects, restricted = {}, {}
 body.hasStatusEffect = function(_, id) return effects[id] == true end
 body.levelRestriction = function(_, n)
+    if n == nil then
+        return body.restrict or 0
+    end
+
     restricted[#restricted + 1] = n
     body.restrict = (n ~= 0) and n or nil
 end
@@ -479,6 +518,43 @@ R.command(owner, 'perf')
 check(toldAbout('Zelda: logged in after 0 s') and toldAbout('The pass:'), '!recruit perf: the last calls and the pass')
 R.command(owner, 'perf', 'off')
 check(R.perf.on == false, '!recruit perf off')
+
+-- ------------------------------------------------------------ 14. (2026-12-11, Discord) "Monsters don't notice it"
+-- players want squad mates that monsters ignore, as trusts were: a perk of Squadmate comforts. The recruit pass keeps the
+-- map server's list (V2BodyUnseen, v2_body.cpp; mob_controller.cpp CanAggroTarget skips those characters)
+local unseenSet = {}
+V2BodyUnseen = function(id, on)
+    unseenSet[id] = on
+    return true
+end
+
+check(M.PERKS.unseen == true and R.PERK_ORDER[#R.PERK_ORDER] == 'unseen', 'the perk is on the list and in the menu line')
+preset(nil)
+check(M.perk(body, 'unseen') == true and M.perk(stranger, 'unseen') == false, 'comforts: on for a squad mate, never for an invited bot')
+local realBotList = BotList
+BotList = function()
+    return { [16000020] = { online = true } }
+end
+
+players[16000020] = body
+local clock = 2000000000 -- (after every pass above)
+R.tick(clock)
+check(unseenSet[16000020] == true, 'comforts: a called body is not noticed by monsters')
+preset('normal')
+clock = clock + 100
+R.tick(clock)
+check(unseenSet[16000020] == false, 'Normal rules: monsters notice it as any player')
+preset(nil)
+clock = clock + 100
+R.tick(clock)
+check(unseenSet[16000020] == true, 'back on Squadmate comforts: not noticed again')
+e.out = 0
+clock = clock + 100
+R.tick(clock)
+check(unseenSet[16000020] == false, 'dismissed: noticed again')
+e.out = 1
+BotList = realBotList
+players[16000020] = nil
 
 preset(nil)
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end

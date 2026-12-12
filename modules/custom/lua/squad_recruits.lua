@@ -598,6 +598,26 @@ end
 
 R.heldAfterFall = heldAfterFall
 
+-- (2026-12-11, Discord bug report) a fallen mate called when it may be called (its wait is over, or the comfort "Call fallen
+-- mates anytime" is on: xi.squad.fallenWait says nothing) comes back up, as a Classic mate is called back fresh: its body
+-- goes to its Home Point now (the game's own way up, as for any character) and the call brings it to its owner. While the
+-- wait is on (the default) it stays down; a Raise brings it back at once. "Back after a fall" off: the bots' own way, as
+-- any bot player. -> true when it was sent up
+R.riseOnCall = function(bot, owner, e)
+    if
+        not bot:isDead() or
+        not perkOn(bot, 'callBack') or
+        type(BotHomepoint) ~= 'function' or
+        fallWait(owner, e) ~= nil
+    then
+        return false
+    end
+
+    bot:setCharVar('[Bot]BackAt', 0) -- (no wait at its Home Point: the call brings it)
+    BotHomepoint(bot:getID())
+    return true
+end
+
 -----------------------------------
 -- (2026-12-11, recruits' bags; plan recruit-bags-s1-plan-2026-12-11.md) at world level 3 an enlisted mate's things are
 -- its own character's: its inventory (made 80 slots big) and Mog Wardrobes 1-7. The Bag window shows them in the mate's
@@ -974,7 +994,15 @@ local function putJob(bot, job, level, exp)
         bot:changeJob(job)
     end
 
+    -- setLevel sets the level outright, past any limit on it (Level Sync, a battlefield cap, the "never above yours"
+    -- perk): a body that levelled while synced played at its new level and the party lost its exp. The limit it had is
+    -- laid over again at once, as the game's own level up does (charutils AddExperiencePoints).
+    local cap = tonumber(bot:levelRestriction()) or 0
     bot:setLevel(level)
+    if cap > 0 then
+        bot:levelRestriction(cap)
+    end
+
     -- setLevel leaves the exp one point under the next level (it is the GM command's): back down to the row's
     local okN, needed = pcall(GetSquadExpNeeded, level)
     needed = okN and tonumber(needed) or 0
@@ -1288,7 +1316,8 @@ local function jobsWait(bot, owner, e, mate)
     local okD, fallen = pcall(bot.isDead, bot)
     local job = bot:getMainJob()
     local level = rowLevel(mate, job)
-    if not bot:isEngaged() and not (okD and fallen) and level > 0 and level ~= (tonumber(bot:getMainLvl()) or 0) then
+    -- (the job's own level: under Level Sync its played level is lower, and is not a reason to build it again)
+    if not bot:isEngaged() and not (okD and fallen) and level > 0 and level ~= (tonumber(bot:getJobLevel(job)) or 0) then
         putJob(bot, job, level)
         moved = remember(bot, e)
     end
@@ -1647,7 +1676,11 @@ R.giveRow, R.freeSlot, R.dropRow = giveRow, freeSlot, dropRow -- (tests)
 -----------------------------------
 -- A recruit takes no loot (decided: it goes to the player): it passes on everything in its pool, whatever the bots'
 -- own loot rules say. An item it has passed already costs nothing to ask again (bots.cpp BotPass).
-local function passLoot(id, bot)
+-- (2026-12-11, Discord bug report) A party pool waits for every member, so a drop sat there until its timer, where a
+-- Classic mate (a Trust, not a pool member) left it to the player at once. Once everyone else in the pool has passed,
+-- the owner lots on it (bots.cpp BotOwnerTakes; never over its own choice, a full bag or a Rare it holds) and wins it
+-- now. A bot of the party that lotted keeps its fair roll. Asked again at each pass, so a bot that passes later counts.
+local function passLoot(id, bot, owner)
     if type(BotPass) ~= 'function' then
         return
     end
@@ -1661,6 +1694,9 @@ local function passLoot(id, bot)
     for _, it in ipairs((okI and type(items) == 'table') and items or {}) do
         if it.id and it.id ~= 0 and it.slotId ~= nil then
             pcall(BotPass, id, it.slotId)
+            if owner ~= nil and type(BotOwnerTakes) == 'function' then
+                pcall(BotOwnerTakes, owner:getID(), it.slotId)
+            end
         end
     end
 end
@@ -1697,7 +1733,7 @@ R.handOver = function(id, bot, owner, r, gilSeen)
         return false
     end
 
-    pcall(passLoot, id, bot)
+    pcall(passLoot, id, bot, owner)
     r.gil = gilSeen
     local ok, gave = pcall(handGil, bot, owner, r)
     return ok and (tonumber(gave) or 0) > 0
@@ -1933,6 +1969,15 @@ local function step(id, e, list, t, cache)
     local gilSeen = r.gil
     r.gil = nil -- (kept only while it is in its owner's party, below)
     local bot = row.online and GetPlayerByID(id) or nil
+    -- (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) "Monsters don't notice it":
+    -- while it is called and online, the map server's aggro check passes it over (V2BodyUnseen, v2_body.cpp: kept by
+    -- id, so a change of area keeps it); dismissed, released, offline or the perk off: noticed again
+    local unseen = bot ~= nil and e.owner ~= 0 and e.out == 1 and e.off ~= 1 and perkOn(bot, 'unseen')
+    if r.unseen ~= unseen and type(V2BodyUnseen) == 'function' then
+        pcall(V2BodyUnseen, id, unseen)
+        r.unseen = unseen
+    end
+
     if not row.online then
         r.applied, r.onlineSince = nil, nil -- (the row is looked at again at its next log in)
     else
@@ -2532,7 +2577,9 @@ R.call = function(player, word)
         end
 
         local bot = row.online and GetPlayerByID(id) or nil
-        if bot and inParty(bot, player) then
+        -- (2026-12-11, Discord bug report) a fallen mate that may be called now rises first (R.riseOnCall)
+        local rose = bot ~= nil and R.riseOnCall(bot, player, e)
+        if bot and inParty(bot, player) and not rose then
             e.out = 1
             tell(player, string.format('%s is with you already.', e.name))
             return false
@@ -3153,7 +3200,7 @@ end
 -- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
 -- list = { { name, on, own } } in the order of the design's table }
 R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare', 'noPlace',
-    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit' }
+    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'unseen' }
 R.perksLine = function()
     local M = member()
     local base = (type(M) == 'table' and type(M.preset) == 'function') and M.preset() or 'comforts'
