@@ -3,8 +3,9 @@
 -- Retail (BG Wiki and Allakhazam, Pankration): a registration officer signs your official soul reflector up for a
 -- match, a cage official sends you to the command platform, the two monsters fight for 3 minutes, and back at the
 -- officer you confirm the result: the monster gains experience and you get the same number of jettons.
--- When nobody was waiting, retail matched you with a computer monster; until other trainers join (phase 5), the
--- opponent is always one, with a random name and temperament, near your monster's level.
+-- When nobody was waiting, retail matched you with a computer monster. From phase 5, a bot trainer whose monster is near
+-- your monster's level takes the other side when there is one (pankration_bots.lua); otherwise the computer's monster,
+-- with a random name and temperament, near your monster's level.
 -- Not retail yet: the officers speak in chat lines, not their retail scenes and menus (see EVENTS.md); you sign up
 -- by trading the reflector to Kaheema; only Annihilation runs matches; the monsters' stats are the core's for their
 -- level; where the cage and platform are is a guess (pankration_data.lua). Orders and temperament (phase 3) are in
@@ -165,6 +166,11 @@ xi.pankration.endMatch = function(playerId, loserSide)
     local player = GetPlayerByID(playerId)
     local note      = xi.pankration.onMatchEnd(match, player)
     local skillNote = xi.pankration.onSkillsEnd(match, player)
+    -- A bot trainer's monster grows from the match (phase 5). Kept apart so a fault there can't cost you your result.
+    local ok, err = pcall(xi.pankration.onBotMatchEnd, match, result, player)
+    if not ok then
+        print(string.format('[Pankration] bot trainer after the match: %s', tostring(err)))
+    end
 
     despawnIfUp(match.allyId)
     despawnIfUp(match.foeId)
@@ -204,7 +210,7 @@ local function startMatch(player, npc, cage)
         return
     end
 
-    local opponent = xi.pankration.makeOpponent(data.level)
+    local opponent = xi.pankration.chooseOpponent(data.level)
     local zone     = player:getZone()
     local ally, foe = freeSlots(zone)
     if not opponent or not ally then
@@ -276,7 +282,11 @@ local function startMatch(player, npc, cage)
     ally:addEnmity(foe, 1, 1)
     foe:addEnmity(ally, 1, 1)
     xi.pankration.onMatchStart(playerId, xi.pankration.matches[playerId], data, opponent)
-    xi.pankration.onSkillsStart(xi.pankration.matches[playerId], data)
+    xi.pankration.onSkillsStart(xi.pankration.matches[playerId], data, opponent)
+    local ok, err = pcall(xi.pankration.onBotMatchStart, playerId, xi.pankration.matches[playerId], opponent)
+    if not ok then
+        print(string.format('[Pankration] bot trainer\'s orders: %s', tostring(err)))
+    end
 
     local roundMs   = xi.pankration.ROUND_SECONDS * 1000
     local warningMs = (xi.pankration.ROUND_SECONDS - xi.pankration.WARNING_SECONDS) * 1000
@@ -294,8 +304,13 @@ local function startMatch(player, npc, cage)
         end
     end)
 
+    local foeText = foeSide.name
+    if opponent.trainerName then
+        foeText = string.format('%s\'s %s', opponent.trainerName, foeSide.name)
+    end
+
     system(player, string.format('%s cage: %s (level %d) against %s (level %d). Three minutes, starting now. Talk to a speaking tube to give orders.',
-        cage.name, allySide.name, allySide.level, foeSide.name, foeSide.level))
+        cage.name, allySide.name, allySide.level, foeText, foeSide.level))
 end
 
 -----------------------------------

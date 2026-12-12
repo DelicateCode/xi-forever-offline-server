@@ -9,7 +9,7 @@
 -- sixth with Zandjarl's extra slot service, !pitslot), what each skill does in a match and how strong it is, and the
 -- extra slot's price. Plates only ever hold the 267 skills with a known FP cost (scripts/globals/pankration.lua), so
 -- those are the ones with effects here. Job, scroll and dice skills can be taught but do nothing in the Pit yet.
--- Skills are your monster's only: the computer's stand-in monster has none until bots fight in the Pit (phase 5).
+-- The computer's stand-in monster has no skills; a bot trainer's monster brings its own (phase 5, pankration_bots.lua).
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -512,81 +512,93 @@ end
 -----------------------------------
 local healthMods = { HP = true, HPP = true, MP = true, MPP = true }
 
-xi.pankration.onSkillsStart = function(match, data)
-    match.skillMods  = {}
-    match.skillBuffs = {}
-
-    local ally = GetMobByID(match.allyId)
-    local foe  = GetMobByID(match.foeId)
-    if foe then
-        foe:setMobMod(xi.mobMod.ADD_EFFECT, 0)
-    end
-
-    if not ally then
-        return
-    end
-
-    ally:setMobMod(xi.mobMod.ADD_EFFECT, 0)
+-- Puts one monster's skills on it. Returns what has to be taken off again: { mods = {...}, buffs = {...} }.
+local function applySkills(mob, skills)
+    local applied = { mods = {}, buffs = {} }
+    mob:setMobMod(xi.mobMod.ADD_EFFECT, 0)
 
     local added  = {}
     local health = false
-    for _, skill in ipairs(data.feralSkills or {}) do
+    for _, skill in ipairs(skills or {}) do
         local effect = skill.skillId > 0 and xi.pankration.skillEffect(skill.skillId, skill.level)
         if effect and effect.kind == 'mods' then
             for _, entry in ipairs(effect.mods) do
-                ally:addMod(xi.mod[entry[1]], entry[2])
-                table.insert(match.skillMods, entry)
+                mob:addMod(xi.mod[entry[1]], entry[2])
+                table.insert(applied.mods, entry)
                 health = health or healthMods[entry[1]] == true
             end
         elseif effect and effect.kind == 'buff' then
-            ally:addStatusEffect(xi.effect[effect.effect],
+            mob:addStatusEffect(xi.effect[effect.effect],
             {
                 power    = effect.power,
                 duration = xi.pankration.ROUND_SECONDS + xi.pankration.BUFF_GRACE_SECONDS,
-                origin   = ally,
+                origin   = mob,
             })
-            table.insert(match.skillBuffs, effect.effect)
+            table.insert(applied.buffs, effect.effect)
         elseif effect then
             table.insert(added, effect)
         end
     end
 
     if health then
-        ally:updateHealth()
-        ally:setHP(ally:getMaxHP())
-        ally:setMP(ally:getMaxMP())
+        mob:updateHealth()
+        mob:setHP(mob:getMaxHP())
+        mob:setMP(mob:getMaxMP())
     end
 
     if #added > 0 then
-        xi.pankration.addedEffects[match.allyId] = added
-        ally:setMobMod(xi.mobMod.ADD_EFFECT, 1)
+        xi.pankration.addedEffects[mob:getID()] = added
+        mob:setMobMod(xi.mobMod.ADD_EFFECT, 1)
+    end
+
+    return applied
+end
+
+local function removeSkills(mobId, applied)
+    xi.pankration.addedEffects[mobId] = nil
+
+    local mob = GetMobByID(mobId)
+    if not mob or not applied then
+        return
+    end
+
+    local health = false
+    for _, entry in ipairs(applied.mods) do
+        mob:delMod(xi.mod[entry[1]], entry[2])
+        health = health or healthMods[entry[1]] == true
+    end
+
+    for _, effectName in ipairs(applied.buffs) do
+        mob:delStatusEffect(xi.effect[effectName])
+    end
+
+    mob:setMobMod(xi.mobMod.ADD_EFFECT, 0)
+    if health then
+        mob:updateHealth()
     end
 end
 
--- Takes the skills off your monster (the cage slots are reused) and levels them. Returns a line for the trainer.
-xi.pankration.onSkillsEnd = function(match, player)
-    xi.pankration.addedEffects[match.allyId] = nil
+-- Your monster's skills, and from phase 5 a bot trainer's monster's (opponent.feralSkills; the computer's has none).
+xi.pankration.onSkillsStart = function(match, data, opponent)
+    match.skills = {}
 
     local ally = GetMobByID(match.allyId)
-    if ally and match.skillMods then
-        local health = false
-        for _, entry in ipairs(match.skillMods) do
-            ally:delMod(xi.mod[entry[1]], entry[2])
-            health = health or healthMods[entry[1]] == true
-        end
-
-        for _, effectName in ipairs(match.skillBuffs or {}) do
-            ally:delStatusEffect(xi.effect[effectName])
-        end
-
-        ally:setMobMod(xi.mobMod.ADD_EFFECT, 0)
-        if health then
-            ally:updateHealth()
-        end
+    local foe  = GetMobByID(match.foeId)
+    if foe then
+        match.skills.foe = applySkills(foe, opponent and opponent.feralSkills)
     end
 
-    match.skillMods  = nil
-    match.skillBuffs = nil
+    if ally then
+        match.skills.ally = applySkills(ally, data.feralSkills)
+    end
+end
+
+-- Takes the skills off both monsters (the cage slots are reused) and levels yours. Returns a line for the trainer.
+xi.pankration.onSkillsEnd = function(match, player)
+    local applied = match.skills or {}
+    removeSkills(match.allyId, applied.ally)
+    removeSkills(match.foeId, applied.foe)
+    match.skills = nil
 
     local item = player and player:findItem(xi.item.OFFICIAL_SOUL_REFLECTOR)
     local data = item and item:getExData()

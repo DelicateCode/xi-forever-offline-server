@@ -119,8 +119,36 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_match.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_orders.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_shop.lua <server root>`,
-`luajit modules/custom/tests/test_pankration_skills.lua <server root>` and
-`luajit modules/custom/tests/test_pankration_rings.lua <server root>`.
+`luajit modules/custom/tests/test_pankration_skills.lua <server root>`,
+`luajit modules/custom/tests/test_pankration_rings.lua <server root>` and
+`luajit modules/custom/tests/test_pankration_bots.lua <server root>`.
+
+## Phase 5, part 1: bot trainers in the Pit
+
+- `lua/pankration_bots.lua`: bots catch monsters while they hunt and fight yours in the Pit.
+  - Catching: a bot with no monster has a 3% chance to catch each monster it defeats, if the family isn't prohibited
+    and its look is known. Its level, name and innate skill follow your rules (a level 37 monster makes a level 3 Pit
+    monster). Its temperament and aggressiveness lean with the bot's style (hunters wild and aggressive, crafters
+    tame, gatherers defensive, merchants both). The server news hears about it. A listener on each online bot,
+    set up from `xi.bots.onTick` every 5 seconds, sees its kills.
+  - Matches: when a bot's monster is within 3 levels of yours, a bot trainer takes the other side, picked at random
+    among them; otherwise the computer's monster, as before. The start line names the trainer. Its monster brings its
+    feral skills, added effects included (`pankration_skills.lua` now puts skills on both sides).
+  - Orders: every 10 seconds the bot may shout an order through its tube, as often as its style likes (hunters
+    most, merchants least). It holds back when its monster is under 25% HP, presses when yours is, and otherwise
+    leans its style's way; sometimes it says "You're on your own!". Its monster obeys as often as its discipline
+    allows, as yours does.
+  - Growth: after the match the bot's monster gains experience by the same table as yours (a win, loss or draw from
+    its side), its skills gain a level, its discipline rises if the bot gave orders, and each new level has a 50%
+    chance to teach it a feral skill that fits its feral points and does something in the Pit, up to 4 skills. Its
+    wins and losses are kept, and when the bot is online, its wins against you are server news.
+  - Kept in the bot's character variables (`[PitBot]Monster`, `Name`, `Exp`, `Record`, `Skill1`-`Skill4`).
+- `!pitbots` lists the bot trainers and their monsters, highest level first. `!pitbots catch <bot>` gives that bot a
+  monster at your monster's level now, to test with, instead of waiting for a catch.
+- Not retail: bots don't use a Soultrapper, plates or the Pit's NPCs, and they fight you whether or not they are
+  online. Bots going to the Pit as a town activity, bots fighting each other in the exhibition cages, the other
+  cages, the ladders and the tournament are later parts of phase 5.
+- No rebuild needed: Lua only.
 
 ## Zandjarl's own wares (the plan's phase 2 prizes)
 
