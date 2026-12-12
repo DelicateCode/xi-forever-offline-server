@@ -4124,7 +4124,10 @@ auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> b
     position_t camp   = POwner->loc.p;
     camp.x            = decode(POwner->GetLocalVar("SQUAD_CAMP_X"));
     camp.z            = decode(POwner->GetLocalVar("SQUAD_CAMP_Z"));
-    return distance(camp, PEntity->loc.p, true) <= 20.0f + PEntity->modelHitboxSize;
+    // (2026-12-12, Discord blitz) a character the engine runs: the player's Fight radius (bots.lua, every think). A Trust: 20.
+    const uint32 own   = POwner->GetLocalVar("SQUAD_CAMP_FIGHT");
+    const float  reach = (own >= 5 && own <= 20) ? static_cast<float>(own) : 20.0f;
+    return distance(camp, PEntity->loc.p, true) <= reach + PEntity->modelHitboxSize;
 }
 
 auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds) -> std::vector<CBattleEntity*>

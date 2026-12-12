@@ -846,13 +846,14 @@ end
 -----------------------------------
 -- Camps (2026-11-17): your squad camp (!squad camp, the Squad menu's Camp row) holds the bot players in your party
 -- too. They stand around the camp spot instead of following you, fight whatever anyone in the party fights within
--- CAMP_FIGHT yalms of it, and rest there when low (the camp rest switch). One of them can pull (!squad pull <name>,
+-- your Fight radius of it (CAMP_FIGHT unless set), and rest there when low (the camp rest switch). One of them can pull (!squad pull <name>,
 -- or the menu's Puller list): it picks a monster the way the squad puller does (your pull levels and monster
 -- picks), shoots it if it has a ranged weapon or tags it, and runs it back to camp.
 -----------------------------------
-local CAMP_FIGHT = 20
+local CAMP_FIGHT = 20          -- (2026-12-12) yalms, when the camp does not say (c.fight: xi.squad.campInfo)
 local CAMP_PULL_GIVE_UP = 120  -- seconds before a pull that went nowhere is dropped
 local CAMP_PULL_FLEE_HP = 40
+local CAMP_PULL_NEAR = 10       -- a pulled monster this close to the camp spot has been brought in
 
 local function campOf(leader)
     if not (xi.v2.party and xi.v2.party.campInfo) then
@@ -979,6 +980,17 @@ xi.bots.deathLine = function(bot, st)
     end
 end
 
+-- (2026-12-12, Discord blitz) !idle on: your squad mates that are characters stop too (squad_idle.lua stops the Trusts). Read from
+-- your own setting each time, so nothing stays behind on a character that left while it was on.
+xi.bots.idleAll = function(bot, leader)
+    if leader:getCharVar('SQUAD_IDLE_ALL') ~= 1 then
+        return false
+    end
+
+    local mateId, ownerId = xi.v2.member.cardOf(bot)
+    return mateId ~= nil and ownerId == leader:getID()
+end
+
 xi.bots.rideAlong = function(bot, leader)
     local riding = leader:hasStatusEffect(xi.effect.MOUNTED)
     local on = bot:hasStatusEffect(xi.effect.MOUNTED)
@@ -1008,11 +1020,19 @@ xi.bots.partyMember = function(playerId, memberId)
 end
 
 local function campTarget(leader, c, st)
+    local reach = c.fight or CAMP_FIGHT -- (2026-12-12, Discord blitz) your Fight radius, as the mates
+    -- (2026-12-12) the monster being pulled is nobody's yet until it is at camp (10 yalms: SQUAD_DRAG.near), as campTick holds
+    -- the mates: they ran out to it, and it stopped there
+    local pulled = c.state == 'pulling' and c.targetEnt or nil
+    local function ours(mob)
+        return nearCamp(c, mob, reach) and not (pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(c, mob, CAMP_PULL_NEAR))
+    end
+
     -- (2026-12-06, parity audit gap 8) the monster the puller brought first (SQUAD_CAMP_FOCUS on you, as the mates' campFocus)
     local focus = leader:getLocalVar('SQUAD_CAMP_FOCUS')
     if focus ~= 0 then
         local f = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + focus)
-        if f and f:isAlive() and f:isEngaged() and nearCamp(c, f, CAMP_FIGHT) then
+        if f and f:isAlive() and f:isEngaged() and ours(f) then
             return f
         end
     end
@@ -1020,7 +1040,7 @@ local function campTarget(leader, c, st)
     for _, m in pairs(leader:getPartyWithTrusts() or {}) do
         if m:isEngaged() then
             local t = m:getTarget()
-            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and nearCamp(c, t, CAMP_FIGHT) then
+            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
                 return t
             end
         end
@@ -1029,7 +1049,7 @@ local function campTarget(leader, c, st)
     if st.pullMob then
         local t = GetMobByID(st.pullMob)
         if t and t:isAlive() and t:isEngaged() then
-            if nearCamp(c, t, CAMP_FIGHT) then
+            if ours(t) then
                 return t
             end
         else
@@ -1041,10 +1061,10 @@ local function campTarget(leader, c, st)
     -- near camp counts too, also before anyone has engaged it (the squad camp's rule: SquadPartyFoes, squad_threat.h)
     local f = rawget(_G, 'SquadPartyFoes')
     if type(f) == 'function' then
-        local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, CAMP_FIGHT)
+        local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, reach)
         if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
             local t = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ)
-            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and nearCamp(c, t, CAMP_FIGHT) then
+            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
                 return t
             end
         end
@@ -1097,6 +1117,56 @@ local function campStuck(bot, st, d2)
     return false
 end
 
+-- (2026-12-12) tell the camp that a pull is over: the monster it brought, or none and no new pull for `wait` seconds
+local function campPullOver(leader, mob, wait)
+    if xi.v2.party.campPullEnd then
+        pcall(xi.v2.party.campPullEnd, leader, mob, wait)
+    end
+end
+
+-- (2026-12-12) a puller with Ninja as main or support job puts up Utsusemi: Ichi and Monomi: Ichi (Sneak) before it runs out,
+-- as a squad mate puller does: each only when it knows it, it is ready and the effect is not on. One try of each a pull (no
+-- tools, or interrupted: it goes without), and never longer than 12 seconds in all. True while it is at it.
+xi.bots.PULL_BUFFS = { { spell = 338, level = 12, effect = 'COPY_IMAGE' }, { spell = 318, level = 25, effect = 'SNEAK' } }
+xi.bots.pullPrep = function(bot, p)
+    local t = os.time()
+    p.prepTill = p.prepTill or t + 12
+    if p.ready or t >= p.prepTill then
+        p.ready = true
+        return false
+    end
+
+    if xi.bots.isCasting(bot) or t < (p.castAt or 0) then
+        return true
+    end
+
+    local ninja = (bot:getMainJob() == xi.job.NIN and bot:getMainLvl()) or (bot:getSubJob() == xi.job.NIN and bot:getSubLvl()) or 0
+    p.tried = p.tried or {}
+    for _, buff in ipairs(xi.bots.PULL_BUFFS) do
+        if
+            ninja >= buff.level and
+            not p.tried[buff.spell] and
+            bot:hasSpell(buff.spell) and
+            not bot:hasStatusEffect(xi.effect[buff.effect]) and
+            not bot:hasRecast(xi.recast.MAGIC, buff.spell)
+        then
+            if BotIsMoving(bot:getID()) then
+                BotStop(bot:getID())
+            end
+
+            -- (refused while it is still getting up from its rest: again next second)
+            if BotCast(bot:getID(), buff.spell, bot) then
+                p.tried[buff.spell], p.castAt = true, t + 2
+            end
+
+            return true
+        end
+    end
+
+    p.ready = true
+    return false
+end
+
 -- the bot puller, once a second; true while it is busy with a pull
 local function campPullTurn(bot, st, leader, c)
     local id = bot:getID()
@@ -1108,32 +1178,46 @@ local function campPullTurn(bot, st, leader, c)
     local t = os.time()
     local p = st.pull
     if p == nil then
-        if campTarget(leader, c, st) or t < (st.pullNext or 0) or bot:getHPP() < 70 or bot:isEngaged() then
+        -- (2026-12-12, Discord Altair: it went out whatever the party's HP and MP were) when to go and for what is the camp's
+        -- answer, by the squad mates' rules: everyone ready, the pause after a fight, Next pull at (xi.squad.campNextPull)
+        if not xi.v2.party.campNextPull then
             return false
         end
 
-        local mob = xi.v2.party.campPickFor and xi.v2.party.campPickFor(leader)
+        local ok, mob = pcall(xi.v2.party.campNextPull, leader, bot, campTarget(leader, c, st) ~= nil)
+        if not ok then
+            if t >= (st.pullErrAt or 0) then
+                st.pullErrAt = t + 60
+                print(string.format('[bots] %s camp pull: %s', bot:getName(), tostring(mob)))
+            end
+
+            return false
+        end
+
         if not mob then
-            st.pullNext = t + 5
             return false
         end
 
         st.pull = { mob = mob:getID(), since = t, phase = 'go' }
-        if xi.v2.party.campCountPull then
-            pcall(xi.v2.party.campCountPull, leader)
+        st.resting, st.attacking, st.pullMob = nil, nil, nil
+        BotHeal(id, false)
+        if bot:isEngaged() then
+            BotAttackOff(id) -- (Next pull at: it leaves the fight it is not holding, the others finish it)
         end
 
         chat(bot, 4, ({ 'pulling ' .. mob:getName(), 'getting one', 'brb with a ' .. mob:getName(), 'pull incoming soon' })[math.random(1, 4)])
         return true
     end
 
+    c.state, c.beatAt = 'pulling', t -- (it is still out: xi.squad.campKeep ends a pull that went silent)
     local mob = GetMobByID(p.mob)
     if not mob or not mob:isAlive() or t - p.since > CAMP_PULL_GIVE_UP then
         if mob and mob:isAlive() and p.phase == 'go' then
             chat(bot, 4, 'cant get to it, coming back')
         end
 
-        st.pull, st.pullNext = nil, t + 10
+        st.pull = nil
+        campPullOver(leader, nil, 10)
         BotMoveTo(id, c.x, c.y, c.z)
         return false
     end
@@ -1142,8 +1226,30 @@ local function campPullTurn(bot, st, leader, c)
         if
             mob:isEngaged() and not (mob:getTarget() and mob:getTarget():getID() == id)
         then
-            st.pull, st.pullNext = nil, t + 5 -- (someone else got it)
+            st.pull = nil -- (someone else got it)
+            campPullOver(leader, nil, 5)
             return false
+        end
+
+        -- (2026-12-12) too far round, or the camp is attacked: it gives the pull up and comes back (the rest of this turn)
+        local okS, stop = pcall(function()
+            return xi.v2.party.campPullStop and xi.v2.party.campPullStop(leader, bot, mob)
+        end)
+        if okS and stop then
+            st.pull = nil
+            if bot:isEngaged() then
+                BotAttackOff(id)
+            end
+
+            BotMoveTo(id, c.x, c.y, c.z)
+            return false
+        end
+
+        if not mob:isEngaged() then
+            local okP, busy = pcall(xi.bots.pullPrep, bot, p)
+            if okP and busy then
+                return true
+            end
         end
 
         local d = bot:checkDistance(mob)
@@ -1184,12 +1290,32 @@ local function campPullTurn(bot, st, leader, c)
     end
 
     -- back to camp with it on its tail (or too hurt: it drops the pull and runs)
-    if bot:getHPP() < CAMP_PULL_FLEE_HP then
+    local hurt = bot:getHPP() < CAMP_PULL_FLEE_HP
+    if hurt and not p.helpSaid then
+        p.helpSaid = true -- (2026-12-12: once a pull, it said it every second)
         chat(bot, 4, 'too hurt, help!')
     end
 
+    -- (2026-12-12) running past the camp so a monster that stopped short (it casts or shoots) follows to the party
+    if p.drag then
+        if not hurt and t < p.drag.till and mob:isEngaged() and not nearCamp(c, mob, p.drag.near) then
+            return true
+        end
+
+        p.drag = nil
+    end
+
     if nearCamp(c, bot, 4) then
-        st.pullMob, st.pull, st.pullNext = p.mob, nil, t + 8 -- (the camp fight takes over)
+        local okD, spot = pcall(function()
+            return not hurt and xi.v2.party.campDragSpot and xi.v2.party.campDragSpot(leader, mob, p.drags or 0)
+        end)
+        if okD and spot and BotMoveTo(id, spot.x, spot.y, spot.z) then
+            p.drag, p.drags = spot, (p.drags or 0) + 1
+            return true
+        end
+
+        st.pullMob, st.pull = p.mob, nil -- (the camp fight takes over)
+        campPullOver(leader, mob:isEngaged() and mob or nil, 5)
         return false
     end
 
@@ -1344,6 +1470,9 @@ think = function(bot, token)
             pcall(partyPlay.learn, bot)
         end
 
+        if partyPlay.setLook then
+            pcall(partyPlay.setLook, bot, st)
+        end
         if partyPlay.setBlue then
             pcall(partyPlay.setBlue, bot, st)
         end
@@ -1555,6 +1684,30 @@ think = function(bot, token)
         bcnm.drop(bot, st)
     end
 
+    -- (2026-12-12) the camp's own upkeep: lifted when you leave the area, on your floor, the menu's state (a squad without a
+    -- Trust mate had none)
+    if leader and xi.v2.party.campKeep then
+        pcall(xi.v2.party.campKeep, leader)
+    end
+
+    if leader and leader:getZoneID() == bot:getZoneID() and xi.bots.idleAll(bot, leader) then
+        if st.pull then
+            st.pull = nil
+            campPullOver(leader, nil, 5)
+        end
+
+        if bot:isEngaged() then
+            BotAttackOff(id)
+        end
+
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        schedule(bot, token)
+        return
+    end
+
     local camp = (leader and leader:getZoneID() == bot:getZoneID() and st.mode ~= 'stay') and campOf(leader) or nil
     if camp and campPullTurn(bot, st, leader, camp) then
         schedule(bot, token)
@@ -1569,6 +1722,9 @@ think = function(bot, token)
         if type(xi.v2.party.campApply) == 'function' then
             pcall(xi.v2.party.campApply, leader, bot)
         end
+
+        -- (2026-12-12) and your Fight radius, for its rules on adds (InCampOrRoaming; 0 = the usual 20 yalms)
+        bot:setLocalVar('SQUAD_CAMP_FIGHT', camp and math.floor(camp.fight or 0) or 0)
 
         -- (2026-12-06, parity audit gap 9) Actions OFF for this bot (every switch off: SQUAD_IDLE, squad_actions.lua): it stops
         -- following, engaging and keeping its range, as a mate does; it lets go of a fight you are not in
@@ -1597,7 +1753,7 @@ think = function(bot, token)
         -- until its monster is dead or you say !squad stop, also while you fight something else yourself: picking a target
         -- and engaging it is not an order to the squad. Then your own target again. At a camp, within the camp's reach.
         local target = xi.bots.orderedTarget(leader)
-        if target and camp and not nearCamp(camp, target, CAMP_FIGHT) then
+        if target and camp and not nearCamp(camp, target, camp.fight or CAMP_FIGHT) then
             target = nil
         end
 
@@ -1761,6 +1917,11 @@ think = function(bot, token)
                 keepUp = okKeep and keepUp == true
             end
 
+            -- (2026-12-12) the next pull waits for its HP or MP: it sits down for them, also above the lines below (a Healer MP
+            -- of 90% waited for ever for one at 80%) and with an avatar out
+            local awaited = camp ~= nil and camp.waitIds ~= nil and camp.waitIds[id] == true
+            keepUp = keepUp and not awaited
+
             local hurt = bot:getHPP() < 70 or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < 75)
             local full = bot:getHPP() >= 100 and (keepUp or bot:getMaxMP() == 0 or bot:getMPP() >= 100)
             local leaderRests = xi.animation and leader:getAnimation() == xi.animation.HEALING and not keepUp
@@ -1818,7 +1979,7 @@ think = function(bot, token)
                     -- (2026-11-18, Impending Descent: at camp they never sat) they also sit when you /heal, and when a
                     -- little low (the same as away from camp); a last step towards the spot no longer keeps them up
                     local restOn = not (xi.v2.party and xi.v2.party.campRestOn) or xi.v2.party.campRestOn(leader)
-                    local low = bot:getHPP() < 80 or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < 75)
+                    local low = awaited or bot:getHPP() < 80 or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < 75)
                     -- (2026-11-22, K-Andy) with you at camp too: full or not, it sits while you /heal
                     if
                         restOn and
@@ -1913,6 +2074,12 @@ think = function(bot, token)
         st.awaySince = st.awaySince or os.time()
         if os.time() - st.awaySince >= ZONE_FOLLOW_S and xi.bots.backReady(bot) then
             st.awaySince = nil
+            -- (2026-12-12, Discord blitz) !squad town on: a squad mate waits outside the town, at home (squad_town.lua)
+            local townWait = xi.v2.party.townWait
+            if townWait and townWait(leader, bot) then
+                return
+            end
+
             local pos = leader:getPos()
             if xi.navguard then xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, leader:getZoneID(), pos) else bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot, leader:getZoneID()) end
             return -- it zones now: a new brain starts in the new area (xi.bots.onZoneIn)

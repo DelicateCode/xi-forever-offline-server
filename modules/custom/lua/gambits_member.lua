@@ -447,6 +447,24 @@ function M.settingsKey(leader, bot)
     return table.concat(parts, ':')
 end
 
+-- (2026-12-12, Discord blitz) the Auto-attack setting on a character (BotAutoAttack, bots.cpp; bots only, never a player). A
+-- squad mate's character follows it as a Trust does (tuned: what the rule build chose, by its job unless you chose). An
+-- invited bot stops its normal attacks only when you chose Off for it.
+function M.autoAttack(member, leader, tuned)
+    if type(rawget(_G, 'BotAutoAttack')) ~= 'function' or not (type(BotIsBot) == 'function' and BotIsBot(member:getID())) then
+        return
+    end
+
+    local on = tuned ~= false
+    local v2 = rawget(xi, 'v2')
+    local card = type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.cardOf) == 'function' and v2.member.cardOf(member)
+    if not card and not on then
+        on = leader:getCharVar('SQUAD_AUTOATK_' .. M.memberId(member, leader)) ~= 2
+    end
+
+    BotAutoAttack(member:getID(), on)
+end
+
 -- (re)build the rules in member's engine: the squad's own rule build with member answering as a squad mate of leader
 -- (memberId = its own character id); the job profile alone when squad.lua is older (no spawnRules). Returns true when built.
 function M.install(member, leader)
@@ -485,6 +503,7 @@ function M.install(member, leader)
             -- type fits; 0 = none chosen): bots_party.lua places the bot by it
             local dist = proxy.tuning.mobMods[xi.mobMod.TRUST_DISTANCE]
             member:setLocalVar('GAMBIT_DIST', dist ~= nil and dist + 100 or 0)
+            M.autoAttack(member, leader, proxy.tuning.autoAttack)
             if member:getLocalVar('GAMBIT_TRACE') ~= 0 then
                 print(string.format('[gambits] %s: %d rules put in (job %d, level %d)', member:getName(), count, member:getMainJob(), member:getMainLvl()))
             end

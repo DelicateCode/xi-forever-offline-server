@@ -108,6 +108,7 @@
 #include "utils/battleutils.h"
 #include "utils/charutils.h"
 #include "utils/gardenutils.h"
+#include "utils/hardcoreutils.h"
 #include "utils/messageutils.h"
 #include "utils/moduleutils.h"
 #include "utils/petutils.h"
@@ -1537,6 +1538,14 @@ auto CCharEntity::CanAttack(CBattleEntity* PTarget, std::unique_ptr<CBasicPacket
         errMsg = std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(this, PTarget, 0, 0, xi::MsgBasic::TargetOutOfRange);
         return false;
     }
+
+    // XI: Forever Offline (2026-12-12, Discord blitz) the Auto-attack setting of a squad mate that is a character (bots.cpp
+    // BotAutoAttack), and the pause while it holds Sneak or Trick Attack for a weapon skill. Never asked for a real player.
+    if (hardcoreutils::isBotPlayer(this) && !PAI->GetController()->IsAutoAttackEnabled())
+    {
+        return false;
+    }
+
     return true;
 }
 

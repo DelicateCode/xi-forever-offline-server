@@ -647,6 +647,24 @@ K.sharedGear = function(bot)
 end
 
 -- after its row was put on it (why 'apply': its log in or a job change) and at each look ('sync')
+-- (2026-12-12, the owner: "it must be enough that the player visited a town") the owner was in a town since this was last
+-- asked (SQUAD_TOWN_AT, squad_town.lua): the Rare items it used up can come again ([RX] marks, as after its own visit)
+K.TOWN_VAR = '[Recruit]TownAt'
+K.townVisit = function(bot, owner)
+    local at = owner and tonumber(owner:getCharVar('SQUAD_TOWN_AT')) or 0
+    if at == 0 or bot:getCharVar(K.TOWN_VAR) == at then
+        return false
+    end
+
+    bot:setCharVar(K.TOWN_VAR, at)
+    local okV, vars = pcall(bot.getCharVarsWithPrefix, bot, '[RX]')
+    for name in pairs((okV and type(vars) == 'table') and vars or {}) do
+        bot:setCharVar(name, 0)
+    end
+
+    return true
+end
+
 K.pass = function(bot, owner, e, mate, why)
     local id = bot:getID()
     -- (2026-12-12, the owner) its ammunition, ninja tools and cards: used up or not (battleutils.cpp HasFreeSupplies)
@@ -674,6 +692,7 @@ K.pass = function(bot, owner, e, mate, why)
     end
 
     bot:setLocalVar('[Recruit]KitVars', 1)
+    K.townVisit(bot, owner)
     -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header). (Squadmates V2
     -- step 5) the same with the "Gear" perk off, at any level.
     if K.levelThree() or not K.sharedGear(bot) then

@@ -2221,6 +2221,20 @@ class BotsModule : public CPPModule
         ::lua.set_function("BotAttackOff", [](uint32 charId) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::AttackOff, nullptr, 0); });
 
+        // (2026-12-12, Discord blitz: "Auto-attack On/Off does nothing") a bot's normal attacks on or off (gambits_member.lua
+        // M.autoAttack); CCharEntity::CanAttack reads it for bots only
+        ::lua.set_function("BotAutoAttack", [](uint32 charId, bool on) -> bool
+                           {
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (!PChar || !PChar->PAI || !PChar->PAI->GetController())
+                               {
+                                   return false;
+                               }
+
+                               PChar->PAI->GetController()->SetAutoAttackEnabled(on);
+                               return true;
+                           });
+
         // A spell is interrupted when the caster "started moving" (CMagicState reads m_lastMoveDistance, which only a
         // position packet updates). A bot sends position packets only while it walks, so after it stopped the last
         // step's distance stayed there and every spell it began was interrupted at once, even standing still

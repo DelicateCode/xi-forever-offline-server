@@ -613,6 +613,10 @@ end
 function P.engineStop(bot)
     engineKeys[bot:getID()] = nil
     bot:setLocalVar('GAMBIT_LEADER', 0)
+    if type(rawget(_G, 'BotAutoAttack')) == 'function' then
+        BotAutoAttack(bot:getID(), true) -- (2026-12-12) its normal attacks are its own again (gambits_member.lua M.autoAttack)
+    end
+
     -- (2026-12-06 review) what the squad's rule build set on it goes with the engine (the old Lua path reads its own)
     bot:setLocalVar('SQUAD_PACT_RULES', 0)
     bot:setLocalVar('SQUAD_SATA_MANAGED', 0)
@@ -1446,11 +1450,28 @@ end
 local BLUE_PREFER = { 'MAGIC_FRUIT', 'WILD_CARROT', 'HEALING_BREEZE', 'POLLEN', 'COCOON', 'METALLIC_BODY', 'JET_STREAM',
     'UPPERCUT', 'SCREWDRIVER', 'BLUDGEON', 'HEAD_BUTT', 'BATTLE_DANCE', 'POWER_ATTACK', 'SPROUT_SMACK', 'WILD_OATS' }
 function P.setBlue(bot, st)
-    if not BotSetBlueSpells or (bot:getMainJob() ~= BLU and bot:getSubJob() ~= BLU) or os.time() < (st.bluSetAt or 0) then
+    if not BotSetBlueSpells or (bot:getMainJob() ~= BLU and bot:getSubJob() ~= BLU) then
         return
     end
 
+    -- (2026-12-12, Discord blitz) a squad mate's character uses the set its owner chose (!squad blu); changed: at once
+    if os.time() < (st.bluSetAt or 0) and bot:getLocalVar('SQUAD_BLU_AGAIN') ~= 1 then
+        return
+    end
+
+    bot:setLocalVar('SQUAD_BLU_AGAIN', 0)
     st.bluSetAt = os.time() + 60
+    local chosen = nil
+    local mateId, ownerId = xi.v2.member.cardOf(bot)
+    if mateId then
+        local owner = GetPlayerByID(ownerId)
+        if owner == nil then
+            return -- (its owner is not in the world: what is set stays)
+        end
+
+        chosen = xi.v2.party.blueSet and xi.v2.party.blueSet(owner, mateId) or nil
+    end
+
     local known = {}
     for id = 512, 767 do
         if bot:hasSpell(id) then
@@ -1458,12 +1479,18 @@ function P.setBlue(bot, st)
         end
     end
 
-    local key = string.format('%d:%d:%d:%d:%d', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), #known)
+    local key = string.format('%d:%d:%d:%d:%d', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), #known) ..
+        (chosen and (':' .. table.concat(chosen, ',')) or '')
     if st.bluSetKey == key then
         return
     end
 
     st.bluSetKey = key
+    if chosen then
+        pcall(BotSetBlueSpells, bot:getID(), chosen) -- (what it knows and has room for, and nothing else)
+        return
+    end
+
     local order, seen = {}, {}
     for _, name in ipairs(BLUE_PREFER) do
         local id = xi.magic and xi.magic.spell and xi.magic.spell[name]
@@ -1495,6 +1522,29 @@ function P.setBlue(bot, st)
     pcall(BotSetBlueSpells, bot:getID(), order)
 end
 
+-- (2026-12-12, Discord thecursedcometh: "V2 squad not using lockstyle") a squad mate's character shows the look its owner chose
+-- (!squad lockstyle), looked at every 5 seconds: a new choice, other gear or a new area needs no new call. An invited bot, or a
+-- character that is no mate's any more, shows what it wears. Needs the rebuilt server (SquadBodyLook).
+function P.setLook(bot, st)
+    if not rawget(_G, 'SquadBodyLook') or os.time() < (st.lookAt or 0) then
+        return
+    end
+
+    st.lookAt = os.time() + 5
+    local looks = nil
+    local mateId, ownerId = xi.v2.member.cardOf(bot)
+    if mateId then
+        local owner = GetPlayerByID(ownerId)
+        if owner == nil then
+            return -- (its owner is not in the world: it stays as it is)
+        end
+
+        looks = xi.v2.party.lookOf and xi.v2.party.lookOf(owner, bot, mateId) or nil
+    end
+
+    SquadBodyLook(bot, looks)
+end
+
 -- (spells from scrolls) a Blue Mage bot learns blue magic (18+) from what it defeats, 15% per spell, like a squad
 -- Blue Mage. The listener is added again after each zone change (they do not follow the entity across areas).
 function P.hookBlue(bot, st)
@@ -1504,7 +1554,16 @@ function P.hookBlue(bot, st)
 
     st.bluHookZone = bot:getZoneID()
     bot:addListener('DEFEATED_MOB', 'BOT_BLU_LEARN', function(mob)
-        if mob == nil or bot:getMainJob() ~= BLU or not P.scrollsOn() then
+        if mob == nil or bot:getMainJob() ~= BLU then
+            return
+        end
+
+        -- (2026-12-12, Discord blitz) a squad mate's character with the perk "spells" learns for its owner's whole squad
+        if xi.v2.member.perk(bot, 'spells') and xi.v2.party.blueLearn and xi.v2.party.blueLearn(bot, mob) then
+            return
+        end
+
+        if not P.scrollsOn() then
             return
         end
 

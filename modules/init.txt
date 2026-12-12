@@ -141,6 +141,7 @@ custom/lua/squad_sandbox.lua
 # (2026-11-30, Tetsu) squad mates wait while you ride a mount and come back when you get off (!squad mount on | off)
 custom/lua/squad_mount.lua
 custom/lua/squad_idle.lua
+custom/lua/squad_town.lua
 custom/lua/squad_actions.lua
 custom/lua/squad_bard_walk.lua
 # (2026-12-03, from Levi Masterson's squad_puppet.lua) a squad Puppetmaster's own automaton: frame, head, attachments,

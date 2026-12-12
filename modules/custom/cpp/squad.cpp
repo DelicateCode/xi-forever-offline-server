@@ -54,7 +54,9 @@
 #include "map/items/item_equipment.h"
 #include "map/items/item_weapon.h"
 #include "map/lua/lua_base_entity.h"
+#include "map/utils/blueutils.h"
 #include "map/utils/charutils.h"
+#include "map/utils/hardcoreutils.h"
 #include "map/utils/itemutils.h"
 #include "map/map_session.h"
 #include "map/party.h"
@@ -1248,9 +1250,42 @@ auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
 // (2026-11-17) the blue magic a squad Blue Mage could set, for the Squad window and !squad blu: every blue spell the
 // mate is high enough for (and, with "spells from scrolls", has learned when it is 18+), with its level and set
 // points, and whether it is set now (the mate's SQUAD_BLU_* local vars, from trustutils.cpp)
+// (2026-12-12, Discord blitz) a mate that is out as a character: the blue magic it has learned and is high enough for, what it has
+// set itself, and its slots and points as fields of the list
 auto squadKnownBlue(CLuaBaseEntity* mate, bool scrolls) -> sol::table
 {
-    auto  out    = ::lua.create_table();
+    auto out = ::lua.create_table();
+    if (auto* PChar = mate ? dynamic_cast<CCharEntity*>(mate->GetBaseEntity()) : nullptr)
+    {
+        if (PChar->GetMJob() != xi::Job::BLU && PChar->GetSJob() != xi::Job::BLU)
+        {
+            return out;
+        }
+
+        const uint8 level = PChar->GetMJob() == xi::Job::BLU ? PChar->GetMLevel() : PChar->GetSLevel();
+        int         index = 1;
+        for (uint16 id = 0x200; id < 0x300; ++id)
+        {
+            auto* PBlue = dynamic_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(id)));
+            if (PBlue == nullptr || PBlue->getJob(xi::Job::BLU) == 0 || PBlue->getJob(xi::Job::BLU) > level || !charutils::hasSpell(PChar, id))
+            {
+                continue;
+            }
+
+            auto e       = ::lua.create_table();
+            e["spell"]   = id;
+            e["name"]    = PBlue->getName();
+            e["level"]   = PBlue->getJob(xi::Job::BLU);
+            e["points"]  = PBlue->getSetPoints();
+            e["set"]     = blueutils::IsSpellSet(PChar, PBlue);
+            out[index++] = e;
+        }
+
+        out["slots"]  = blueutils::GetTotalSlots(PChar);
+        out["points"] = blueutils::GetTotalBlueMagicPoints(PChar);
+        return out;
+    }
+
     auto* PTrust = mate ? dynamic_cast<CTrustEntity*>(mate->GetBaseEntity()) : nullptr;
     if (PTrust == nullptr || (PTrust->GetMJob() != xi::Job::BLU && PTrust->GetSJob() != xi::Job::BLU))
     {
@@ -1303,6 +1338,78 @@ auto squadKnownBlue(CLuaBaseEntity* mate, bool scrolls) -> sol::table
     }
 
     return out;
+}
+
+// (2026-12-12, Discord thecursedcometh: "V2 squad not using lockstyle") SquadBodyLook(bot, { [slot] = itemId } or nil): a squad
+// mate out as a character shows these pieces over what it wears, as the spec's `lockstyle` does for a Trust mate (slots 0-2 and
+// 4-8, the same overlay). Only the look: its gear and stats stay. nil or an empty table: it shows what it wears. Called every few
+// seconds (bots_party.lua P.setLook): other players are told only when the look really changed. Returns true when it did.
+auto squadBodyLook(CLuaBaseEntity* member, const sol::object& looks) -> bool
+{
+    auto* PChar = member != nullptr ? dynamic_cast<CCharEntity*>(member->GetBaseEntity()) : nullptr;
+    if (PChar == nullptr || !hardcoreutils::isBotPlayer(PChar))
+    {
+        return false;
+    }
+
+    if (!looks.is<sol::table>() || looks.as<sol::table>().empty())
+    {
+        if (!PChar->getStyleLocked())
+        {
+            return false;
+        }
+
+        PChar->setStyleLocked(false);
+        PChar->updatemask |= UPDATE_LOOK;
+        return true;
+    }
+
+    const auto       chosen = looks.as<sol::table>();
+    const OutfitLook locked = outfitLook(chosen);
+    const auto       has    = [&](const int slot)
+    {
+        return chosen[slot].valid();
+    };
+    const auto covered = [&](const int slot)
+    {
+        return has(slot) || (locked.covered & (1u << slot)) != 0;
+    };
+    // (a player's look holds the bare model: char_update.cpp adds the slot. Hand-to-hand fills both hands, as charutils does.)
+    const auto bare = [](const uint16 value, const uint16 slotBase) -> uint16
+    {
+        return value != 0 ? static_cast<uint16>(value - slotBase) : static_cast<uint16>(0);
+    };
+
+    look_t want = PChar->look;
+    want.main   = has(0) ? bare(locked.main, 0x6000) : want.main;
+    if (has(1))
+    {
+        want.sub = bare(locked.sub, 0x7000);
+    }
+    else if (has(0) && locked.sub != 0)
+    {
+        want.sub = static_cast<uint16>(bare(locked.sub, 0x7000) + 0x1000);
+    }
+    want.ranged = has(2) ? bare(locked.ranged, 0x8000) : want.ranged;
+    want.head   = covered(4) ? bare(locked.head, 0x1000) : want.head;
+    want.body   = covered(5) ? bare(locked.body, 0x2000) : want.body;
+    want.hands  = covered(6) ? bare(locked.hands, 0x3000) : want.hands;
+    want.legs   = covered(7) ? bare(locked.legs, 0x4000) : want.legs;
+    want.feet   = covered(8) ? bare(locked.feet, 0x5000) : want.feet;
+
+    const look_t& now  = PChar->mainlook;
+    const bool    same = PChar->getStyleLocked() && now.modelid == want.modelid && now.head == want.head && now.body == want.body &&
+                      now.hands == want.hands && now.legs == want.legs && now.feet == want.feet && now.main == want.main &&
+                      now.sub == want.sub && now.ranged == want.ranged;
+    if (same)
+    {
+        return false;
+    }
+
+    PChar->mainlook = want;
+    PChar->setStyleLocked(true);
+    PChar->updatemask |= UPDATE_LOOK;
+    return true;
 }
 
 auto getSquadItemInfo(const uint32 itemId) -> sol::table
@@ -2756,6 +2863,7 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadDismissMate", squadDismissMate);
         ::lua.set_function("SquadKnownActions", squadKnownActions); // the profile window's spells and abilities
         ::lua.set_function("SquadPullSpellChoices", squadPullSpellChoices); // (2026-12-05) the menu's Opener spell list
+        ::lua.set_function("SquadBodyLook", squadBodyLook); // (2026-12-12) a character mate's lockstyle
         ::lua.set_function("SquadRefreshLook", squadRefreshLook); // re-send a mate's look after zoning (see above)
         ::lua.set_function("SquadLevelSync", squadLevelSync);
         ::lua.set_function("SquadSyncLevelled", squadSyncLevelled);

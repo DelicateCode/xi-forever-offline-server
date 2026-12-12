@@ -12,7 +12,8 @@
 --
 -- At the top (its record at the level cap) the kill is the game's again: the body earns limit points for its own
 -- merits (design 3.4: a squad mate always has merits of its own).
--- Not yet: exp from scripts (pages, quests) still reaches only the character, so it is not in the record (step 7).
+-- Fields and Grounds pages: B.page (fov_no_buffs.lua). Not yet: exp from other scripts (quests) still reaches only the
+-- character, so it is not in the record (step 7).
 -----------------------------------
 require('modules/module_utils')
 require('modules/custom/v2/party')
@@ -47,6 +48,40 @@ local function capOf(owner)
     return (genkai > 0) and math.min(B.MAX_LEVEL, genkai) or B.MAX_LEVEL
 end
 
+-- (2026-12-12) pay exp into the record through fn (the squad's own payment), then build the body again when its level
+-- changed. false, and nothing paid: it is at the top.
+B.record = function(owner, member, fn)
+    if (tonumber(member:getMainLvl()) or 0) >= capOf(owner) then
+        return false
+    end
+
+    local before = member:getMainLvl()
+    fn()
+    local R = rawget(xi, 'recruits')
+    if type(R) == 'table' and type(R.rebuild) == 'function' then
+        pcall(R.rebuild, member, before)
+    end
+
+    return true
+end
+
+-- (2026-12-12, Discord blitz) a Fields or Grounds page its owner finished: gain is what a squad mate of its level gets. At the
+-- top it goes to the body itself, for its limit points, as a kill does.
+B.page = function(owner, member, mateId, gain)
+    local grant = xi.v2.party.grantExp
+    if gain <= 0 or type(grant) ~= 'function' then
+        return false
+    end
+
+    if not B.record(owner, member, function()
+        grant(owner, member, mateId, gain)
+    end) then
+        member:addExp(gain)
+    end
+
+    return true
+end
+
 -- -> the exp paid into the record (0 when nothing was paid and the game keeps the share)
 B.pay = function(member, mob, result)
     local mateId, ownerId = xi.v2.member.cardOf(member)
@@ -54,10 +89,6 @@ B.pay = function(member, mob, result)
     local owner = mateId and type(GetPlayerByID) == 'function' and GetPlayerByID(ownerId) or nil
     if not owner or type(grant) ~= 'function' then
         return 0
-    end
-
-    if (tonumber(member:getMainLvl()) or 0) >= capOf(owner) then
-        return 0 -- (at the top: its own limit points, by the game's rules)
     end
 
     local gain = math.max(math.floor((tonumber(result.exp) or 0) * rateOf(owner)), 0)
@@ -70,14 +101,10 @@ B.pay = function(member, mob, result)
         return 0
     end
 
-    local before = member:getMainLvl()
-    grant(owner, member, mateId, gain)
-    local R = rawget(xi, 'recruits')
-    if type(R) == 'table' and type(R.rebuild) == 'function' then
-        pcall(R.rebuild, member, before)
-    end
-
-    return gain
+    -- (at the top: its own limit points, by the game's rules)
+    return B.record(owner, member, function()
+        grant(owner, member, mateId, gain)
+    end) and gain or 0
 end
 
 m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
