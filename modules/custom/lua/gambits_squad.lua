@@ -1524,6 +1524,12 @@ requests.mates = function(player, w)
         -- (version 10, capability "live") what this mate really runs, by the same rules as the Squads menu's Rules line:
         -- state | why | number of the set running (0 = job rules) | fallback reason | rules left out. Fields 13-17; an
         -- older editor reads fields by position up to 12 and ignores them.
+        -- (2026-12-12, Discord Dragus) field 20, after kind and presence: 1 = this member never leaves for an Apply, it builds its
+        -- rules again where it stands (a squad mate that is a character; gambits_member.lua M.reapplyBodies). 0 = it is called again
+        local okT, character = pcall(function()
+            return trust ~= nil and trust:getObjType() == xi.objType.PC
+        end)
+        local stays = (okT and character) and 1 or 0
         local live = nil
         if R ~= nil and type(R.liveStatus) == 'function' then
             liveStore = liveStore or R.load()
@@ -1534,7 +1540,7 @@ requests.mates = function(player, w)
         if live then
             if w[3] == 'm1' then
                 G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
-                    subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped, kind, presence)
+                    subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped, kind, presence, stays)
             else
                 G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                     subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped)
@@ -1542,7 +1548,7 @@ requests.mates = function(player, w)
         elseif w[3] == 'm1' then
             -- (review #68) without the live fields, an editor that asked still gets kind and presence as fields 18-19
             G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
-                subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence)
+                subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence, stays)
         else
             G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                 subName, chosen, trust and 1 or 0, subLevel)

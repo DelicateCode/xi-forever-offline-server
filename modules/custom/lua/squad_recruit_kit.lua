@@ -421,6 +421,13 @@ K.outfit = function(bot, mate, full, owner)
 
         if add > 0 then
             local free = tonumber(bot:getFreeSlotsCount()) or 0
+            -- (2026-12-12) a full bag: the game puts new ammunition in a free slot only, never on the stack it has, so a body
+            -- with a full bag ran out. What is left of the issued stack goes back first: that is the free slot
+            if stack and free < 1 and have[id] == 2 and whereIs(bot, id) == (xi.inv and xi.inv.INVENTORY or 0) then
+                takeBack(bot, id)
+                free, add = tonumber(bot:getFreeSlotsCount()) or 0, K.AMMO_STACK
+            end
+
             if free < (stack and 1 or add) then
                 missing = missing + 1
             elseif stack then

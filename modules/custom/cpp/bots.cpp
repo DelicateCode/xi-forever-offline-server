@@ -1146,6 +1146,66 @@ void callLua(const char* fn, CCharEntity* PChar, const sol::object& arg)
     }
 }
 
+// (Squadmates V2, 2026-12-12, Discord MisterProfane) the player pressed OK on a trade to a bot: Lua (xi.bots.onTradeOffer,
+// custom/v2/items.lua) names the trade slots the player keeps, gear given to a squad mate's body with "you keep the item" on or
+// one of a kind. Those are taken out of the trade, so the piece never leaves the player's bag (augments, signature and all).
+void releaseKeptGear(CCharEntity* PChar, CCharEntity* PBot, PlayerTradeTransaction* transaction)
+{
+    const sol::optional<sol::table> xiTable = ::lua["xi"].get<sol::optional<sol::table>>();
+    if (!xiTable)
+    {
+        return;
+    }
+
+    const sol::optional<sol::table> botsTable = (*xiTable)["bots"].get<sol::optional<sol::table>>();
+    if (!botsTable)
+    {
+        return;
+    }
+
+    sol::protected_function f = (*botsTable)["onTradeOffer"];
+    if (!f.valid())
+    {
+        return;
+    }
+
+    auto items = ::lua.create_table();
+    for (const auto& offer : transaction->offered(PChar))
+    {
+        auto row    = ::lua.create_table();
+        row["slot"] = offer.transactionSlot;
+        row["id"]   = offer.itemId;
+        row["qty"]  = offer.qty;
+        items.add(row);
+    }
+
+    auto info     = ::lua.create_table();
+    info["from"]  = std::string(PChar->getName());
+    info["items"] = items;
+
+    auto result = f(CLuaBaseEntity(PBot), info);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowErrorFmt("[bots] xi.bots.onTradeOffer: {}", err.what());
+        return;
+    }
+
+    if (result.get_type() != sol::type::table)
+    {
+        return;
+    }
+
+    const sol::table keep = result;
+    for (std::size_t i = 1; i <= keep.size(); ++i)
+    {
+        if (const sol::optional<int> slot = keep[i]; slot && *slot > 0 && *slot < static_cast<int>(PlayerTradeTransaction::MaxSlots))
+        {
+            transaction->setSlot(PChar, static_cast<uint8>(*slot), 0, 0, 0);
+        }
+    }
+}
+
 void callLuaPlain(const char* fn)
 {
     const sol::optional<sol::table> xiTable = ::lua["xi"].get<sol::optional<sol::table>>();
@@ -3770,6 +3830,7 @@ class BotsModule : public CPPModule
                 {
                     if (auto* transaction = PChar->activePlayerTradeTransaction())
                     {
+                        releaseKeptGear(PChar, PBot, transaction); // (before the accepts: a changed slot clears them)
                         transaction->accept(PBot); // (the stock handler then accepts for the player and completes it)
                         g_gifts.push_back({ PBot->id, PChar->id, timer::now() + std::chrono::milliseconds(1000), true, inventoryCounts(PChar) });
                     }

@@ -168,6 +168,29 @@ auto PlayerTradeTransaction::partnerOf(const CCharEntity* who) const -> CCharEnt
     return nullptr;
 }
 
+auto PlayerTradeTransaction::offered(const CCharEntity* who) const -> std::vector<Offer>
+{
+    std::vector<Offer> offers;
+    for (const auto& side : this->sides_)
+    {
+        if (!who || !(side.who == who))
+        {
+            continue;
+        }
+
+        for (uint8 slotIdx = 0; slotIdx < MaxSlots; ++slotIdx)
+        {
+            const auto& slot = side.slots[slotIdx];
+            if (slot.staged.isSet())
+            {
+                offers.push_back({ .transactionSlot = slotIdx, .itemId = slot.staged.itemId, .qty = slot.qty });
+            }
+        }
+    }
+
+    return offers;
+}
+
 auto PlayerTradeTransaction::accept(const CCharEntity* who) -> bool
 {
     if (auto* side = this->sideOf(who))

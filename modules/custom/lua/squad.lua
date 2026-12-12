@@ -7173,6 +7173,48 @@ xi.squad.onTrade = function(player, trust, items)
     end
 end
 
+-- (2026-12-12, Discord MisterProfane) gear offered to a squad mate that is a character (custom/v2/items.lua): the rules of
+-- onTrade above. 'keep': the giver keeps it (unlocked for the squad now, or unlocked before); 'take': one is used up, and
+-- gearTaken follows once it changed hands; nil: no gear, or world level 3 (gear goes into that mate's own bag).
+do -- (in a block: squad.lua is at Lua's local limit)
+local function gearUnlocked(player, owner, name, item, line)
+    UnlockSquadItem(owner:getID(), item.id)
+    speak(player, name, 'thanks', { item = prettyItem(item.name) })
+    if line then
+        player:printToPlayer(string.format(line, prettyItem(item.name)))
+    end
+
+    owner:printToPlayer('Use the Squad tab in the launcher, or !squad equip, to dress your squad.')
+    if owner:getID() ~= player:getID() then
+        player:printToPlayer(string.format('Added to %s\'s squad collection.', owner:getName()))
+    end
+end
+
+xi.squad.gearOffer = function(player, owner, name, itemId)
+    local info = GetSquadItemInfo(itemId)
+    if not info.valid or (xi.squad.bagGear and xi.squad.bagGear.on(owner)) then
+        return nil
+    end
+
+    if GetSquadUnlocks(owner:getID())[itemId] then
+        speak(player, name, 'alreadyhave', { item = prettyItem(info.name) })
+        return 'keep'
+    elseif isRareItem(itemId) then
+        gearUnlocked(player, owner, name, { id = itemId, name = info.name }, '%s is one of a kind: the squad gets its own and you keep yours.')
+        return 'keep'
+    elseif squadKeepGear() then
+        gearUnlocked(player, owner, name, { id = itemId, name = info.name }, 'The squad gets its own %s and you keep yours.')
+        return 'keep'
+    end
+
+    return 'take'
+end
+
+xi.squad.gearTaken = function(player, owner, name, itemId)
+    gearUnlocked(player, owner, name, { id = itemId, name = GetSquadItemInfo(itemId).name })
+end
+end
+
 -- (2026-11-21) an item as players type it, for !squad give / equip / lockstyle (squad_item_names.lua): several words, any
 -- capitals, full in-game names, and a name several items share answered with "use the id" unless exactly one is yours.
 -- mode 'give': yours = what you carry; 'wear': what your squad was given, and what you carry. withSlot: the last word may

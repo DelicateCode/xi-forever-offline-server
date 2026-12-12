@@ -253,6 +253,24 @@ do
     check(src:find('local low = awaited or', 1, true) ~= nil, 'bots.lua: the awaited one sits above its own lines too')
 end
 
+section('its own gambit rules wait while it is out (Discord Robbie: the Bard sang on its way back)')
+do
+    local brd = character(BRDB, 'Brd', BRD)
+    local now = os.time()
+    xi.bots.holdForPull(brd, true)
+    local till = brd:getLocalVar('GAMBIT_PULLING')
+    check(till > now + 1 and till <= os.time() + 5, 'out: the hold lies a few seconds ahead (a pull that just stops cannot hold it for long)')
+    xi.bots.holdForPull(brd, false)
+    check(brd:getLocalVar('GAMBIT_PULLING') == 0, 'the pull is over: its rules run again at once')
+    check(src:find('xi.bots.holdForPull(bot, pulling and st.pull ~= nil)', 1, true) ~= nil, 'bots.lua: set after every turn of the pull')
+    local h = assert(io.open(LUA_DIR .. '/../../../src/map/ai/controllers/gambit_char_controller.cpp', 'rb'))
+    local cpp = h:read('*a')
+    h:close()
+    local at = cpp:find('CGambitCharController::Tick', 1, true)
+    local hold = cpp:find('GetLocalVar("GAMBIT_PULLING") > now', at, true)
+    check(hold ~= nil and hold < cpp:find('BeginHostTick', at, true), 'the engine reads it before any rule, the wake pass and a walk-in')
+end
+
 section('a pull from start to end')
 do
     local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)

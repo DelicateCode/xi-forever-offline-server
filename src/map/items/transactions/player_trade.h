@@ -63,6 +63,16 @@ public:
     // stages or clears a slot, qty 0 releases. Clears both acceptances and pushes the packets
     auto setSlot(CCharEntity* who, uint8 transactionSlot, uint8 inventorySlot, uint16 expectedItemId, uint32 qty) -> CItem*;
 
+    // (XI Forever Offline, Squadmates V2, 2026-12-12) what one side has staged now: the trade slot, the item and how many.
+    // The bots module asks Lua about it when a player presses OK (gear the player keeps is taken out of the trade again)
+    struct Offer
+    {
+        uint8  transactionSlot{};
+        uint16 itemId{};
+        uint32 qty{};
+    };
+    auto offered(const CCharEntity* who) const -> std::vector<Offer>;
+
     // Returns true once both sides have accepted
     auto accept(const CCharEntity* who) -> bool;
 

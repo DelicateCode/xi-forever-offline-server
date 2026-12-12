@@ -13,6 +13,7 @@
 --   a Blue Mage's blue magic    blueSet, blueLearn
 --   how a mate looks            lookOf
 --   towns                       townWait
+--   gear given to a squad mate  gearOffer, gearTaken (2026-12-12: Classic's rules, the "you keep the item" switch too)
 --   exp paid into a record      grantExp (step 3, the owner 2026-12-11: a squadmate body earns by the squad's rules,
 --                               with the squad's level-up lines; modules/custom/v2/body.lua)
 -- (Attack and party orders, xi.bots.squadOrder / partyOrder, are bot code already.)
@@ -51,6 +52,8 @@ xi.v2.SHARED =
     blueLearn        = true, -- (2026-12-12) what it learns from a monster goes to its owner's squad
     lookOf           = true, -- (2026-12-12) the look its owner chose (!squad lockstyle)
     townWait         = true, -- (2026-12-12) it goes home instead of into a town (!squad town on)
+    gearOffer        = true, -- (2026-12-12) gear offered to a squad mate: stays with the giver, or is used up
+    gearTaken        = true, -- (2026-12-12) that gear was used up: it is the squad's now
     grantExp         = true,
 }
 

@@ -839,7 +839,9 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     // XI: Forever Offline (2026-12-12, Discord blitz; the owner: what you ask for in party chat always goes before the Gambits) a
     // bot working on a request (bots.lua, custom/v2/requests.lua) runs none of its own rules, the wake pass and a walk-in cast
     // included. Cast() below refused only spells: a weapon skill, an ability or a shot still got in between
-    if (PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > static_cast<uint32>(std::time(nullptr)))
+    // (2026-12-12, Discord Robbie) and the same while it is out on a camp pull (bots.lua xi.bots.holdForPull): a song or a cure
+    // of its own made it stand still with the monster on its tail
+    if (const auto now = static_cast<uint32>(std::time(nullptr)); PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > now || PChar->GetLocalVar("GAMBIT_PULLING") > now)
     {
         // a walk-in for an area spell of its own is off (it cast that spell again right after the one you asked for), and the
         // pause of its swings for a Sneak / Trick Attack ends in time

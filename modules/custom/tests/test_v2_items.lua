@@ -391,5 +391,90 @@ do
     check(#uses == 1, 'its free one went back while it waited: it gets a new one')
 end
 
+-- ---------------------------------------------------------------- gear given to the body (Discord MisterProfane)
+print('== gear given to a squad mate\'s body: kept or used up by Classic\'s rules, and who gave it is a name')
+do
+    local COPY, SWORD, EXGEAR, ARROWS = 12345, 16535, 12555, 17320
+    ITEMS[COPY] = { 'artifact_hat', RARE + EX, ARMOR, 0 }
+    ITEMS[EXGEAR] = { 'ex_ring', EX, ARMOR, 0 }
+    ITEMS[ARROWS] = { 'iron_arrow', 0, WEAPON, 0 }
+    local unlocks, lines, KEEP, LEVEL3 = {}, {}, false, false
+    GetSquadUnlocks = function(id) return id == OWNER and unlocks or {} end
+    UnlockSquadItem = function(id, item) if id == OWNER then unlocks[item] = true end end
+    GetSquadItemInfo = function(id) local e = ITEMS[id]; return { valid = e ~= nil and (e[3] == ARMOR or e[3] == WEAPON), name = e and e[1] } end
+    GetPlayerByID = function(id)
+        assert(type(id) == 'number', 'GetPlayerByID takes a number') -- (as the map server: a name is an error)
+        return (id == OWNER and owner) or (id == FRIEND and friend) or (id == BODY and body) or nil
+    end
+    GetPlayerByName = function(name) return (name == 'Wild' and owner) or (name == 'Pal' and friend) or nil end
+
+    xi.v2.member = { cardOf = function(e)
+        if (type(e) == 'number' and e or e:getID()) == BODY then return 7, OWNER end
+    end }
+
+    -- the real rules, cut out of squad.lua
+    local h = assert(io.open(ROOT .. '/modules/custom/lua/squad.lua', 'rb'))
+    local src = h:read('*a'):gsub('\r\n', '\n')
+    h:close()
+    local a = assert(src:find('do -- (in a block: squad.lua is at Lua\'s local limit)\nlocal function gearUnlocked(', 1, true))
+    local b = assert(src:find('-- (2026-11-21) an item as players type it', a, true))
+    xi.squad = { bagGear = { on = function() return LEVEL3 end } }
+    local env = setmetatable({ speak = function(_, name, event) lines[#lines + 1] = name .. ' ' .. event end,
+        prettyItem = function(n) return n end, isRareItem = function(id) return id == COPY end,
+        squadKeepGear = function() return KEEP end }, { __index = _G })
+    setfenv(assert(loadstring(src:sub(a, b - 1))), env)()
+    dofile(ROOT .. '/modules/custom/v2/party.lua')
+    package.preload['modules/custom/lua/squad_bags'] = function() return { worldOn = function() return LEVEL3 end } end
+    package.loaded['modules/custom/lua/squad_bags'] = nil
+
+    local function offer(id, qty, from)
+        lines = {}
+        return xi.bots.onTradeOffer(body, { from = from or 'Wild', items = { { slot = 1, id = 4112, qty = 1 }, { slot = 2, id = id, qty = qty or 1 } } })
+    end
+    local out = offer(COPY)
+    check(#out == 1 and out[1] == 2 and unlocks[COPY] and lines[1] == 'Mira thanks', 'one of a kind: unlocked, its slot leaves the trade (you keep it), the potion stays in')
+    out = offer(COPY)
+    check(#out == 1 and lines[1] == 'Mira alreadyhave', 'already the squad\'s: you keep it, and the mate says so')
+    KEEP = true
+    out = offer(SWORD)
+    check(#out == 1 and unlocks[SWORD], '"you keep the item" on: unlocked, you keep it')
+    unlocks[SWORD], KEEP = nil, false
+    out = offer(SWORD)
+    check(#out == 0 and not unlocks[SWORD], 'switch off: it changes hands, nothing unlocked yet')
+    body.bag[SWORD] = 1
+    local info = { from = 'Pal', items = { { id = SWORD, qty = 1 } } }
+    friend.said, gifts = {}, {}
+    xi.bots.onGift(body, info)
+    check(unlocks[SWORD] and body.bag[SWORD] == 0 and #info.items == 0, '... and then it is used up and unlocked; it is no gift to keep')
+    check(friend.said[1] ~= nil and friend.said[#friend.said]:find('Wild', 1, true) ~= nil, 'a friend gave it: told whose squad has it: ' .. tostring(friend.said[#friend.said]))
+    body.bag[ARROWS] = 99
+    info = { from = 'Wild', items = { { id = ARROWS, qty = 99 } } }
+    xi.bots.onGift(body, info)
+    check(unlocks[ARROWS] and body.bag[ARROWS] == 98 and info.items[1].qty == 98, 'a stack of arrows: one is used up, the rest stay its own')
+    body.bag[SWORD] = 1
+    xi.bots.onGift(body, { from = 'Wild', items = { { id = SWORD, qty = 1 } } })
+    check(body.bag[SWORD] == 1, 'unlocked already and traded all the same: nothing is taken')
+
+    check(SquadItemMayTradeEx(OWNER, BODY, EXGEAR) == true, 'Ex gear may be given to a squad mate\'s body')
+    unlocks[EXGEAR] = true
+    check(SquadItemMayTradeEx(OWNER, BODY, EXGEAR) == false, '... not once it is unlocked')
+    unlocks[EXGEAR] = nil
+    check(SquadItemMayTradeEx(OWNER, OTHER_BOT, EXGEAR) == false, '... and never to another bot')
+    check(#xi.bots.onTradeOffer(stray, { from = 'Wild', items = { { slot = 1, id = COPY, qty = 1 } } }) == 0, 'another bot: the trade goes on as before')
+
+    -- an item as the map server reports it: with the giver's NAME (an id look-up with a name is an error: nothing was unlocked)
+    owner:setCharVar('SQUAD_ITEMU_4151', 0)
+    body.bag[4151] = 1
+    xi.bots.onGift(body, { from = 'Wild', items = { { id = 4151, qty = 1 } } })
+    check(IT.unlocked(owner, 4151) and body.bag[4151] == 0, 'Echo Drops, given by name: unlocked')
+
+    LEVEL3 = true
+    KEEP, unlocks[SWORD] = true, nil
+    check(#offer(SWORD) == 0 and not unlocks[SWORD], 'world level 3: gear goes into its own bag, nothing unlocked, the switch does not count')
+    xi.bots.onGift(body, { from = 'Wild', items = { { id = SWORD, qty = 1 } } })
+    check(body.bag[SWORD] == 1 and not unlocks[SWORD], '... and it stays there')
+    check(SquadItemMayTradeEx(OWNER, BODY, EXGEAR) == false, '... Ex gear by the Bag window, as before')
+end
+
 print(string.format('test_v2_items: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

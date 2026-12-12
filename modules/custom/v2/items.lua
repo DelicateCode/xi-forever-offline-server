@@ -9,10 +9,14 @@
 --     use: its own check, target, distance, zone and recast). With the "Supplies" perk at world levels 1 and 2 it is free
 --     (squad_recruit_kit.lua K.supplyFor / K.supplies); a Rare one is filled up only out of combat (one per fight, as the
 --     Promyvion Animas). Perk off: what it carries. Level 3: its own bags, nothing free.
---   * Not unlockable: gear (worn, not used), spell scrolls (learned: squad.lua), food (the food menu: squad_meals.lua),
+--   * Gear (2026-12-12, Discord MisterProfane): given to a squad mate's body it is unlocked for the squad by Classic's rules
+--     (squad.lua gearOffer): you keep one-of-a-kind pieces, and every piece with the launcher's "you keep the item" switch
+--     on; otherwise one is used up. What you keep never leaves your bag: xi.bots.onTradeOffer takes it out of the trade
+--     when you press OK (bots.cpp). World level 3: gear goes into that mate's own bag, as any trade.
+--   * Not unlockable here: gear (above), spell scrolls (learned: squad.lua), food (the food menu: squad_meals.lua),
 --     and anything that moves the user away (warp, teleport, escape: the body would leave your party's area).
 --   * Classic squad mates keep their own item lists (V1 closed); an unlock does not change them.
--- A library: modules/init.txt loads it; it registers SquadItemMayTradeEx and wraps xi.bots.onGift.
+-- A library: modules/init.txt loads it; it registers SquadItemMayTradeEx and xi.bots.onTradeOffer, and wraps xi.bots.onGift.
 -----------------------------------
 xi = xi or {}
 xi.v2 = xi.v2 or {}
@@ -329,14 +333,86 @@ end
 IT.bodyOwner = bodyOwner
 
 -- (C++, bots.cpp) may this Ex item be given to this bot? Only to a squad mate's body, only an item that can be unlocked
--- and is not yet
+-- and is not yet; gear the same (2026-12-12: Classic takes Ex gear too)
 function SquadItemMayTradeEx(fromId, toId, itemId)
     local ok, yes = pcall(function()
         local owner = bodyOwner(toId)
-        return owner ~= nil and not IT.levelThree() and IT.why(itemId) == nil and not IT.unlocked(owner, itemId)
+        if owner == nil or IT.levelThree() then
+            return false
+        end
+
+        if IT.why(itemId) == 'gear' then
+            return GetSquadItemInfo(itemId).valid == true and not GetSquadUnlocks(owner:getID())[itemId]
+        end
+
+        return IT.why(itemId) == nil and not IT.unlocked(owner, itemId)
     end)
 
     return ok and yes == true
+end
+
+-- who gave it: bots.cpp sends the player's name (an id is fine too), else the owner
+local function giverOf(from, owner)
+    local ok, player = pcall(function()
+        if type(from) == 'number' then
+            return GetPlayerByID(from)
+        end
+
+        return type(from) == 'string' and from ~= '' and GetPlayerByName(from) or nil
+    end)
+
+    return ok and player or owner
+end
+
+-- one of it out of the body's bag -> true when it went
+local function takeOne(bot, id)
+    local okF, items = pcall(bot.findItems, bot, id)
+    local it = okF and type(items) == 'table' and items[1] or nil
+    local okL, loc = pcall(function()
+        return it and it:getLocationID()
+    end)
+    local okD, done = pcall(bot.delItem, bot, id, 1, okL and loc or xi.inv.INVENTORY)
+    return okD and done == true
+end
+
+local function isGear(id)
+    local ok, valid = pcall(function()
+        return IT.why(id) == 'gear' and GetSquadItemInfo(id).valid == true
+    end)
+
+    return ok and valid
+end
+
+-- (C++, bots.cpp) the player pressed OK on a trade to a bot: info = { from = name, items = { { slot = trade slot, id, qty } } }.
+-- -> the trade slots to take out of the trade again: gear the player keeps (unlocked for the squad now, or before)
+function IT.onTradeOffer(bot, info)
+    local out = {}
+    local owner = bodyOwner(bot:getID())
+    if owner == nil or IT.levelThree() or type(info) ~= 'table' or type(info.items) ~= 'table' then
+        return out
+    end
+
+    local party = rawget(xi.v2, 'party')
+    local offer = party and party.gearOffer
+    if type(offer) ~= 'function' then
+        return out
+    end
+
+    local giver, answers = giverOf(info.from, owner), {}
+    for _, row in ipairs(info.items) do
+        local id = tonumber(row.id)
+        if id and isGear(id) then
+            if answers[id] == nil then
+                answers[id] = offer(giver, owner, bot:getName(), id) or false
+            end
+
+            if answers[id] == 'keep' then
+                out[#out + 1] = row.slot
+            end
+        end
+    end
+
+    return out
 end
 
 -- items given to a squad mate's body (bots.cpp gift trade, after it closed): the first of an item that can be unlocked
@@ -347,19 +423,29 @@ function IT.onBodyGift(bot, info)
         return
     end
 
-    local giver = info.from and GetPlayerByID and GetPlayerByID(info.from) or owner
+    local giver = giverOf(info.from, owner)
+    local party = rawget(xi.v2, 'party')
     for _, row in ipairs(info.items) do
         local id = tonumber(row.id)
         if id and IT.why(id) == nil and not IT.unlocked(owner, id) then
-            IT.offer(giver or owner, owner, id, function()
-                local okF, items = pcall(bot.findItems, bot, id)
-                local it = okF and type(items) == 'table' and items[1] or nil
-                local okL, loc = pcall(function()
-                    return it and it:getLocationID()
-                end)
-                local okD, done = pcall(bot.delItem, bot, id, 1, okL and loc or xi.inv.INVENTORY)
-                return okD and done == true
+            IT.offer(giver, owner, id, function()
+                return takeOne(bot, id)
             end)
+        elseif id and not IT.levelThree() and isGear(id) and party and type(party.gearTaken) == 'function' and
+            not GetSquadUnlocks(owner:getID())[id]
+        then
+            -- gear that changed hands: one is used up and it is the squad's (arrows and the like: the rest stay its own)
+            if takeOne(bot, id) then
+                row.qty = (tonumber(row.qty) or 1) - 1
+                party.gearTaken(giver, owner, bot:getName(), id)
+            end
+        end
+    end
+
+    -- (what was used up is no gift to keep: the next listener, bots_live_inventory.lua, records the rest)
+    for i = #info.items, 1, -1 do
+        if (tonumber(info.items[i].qty) or 1) <= 0 then
+            table.remove(info.items, i)
         end
     end
 end
@@ -778,6 +864,15 @@ end
 
 if type(rawget(xi, 'bots')) == 'table' and not IT._giftWrapped then
     IT._giftWrapped = true
+    xi.bots.onTradeOffer = function(bot, info)
+        local ok, slots = pcall(IT.onTradeOffer, bot, info)
+        if not ok then
+            print('[v2] gear offered to a squad mate: ' .. tostring(slots))
+        end
+
+        return ok and slots or {}
+    end
+
     local base = xi.bots.onGift
     xi.bots.onGift = function(bot, info, ...)
         pcall(IT.onBodyGift, bot, info)

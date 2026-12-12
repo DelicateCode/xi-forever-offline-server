@@ -10,6 +10,9 @@
 -- xi.experiencePoints.calculate, which runs first). The character gets 0 for the kill, and the body is built from the
 -- record again at once when its level changed (xi.recruits.rebuild; else at its next pass).
 --
+-- (2026-12-12, Discord Zathura) its share is worked out with its owner's bonuses too, as a Classic squad mate's always was
+-- (squad.lua memberForMate): the exp ring (without using it up), Signet and Sanction, the Rhapsodies, exp gear and food.
+--
 -- At the top (its record at the level cap) the kill is the game's again: the body earns limit points for its own
 -- merits (design 3.4: a squad mate always has merits of its own).
 -- Fields and Grounds pages: B.page (fov_no_buffs.lua). Not yet: exp from other scripts (quests) still reaches only the
@@ -107,8 +110,152 @@ B.pay = function(member, mob, result)
     end) and gain or 0
 end
 
+-- (2026-12-12, Discord Zathura) the owner's bonuses. What the calculation asks of the body is answered by the body, except:
+--   the exp ring (Dedication)     the owner's, as a copy that never runs out: the owner's own ring is not used up by it
+--   Signet, Sanction              the owner's or its own
+--   the Rhapsodies                the owner's or its own
+--   exp gear, food and rolls      the better of the two (a roll is on both: it counts once)
+local RHAPSODIES = {}
+for _, name in ipairs({ 'WHITE', 'UMBER', 'AZURE', 'CRIMSON', 'EMERALD', 'MAUVE' }) do
+    local id = xi.keyItem and xi.keyItem['RHAPSODY_IN_' .. name]
+    if id then
+        RHAPSODIES[id] = true
+    end
+end
+
+local function ask(entity, method, ...)
+    local ok, value = pcall(function(...)
+        return entity[method](entity, ...)
+    end, ...)
+    return ok and value or nil
+end
+
+local function ringOf(player)
+    local ring = xi.effect and ask(player, 'getStatusEffect', xi.effect.DEDICATION)
+    return ring and tonumber(ask(ring, 'getPower')) or nil
+end
+
+-- the ring an owner had when its own share of a kill was worked out: that may have used the ring up, and the squad
+-- still earns with it on that kill
+B.rings = B.rings or {} -- [owner id] = { mob = id, power = n, at = os.time() }
+
+B.noteRing = function(player, mob)
+    local id = player:getID()
+    local power = ringOf(player)
+    B.rings[id] = power and { mob = ask(mob, 'getID'), power = power, at = os.time() } or nil
+end
+
+local function ringFor(owner, mob)
+    local noted = B.rings[owner:getID()]
+    if noted and noted.mob ~= nil and noted.mob == ask(mob, 'getID') and os.time() - noted.at <= 3 then
+        return noted.power
+    end
+
+    return ringOf(owner)
+end
+
+B.withOwner = function(owner, member, mob)
+    local power = ringFor(owner, mob)
+    local ring = power and
+    {
+        getPower    = function() return power end,
+        getSubPower = function() return 1000000000 end,
+        setSubPower = function() end,
+    } or nil
+
+    local answers =
+    {
+        getStatusEffect = function(_, effect, ...)
+            if ring and effect == xi.effect.DEDICATION then
+                return ring
+            end
+
+            return member:getStatusEffect(effect, ...)
+        end,
+
+        delStatusEffect = function(_, effect, ...)
+            if ring and effect == xi.effect.DEDICATION then
+                return false
+            end
+
+            return member:delStatusEffect(effect, ...)
+        end,
+
+        hasStatusEffect = function(_, effect, ...)
+            if (effect == xi.effect.SIGNET or effect == xi.effect.SANCTION) and ask(owner, 'hasStatusEffect', effect) then
+                return true
+            end
+
+            return member:hasStatusEffect(effect, ...)
+        end,
+
+        hasKeyItem = function(_, id, ...)
+            if RHAPSODIES[id] and ask(owner, 'hasKeyItem', id) then
+                return true
+            end
+
+            return member:hasKeyItem(id, ...)
+        end,
+
+        getMod = function(_, mod, ...)
+            local own = member:getMod(mod, ...)
+            if mod == xi.mod.EXP_BONUS then
+                return math.max(tonumber(own) or 0, tonumber(ask(owner, 'getMod', mod)) or 0)
+            end
+
+            return own
+        end,
+    }
+
+    return setmetatable({}, {
+        __index = function(_, key)
+            if answers[key] then
+                return answers[key]
+            end
+
+            local value = member[key]
+            if type(value) == 'function' then
+                return function(_, ...)
+                    return value(member, ...)
+                end
+            end
+
+            return value
+        end,
+    })
+end
+
+-- the share of a kill: a squad mate's body with its owner's bonuses, when its owner is in the monster's area
+local toldShare = false
+B.share = function(calc, member, mob, data)
+    local mateId, ownerId = xi.v2.member.cardOf(member)
+    local owner = mateId and type(GetPlayerByID) == 'function' and GetPlayerByID(ownerId) or nil
+    if not owner then
+        pcall(B.noteRing, member, mob)
+        return calc(member, mob, data)
+    end
+
+    if ask(owner, 'getZoneID') ~= ask(mob, 'getZoneID') then
+        return calc(member, mob, data)
+    end
+
+    local ok, result = pcall(function()
+        return calc(B.withOwner(owner, member, mob), mob, data)
+    end)
+    if ok then
+        return result
+    end
+
+    if not toldShare then
+        toldShare = true
+        print('[v2] a share with the owner\'s exp bonuses failed (' .. tostring(result) .. '); using its own')
+    end
+
+    return calc(member, mob, data)
+end
+
 m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
-    local result = super(member, mob, data)
+    local result = B.share(super, member, mob, data)
     if type(result) ~= 'table' or (tonumber(result.exp) or 0) <= 0 then
         return result
     end

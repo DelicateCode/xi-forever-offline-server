@@ -1168,6 +1168,19 @@ xi.bots.pullPrep = function(bot, p)
     return false
 end
 
+-- (2026-12-12, Discord Robbie: a Bard puller stopped to sing on its way back) while it is out on a pull its own gambit rules
+-- wait, as a squad mate puller's do on the way back: gambit_char_controller.cpp runs none while GAMBIT_PULLING lies ahead.
+-- Its opener, Utsusemi and Monomi are the pull's own and go on. Set every turn of the pull, so a pull that just stops being
+-- played (it left the party, changed area) holds its rules at most these few seconds.
+xi.bots.PULL_HOLD = 3
+xi.bots.holdForPull = function(bot, out)
+    if out then
+        bot:setLocalVar('GAMBIT_PULLING', os.time() + xi.bots.PULL_HOLD)
+    elseif bot:getLocalVar('GAMBIT_PULLING') ~= 0 then
+        bot:setLocalVar('GAMBIT_PULLING', 0)
+    end
+end
+
 -- the bot puller, once a second; true while it is busy with a pull
 local function campPullTurn(bot, st, leader, c)
     local id = bot:getID()
@@ -1710,7 +1723,9 @@ think = function(bot, token)
     end
 
     local camp = (leader and leader:getZoneID() == bot:getZoneID() and st.mode ~= 'stay') and campOf(leader) or nil
-    if camp and campPullTurn(bot, st, leader, camp) then
+    local pulling = camp and campPullTurn(bot, st, leader, camp)
+    xi.bots.holdForPull(bot, pulling and st.pull ~= nil)
+    if pulling then
         schedule(bot, token)
         return -- (out pulling for the camp)
     end

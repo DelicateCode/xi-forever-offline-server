@@ -153,7 +153,8 @@ package.preload['modules/module_utils'] = function()
     return true
 end
 
-xi = { recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18 }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
+xi = { effect = { DEDICATION = 249, SIGNET = 253, SANCTION = 256 }, mod = { EXP_BONUS = 382 }, keyItem = { RHAPSODY_IN_WHITE = 2884 },
+    recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18 }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
 local function load(rel)
     local chunk = assert(loadfile(SERVER .. '/' .. rel))
     return chunk()
@@ -259,6 +260,70 @@ body.jobs[5].level = 75
 local atTop = calc(body, mob, {})
 check(atTop.exp == 300 and #grants == 3, 'at the top (the cap): the game\'s rules, for its own limit points')
 body.jobs[5].level = 31
+
+-- ------------------------------------------------------------ 3b. the owner's exp bonuses (Discord Zathura, 2026-12-12)
+do
+    local keep = { super = super, owner = {}, body = {}, row = jobs[7][5], level = body.jobs[5].level }
+    for k, v in pairs(owner) do keep.owner[k] = v end
+    for k, v in pairs(body) do keep.body[k] = v end
+    local cap, removed = 150, 0 -- (the owner's ring: +50%, 150 exp left in it)
+    local ring = { getPower = function() return 50 end, getSubPower = function() return cap end, setSubPower = function(_, n) cap = n end }
+    local has = { ring = true, signet = false, rhapsody = false, gear = 0, bodyGear = 0 }
+    owner.getZoneID = function() return 100 end
+    owner.getStatusEffect = function(_, id) return id == 249 and has.ring and ring or nil end
+    owner.delStatusEffect = function() removed = removed + 1; has.ring = false; return true end
+    owner.hasStatusEffect = function(_, id) return id == 253 and has.signet end
+    owner.hasKeyItem = function(_, id) return id == 2884 and has.rhapsody end
+    owner.getMod = function() return has.gear end
+    body.getStatusEffect = function() return nil end
+    body.hasStatusEffect = function() return false end
+    body.hasKeyItem = function() return false end
+    body.getMod = function() return has.bodyGear end
+    -- the game's own calculation, its bonus part (scripts/globals/experience_points.lua)
+    super = function(who, _, _)
+        local exp, bonus = 300, 0
+        local d = who:getStatusEffect(xi.effect.DEDICATION)
+        if d then
+            bonus = math.min(math.floor(exp * d:getPower() / 100), d:getSubPower())
+            d:setSubPower(d:getSubPower() - bonus)
+            if d:getSubPower() <= 0 then who:delStatusEffect(xi.effect.DEDICATION) end
+        end
+        local pct = who:getMod(xi.mod.EXP_BONUS) + (who:hasKeyItem(2884) and 30 or 0) + (who:hasStatusEffect(xi.effect.SIGNET) and 10 or 0)
+        return { exp = exp + bonus + math.floor(exp * pct / 100) }
+    end
+    local here = { getLocalVar = function() return 0 end, getID = function() return 555 end, getZoneID = function() return 100 end }
+    local function paid(mob2)
+        jobs[7][5] = { level = 30, exp = 0 }
+        body.jobs[5].level = 30
+        grants = {}
+        calc(body, mob2 or here, {})
+        return grants[#grants]
+    end
+    check(paid() == 450 and cap == 150 and removed == 0, 'the owner\'s ring counts for the body (+50%), and nothing is taken from the ring: ' .. tostring(paid()))
+    has.signet, has.rhapsody, has.gear = true, true, 10
+    check(paid() == 600, 'Signet, a Rhapsody and exp gear of the owner as well: ' .. tostring(paid()))
+    has.bodyGear = 25
+    check(paid() == 645, 'its own gear is better: that one counts, not both: ' .. tostring(paid()))
+    has.signet, has.rhapsody, has.gear, has.bodyGear = false, false, 0, 0
+    -- the kill that ends the ring: the owner's own share is worked out first and takes the last of it
+    local mine = calc(owner, here, {})
+    check(mine.exp == 450 and has.ring == false and removed == 1, 'the owner\'s own share uses the ring up')
+    check(paid() == 450, 'the body still has it on that kill')
+    here.getID = function() return 556 end
+    check(paid() == 300, 'the next kill: no ring, no bonus')
+    has.ring = true
+    here.getZoneID = function() return 101 end
+    owner.getZoneID = function() return 102 end
+    check(paid() == 300, 'the owner in another area: its own bonuses only')
+    super = keep.super
+    for k in pairs(owner) do if keep.owner[k] == nil then owner[k] = nil end end
+    for k, v in pairs(keep.owner) do owner[k] = v end
+    for k in pairs(body) do if keep.body[k] == nil then body[k] = nil end end
+    for k, v in pairs(keep.body) do body[k] = v end
+    jobs[7][5], body.jobs[5].level = keep.row, keep.level
+    check(calc(body, mob, {}).exp == 0, 'a stand-in without those answers: the share is paid as before')
+    jobs[7][5] = { level = 31, exp = 150 }
+end
 
 -- ------------------------------------------------------------ 4. a fall: charged to the record, never a level; a Raise gives back
 BotJobExp = function(id, job) return id == 16000020 and body.jobs[job].exp or -1 end

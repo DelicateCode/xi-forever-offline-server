@@ -129,7 +129,7 @@ do
     p.vars.SQUAD_IDLE_ALL = 1
     check(xi.bots.idleAll(war, p) and not xi.bots.idleAll(guest, p), 'on: the squad mate stops, an invited bot does not')
     local stop = assert(src:find('and xi.bots.idleAll(bot, leader) then', 1, true))
-    check(stop < assert(src:find('if camp and campPullTurn(', 1, true)), 'asked before the pull, so a puller stays too')
+    check(stop < assert(src:find('local pulling = camp and campPullTurn(', 1, true)), 'asked before the pull, so a puller stays too')
 end
 
 section('U10: !squad mount wait')
