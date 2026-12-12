@@ -762,12 +762,17 @@ end
 H.SOLO_CHECK = 3
 H.SOLO_CHECK_WEAK = 2
 H.SOLO_WEAK_JOBS = { [3] = true, [4] = true, [10] = true, [15] = true }
+-- (2026-12-11 evening session: 60 of 464 hunts alone were Lv15+ bots on a quest errand, which the party rule above does
+-- not stop; 9 of them died) from SOLO_STOP (not a Beastmaster): "easy prey" at most, a job that does not melee
+-- "incredibly easy prey"
 function H.soloCheckCap(bot)
-    if H.SOLO_WEAK_JOBS[bot:getMainJob()] and bot:getMainLvl() >= 5 then
-        return H.SOLO_CHECK_WEAK
+    local lvl, job = bot:getMainLvl(), bot:getMainJob()
+    local weak = H.SOLO_WEAK_JOBS[job] and lvl >= 5
+    if lvl >= H.SOLO_STOP and job ~= 9 then
+        return weak and 1 or H.SOLO_CHECK_WEAK
     end
 
-    return H.SOLO_CHECK
+    return weak and H.SOLO_CHECK_WEAK or H.SOLO_CHECK
 end
 
 function H.soloFit(bot, mob)
@@ -1377,7 +1382,7 @@ function H.start(bot, st, minutes)
     st.life = nil
     st.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = now() + (minutes or rnd(HUNT_MINUTES[1], HUNT_MINUTES[2])) * 60, scanAt = 0, lastHP = 0 }
     print(string.format('[bots] %s (Lv%d %s) goes hunting alone in %s for %d min (alone it takes up to %s)', bot:getName(), lvl,
-        jobOf(bot), zName, math.floor((st.hunt.untilT - now()) / 60), H.soloCheckCap(bot) >= 3 and 'decent challenge' or 'easy prey'))
+        jobOf(bot), zName, math.floor((st.hunt.untilT - now()) / 60), ({ 'incredibly easy prey', 'easy prey', 'decent challenge' })[H.soloCheckCap(bot)] or '?'))
     if bot:getZoneID() == zoneId then
         H.moveTo(bot:getID(), camp.x, camp.y, camp.z)
         return false

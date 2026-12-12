@@ -48,15 +48,22 @@ local function bot(job, lvl, check)
 end
 
 local WAR, WHM, BLM, BST = 1, 3, 4, 9
--- the /check cap
-check(H.soloFit(bot(WAR, 20, 3), {}) == 0, 'a Warrior alone: decent challenge, the best fit')
-check(H.soloFit(bot(WAR, 20, 2), {}) == 1, '... easy prey next')
-check(H.soloFit(bot(WAR, 20, 4), {}) == nil, '... even match: no')
-check(H.soloFit(bot(WAR, 20, 0), {}) == nil, '... too weak (no exp): no')
-check(H.soloFit(bot(BLM, 20, 3), {}) == nil, 'a Black Mage alone: decent challenge is too much')
-check(H.soloFit(bot(BLM, 20, 2), {}) == 0, '... easy prey')
+-- the /check cap (under Lv15)
+check(H.soloFit(bot(WAR, 12, 3), {}) == 0, 'a Lv12 Warrior alone: decent challenge, the best fit')
+check(H.soloFit(bot(WAR, 12, 2), {}) == 1, '... easy prey next')
+check(H.soloFit(bot(WAR, 12, 4), {}) == nil, '... even match: no')
+check(H.soloFit(bot(WAR, 12, 0), {}) == nil, '... too weak (no exp): no')
+check(H.soloFit(bot(BLM, 12, 3), {}) == nil, 'a Black Mage alone: decent challenge is too much')
+check(H.soloFit(bot(BLM, 12, 2), {}) == 0, '... easy prey')
 check(H.soloFit(bot(WHM, 3, 3), {}) == 0, 'a Lv3 White Mage: decent challenge still (little else gives exp)')
 check(H.soloFit(bot(BLM, 3, 5), {}) == nil, 'the Lv1-4 deaths: a monster one over ("tough") is never taken')
+-- from Lv15 (a quest errand: the party rule does not stop it)
+check(H.soloFit(bot(WAR, 20, 3), {}) == nil, 'a Lv20 Warrior alone: decent challenge no more')
+check(H.soloFit(bot(WAR, 20, 2), {}) == 0, '... easy prey, the best fit')
+check(H.soloFit(bot(WAR, 20, 1), {}) == 1, '... incredibly easy prey next')
+check(H.soloFit(bot(BLM, 20, 2), {}) == nil, 'a Lv20 Black Mage alone: easy prey is too much')
+check(H.soloFit(bot(BLM, 20, 1), {}) == 0, '... incredibly easy prey')
+check(H.soloFit(bot(BST, 30, 3), {}) == 0, 'a Beastmaster (its pet): decent challenge still')
 local broken = { getMainJob = function() return WAR end, getMainLvl = function() return 9 end,
     checkDifficulty = function() error('no') end }
 check(H.soloFit(broken, {}) == 0, 'no /check: as before (its level window)')

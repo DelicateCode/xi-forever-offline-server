@@ -23,6 +23,13 @@ local MIN_LEVEL    = 20
 local GATHER_WAIT  = 70         -- seconds the leader waits at the circle for its members to join
 local RUN_LIMIT    = 45 * 60    -- a run that takes longer than this is over
 local LEAVE_AFTER  = 75         -- seconds after a win before it walks out on its own
+-- (2026-12-11 evening session) 3 of 7 runs fell apart at the circle: an invite that failed once (the recruit had a
+-- pending invite, or a party of its own) was never sent again. Now: again every INVITE_EVERY seconds, the recruit
+-- leaving any other party first. And 3 runs went in hurt and low on MP (recruits came straight from their hunts) and
+-- lost in 1-2 minutes: they rest at the circle first, up to REST_WAIT seconds, until HP and MP reach READY_PCT.
+local INVITE_EVERY = 10
+local REST_WAIT    = 150
+local READY_PCT    = 90
 local START_CHANCE = 1.0
 local ORB_EVERY    = 120        -- seconds between two looks for bots with enough seals for an orb
 local SHAMI        = { x = -53.9, y = 0, z = 10.8, zone = 246 } -- Port Jeuno
@@ -213,7 +220,7 @@ function BF.recruit(leader, b, pool)
 
     for _, w in ipairs(want) do
         if not has(w[2]) and not take(w[2]) then
-            return nil, 'no free ' .. w[1] .. ' of its level'
+            return nil, 'no ' .. w[1] .. ' of its level free'
         end
     end
 
@@ -601,9 +608,20 @@ local function intoArena(bot, battlefield)
 end
 
 -- (2026-12-11) the monster to fight: never one the plan avoids; a "one monster" fight keeps to the one it engaged; then
--- the plan's kill order (the first name first); then one already on the party; then the nearest
+-- the plan's kill order (the first name first); then one already on the party; then the nearest.
+-- (2026-12-11 evening session: in Wings of Fury the RDM fought one Furies, the THF and WAR the other) the whole party
+-- fights the leader's monster until it falls (bf: the leader's run)
 local function target(bot, battlefield, plan, bf)
     plan = plan or {}
+    if bf and bf.lastTarget then
+        local cur = GetMobByID(bf.lastTarget)
+        local okA, alive = pcall(function()
+            return cur and cur:isAlive() and cur:getZoneID() == bot:getZoneID()
+        end)
+        if okA and alive then
+            return cur
+        end
+    end
     local mobs = battleMobs(bot, battlefield)
     local mine = partyIds(bot)
     local avoid, rank = {}, {}
@@ -692,6 +710,29 @@ local function thinkOrb(bot, st)
     st.goHome = true
 end
 
+-- (2026-12-11) below READY_PCT of its HP, or of its MP when it has any
+function BF.low(m)
+    local okH, hp = pcall(function()
+        return m:getHPP()
+    end)
+    local okM, mp, maxMp = pcall(function()
+        return m:getMPP(), m:getMaxMP()
+    end)
+    return (okH and hp < READY_PCT) or (okM and (maxMp or 0) > 0 and mp < READY_PCT)
+end
+
+-- who in the leader's party still needs rest (names with HP / MP, for the log)
+function BF.tired(leader)
+    local out = {}
+    for _, m in pairs(partyIds(leader)) do
+        if BF.low(m) then
+            out[#out + 1] = string.format('%s HP %d MP %d', m:getName(), m:getHPP(), (m:getMaxMP() or 0) > 0 and m:getMPP() or 100)
+        end
+    end
+
+    return out
+end
+
 function BF.think(bot, st)
     local bf = st.bf
     local t = now()
@@ -751,9 +792,14 @@ function BF.think(bot, st)
         for _, mid in ipairs(bf.members) do
             local m = GetPlayerByID(mid)
             if m and m:getZoneID() == bot:getZoneID() then
-                if not inParty[mid] and (bf.invited or {})[mid] == nil then
-                    bf.invited = bf.invited or {}
+                bf.invited = bf.invited or {}
+                if not inParty[mid] and t - (bf.invited[mid] or -INVITE_EVERY) >= INVITE_EVERY then
                     bf.invited[mid] = t
+                    pcall(function()
+                        if m:getPartySize() > 1 then
+                            BotLeaveParty(mid) -- (a party of its own: it leaves it for the run)
+                        end
+                    end)
                     BotInvite(id, m)
                 end
 
@@ -772,18 +818,55 @@ function BF.think(bot, st)
         end
 
         if here >= all or (t - bf.since >= GATHER_WAIT and here >= 2) or (youHere and here >= 1) then
+            -- everyone rests to READY_PCT first (at most REST_WAIT; not when you are in: you call it)
+            if not youInParty then
+                bf.readyAt = bf.readyAt or t
+                local tired = BF.tired(bot)
+                if #tired > 0 and t - bf.readyAt < REST_WAIT then
+                    if not bf.restNoted then
+                        bf.restNoted = true
+                        note(string.format('%s\'s party rests at the circle before %s: %s', bot:getName(), bf.b.name or '?',
+                            table.concat(tired, ', ')))
+                        BotChat(id, 4, pick({ 'rest up first, then we go', 'heal up before we go in', 'full mp first pls' }))
+                    end
+
+                    for mid, m in pairs(inParty) do
+                        pcall(function()
+                            if not m:isEngaged() and BF.low(m) then
+                                BotHeal(mid, true)
+                            end
+                        end)
+                    end
+
+                    return
+                end
+            end
+
             local ok, why = enter(bot, bf)
             if not ok then
+                note(string.format('%s\'s battlefield run is called off (%s): %s', bot:getName(), bf.b.name or '?', why or '?'))
                 BotChat(id, 4, why == 'every arena is busy' and 'all arenas taken, lets try later' or 'cant get in, nvm')
                 finish(bot, st)
                 return
             end
+
+            bf.restedFor = bf.readyAt and (t - bf.readyAt) or 0
 
             BotChat(id, 4, bf.playerInvited and 'orb is in! touch the circle to come in, we wait inside' or pick({ 'going in, buff up', 'orb traded, lets do this', 'entering, good luck all' }))
             bf.phase = 'fight'
             bf.since = t
             intoArena(bot, bot:getBattlefield())
         elseif t - bf.since >= GATHER_WAIT * 2 then
+            local missing = {}
+            for _, mid in ipairs(bf.members) do
+                if not inParty[mid] then
+                    local m = GetPlayerByID(mid)
+                    missing[#missing + 1] = m and (m:getName() .. (m:getZoneID() == bot:getZoneID() and ' (here, not in the party)' or ' (not here)')) or ('#' .. mid .. ' (offline)')
+                end
+            end
+
+            note(string.format('%s\'s battlefield run is called off (%s): %d of %d came, missing %s', bot:getName(),
+                bf.b.name or '?', here + 1, all + 1, table.concat(missing, ', ')))
             BotChat(id, 4, 'not enough people, cancelling')
             finish(bot, st)
         end
