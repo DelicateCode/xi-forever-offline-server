@@ -859,7 +859,15 @@ end
 H.NODE_ROAM = 15
 H.NODE_GANG = 3
 H.NODE_GANG_UNDER = 3
-function H.nodeRisk(zone, pos, lvl)
+-- (2026-12-12, the 15:58 session: a Lv13 Black Mage digging in Tahrongi fought off a goblin with two Fire spells; 30 s
+-- later a Lv19 Poltergeist, an evil weapon that notices by hearing AND by spells, came from far off its spawn area and
+-- killed it. Meli: "Yes, do it") opts.caster: a bot that fights back with spells, so monsters that notice spells count
+-- with their magic range too (MAGIC_RANGE, 20 by default); opts.watch (the half-minute watch at its point): a monster up
+-- and about counts from NODE_WATCH yalms beyond its notice range (roamers wander in from afar).
+H.NODE_WATCH = 30
+H.DETECT_MAGIC = 0x20
+function H.nodeRisk(zone, pos, lvl, opts)
+    opts = opts or {}
     if not senses or not zone or not pos then
         return nil
     end
@@ -879,14 +887,24 @@ function H.nodeRisk(zone, pos, lvl)
     local gang, worst, worstLvl = 0, nil, -1
     for _, m in ipairs(mobs) do
         local okR, near, ml = pcall(function()
-            if not isEnemy(m) or not senses.aggroesOn(m, lvl) then
+            if not isEnemy(m) then
                 return false
             end
 
-            local r = senses.noticeRange(senses.info(m))
+            local info = senses.info(m)
+            local r = senses.noticeRange(info)
+            if opts.caster and info and info.aggressive and not info.noAggro and bit.band(info.detects or 0, H.DETECT_MAGIC) ~= 0 then
+                r = math.max(r, info.magic or 20)
+            end
+
+            local gap = (lvl <= 20 and 4) or (lvl <= 40 and 6) or 8 -- ("too weak": it leaves the bot alone, as bots_senses.lua)
+            if r <= 0 or m:getMainLvl() <= lvl - gap then
+                return false
+            end
+
             local close = false
             if m:isAlive() then
-                local r2 = (r + 5) ^ 2
+                local r2 = (r + (opts.watch and H.NODE_WATCH or 5)) ^ 2
                 close = d2(m:getPos(), pos) <= r2
             end
 
