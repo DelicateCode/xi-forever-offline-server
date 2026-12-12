@@ -308,7 +308,7 @@ custom/lua/squad_reload.lua
 # Weddings (2009 wedding service, out of era on purpose; ported from KiplingFFXI). Dev launcher: Era > Out-of-era content
 wedding
 
-# Pankration (Sept 2007, in era): the Pit door in Whitegate, Zandjarl at retail rates and !coins. Launcher: Era > Pankration
+# Pankration (Sept 2007, in era): The Colosseum's Pit (modules/pankration/README.md). Launcher: Rules > Expansions
 pankration
 
 # Loaded LAST: overrides here win over the era/phoenix folders above (fast travel, always on)
