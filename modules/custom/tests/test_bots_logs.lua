@@ -29,11 +29,13 @@ check(bots:find('chooses what to do next: %s', 1, true) ~= nil, 'bots.lua: every
 check(bots:find('seeks a party and does not hunt alone meanwhile', 1, true) ~= nil, 'bots.lua: no solo hunt from Lv15, said')
 check(hunt:find('goes hunting alone in %s for %d min', 1, true) ~= nil, 'bots_hunt.lua: a solo hunt starts')
 check(hunt:find('would hunt alone in %s, but finds no camp', 1, true) ~= nil, 'bots_hunt.lua: ... or why not')
-check(craft:find("note(string.format('%s goes %s in %s (%d points free there, %d tools)'", 1, true) ~= nil, 'HELM: a trip starts')
+check(craft:find("note(string.format('%s goes %s in %s (%d points free there, %d safe for its Lv%d%s, %d tools)'", 1, true) ~= nil, 'HELM: a trip starts')
+check(craft:find("finds no place it would live through", 1, true) ~= nil, 'HELM: no safe point anywhere, said why')
 check(craft:find("'%s stops %s after %d min: %s | %d tries, %d items more in its bag'", 1, true) ~= nil, 'HELM: a trip ends, why, what it got')
-for _, why in ipairs({ 'it was killed', 'its time is up', 'out of tools', 'its bag is full', 'no free point left' }) do
+for _, why in ipairs({ 'it was killed', 'its time is up', 'out of tools', 'its bag is full' }) do
     check(craft:find("endGather(bot, st, '" .. why .. "')", 1, true) ~= nil, 'HELM stop reason: ' .. why)
 end
+check(craft:find("why and ('no safe point left (' .. why .. ')') or 'no free point left'", 1, true) ~= nil, 'HELM stop reason: no safe or no free point left')
 check(select(2, craft:gsub('would go %%s', '')) >= 3, 'HELM: why a trip does not start (no area, gil or bag, no free point)')
 
 -- no percent sign in the new printed lines (a "%%" in the format prints one)
