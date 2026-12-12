@@ -469,6 +469,12 @@ public:
         m_Host->BeginTick(*this);
     }
 
+    // XI: Forever Offline (2026-12-12): a tick in which the owner's rules wait (it works on what its player asked for)
+    void HeldTick(const timer::time_point tick)
+    {
+        ResumeAttacksAfterSata(tick);
+    }
+
     // XI: Forever Offline (unified gambits): the real player the owner answers to (a trust's master)
     auto Master() const -> CCharEntity*
     {

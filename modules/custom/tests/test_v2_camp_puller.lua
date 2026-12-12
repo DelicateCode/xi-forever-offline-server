@@ -170,6 +170,34 @@ local function turn(p, bot, st)
     return campPullTurn(bot, st, p, c)
 end
 
+section('the review of 2026-12-12')
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    function whm:getMainLvl() return 40 end
+    local p, c = world({ war, whm }, WARP)
+    function p:getMainLvl() return 75 end
+    local lvl, who = squadCampBase(p)
+    check('the pull level counts from the lowest character too', lvl == 40 and who == 'Whm', tostring(lvl) .. ' ' .. tostring(who))
+    function whm:getZoneID() return 230 end
+    whm.hpp = 1
+    lvl = squadCampBase(p)
+    check('one at its Home Point does not count', lvl == 75, tostring(lvl))
+    check('and the pull does not wait for it', turn(p, war, {}) == true, c.waitText)
+    c.state, c.homeAt, c.nextPull = 'idle', 1, os.time() + 60
+    xi.squad.campNextPull(p, war, false)
+    check('a pull that was given up leaves no old time at camp', c.homeAt == nil)
+
+    local said = {}
+    function p:printToPlayer(t) said[#said + 1] = t end
+    function p:getLevelCap() return 75 end
+    local add, new = AddSquadExp, SquadNewSpells
+    AddSquadExp = function() return { gained = 1, level = 41 } end
+    SquadNewSpells = function() return {} end
+    pcall(xi.squad.grantExp, p, whm, 8, 100)
+    AddSquadExp, SquadNewSpells = add, new
+    check('a level up says whose it is', said[1] == 'Whm reaches level 41!', said[1])
+end
+
 section('U1: no pull while the party is low (Altair: Ready HP 60, Healer MP 60, Others MP 40)')
 for _, case in ipairs({
     { 'the White Mage at 59% MP', { whm = 59 }, false, 'Whm' },

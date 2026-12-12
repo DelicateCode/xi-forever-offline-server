@@ -1491,7 +1491,8 @@ function SQUAD_CAMPX.mates(player, trusts)
     end
 
     for _, member in pairs(player:getPartyWithTrusts() or {}) do
-        if member:getID() ~= own and SQUAD_CAMPX.isBody(member) then
+        -- (one that waits at its Home Point or is still on its way is not waited for)
+        if member:getID() ~= own and member:getZoneID() == player:getZoneID() and SQUAD_CAMPX.isBody(member) then
             out[#out + 1] = member
         end
     end
@@ -2215,9 +2216,9 @@ function squadCampBase(player)
     end
 
     pcall(function()
-        for _, t in ipairs(squadTrusts(player)) do
+        for _, t in ipairs(SQUAD_CAMPX.mates(player, squadTrusts(player))) do -- (2026-12-12: the characters too)
             if t:isAlive() and t:getMainLvl() > 0 and t:getMainLvl() < lvl then
-                lvl, who = t:getMainLvl(), t:getPacketName()
+                lvl, who = t:getMainLvl(), SQUAD_CAMPX.nameOf(t)
             end
         end
     end)
@@ -11636,11 +11637,11 @@ grantSquadExp = function(master, mate, squadId, gain)
         if master:getLocalVar(toldVar) ~= cap then
             master:setLocalVar(toldVar, cap)
             master:printToPlayer(string.format('%s is held at level %d by your level cap (limit break): complete the next limit break quest to let your squad grow too.',
-                mate:getPacketName(), cap))
+                SQUAD_CAMPX.nameOf(mate), cap))
         end
     end
     if outcome.gained > 0 then
-        local name = mate:getPacketName()
+        local name = SQUAD_CAMPX.nameOf(mate) -- (2026-12-12: a character has no packet name, the line had no name in it)
         master:printToPlayer(string.format('%s reaches level %d!', name, outcome.level))
         if mate:getObjType() == xi.objType.TRUST then
             mate:setLocalVar('SQUAD_RELEVEL', outcome.level) -- (resyncSquad calls them back at it once the fight is over)
@@ -12143,9 +12144,12 @@ xi.squad.campNextPull = function(player, puller, fighting)
                 (tostring(foeName) .. ' is still on the party at camp')))
             return nil
         end
-    elseif c.state ~= 'idle' then
-        c.state, c.homeAt = 'idle', nil
-        c.nextPull = now + math.random(CAMP_PULL_GAP[1], CAMP_PULL_GAP[2])
+    else
+        c.homeAt = nil -- (nothing is fought: the next one has its own HOME_GRACE, also after a pull that was given up)
+        if c.state ~= 'idle' then
+            c.state = 'idle'
+            c.nextPull = now + math.random(CAMP_PULL_GAP[1], CAMP_PULL_GAP[2])
+        end
     end
 
     if early == nil and now < (c.nextPull or 0) then

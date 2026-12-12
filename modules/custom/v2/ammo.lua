@@ -428,11 +428,43 @@ function AM.partyRequest(player, bot, asked)
         return true
     end
 
-    local on, why = AM.putOn(bot, id)
-    if not on then
-        IT.say(bot, IT.name(id) .. (AM.WHY_TEXT[why] or ' cannot be used now'))
-    elseif type(BotShoot) ~= 'function' or BotShoot(bot:getID(), mob) ~= true then
-        IT.say(bot, "can't shoot now")
+    -- -> true (shooting), 'stop' (it has said why not), or false: again
+    local mobId, Q = mob:getID(), rawget(xi.v2, 'requests')
+    local function shoot(b, once)
+        local on, why = AM.putOn(b, id)
+        if not on and (why ~= 'busy' or once) then
+            IT.say(b, IT.name(id) .. (AM.WHY_TEXT[why] or ' cannot be used now'))
+            return 'stop'
+        elseif not on then
+            return false
+        end
+
+        local at = once and mob or Q.mob(b, mobId)
+        if at == nil or not at:isAlive() then
+            return 'stop' -- (dead while it waited)
+        end
+
+        -- (a shot needs its face to the enemy, and it stands still for it)
+        pcall(function()
+            BotStop(b:getID())
+            b:lookAt(at:getPos())
+        end)
+
+        -- (true says only that the request was valid: aiming says that it shoots)
+        return type(BotShoot) == 'function' and BotShoot(b:getID(), at) == true and (once or b:getCurrentAction() == RANGED_ATTACK)
+    end
+
+    local function cannot(b)
+        IT.say(b, "can't shoot now")
+    end
+
+    -- (2026-12-12, the owner) asked while it casts or shoots: it waits its turn, and goes before its Gambits
+    if type(Q) ~= 'table' or type(Q.whenFree) ~= 'function' then
+        if not shoot(bot, true) then
+            cannot(bot)
+        end
+    elseif Q.whenFree(bot, shoot, cannot) then
+        IT.say(bot, IT.name(id) .. ', right after this')
     end
 
     return true

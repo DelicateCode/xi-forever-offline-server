@@ -325,11 +325,11 @@ do
     local to = select(2, source:find('\nend\n', from, true))
     local bots, spells = xi.bots, 0
     xi.bots = {}
-    assert(loadstring('local spellRequest, abilityRequest, talk, state = ...\n' .. source:sub(from, to)))(function(_, text)
+    assert(loadstring('local spellRequest, abilityRequest, talk, state, bodyRequest, abilityLine = ...\n' .. source:sub(from, to)))(function(_, text)
         local spell = text:find('sleep') ~= nil or text:find('bolt') ~= nil
         spells = spells + (spell and 1 or 0)
         return spell
-    end, function() return true end, nil, {})
+    end, function() return true end, nil, {}, function() return false end, function() return false end)
     local order = xi.bots.partyOrder
     xi.bots = bots
     owner.target = mob
@@ -369,6 +369,29 @@ check(#AM.editorList(owner, body) == 2 and #AM.editorList(owner, nil) == 3, 'awa
 reads = 0
 for _ = 1, 50 do AM.allowed(owner, ACID) end
 check(reads == 0, 'the collection is not read again at every ask')
+
+-- ---------------------------------------------------------------- waiting its turn (custom/v2/requests.lua Q.whenFree)
+print('== /p Mira sleep bolt while it casts')
+do
+    assert(loadfile(ROOT .. '/modules/custom/v2/requests.lua'))()
+    GetMobByID = function() return mob end
+    owner.target, body.action, body.bag[SLEEP], clock = mob, 30, 10, clock + 20
+    local plain, n = BotShoot, #shots
+    BotShoot = function(id, target) plain(id, target) body.action = 12 return true end
+    say('mira sleep bolt')
+    for _ = 1, 5 do clock = clock + 1 body:tick() end
+    check(#shots == n and body.worn[3] ~= SLEEP, 'not yet, and its ammunition is not changed')
+    body.action = 1
+    for _ = 1, 3 do clock = clock + 1 body:tick() end
+    check(#shots == n + 1 and shots[n + 1][3] == SLEEP, 'one Sleep Bolt right after the cast')
+    body.action = 30
+    clock = clock + 20
+    say('mira sleep bolt')
+    mob.alive, body.action = false, 1
+    for _ = 1, 3 do clock = clock + 1 body:tick() end
+    check(#shots == n + 1 and body:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0, 'the enemy died while it waited: no shot, and it lets go')
+    mob.alive, BotShoot = true, plain
+end
 
 print('== released')
 K.leave(BODY, body, owner, { mate = MATE })

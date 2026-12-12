@@ -43,7 +43,9 @@
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
 #include "map/autotranslate.h"
+#include "map/ai/states/item_state.h"
 #include "map/ai/states/magic_state.h"
+#include "map/ai/states/range_state.h"
 #include "map/entities/char_entity.h"
 #include "map/entities/mob_entity.h"
 #include "map/items.h"
@@ -861,8 +863,8 @@ void stepMovement(Bot* b, float dt)
         }
     }
 
-    // moving cancels a spell: a bot that is casting (a cure on you, say) stands still until the spell is out
-    if (PChar->PAI && PChar->PAI->IsCurrentState<CMagicState>())
+    // moving cancels a spell, a shot and an item: a bot that is casting (a cure on you, say) stands still until it is done
+    if (PChar->PAI && (PChar->PAI->IsCurrentState<CMagicState>() || PChar->PAI->IsCurrentState<CRangeState>() || PChar->PAI->IsCurrentState<CItemState>()))
     {
         return;
     }
@@ -2255,6 +2257,19 @@ class BotsModule : public CPPModule
 
         ::lua.set_function("BotWeaponSkill", [](uint32 charId, uint32 wsId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill, targetOf(target), wsId); });
+
+        // (2026-12-12) does this ability only go on an enemy (BotAbility then needs the bot to fight one)?
+        ::lua.set_function("BotAbilityNeedsEnemy", [](uint32 abilityId) -> bool
+                           {
+                               const CAbility* PAbility = ability::GetAbility(static_cast<uint16>(abilityId));
+                               if (PAbility == nullptr)
+                               {
+                                   return false;
+                               }
+
+                               const uint16 valid = static_cast<uint16>(PAbility->getValidTarget());
+                               return (valid & static_cast<uint16>(xi::TargetType::Enemy)) && !(valid & static_cast<uint16>(xi::TargetType::Self));
+                           });
 
         ::lua.set_function("BotAbility", [](uint32 charId, uint32 abilityId, const sol::object& target) -> bool
                            {

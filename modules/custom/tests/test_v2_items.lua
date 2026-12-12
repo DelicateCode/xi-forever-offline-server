@@ -330,5 +330,66 @@ check(listed[4116] and listed[4206] and not listed[16535], 'the editor list: the
 package.loaded['modules/custom/lua/squad_bags'] = bagsBefore
 check(IT.levelThree() == false, 'levels 1-2 again')
 
+-- ---------------------------------------------------------------- waiting its turn (custom/v2/requests.lua Q.whenFree)
+print('== asked while it casts: used right after it')
+do
+    assert(loadfile(string.format('%s/modules/custom/v2/requests.lua', ROOT)))()
+    xi.recast = { MAGIC = 1, ABILITY = 2 }
+    xi.bots.partyMember = function(_, id) return id == 21000005 and belan or owner end
+    GetMobByID = function() return mob end
+    local timers, refuse = {}, 0
+    body.alive, body.bag, body.action = true, { [4151] = 2, [4206] = 1 }, 30
+    function body:getCurrentAction() return self.action end
+    function body:timer(_, fn) timers[#timers + 1] = fn end
+    BotUseItem = function(...)
+        uses[#uses + 1] = { ... }
+        if refuse > 0 then refuse = refuse - 1 else body.action = 28 end
+        return true
+    end
+    local function pass(seconds)
+        for _ = 1, seconds do
+            clock2 = clock2 + 1
+            local due = timers
+            timers = {}
+            for _, fn in ipairs(due) do fn(body) end
+        end
+    end
+    local function heard(part) for _, l in ipairs(lines) do if l:find(part, 1, true) then return true end end return false end
+
+    ask('Mira echo drops')
+    pass(20)
+    check(#uses == 0 and heard('right after this'), 'a cast of 20 s: waited out, and said so')
+    check(body:getLocalVar('GAMBIT_REQUEST_UNTIL') > clock2, 'its own rules wait meanwhile')
+    refuse, body.action = 2, 16
+    pass(4)
+    check(#uses == 3 and body.action == 28, 'refused in the pause after the spell: tried again until it is used')
+    pass(3)
+    check(#uses == 3 and body:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0, 'used once, then its rules go on')
+
+    body.action = 16
+    ask('Mira echo drops')
+    uses, lines, body.action = {}, {}, 16
+    IT.partyRequest(owner, 'Mira catholicon me')
+    pass(3)
+    check(#uses == 0, 'a second item right after the first: not yet')
+    pass(4)
+    check(#uses == 1 and uses[1][4] == OWNER, '... and then, on the one you named')
+
+    body.action, refuse = 16, 99
+    ask('Mira echo drops')
+    pass(12)
+    check(heard("can't use") and body:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0, 'never taken: says so, and lets go')
+
+    refuse, body.action, body.bag = 0, 30, { [4151] = 1 }
+    ask('Mira echo drops')
+    body.bag[4151] = 0
+    local kit = xi.recruits
+    xi.recruits = { kit = { supplyFor = function() body.bag[4151] = 1 return true end } }
+    body.action = 16
+    pass(2)
+    xi.recruits = kit
+    check(#uses == 1, 'its free one went back while it waited: it gets a new one')
+end
+
 print(string.format('test_v2_items: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

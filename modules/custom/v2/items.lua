@@ -373,6 +373,7 @@ end
 -- issued now (squad_recruit_kit.lua K.supplyFor). Its name as the game writes it, or its end ("echo drops" for Flask of
 -- Echo Drops, "psychoanima"); an exact name wins over a shorter end ("potion" is Potion, not Hi-Potion). The game's own item
 -- use decides the rest: who it may go on (its data: Echo Drops only on oneself), distance, zone, recast.
+IT.USING_ITEM = 28 -- (getCurrentAction)
 IT.REQUEST_GAP = 5 -- seconds between two item uses of one bot (as gambits_member.lua M.ITEM_GAP)
 
 local function words(text)
@@ -572,18 +573,26 @@ function IT.partyRequest(player, text, least)
         return true
     end
 
-    if os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < IT.REQUEST_GAP then
+    -- (2026-12-12, the owner) asked while it casts, or right after another item: it waits its turn, and goes before its Gambits
+    local Q = rawget(xi.v2, 'requests')
+    local queue = type(Q) == 'table' and type(Q.whenFree) == 'function'
+    if not queue and os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < IT.REQUEST_GAP then
         say(bot, 'one moment')
         return true
     end
 
-    local slot = carriedSlot(bot, itemId)
-    if not slot then
+    -- (asked again when it is used: a free one goes back after a while, squad_recruit_kit.lua K.SUPPLY_HOLD)
+    local function slotFor(b)
+        local at = carriedSlot(b, itemId)
         local kit = rawget(xi, 'recruits') and xi.recruits.kit
-        if type(kit) == 'table' and type(kit.supplyFor) == 'function' and kit.supplyFor(bot, itemId) then
-            slot = carriedSlot(bot, itemId)
+        if not at and type(kit) == 'table' and type(kit.supplyFor) == 'function' and kit.supplyFor(b, itemId) then
+            at = carriedSlot(b, itemId)
         end
+
+        return at
     end
+
+    local slot = slotFor(bot)
 
     if not slot then
         local hint = ''
@@ -604,19 +613,64 @@ function IT.partyRequest(player, text, least)
         return true
     end
 
-    local used, why
-    if type(BotUseItem) ~= 'function' then
-        used = false
-    elseif target:getID() == bot:getID() then
-        used, why = BotUseItem(bot:getID(), xi.inv.INVENTORY, slot)
-    else
-        used, why = BotUseItem(bot:getID(), xi.inv.INVENTORY, slot, target:getID(), target:getTargID())
+    -- (who and where are looked up again at every try: both may have changed while it waited)
+    local playerId, targetId, onEnemy = player:getID(), target:getID(), target:getObjType() == xi.objType.MOB
+    local function use(b)
+        local at = slotFor(b)
+        if type(BotUseItem) ~= 'function' or at == nil then
+            return false
+        end
+
+        if type(BotStop) == 'function' then
+            BotStop(b:getID()) -- (an item is dropped by a step)
+        end
+
+        local used, why
+        if targetId == b:getID() then
+            used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at)
+        else
+            local who = not queue and target or onEnemy and Q.mob(b, targetId) or nil
+            if who == nil and not onEnemy then
+                who = xi.bots.partyMember(playerId, targetId)
+            end
+
+            if who == nil then
+                return false, 'the target is gone'
+            end
+
+            used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at, who:getID(), who:getTargID())
+        end
+
+        -- (true says only that the request was valid: the item state says that it is being used)
+        if used == true and (not queue or b:getCurrentAction() == IT.USING_ITEM) then
+            b:setLocalVar('GAMBIT_ITEM_AT', os.time())
+            return true
+        end
+
+        return false, why
     end
 
-    if used == true then
-        bot:setLocalVar('GAMBIT_ITEM_AT', os.time())
-    else
-        say(bot, "can't use " .. label .. ' now' .. (why and why ~= '' and (' (' .. tostring(why) .. ')') or ''))
+    local function cannot(b, why)
+        say(b, "can't use " .. label .. ' now' .. (why and why ~= '' and (' (' .. tostring(why) .. ')') or ''))
+    end
+
+    if not queue then
+        local ok, why = use(bot)
+        if not ok then
+            cannot(bot, why)
+        end
+
+        return true
+    end
+
+    if Q.whenFree(bot, function(b)
+        if os.time() - b:getLocalVar('GAMBIT_ITEM_AT') < IT.REQUEST_GAP then
+            return false
+        end
+
+        return use(b)
+    end, cannot) then
+        say(bot, label .. ', right after this')
     end
 
     return true

@@ -7,7 +7,7 @@
 -- squad files; this table is the door to it, and SHARED below is the whole list:
 --   the camp and who pulls      campInfo, campApply, campRestOn, campKeep, campNextPull, campPullStop,
 --                               campDragSpot, campPullEnd
---   who answers a request       lineTaken, requestsOn, requestTaken
+--   who answers a request       lineTaken, requestsOn, requestTaken, requestClaim, requestRelease, requestRead (the words of a line)
 --   passing on chat             onBotSay, shell
 --   a Rule Set into rules       spawnRules, profileFor, profileFromRules
 --   a Blue Mage's blue magic    blueSet, blueLearn
@@ -39,6 +39,9 @@ xi.v2.SHARED =
     lineTaken        = true,
     requestsOn       = true,
     requestTaken     = true,
+    requestClaim     = true, -- (2026-12-12) a bot took it: no Classic squad mate casts it too
+    requestRelease   = true,
+    requestRead      = true,
     onBotSay         = true,
     shell            = true,
     spawnRules       = true,
