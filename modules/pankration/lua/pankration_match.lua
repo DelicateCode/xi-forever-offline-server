@@ -6,8 +6,9 @@
 -- When nobody was waiting, retail matched you with a computer monster; until other trainers join (phase 5), the
 -- opponent is always one, with a random name and temperament, near your monster's level.
 -- Not retail yet: the officers speak in chat lines, not their retail scenes and menus (see EVENTS.md); you sign up
--- by trading the reflector to Kaheema; only Annihilation runs matches; you can't give orders yet (phase 3); the
--- monsters' stats are the core's for their level; where the cage and platform are is a guess (pankration_data.lua).
+-- by trading the reflector to Kaheema; only Annihilation runs matches; the monsters' stats are the core's for their
+-- level; where the cage and platform are is a guess (pankration_data.lua). Orders and temperament (phase 3) are in
+-- pankration_orders.lua, which this file calls when a match starts and ends.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -160,10 +161,12 @@ xi.pankration.endMatch = function(playerId, loserSide)
         end
     end
 
+    local player = GetPlayerByID(playerId)
+    local note   = xi.pankration.onMatchEnd(match, player)
+
     despawnIfUp(match.allyId)
     despawnIfUp(match.foeId)
 
-    local player = GetPlayerByID(playerId)
     if not player then
         return
     end
@@ -176,6 +179,10 @@ xi.pankration.endMatch = function(playerId, loserSide)
 
     system(player, string.format('The gong sounds. %s %s against %s. Confirm the result with %s within 3 days: %d experience and %d jettons.',
         match.allyName, xi.pankration.resultName[result], match.foeName, match.cage.registrar, exp, exp))
+
+    if note then
+        system(player, note)
+    end
 
     if player:getZoneID() == xi.zone.THE_COLOSSEUM then
         local exit = match.cage.exit
@@ -262,6 +269,7 @@ local function startMatch(player, npc, cage)
 
     ally:addEnmity(foe, 1, 1)
     foe:addEnmity(ally, 1, 1)
+    xi.pankration.onMatchStart(playerId, xi.pankration.matches[playerId], data, opponent)
 
     local roundMs   = xi.pankration.ROUND_SECONDS * 1000
     local warningMs = (xi.pankration.ROUND_SECONDS - xi.pankration.WARNING_SECONDS) * 1000
@@ -279,7 +287,7 @@ local function startMatch(player, npc, cage)
         end
     end)
 
-    system(player, string.format('%s cage: %s (level %d) against %s (level %d). Three minutes, starting now.',
+    system(player, string.format('%s cage: %s (level %d) against %s (level %d). Three minutes, starting now. Talk to a speaking tube to give orders.',
         cage.name, allySide.name, allySide.level, foeSide.name, foeSide.level))
 end
 

@@ -137,8 +137,8 @@ xi.pankration.gainExp = function(level, exp, gained)
     return newLevel, newExp, newLevel - level
 end
 
--- The computer's stand-in when no trainer waits: an ordinary monster near your level, with a random name and
--- temperament. Returns nil if no monster pools are known.
+-- The computer's stand-in when no trainer waits: an ordinary monster near your level, with a random name,
+-- temperament and aggressiveness. Returns nil if no monster pools are known.
 xi.pankration.makeOpponent = function(myLevel)
     local pools = xi.pankration.opponentPools or {}
     if #pools == 0 then
@@ -149,10 +149,11 @@ xi.pankration.makeOpponent = function(myLevel)
 
     return
     {
-        poolId      = pools[math.randomInt(1, #pools)],
-        level       = math.max(1, math.min(xi.pankration.LEVEL_CAP, level)),
-        nameFirst   = math.randomInt(0, xi.pankration.ENGLISH_NAMES),
-        nameLast    = math.randomInt(0, xi.pankration.ENGLISH_NAMES),
-        temperament = math.randomInt(0, xi.pankration.MAX_TEMPER),
+        poolId         = pools[math.randomInt(1, #pools)],
+        level          = math.max(1, math.min(xi.pankration.LEVEL_CAP, level)),
+        nameFirst      = math.randomInt(0, xi.pankration.ENGLISH_NAMES),
+        nameLast       = math.randomInt(0, xi.pankration.ENGLISH_NAMES),
+        temperament    = math.randomInt(0, xi.pankration.MAX_TEMPER),
+        aggressiveness = math.randomInt(0, xi.pankration.MAX_TEMPER),
     }
 end

@@ -27,11 +27,12 @@ Plates x12 (500), 66049 Dartorgor's Coif, 131585 Lamia No.3's Garland, 197121 Ca
 | Rayeewa, Tadeewa, Salyadh | Battlecage Registrar | ? | silent |
 | Kanawawa | cage teleporter, Annihilation | ? | chat lines: starts the match (phase 2) |
 | Kumumu, Nalpupu, Niwawa | cage teleporter | ? | silent |
+| Speaking Tubes (8, two per command platform) | the 9 orders during a match | ? | a two-step menu (phase 3), `lua/pankration_orders.lua` |
 
 ## How to map an event in game
 
 1. In The Colosseum: `!pitevent <event id> [p0,p1,...]`, for example `!pitevent 1000` or `!pitevent 1000 0,1`.
-2. Talk to a manager, screener or forger. The event plays instead of the chat line.
+2. Talk to a manager, screener, forger, registrar, cage teleporter or speaking tube. The event plays instead of the chat line.
 3. Each menu choice prints `[Pit probe] Event N update: option X` or `finish: option X`. Note the scene, its
    choices and the options here. `!pitevent off` cancels a probe you didn't use.
 

@@ -45,14 +45,37 @@ September 11, 2007 update, so it is in this server's era. On by default.
   stand).
 - `lua/pankration_pools.lua`: each monster's look, size and moves, copied from `data/zones/*/mobs.yaml` by
   `tools/make_pool_data.py` (run it again after changing a monster pool there), and the computer's monster list.
-- Not yet: giving orders from the platform (phase 3), the other three cages, Diablo's bigger pay, retail's scenes.
+- Not yet: the other three cages, Diablo's bigger pay, retail's scenes.
 
-Nothing in the core scripts changes, and no C++ or SQL: a server restart is enough. The Pit's NPCs have no core
-script, so the module makes the tables the map server reads for them.
+## Phase 3: orders and temperament
+
+- `lua/pankration_orders.lua`:
+  - During your match, talk to a speaking tube on the command platform: a menu of the four leans (tame, wild,
+    defensive, aggressive), each with its two retail orders, and "You're on your own!". One order every 10 seconds.
+  - Discipline decides whether the monster obeys: 25% at the lowest, rising to 95% at the highest. An ignored order
+    changes nothing.
+  - An obeyed order pushes how the monster fights for the rest of the match (the latest order on a lean replaces the
+    last one; "You're on your own!" drops them). Both monsters fight by their temperament and aggressiveness:
+    - Wild uses TP moves early (at 1000 TP fully wild), tame saves them (3000 fully tame) and, with 1000 TP or more,
+      answers the opponent's spell or TP move with its own. Below 25% HP any monster uses a ready move.
+    - Aggressive gets up to 15% more attack and 15% less defense; defensive the other way round.
+  - What the match taught goes on the official reflector at the gong if you gave any order: discipline +4 (a rank
+    every 4 such matches), and temperament and aggressiveness move a point per strong order obeyed and half a point
+    per mild one, at most 2 points (a rank) each per match.
+  - Pit service by Zandjarl: `!pitreset temperament` puts temperament and aggressiveness back to the middle,
+    `!pitreset discipline` puts discipline back to the lowest; 500 jettons either way.
+  - Not retail (unpublished), so ours: which order of a pair is the strong one, the obey chance, the training per
+    order, the TP and stance effects, the 10 seconds, the price. All are values at the top of the file.
+  - Not yet: retail's order scene (the tubes use a menu), a tame monster picking a stun or a defensive move to
+    answer with (it uses whatever move it would have used).
+
+Nothing in the core scripts changes, and no C++ or SQL: a server restart is enough. The Pit's NPCs (the speaking
+tubes too) have no core script, so the module makes the tables the map server reads for them.
 
 Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
-`luajit modules/custom/tests/test_pankration_reflectors.lua <server root>` and
-`luajit modules/custom/tests/test_pankration_match.lua <server root>`.
+`luajit modules/custom/tests/test_pankration_reflectors.lua <server root>`,
+`luajit modules/custom/tests/test_pankration_match.lua <server root>` and
+`luajit modules/custom/tests/test_pankration_orders.lua <server root>`.
 
 ## Switch
 

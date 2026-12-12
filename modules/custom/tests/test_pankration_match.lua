@@ -17,6 +17,8 @@ xi = {
     mobMod = { SKILL_LIST = 1, NO_DROPS = 2, NO_AGGRO = 3, NO_LINK = 4 },
     roamFlag = { SCRIPTED = 512 },
     allegiance = { MOB = MOB_SIDE, PLAYER = PLAYER_SIDE },
+    action = { category = { NONE = 0, MAGIC_CASTING = 30, MOBABILITY_USING = 34 } },
+    mod = { ATTP = 62, DEFP = 63 },
     module = {},
 }
 dofile(SERVER .. '/scripts/enum/pankration.lua')
@@ -35,7 +37,7 @@ package.preload['modules/module_utils'] = function()
 end
 
 -- The folder's files, in the order the module loader reads them.
-for _, file in ipairs({ 'pankration_data', 'pankration_door', 'pankration_match', 'pankration_pools', 'pankration_reflectors' }) do
+for _, file in ipairs({ 'pankration_data', 'pankration_door', 'pankration_match', 'pankration_orders', 'pankration_pools', 'pankration_reflectors' }) do
     if file ~= 'pankration_door' then
         dofile(string.format('%s/modules/pankration/lua/%s.lua', SERVER, file))
     end
@@ -74,6 +76,9 @@ local function newMob(id)
     mob.addListener = function(self, kind, name, fn) self.listeners[name] = fn end
     mob.addEnmity = function(self, target) self.enmity[target.id] = true end
     mob.timer = function(self, ms, fn) table.insert(self.timers, { ms = ms, fn = fn }) end
+    mob.setMobAbilityEnabled = function(self, v) self.abilities = v end
+    mob.addMod = function(self, k, v) self.stats = self.stats or {}; self.stats[k] = (self.stats[k] or 0) + v end
+    mob.delMod = function(self, k, v) self.stats = self.stats or {}; self.stats[k] = (self.stats[k] or 0) - v end
     mob.die = function(self) self.alive = false; self.spawned = false; self.hpp = 0; local fn = self.listeners.PANKRATION_DEATH; if fn then fn(self) end end
     return mob
 end
@@ -88,6 +93,16 @@ local function resetSlots(count)
 end
 
 GetMobByID = function(id) return mobs[id] end
+
+-- The newest timer of this length on a monster (the monsters also think every second, phase 3).
+local function timerOf(mob, ms)
+    for i = #mob.timers, 1, -1 do
+        if mob.timers[i].ms == ms then
+            return mob.timers[i]
+        end
+    end
+    return nil
+end
 DespawnMob = function(id) mobs[id].spawned = false; mobs[id].alive = false end
 DisallowRespawn = function() end
 
@@ -235,7 +250,7 @@ check(ally.mods[xi.mobMod.NO_AGGRO] == 1 and enemy.mods[xi.mobMod.NO_DROPS] == 1
 check(ally.name == string.format('%s %s', xi.pankration.enumName(xi.pankration.firstName, 3), xi.pankration.enumName(xi.pankration.secondName, 4)) and not ally.name:find('#'), 'your monster carries its name')
 local platform = xi.pankration.cages.annihilation.platform
 check(p.pos and p.pos[1] == platform[1] and p.pos[3] == platform[3], 'you go to the command platform')
-check(#ally.timers == 1 and ally.timers[1].ms == 180000 and #enemy.timers == 1 and enemy.timers[1].ms == 120000, 'a 3 minute round with a one minute warning')
+check(timerOf(ally, 180000) and timerOf(enemy, 120000) and not timerOf(ally, 120000) and not timerOf(enemy, 180000), 'a 3 minute round with a one minute warning')
 
 call(KANAWAWA .. '.onTrigger', p, npc)
 check(p.said[#p.said]:find('under way') and slotList[3].spawned == false, 'no second match while one runs')
@@ -243,14 +258,14 @@ check(p.said[#p.said]:find('under way') and slotList[3].spawned == false, 'no se
 -----------------------------------
 -- The result
 -----------------------------------
-enemy.timers[1].fn(enemy)
+timerOf(enemy, 120000).fn(enemy)
 check(p.lines[#p.lines] == 'One minute to the gong.', 'the warning comes a minute early')
 enemy:die()
 check(xi.pankration.matches[p.id] == nil and not ally.spawned, 'a knockout ends the match and clears the cage')
 check(p.vars[VARS.RESULT] == R.WIN and p.vars[VARS.EXP] == 125 and p.vars[VARS.BOOKED] == nil, 'a win over a level 22 at level 20 waits as 125')
 check(p.expiry[VARS.RESULT] == now + 3 * 24 * 60 * 60, 'the result waits 3 days')
 check(p.pos[1] == xi.pankration.cages.annihilation.exit[1], 'you are sent back out')
-ally.timers[1].fn(ally)
+timerOf(ally, 180000).fn(ally)
 check(p.vars[VARS.RESULT] == R.WIN, 'the gong after a knockout changes nothing')
 
 call(KAHEEMA .. '.onTrade', p, npc, newTrade({ OFFICIAL }))
@@ -270,7 +285,7 @@ call(KANAWAWA .. '.onTrigger', p, npc)
 match = xi.pankration.matches[p.id]
 ally, enemy = mobs[match.allyId], mobs[match.foeId]
 ally.hpp, enemy.hpp = 40, 40
-ally.timers[#ally.timers].fn(ally)
+timerOf(ally, 180000).fn(ally)
 check(p.vars[VARS.RESULT] == R.DRAW and p.vars[VARS.EXP] == 50 and not ally.spawned and not enemy.spawned, 'equal HP at the gong is a draw at half pay')
 call(KAHEEMA .. '.onTrigger', p, npc)
 
@@ -279,7 +294,7 @@ nextRandom = { 0, 1, 1, 1, 1 }
 call(KANAWAWA .. '.onTrigger', p, npc)
 match = xi.pankration.matches[p.id]
 ally, enemy = mobs[match.allyId], mobs[match.foeId]
-local oldGong = ally.timers[#ally.timers]
+local oldGong = timerOf(ally, 180000)
 ally:die()
 check(p.vars[VARS.RESULT] == R.LOSS and p.vars[VARS.EXP] == 5, 'your monster falling is a loss')
 call(KAHEEMA .. '.onTrigger', p, npc)
@@ -295,7 +310,7 @@ match = xi.pankration.matches[p.id]
 ally, enemy = mobs[match.allyId], mobs[match.foeId]
 ally.hpp, enemy.hpp = 70, 30
 online[p.id] = nil
-ally.timers[#ally.timers].fn(ally)
+timerOf(ally, 180000).fn(ally)
 check(xi.pankration.matches[p.id] == nil and not ally.spawned, 'a match ends even if you went offline')
 online[p.id] = p
 
