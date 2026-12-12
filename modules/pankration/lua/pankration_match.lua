@@ -325,6 +325,12 @@ local function confirmResult(player, npc)
     say(player, npc, string.format('You %s. %s gains %d experience, and here are %d jettons.',
         xi.pankration.resultName[result] or 'fought', monsterName(data), gained, jettons))
 
+    -- Confirmed wins count toward Zandjarl's skill rings (pankration_rings.lua).
+    if result == xi.pankration.result.WIN then
+        player:setCharVar(xi.pankration.vars.WINS, player:getCharVar(xi.pankration.vars.WINS) + 1)
+        system(player, string.format('Pit wins so far: %d.', player:getCharVar(xi.pankration.vars.WINS)))
+    end
+
     if levelsGained > 0 then
         system(player, string.format('%s is now level %d.', monsterName(data), level))
     elseif level >= xi.pankration.LEVEL_CAP then

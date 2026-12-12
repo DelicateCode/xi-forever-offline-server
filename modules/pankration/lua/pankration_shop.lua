@@ -4,12 +4,13 @@
 -- point prices (1,250, 1,375 and 1,500 jettons), under exp_band's rules (one band at a time, one purchase or recharge
 -- a conquest period), and costume belts that turn you into a monster for an hour (Mandragora, Goblin, Quadav, Worm).
 -- Not retail: retail's Zandjarl sold only the Soultrappers, soul plates and 4 beastman headpieces, which his own
--- shop scene (event 1900) still does. These come from a menu, !pitshop, said while standing by him.
+-- shop scene (event 1900) still does. These come from a menu, !pitshop, said while standing by him. Phase 4 adds the
+-- skill rings (pankration_rings.lua) to the same menu.
 -- The belts' price is ours, set below.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('pankration_shop')
+-- No Module:new here: this file adds no overrides, and the server logs a module without any as an error.
 
 xi = xi or {}
 xi.pankration = xi.pankration or {}
@@ -54,7 +55,7 @@ local function sendMenu(player, menu)
 end
 
 -- True if the player can pay now (still by Zandjarl, with enough jettons); otherwise says why.
-local function canPay(player, price)
+xi.pankration.canPay = function(player, price)
     if not byZandjarl(player) then
         system(player, 'Stand by Zandjarl in The Colosseum to shop.')
         return false
@@ -68,6 +69,8 @@ local function canPay(player, price)
 
     return true
 end
+
+local canPay = xi.pankration.canPay
 
 -----------------------------------
 -- Buying
@@ -117,7 +120,7 @@ end
 -----------------------------------
 -- !pitshop: the menu
 -----------------------------------
-local function confirm(player, question, buy)
+xi.pankration.confirmBuy = function(player, question, buy)
     sendMenu(player,
     {
         title   = question,
@@ -129,6 +132,8 @@ local function confirm(player, question, buy)
         },
     })
 end
+
+local confirm = xi.pankration.confirmBuy
 
 local function bandsMenu(player)
     local options = {}
@@ -175,6 +180,12 @@ xi.pankration.shopMenu = function(player)
     end
 
     table.insert(options, { 'Costume belts', beltsMenu })
+
+    if xi.pankration.ringsMenu then
+        table.insert(options, { 'Skill rings', function(p)
+            xi.pankration.ringsMenu(p, 1)
+        end })
+    end
     table.insert(options, { 'Never mind', function(p)
     end })
 
@@ -194,5 +205,3 @@ shopCommand.onTrigger = function(player)
 end
 
 xi.module.registerCommand('pitshop', shopCommand)
-
-return m

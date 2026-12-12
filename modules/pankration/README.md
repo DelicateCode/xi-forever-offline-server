@@ -91,17 +91,36 @@ September 11, 2007 update, so it is in this server's era. On by default.
   - Not retail (unpublished), so ours: the feral point formula, every effect's size, the 50% to 100% scaling, the
     extra slot's price. Dia and Bio attacks lower defense and attack. All are values at the top of the file.
   - Not yet: job, scroll, dice and tool skills (they can be taught and listed, and say they do nothing yet), skills
-    on the computer's monster, skill rings.
+    on the computer's monster.
 
-Nothing in the core scripts changes, and no C++ or SQL: a server restart is enough. The Pit's NPCs (the speaking
-tubes too) have no core script, so the module makes the tables the map server reads for them.
+Nothing in the core scripts changes for feral skills, and no C++ or SQL: a server restart is enough. The Pit's NPCs
+(the speaking tubes too) have no core script, so the module makes the tables the map server reads for them.
+
+## Phase 4: skill rings
+
+- `lua/pankration_rings.lua`: Zandjarl sells 11 skill rings in `!pitshop` (Skill rings), 10,000 jettons each, one of
+  each, once you have 30 Pit wins. Each gives +50% skill-up chance in its area while worn:
+  - Woodworking, Smithing, Goldsmithing, Clothcraft, Leathercraft, Bonecraft, Alchemy and Cooking Pit Rings, and the
+    Fishing Pit Ring: new mods `WOODWORKING_SKILLUP_RATE`..`COOKING_SKILLUP_RATE` (1223-1230) and
+    `FISHING_SKILLUP_RATE` (1231) in `data/enums/mod.yaml`, read in `src/map/utils/synthutils.cpp` and
+    `fishingutils.cpp`, and in Craftzilla's skill-up rolls (`craftzilla_rules.lua`).
+  - Magic Pit Ring: `MAGIC_SKILLUP_RATE` (65). Combat Pit Ring: `COMBAT_SKILLUP_RATE` (64), which covers weapons,
+    archery, guard, evasion, shield and parry. Both are retail mods the game already reads.
+- Wins: a win counts when you confirm it at a registration officer (`pankration_match.lua`, `[Pankration]Wins`),
+  from this phase on; earlier wins aren't counted. The confirmation says how many you have.
+- `sql/pankration_rings.sql`: the items, 23876-23886, level 1 rings for every job, Rare and Ex like the guild rings.
+  dbtool imports it (the launcher's PLAY does this when the server checkout changes). Their names, descriptions and
+  icons in the game files come from the kit's `pankration_rings.py`, which the launcher applies.
+- Not retail: the rings, their names and numbers, the price and the 30-win rule are ours (the build plan).
+- Needs a server rebuild (`Rebuild server.bat`) for the new mods and the C++ change.
 
 Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_reflectors.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_match.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_orders.lua <server root>`,
-`luajit modules/custom/tests/test_pankration_shop.lua <server root>` and
-`luajit modules/custom/tests/test_pankration_skills.lua <server root>`.
+`luajit modules/custom/tests/test_pankration_shop.lua <server root>`,
+`luajit modules/custom/tests/test_pankration_skills.lua <server root>` and
+`luajit modules/custom/tests/test_pankration_rings.lua <server root>`.
 
 ## Zandjarl's own wares (the plan's phase 2 prizes)
 

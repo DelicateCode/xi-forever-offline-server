@@ -13,7 +13,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('pankration_skills')
+-- No Module:new here: this file adds no overrides, and the server logs a module without any as an error.
 
 xi = xi or {}
 xi.pankration = xi.pankration or {}
@@ -826,5 +826,3 @@ slotCommand.onTrigger = function(player)
 end
 
 xi.module.registerCommand('pitslot', slotCommand)
-
-return m

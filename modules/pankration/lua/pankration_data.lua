@@ -76,6 +76,7 @@ xi.pankration.vars =
     BOOKED = '[Pankration]Booked',
     RESULT = '[Pankration]Result',
     EXP    = '[Pankration]ResultExp',
+    WINS   = '[Pankration]Wins', -- confirmed wins, counted from phase 4 (Zandjarl's skill rings)
 }
 
 -- The cages. Only Annihilation runs matches in phase 2. Positions are { x, y, z, rotation } in The Colosseum.

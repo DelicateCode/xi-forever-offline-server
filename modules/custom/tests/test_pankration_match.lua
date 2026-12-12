@@ -278,6 +278,7 @@ local data = p.items[1].data
 check(data.level == 21 and data.exp == 100 + 125 - xi.pankration.expToNextLevel(20), 'the monster levels up and keeps the rest')
 check(p.jettons == 135 and p.vars[VARS.RESULT] == nil and p.vars[VARS.EXP] == nil, 'the same number of jettons, and the result is used up')
 check(p.lines[#p.lines]:find('now level 21'), 'you hear about the level')
+check(p.vars[VARS.WINS] == 1 and p.lines[#p.lines - 1] == 'Pit wins so far: 1.', 'a confirmed win counts toward the skill rings')
 
 -- A gong decides by HP; a draw pays half
 call(KAHEEMA .. '.onTrade', p, npc, newTrade({ OFFICIAL }))
@@ -299,6 +300,7 @@ local oldGong = timerOf(ally, 180000)
 ally:die()
 check(p.vars[VARS.RESULT] == R.LOSS and p.vars[VARS.EXP] == 5, 'your monster falling is a loss')
 call(KAHEEMA .. '.onTrigger', p, npc)
+check(p.vars[VARS.WINS] == 1, 'a draw and a loss do not count as wins')
 
 -- A gong left over from an earlier match doesn't end the next one in the same slot
 call(KAHEEMA .. '.onTrade', p, npc, newTrade({ OFFICIAL }))
