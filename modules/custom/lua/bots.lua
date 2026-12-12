@@ -34,6 +34,7 @@
 -----------------------------------
 require('modules/module_utils')
 require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
+require('modules/custom/v2/arena') -- (Squadmates V2, 2026-12-12) xi.v2.arena: in a battlefield with you
 require('modules/custom/v2/requests') -- (Squadmates V2) xi.v2.requests: what you ask for in party chat
 pcall(require, 'modules/custom/lua/nav_guard') -- (xi.navguard: keeps units out of walls, nav_guard.lua)
 -----------------------------------
@@ -875,6 +876,7 @@ end
 -- (2026-12-06, parity audit gap 1) the monster of your !squad attack order (squad.lua writes SQUAD_ATTACK_TARGET / _ZONE /
 -- _SEEN on you), with the squad mates' rules (CTrustController::OrderedTarget): alive, a monster, in your zone, within 60
 -- yalms of you, and looked at in the last 15 s (each look renews it); otherwise the order is over. nil when there is none.
+-- (2026-12-12, the owner) it holds also when you fall: they finish what you sent them at.
 xi.bots.ORDER_LEASH, xi.bots.ORDER_STALE = 60, 15
 xi.bots.orderedTarget = function(leader)
     local targid = leader:getLocalVar('SQUAD_ATTACK_TARGET')
@@ -885,7 +887,7 @@ xi.bots.orderedTarget = function(leader)
     local mob = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targid)
     local fresh = os.time() <= leader:getLocalVar('SQUAD_ATTACK_SEEN') + xi.bots.ORDER_STALE
     if
-        mob == nil or not mob:isAlive() or mob:getObjType() ~= xi.objType.MOB or not leader:isAlive() or
+        mob == nil or not mob:isAlive() or mob:getObjType() ~= xi.objType.MOB or
         leader:getLocalVar('SQUAD_ATTACK_ZONE') ~= leader:getZoneID() or not fresh or
         leader:checkDistance(mob) > xi.bots.ORDER_LEASH
     then
@@ -900,22 +902,37 @@ end
 -- (2026-12-06, parity audit gap 6) !squad fighton (your char var SQUAD_FIGHT_ON): you sheathed or never drew, and a monster
 -- is fighting the party within 25 yalms of you (SquadPartyFoes, the squad's list): the bot fights on, as a squad mate does
 -- (CTrustController::FightOnTarget). Not after !squad stop (SQUAD_FIGHT_ON_HOLD), and not at a camp (its own rules).
+-- (2026-12-12, the owner: "I died, and my mates stopped fighting") when you have fallen they fight on whatever this setting says:
+-- nothing that is already on the party lets go because you are down. Counted from the bot then, not from where you lie. Still only
+-- monsters that fight the party, and !squad stop still calls them off.
+-- (2026-12-12, the owner; Discord "Allow Squadmates to be defensive") "Defend the party" in the Squads menu. A squad mate's body
+-- does this unless you turned it off (SQUAD_FIGHT_OFF = 1: a var of its own, as SQUAD_FIGHT_ON = 0 also means "never chosen").
+-- An invited bot, as a Classic mate: only when you turned it on.
 xi.bots.FIGHT_ON_RADIUS = 25
+xi.bots.defends = function(bot, leader)
+    if leader:getCharVar('SQUAD_FIGHT_ON') ~= 0 then
+        return true
+    end
+
+    local mateId, ownerId = xi.v2.member.cardOf(bot)
+    return mateId ~= nil and ownerId == leader:getID() and leader:getCharVar('SQUAD_FIGHT_OFF') ~= 1
+end
+
 xi.bots.fightOnTarget = function(bot, leader)
     local f = rawget(_G, 'SquadPartyFoes')
+    local fallen = not leader:isAlive()
     if
         type(f) ~= 'function' or
-        leader:isEngaged() or
-        leader:getCharVar('SQUAD_FIGHT_ON') == 0 or
-        leader:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() or
-        not leader:isAlive()
+        (not fallen and (leader:isEngaged() or not xi.bots.defends(bot, leader))) or
+        leader:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time()
     then
         return nil
     end
 
     -- (it keeps the one it fights while that one is still on the party)
     local now = bot:isEngaged() and bot:getTarget() or nil
-    local pos = leader:getPos()
+    local from = fallen and bot or leader
+    local pos = from:getPos()
     local ok, n, _, targ = pcall(f, leader, pos.x, pos.y, pos.z, xi.bots.FIGHT_ON_RADIUS)
     if not ok or type(n) ~= 'number' or n == 0 then
         return nil
@@ -925,7 +942,7 @@ xi.bots.fightOnTarget = function(bot, leader)
         now and
         now:isAlive() and
         now:getObjType() == xi.objType.MOB and
-        leader:checkDistance(now) <= xi.bots.FIGHT_ON_RADIUS
+        from:checkDistance(now) <= xi.bots.FIGHT_ON_RADIUS
     then
         return now
     end
@@ -1456,6 +1473,8 @@ think = function(bot, token)
         return -- logged out, or logged in again (a newer brain runs): this one stops
     end
 
+    st.thoughtAt = os.time() -- (xi.bots.wakeStopped)
+
     pcall(noticeChanges, bot, st)
     if stacking and not st.stackErr then
         local okS, err = pcall(stacking.check, bot) -- (loose items into stacks: bots_stack.lua)
@@ -1577,7 +1596,7 @@ think = function(bot, token)
         -- (2026-11-30, Discord SprinklesAK) at camp it holds the camp spot, not the leader: being far from a leader who
         -- walked off is not "cut off" (it was put back next to the leader, away from camp)
         local atCamp = leader ~= nil and campOf(leader) ~= nil
-        xi.navguard.watch(bot, { kind = 'bot', owner = leader, follow = leader ~= nil and not atCamp and st.mode == 'follow' and not st.hunt and not bot:isEngaged() })
+        xi.navguard.watch(bot, { kind = 'bot', owner = leader, follow = leader ~= nil and not atCamp and not st.arenaTold and st.mode == 'follow' and not st.hunt and not bot:isEngaged() })
     end
 
     -- when it was last seen playing (bots_growth.lua: what it does while you are away is counted from here).
@@ -1713,6 +1732,17 @@ think = function(bot, token)
 
     if leader and st.bf and bcnm then
         bcnm.drop(bot, st)
+    end
+
+    -- (2026-12-12, Discord blitz) your battlefield: it enters with you, waits outside when it cannot, and leaves with you
+    local okArena, waits = pcall(xi.v2.arena.tick, bot, st, leader)
+    if not okArena and os.time() >= (st.arenaErrorAt or 0) then
+        st.arenaErrorAt = os.time() + 30
+        print('[bots-arena] ' .. bot:getName() .. ': ' .. tostring(waits))
+    elseif okArena and waits == true then
+        st.attacking = nil
+        schedule(bot, token)
+        return
     end
 
     -- (2026-12-12) the camp's own upkeep: lifted when you leave the area, on your floor, the menu's state (a squad without a
@@ -2103,7 +2133,8 @@ think = function(bot, token)
 
     -- the leader went to another area: follow a few seconds later (as if it ran after you)
     -- (after a Home Point it first waits out [Bot]BackAt: the squad call timer)
-    if leader and leader:getZoneID() ~= bot:getZoneID() and st.mode == 'follow' then
+    -- (2026-12-12) not into a battlefield nobody can enter any more: it comes when you are out
+    if leader and leader:getZoneID() ~= bot:getZoneID() and st.mode == 'follow' and not xi.v2.arena.closed(leader) then
         st.awaySince = st.awaySince or os.time()
         if os.time() - st.awaySince >= ZONE_FOLLOW_S and xi.bots.backReady(bot) then
             st.awaySince = nil
@@ -2323,6 +2354,7 @@ local function startBrain(bot, delay, hello)
     local token = loginCount
     local st = state[bot:getID()] or { mode = 'follow' }
     st.token, st.attacking, st.awaySince = token, nil, nil
+    st.thoughtAt = os.time()
     -- (2026-12-12) what you had asked it for went with the old object's timers: it counted as busy for three minutes
     st.requestBusy, st.requestNext, st.requestUntil = nil, nil, nil
     xi.v2.requests.drop(bot:getID())
@@ -2338,6 +2370,27 @@ local function startBrain(bot, delay, hello)
 
         think(b, token)
     end)
+end
+
+-- (2026-12-12) a brain is a chain of timers on its character, and the game clears those when a battlefield puts the character out
+-- (battlefield.cpp RemoveEntity: won, lost, time up): the mate stood where it was, or lay there, until it was called again. A bot
+-- that is online and has had no turn for BRAIN_LOST_S starts again. Two at once cannot run (the token). If it stops again soon
+-- after (an error in its turn), the next try waits BRAIN_AGAIN_S.
+xi.bots.BRAIN_LOST_S, xi.bots.BRAIN_AGAIN_S = 6, 60
+xi.bots.wakeStopped = function()
+    local now = os.time()
+    for id, st in pairs(state) do
+        local quiet = st.thoughtAt and now - st.thoughtAt or 0
+        local again = st.wokenAt ~= nil and now - st.wokenAt < xi.bots.BRAIN_AGAIN_S
+        if quiet >= xi.bots.BRAIN_LOST_S and not again and BotIsOnline and BotIsOnline(id) then
+            local bot = GetPlayerByID(id)
+            if bot then
+                st.wokenAt = now
+                print(string.format('[bots] %s had no turn for %d s: started again', bot:getName(), quiet))
+                startBrain(bot, 500, false)
+            end
+        end
+    end
 end
 
 xi.bots.onLogin = function(bot)
@@ -2440,6 +2493,11 @@ xi.bots.onTick = function()
     if not runSpeedSet and BotSetRunSpeed then
         runSpeedSet = true
         pcall(BotSetRunSpeed, RUN_SPEED)
+    end
+
+    local okWake, whyWake = pcall(xi.bots.wakeStopped)
+    if not okWake then
+        print('[bots] wake: ' .. tostring(whyWake))
     end
 
     for id in pairs(realPlayers) do

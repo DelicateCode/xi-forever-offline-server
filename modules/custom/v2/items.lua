@@ -415,6 +415,35 @@ function IT.onTradeOffer(bot, info)
     return out
 end
 
+-- (2026-12-12, the owner) gear given to a squad mate's body before a trade unlocked it (above) went into its bag and nowhere
+-- else. Once per body (IT.OLD_GEAR on it), at its look: what players gave it (the record bots_live_inventory.lua keeps,
+-- [BotGift]) and it still has is unlocked for its owner's squad. Nothing is taken: the piece stays in its bag. World level 3:
+-- not now (there gear is its own), and not marked. -> how many were unlocked
+IT.OLD_GEAR = '[V2]OldGear'
+function IT.oldGear(bot, owner)
+    if owner == nil or bot:getCharVar(IT.OLD_GEAR) ~= 0 or IT.levelThree() then
+        return 0
+    end
+
+    local unlocks, names = GetSquadUnlocks(owner:getID()), {}
+    for k = 1, tonumber(bot:getCharVar('[BotGift]n')) or 0 do
+        local id = tonumber(bot:getCharVar(string.format('[BotGift]i%d', k))) or 0
+        if id > 0 and not unlocks[id] and isGear(id) and (tonumber(bot:getItemCount(id)) or 0) > 0 then
+            UnlockSquadItem(owner:getID(), id)
+            unlocks[id] = true
+            names[#names + 1] = IT.name(id)
+        end
+    end
+
+    bot:setCharVar(IT.OLD_GEAR, 1)
+    if #names > 0 then
+        owner:printToPlayer(string.format('Gear you gave %s earlier is now unlocked for your squad: %s.', bot:getName(),
+            table.concat(names, ', ')), xi.msg.channel.SYSTEM_3)
+    end
+
+    return #names
+end
+
 -- items given to a squad mate's body (bots.cpp gift trade, after it closed): the first of an item that can be unlocked
 -- unlocks it for the squad and is used up; the rest stay in its bag
 function IT.onBodyGift(bot, info)

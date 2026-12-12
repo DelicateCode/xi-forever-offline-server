@@ -389,7 +389,7 @@ local function usage(player)
         say(player, 'What a mate does is its Rule Set in Gambits (/gambits): with none of its own it runs the Stock set of its job. Party roles are set there too.')
     end
     say(player, '!squad engage first | normal   - mates join as soon as you engage (the default), or after your first swing (retail)')
-    say(player, '!squad fighton on | off   - mates keep fighting monsters on your party without your weapon drawn (off by default)')
+    say(player, '!squad defend on | off   - mates fight any monster that attacks your party, also without your weapon drawn (also: !squad fighton)')
     say(player, '!squad attack   - your squad attacks the monster you have targeted, without you drawing your weapon (also while you rest)   |   !squad stop')
     say(player, '!squad sync <name> | off   - Level Sync to a player, bot or squad mate in your party (party menu works too)')
     say(player, '!squad autoequip on | off   - mates wear the best gear you gave the squad (picked again at each call); with "Squad gets all gear" on, the best their jobs can wear')
@@ -6006,6 +6006,13 @@ end
 -- (2026-11-22, Hasuko) !squad attack / !squad stop: see the command. Returns true when the squad was sent.
 xi.squad.ATTACK_REACH = 50      -- yalms from you: as far as you can target
 xi.squad.ATTACK_CAMP_REACH = 20 -- at a camp the squad only fights this close to it (CampFightRadius in trust_controller.cpp)
+-- (2026-12-12) is "Defend the party" on (!squad defend, the older !squad fighton)? Squad mates that are characters defend it
+-- unless you turned it off; Classic mates only when you turned it on (trust_controller.cpp reads SQUAD_FIGHT_ON).
+xi.squad.defendOn = function(player)
+    local newBodies = xi.recruits ~= nil and type(xi.recruits.newBodies) == 'function' and xi.recruits.newBodies(player)
+    return player:getCharVar('SQUAD_FIGHT_ON') ~= 0 or (newBodies and player:getCharVar('SQUAD_FIGHT_OFF') ~= 1) or false
+end
+
 xi.squad.attackOrder = function(player, stop)
     local mates = squadTrusts(player)
     if stop then
@@ -7799,8 +7806,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (servermenu 1.10) engage timing, and per mate: opt|<slot>|<size 0-3>|<ws TP, 0 = chain>|<chosen WS or ->|<range 0-3>|<usable WS, comma list or ->
         say(player, string.format('squadpanel:engage|%d', player:getCharVar('TrustEngageType') ~= 2 and 1 or 0))
         say(player, string.format('squadpanel:auto|%d', player:getCharVar('SQUAD_AUTOEQUIP') == 1 and 1 or 0))
-        -- (servermenu 1.42, 2026-11-30) !squad fighton: the Fight row's "Fight on" toggle
-        say(player, string.format('squadpanel:fighton|%d', player:getCharVar('SQUAD_FIGHT_ON') ~= 0 and 1 or 0))
+        -- (servermenu 1.42, 2026-11-30) !squad fighton: the Fight row's toggle ("Defend the party" since 1.74)
+        say(player, string.format('squadpanel:fighton|%d', xi.squad.defendOn(player) and 1 or 0))
         -- (servermenu 1.11) adv|<follow 0 normal, 1 close, 2 far>|<camp rest 1 on>|<call order, slots, or ->  and  delay|<slot>|<seconds>
         -- (2026-12-11, 18 slots) the order: digits while every listed slot is 1-9 (as before, an older menu reads it);
         -- with a slot 10-18 in it, the slots with a comma after each ("3,12,") - an older menu then skips the line.
@@ -9245,22 +9252,26 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
-    if action == 'fighton' then
-        -- (2026-11-30, the owner) opt-in: with your weapon sheathed (outside a camp) the squad keeps fighting the party's fight
+    if action == 'defend' or action == 'fighton' then
+        -- (2026-11-30, the owner) with your weapon sheathed (outside a camp) the squad keeps fighting the party's fight
         -- (a monster on you or a mate, or with enmity on one) within 25 yalms of you, and joins one that hits you or that you
         -- started with a spell or a shot. Never a monster nobody has touched. Walk away, !squad stop (30 s) or turn it off to
         -- call them off. The char var SQUAD_FIGHT_ON is read by trust_controller.cpp (FightOnTarget).
+        -- (2026-12-12, the owner; Discord "Allow Squadmates to be defensive") called "Defend the party" now, and on from the
+        -- start for squad mates that are characters (xi.squad.defendOn, bots.lua xi.bots.defends)
         local wanted = string.lower(arg1 or '')
         if wanted == 'on' or wanted == '1' then
             player:setCharVar('SQUAD_FIGHT_ON', 1)
-            say(player, 'Your squad now keeps fighting without your weapon drawn: monsters on you or your party within 25 yalms of you. ' ..
-                'Walk away, !squad stop or !squad fighton off to call them off.')
+            player:setCharVar('SQUAD_FIGHT_OFF', 0)
+            say(player, 'Your squad now defends the party: it fights any monster on you or your party within 25 yalms of you, also without your weapon drawn. ' ..
+                'Walk away, !squad stop or !squad defend off to call them off.')
         elseif wanted == 'off' or wanted == '0' then
             player:setCharVar('SQUAD_FIGHT_ON', 0)
+            player:setCharVar('SQUAD_FIGHT_OFF', 1)
             say(player, 'Your squad fights again only while your weapon is drawn (outside a camp).')
         else
-            local now = player:getCharVar('SQUAD_FIGHT_ON') ~= 0 and 'on' or 'off'
-            say(player, '!squad fighton on | off   - the squad keeps fighting without your weapon drawn. Now: ' .. now)
+            local now = xi.squad.defendOn(player) and 'on' or 'off'
+            say(player, '!squad defend on | off   - the squad fights any monster that attacks your party, also without your weapon drawn. Now: ' .. now)
         end
 
         return

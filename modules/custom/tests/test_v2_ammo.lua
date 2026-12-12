@@ -393,6 +393,42 @@ do
     mob.alive, BotShoot = true, plain
 end
 
+-- ---------------------------------------------------------------- the stack is used up, or you take it off (K.reload, K.dress)
+print('== the next stack goes on; ammunition you took off stays off')
+do
+    W.level3 = true
+    xi.recruits.bagOf = function() return BODY end -- (its own bags hold its owner's things)
+    body.locals, body.timers, body.engaged, body.vars = {}, {}, false, {}
+    body.worn, body.bag = { [2] = CROSSBOW }, { [CROSSBOW] = 1, [BOLT] = 99 }
+    local e = { name = 'Mira', mate = MATE }
+    local function look(equip, why) K.dress(body, owner, e, { id = MATE, mjob = 11, mlvl = 75, equip = { [11] = equip } }, why) end
+    look({ [2] = CROSSBOW, [3] = BOLT }, 'apply')
+    check(body.worn[3] == BOLT and K.reload(body) == false, 'worn: nothing to reload')
+    body.worn[3], body.engaged = nil, true
+    check(K.reload(body) == true and body.worn[3] == BOLT, 'used up in a fight: the next stack it carries goes on')
+    body.worn[3], body.bag[BOLT] = nil, 0
+    check(K.reload(body) == false, 'none left: nothing')
+    body.engaged, body.worn[3], body.bag[BOLT] = false, BOLT, 99
+    K.reload(body)
+    look({ [2] = CROSSBOW }, 'sync')
+    check(body.worn[3] == nil and body.worn[2] == CROSSBOW, 'you take the ammunition off: it comes off, the crossbow stays')
+    for _ = 1, 3 do K.reload(body) look({ [2] = CROSSBOW }, 'apply') end
+    check(body.worn[3] == nil and body.bag[BOLT] == 99, 'and stays off, also after a call; it keeps the stack')
+    look({ [2] = CROSSBOW, [3] = BOLT }, 'sync')
+    check(body.worn[3] == BOLT, 'chosen again: on again')
+    K.reload(body)
+    body.worn[3] = SLEEP
+    body.locals = { SQUAD_AMMO_ON = SLEEP, SQUAD_AMMO_BASE = BOLT, SQUAD_AMMO_UNTIL = 0 }
+    look({ [2] = CROSSBOW }, 'sync')
+    AM.restore(body, true)
+    K.reload(body)
+    check(body.worn[3] == nil, 'taken off while a rule\'s ammunition is on: neither stays')
+    look({ [2] = CROSSBOW }, 'sync')
+    body.worn[3] = BOLT
+    look({ [2] = CROSSBOW }, 'apply')
+    check(body.worn[3] == BOLT, 'ammunition its outfit never had (a puller\'s own) is left alone')
+    W.level3 = false
+end
 print('== released')
 K.leave(BODY, body, owner, { mate = MATE })
 check(body:getLocalVar('SQUAD_FREE_SUPPLIES') == 0, 'the mark is gone')

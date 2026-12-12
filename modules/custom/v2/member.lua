@@ -42,7 +42,6 @@ M.PERKS =
     callBack      = true, -- back after a fall when you call it
     fastRest      = true, -- rests fast
     noShare       = true, -- takes no share of gil and drops
-    noPlace       = true, -- takes no place in a battlefield
     ownerMerits   = true, -- yours replace its own (3.4)
     ownerProgress = true, -- your limit breaks, quested weapon skills and open jobs (laid over, never written)
     jobAnywhere   = true, -- changes jobs anywhere

@@ -468,6 +468,33 @@ do
     xi.bots.onGift(body, { from = 'Wild', items = { { id = 4151, qty = 1 } } })
     check(IT.unlocked(owner, 4151) and body.bag[4151] == 0, 'Echo Drops, given by name: unlocked')
 
+    -- gear given before a trade unlocked it (the owner, 12-12): unlocked once, the piece stays with the mate
+    print('== gear given earlier')
+    function body:getItemCount(id) return self.bag[id] or 0 end
+    local function given(...)
+        for k, id in ipairs({ ... }) do body:setCharVar('[BotGift]i' .. k, id) body:setCharVar('[BotGift]q' .. k, 1) end
+        body:setCharVar('[BotGift]n', select('#', ...))
+        body:setCharVar(IT.OLD_GEAR, 0)
+        owner.said = {}
+    end
+    unlocks[SWORD], unlocks[COPY], unlocks[EXGEAR], unlocks[ARROWS] = nil, true, nil, nil
+    body.bag[SWORD], body.bag[COPY], body.bag[EXGEAR], body.bag[4112], body.bag[ARROWS] = 1, 1, 0, 1, 5
+    given(SWORD, COPY, EXGEAR, 4112)
+    LEVEL3 = true
+    check(IT.oldGear(body, owner) == 0 and not unlocks[SWORD] and body:getCharVar(IT.OLD_GEAR) == 0, 'world level 3: not now, and not marked as done')
+    LEVEL3 = false
+    check(IT.oldGear(body, nil) == 0 and body:getCharVar(IT.OLD_GEAR) == 0, 'its owner is away: not marked as done')
+    check(IT.oldGear(body, owner) == 1 and unlocks[SWORD], 'a sword given earlier is unlocked')
+    check(body.bag[SWORD] == 1, '... and stays in its bag')
+    check(not unlocks[EXGEAR], 'a piece it no longer has: not')
+    check(not unlocks[4112], 'a potion: not gear')
+    check(not unlocks[ARROWS], 'arrows nobody gave it: not')
+    check(#owner.said == 1 and owner.said[1]:find('Mira', 1, true) ~= nil, 'told in one line: ' .. tostring(owner.said[1]))
+    unlocks[SWORD] = nil
+    check(IT.oldGear(body, owner) == 0 and not unlocks[SWORD] and #owner.said == 1, 'once per mate')
+    given()
+    check(IT.oldGear(body, owner) == 0 and #owner.said == 0, 'nothing was given: nothing said')
+
     LEVEL3 = true
     KEEP, unlocks[SWORD] = true, nil
     check(#offer(SWORD) == 0 and not unlocks[SWORD], 'world level 3: gear goes into its own bag, nothing unlocked, the switch does not count')

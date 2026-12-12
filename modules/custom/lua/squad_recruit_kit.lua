@@ -780,6 +780,14 @@ K.pass = function(bot, owner, e, mate, why)
         pcall(v2.ammo.restore, bot) -- (a rule's ammunition left on after a zone change)
     end
 
+    -- (2026-12-12, the owner) gear given to it before a trade unlocked it for the squad: unlocked now, once
+    if type(v2) == 'table' and type(rawget(v2, 'items')) == 'table' and type(v2.items.oldGear) == 'function' then
+        local okG, whyG = pcall(v2.items.oldGear, bot, owner)
+        if not okG then
+            print(string.format('[recruits] gear given earlier: %s', tostring(whyG)))
+        end
+    end
+
     -- (2026-12-11) its free food, before the outfit (which returns early on some paths)
     local okF, whyF = pcall(K.food, bot, owner, mate)
     if not okF then
@@ -800,6 +808,29 @@ K.pass = function(bot, owner, e, mate, why)
     bot:setLocalVar('[Recruit]KitVars', 1)
     K.townVisit(bot, owner)
     return K.dress(bot, owner, e, mate, why)
+end
+
+-- the ammunition K.reload (below) puts on again when the slot is empty, and the one its outfit last had
+local loaded = {} -- [bot id] = { item id, the ranged weapon it was worn with }
+local carded = {} -- [bot id] = item id
+
+-- (2026-12-12) its outfit had ammunition and has none any more: you took it off, it is not used up. It comes off (K.wear only
+-- puts things on) and stays off, also after a rule's ammunition
+local function ammoChosen(bot, want)
+    local id = bot:getID()
+    local had = carded[id]
+    if had and not want[K.AMMO] then
+        loaded[id] = nil
+        if bot:getLocalVar('SQUAD_AMMO_BASE') == had then
+            bot:setLocalVar('SQUAD_AMMO_BASE', 0)
+        end
+
+        if bot:getEquipID(K.AMMO) == had then
+            pcall(bot.unequipItem, bot, K.AMMO)
+        end
+    end
+
+    carded[id] = want[K.AMMO]
 end
 
 -- its outfit, on its character (K.pass at each look, K.now at once). -> true when something changed
@@ -832,6 +863,7 @@ K.dress = function(bot, owner, e, mate, why)
         end
 
         worn[id] = K.list(want)
+        ammoChosen(bot, want)
         local stripped = K.strip(bot) > 0
         local full = why == 'apply' or worn[id] ~= last or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
         local changed, missing = K.wear(bot, want, full)
@@ -862,6 +894,7 @@ K.dress = function(bot, owner, e, mate, why)
     end
 
     worn[id] = K.list(want)
+    ammoChosen(bot, want)
     local full = why == 'apply' or worn[id] ~= last or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
     local changed, missing = K.outfit(bot, mate, full, owner, want)
     if full then
@@ -874,6 +907,49 @@ K.dress = function(bot, owner, e, mate, why)
     end
 
     return changed
+end
+
+-- (2026-12-12, Discord Dragus: a Ranger stopped shooting in the middle of a fight) the worn stack is used up: the game empties
+-- the slot (battleutils.cpp RemoveAmmo), and its outfit is put on out of a fight only. So the next stack of the same ammunition it
+-- carries goes on at once, in a fight too, while it holds the same ranged weapon. Nothing is issued here. A rule's own ammunition
+-- (custom/v2/ammo.lua) goes first while it is asked for; when that is used up, the usual one comes back. -> true when one was put on
+K.reload = function(bot)
+    if not ownerDresses(bot) then
+        return false
+    end
+
+    local id, now, ranged = bot:getID(), bot:getEquipID(K.AMMO), bot:getEquipID(K.RANGED)
+    local ruled = bot:getLocalVar('SQUAD_AMMO_ON')
+    if now ~= 0 then
+        local usual = (ruled ~= 0 and now == ruled) and bot:getLocalVar('SQUAD_AMMO_BASE') or now
+        local kept = loaded[id]
+        if not kept or kept[1] ~= usual or kept[2] ~= ranged then
+            loaded[id] = (usual ~= 0 and usedUp(usual)) and { usual, ranged } or nil
+        end
+
+        return false
+    end
+
+    local kept = loaded[id]
+    if not kept or kept[2] ~= ranged or (ruled ~= 0 and os.time() < bot:getLocalVar('SQUAD_AMMO_UNTIL')) then
+        return false
+    end
+
+    local v2 = rawget(xi, 'v2')
+    local ammo = type(v2) == 'table' and rawget(v2, 'ammo') or nil
+    local loc
+    if type(ammo) == 'table' and type(ammo.carried) == 'function' then
+        loc = ammo.carried(bot, kept[1]) -- (only a bag it can wear from)
+    else
+        loc = whereIs(bot, kept[1])
+    end
+
+    if loc == nil then
+        return false
+    end
+
+    pcall(bot.equipItem, bot, kept[1], loc, K.AMMO)
+    return bot:getEquipID(K.AMMO) == kept[1]
 end
 
 -- release: its settings back to the mate, its issued gear taken back (when it is in the world)
@@ -891,6 +967,7 @@ K.leave = function(id, bot, owner, e)
     end
 
     fitted[id], told[id], dressed[id], worn[id], swaps[id] = nil, nil, nil, nil, nil
+    loaded[id], carded[id] = nil, nil
 end
 
 -----------------------------------
