@@ -13,6 +13,9 @@
 --   Prizes, for players: jettons for each match you win (TOURNEY_ROUND_JETTONS); the winner gets TOURNEY_WIN_GIL gil,
 --   a Mythril Trophy (a retail Mog House furnishing) and the title Ultimate Champion of the World; the runner-up
 --   TOURNEY_SECOND_GIL; the two other semi-finalists TOURNEY_SEMI_GIL. Pay waits for you if you're offline.
+--   Part 5 (Dec 13): bots on the Champion and Master ladders sign up at a registrar too, when they visit the Pit
+--   (pankration_visits.lua), in at most TOURNEY_BOT_SEATS seats and with no fee, and are drawn with that ladder's
+--   monster.
 -- Not retail: retail had no tournament. Two players who meet in the bracket don't fight live (the one online fights
 -- the other's monster as it defends on its own); bot against bot isn't shown in a cage yet.
 -- Kept in server variables ([PitTourney]...: the sign-ups, the bracket, the round and match, the winners).
@@ -175,6 +178,53 @@ xi.pankration.tourneySignUp = function(player)
     return true
 end
 
+-- Part 5 (Dec 13): a bot on the Champion or Master ladder signs up at a registrar. Bots pay no fee (they have no
+-- jettons) and take at most TOURNEY_BOT_SEATS seats this way, so players always find room. Returns true if it did.
+xi.pankration.TOURNEY_BOT_SEATS = 8
+
+xi.pankration.tourneyBotCanSignUp = function(id)
+    if signedUp(id) then
+        return false
+    end
+
+    local list = xi.pankration.tourneySignups()
+    local bots = 0
+    for _, who in ipairs(list) do
+        if isBot(who) then
+            bots = bots + 1
+        end
+    end
+
+    if #list >= xi.pankration.TOURNEY_SEATS or bots >= xi.pankration.TOURNEY_BOT_SEATS then
+        return false
+    end
+
+    for _, key in ipairs({ 'champion', 'master' }) do
+        local index = xi.pankration.ladderIndex(key)
+        local rank  = xi.pankration.ladderRankOf(index, id)
+        if
+            rank and
+            xi.pankration.ladderMonster(index, id) and
+            xi.pankration.rankLevel(index, rank) >= xi.pankration.TOURNEY_LEVEL
+        then
+            return true
+        end
+    end
+
+    return false
+end
+
+xi.pankration.tourneyBotSignUp = function(id)
+    if not xi.pankration.tourneyBotCanSignUp(id) then
+        return false
+    end
+
+    local list = xi.pankration.tourneySignups()
+    table.insert(list, id)
+    saveSignups(list)
+    return true
+end
+
 xi.pankration.tourneyWithdraw = function(player)
     local id   = player:getID()
     local list = xi.pankration.tourneySignups()
@@ -240,8 +290,20 @@ xi.pankration.drawBracket = function(signups)
         add(holder, isBot(holder) and champion or 0, xi.pankration.rankLevel(champion, 1))
     end
 
+    -- A bot that signed up at a registrar (part 5, pankration_visits.lua) brings its Champion or Master ladder
+    -- monster; one that has left both ladders since has none, and its seat goes to the next bot.
     for _, id in ipairs(signups) do
-        add(id, 0, 0)
+        if not isBot(id) then
+            add(id, 0, 0)
+        else
+            for _, index in ipairs({ champion, master }) do
+                local rank = xi.pankration.ladderRankOf(index, id)
+                if rank and xi.pankration.ladderMonster(index, id) then
+                    add(id, index, xi.pankration.rankLevel(index, rank))
+                    break
+                end
+            end
+        end
     end
 
     for _, index in ipairs({ champion, master }) do

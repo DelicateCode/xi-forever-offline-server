@@ -265,6 +265,25 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
   the tournament don't fight live, and bot against bot isn't shown in a cage.
 - No rebuild needed: Lua only.
 
+## Phase 5, part 5: bots sign up at the registrars (Dec 13)
+
+- `lua/pankration_visits.lua`: a bot that visits the Pit (every 5 minutes, as in part 3) now goes to a cage's
+  registrar, bows, says what it wants in /say, and signs up through the same functions your menu choices use. Everyone
+  in The Colosseum is told what it signed or booked. Its business is the first of these that fits:
+  - The weekly tournament: a Champion or Master ladder bot with a monster of level 30 or more signs up for next week.
+    Bots take at most 8 of the 16 seats this way, so players always find room, and pay no fee.
+  - A ladder challenge: a ladder bot books a trainer up to 2 ranks above it at its ladder's registrar, walks to the
+    command platform, and the result is told 20 seconds later. Same rules as the ladder's other challenges: a player
+    defends only from directly above and at most once a day, and a bot never challenges a player who is in The
+    Colosseum.
+  - The queue: a bot with a Pit monster signs up for a match and waits by that cage's command platform for 4 minutes.
+    When you sign up for a match, a waiting bot whose monster is near your monster's level takes the other side first,
+    before any other bot trainer or the computer's monster.
+- Bots still can't open a menu, so, as with `bots_bcnm.lua`, the bot walks up to the NPC and the exchange is made for
+  it. Not retail: bots pay no fees, and a bot's ladder challenge is played out on the two monsters' strength, not
+  fought in the cage. A visit or a place in the queue is lost if the server restarts.
+- No rebuild needed: Lua only.
+
 ## Zandjarl's own wares (the plan's phase 2 prizes)
 
 - `lua/pankration_shop.lua`: `!pitshop`, said while standing by Zandjarl, opens a menu (his retail shop scene still

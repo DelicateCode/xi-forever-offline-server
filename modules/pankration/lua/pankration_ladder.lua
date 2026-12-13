@@ -29,8 +29,9 @@
 --   pankration_special.lua, the weekly tournament in pankration_tournament.lua, a live match in pankration_coop.lua);
 --   a challenge against a player who's here becomes a live match if they accept, otherwise their monster defends as
 --   it was when they last came to a registrar (its snapshot, [PitMine]...).
--- Not retail and not yet: the bots don't sign up through the Pit's NPCs. The weekly reset is Monday 00:00 UTC and pays
--- one week's standings however long the server was off.
+--   Part 5 (Dec 13): a visiting bot goes to a registrar first and signs up there (pankration_visits.lua), and its
+--   ladder challenges use ladderChallenge, as the ones played out while you're away do.
+-- Not retail: the weekly reset is Monday 00:00 UTC and pays one week's standings however long the server was off.
 -- Kept in server variables ([PitLadder]...: each rank's trainer, the champion, the week, the last step) and character
 -- variables (a bot's ladder monster as [PitLadder<n>]...; your ladder, best ranks and the rest as [Pankration]...).
 -----------------------------------
@@ -618,6 +619,8 @@ local function trainerName(id)
 
     return 'a trainer'
 end
+
+xi.pankration.trainerName = trainerName
 
 -- How strong a monster is when a challenge is played out away from the cage.
 xi.pankration.ladderPower = function(level, discipline, skills)
@@ -1516,29 +1519,42 @@ end
 -- One challenge on the ladder: a trainer below challenges the one just above it (a bot two above, now and then).
 -- at is the time it happens. Returns true if the ranks changed.
 xi.pankration.ladderStep = function(index, at)
-    local ladder  = xi.pankration.ladderDef(index)
-    local dropVar = ladder.dropVar or xi.pankration.ladderVars.DROP_DAY
-    local list    = xi.pankration.ladderRanks(index)
-    local last    = math.min(#list, ladder.ranks)
+    local list = xi.pankration.ladderRanks(index)
+    local last = math.min(#list, xi.pankration.ladderDef(index).ranks)
     if last < 2 then
         return false
     end
 
     local challenger = math.randomInt(2, last)
-    local id         = list[challenger]
-    if not isBot(id) then
+    if not isBot(list[challenger]) then
         return false
     end
 
-    local target = challenger - math.randomInt(1, xi.pankration.LADDER_REACH)
-    target       = math.max(1, target)
-    local holder = list[target]
-    if xi.pankration.isBotBusy(id) or xi.pankration.isBotBusy(holder) then
+    local target = math.max(1, challenger - math.randomInt(1, xi.pankration.LADDER_REACH))
+    return xi.pankration.ladderChallenge(index, challenger, target, at) == true
+end
+
+-- Whether the bot at rank challenger may challenge the trainer at rank target now: both free, and a player defends
+-- from directly above only, at most once a day, and not while they're in a match or have one booked.
+xi.pankration.canLadderChallenge = function(index, challenger, target, at)
+    local ladder  = xi.pankration.ladderDef(index)
+    local dropVar = ladder.dropVar or xi.pankration.ladderVars.DROP_DAY
+    local list    = xi.pankration.ladderRanks(index)
+    local id      = list[challenger]
+    local holder  = list[target]
+    if
+        not id or
+        not holder or
+        target >= challenger or
+        challenger - target > xi.pankration.LADDER_REACH or
+        not isBot(id) or
+        xi.pankration.isBotBusy(id) or
+        xi.pankration.isBotBusy(holder)
+    then
         return false
     end
 
     if not isBot(holder) then
-        -- You defend from directly above only, and drop at most once a day.
         if
             target ~= challenger - 1 or
             playerBusy(holder) or
@@ -1548,12 +1564,25 @@ xi.pankration.ladderStep = function(index, at)
         end
     end
 
-    local chance = xi.pankration.challengeChance(trainerPower(index, id, target), trainerPower(index, holder, target))
-    local won    = math.randomInt(1, 100) <= chance
-    if isBot(id) then
-        recordBot(index, id, won)
+    return true
+end
+
+-- The bot at rank challenger challenges the trainer at rank target, played out on the two monsters' strength. Returns
+-- true if it won (the ranks swap), false if it lost, nil if the challenge can't be made now (canLadderChallenge).
+-- Part 5 (Dec 13): bots visiting the Pit book these at a registrar too (pankration_visits.lua).
+xi.pankration.ladderChallenge = function(index, challenger, target, at)
+    if not xi.pankration.canLadderChallenge(index, challenger, target, at) then
+        return nil
     end
 
+    local ladder  = xi.pankration.ladderDef(index)
+    local dropVar = ladder.dropVar or xi.pankration.ladderVars.DROP_DAY
+    local list    = xi.pankration.ladderRanks(index)
+    local id      = list[challenger]
+    local holder  = list[target]
+    local chance  = xi.pankration.challengeChance(trainerPower(index, id, target), trainerPower(index, holder, target))
+    local won     = math.randomInt(1, 100) <= chance
+    recordBot(index, id, won)
     if isBot(holder) then
         recordBot(index, holder, not won)
     end
@@ -1653,7 +1682,9 @@ end
 -----------------------------------
 xi.pankration.nextVisit = xi.pankration.nextVisit or 0
 
--- Sends one idle town bot with a Pit monster to The Colosseum. Returns its ID, or nil.
+-- Sends one idle town bot with a Pit monster, or (from part 5) a place on a ladder, to The Colosseum. From part 5
+-- (Dec 13) the bot goes to a registrar first and signs up there (pankration_visits.lua); a bot with no business there
+-- stands by a command platform as before. Returns its ID, or nil.
 xi.pankration.sendVisitor = function()
     local zone = GetZone(xi.zone.THE_COLOSSEUM)
     local here = 0
@@ -1667,7 +1698,7 @@ xi.pankration.sendVisitor = function()
         return nil
     end
 
-    local ids     = xi.pankration.freeBotTrainers()
+    local ids     = xi.pankration.visitorIds and xi.pankration.visitorIds() or xi.pankration.freeBotTrainers()
     local choices = {}
     for _, id in ipairs(ids) do
         local bot = GetPlayerByID(id)
@@ -1685,17 +1716,29 @@ xi.pankration.sendVisitor = function()
         return nil
     end
 
-    local bot  = choices[math.randomInt(1, #choices)]
+    local bot = choices[math.randomInt(1, #choices)]
+    if xi.pankration.beginVisit and xi.pankration.beginVisit(bot) then
+        return bot:getID()
+    end
+
+    if not xi.pankration.botMonster(bot:getID()) then
+        return nil
+    end
+
     local spot = xi.pankration.visitSpots[math.randomInt(1, #xi.pankration.visitSpots)]
     local x    = spot[1] + math.randomInt(-20, 20) / 10
     local z    = spot[3] + math.randomInt(-20, 20) / 10
-    if xi.navguard and xi.navguard.setPos then
-        xi.navguard.setPos(bot, x, spot[2], z, spot[4], xi.zone.THE_COLOSSEUM, nil)
-    else
-        bot:setPos(x, spot[2], z, spot[4], xi.zone.THE_COLOSSEUM)
-    end
-
+    xi.pankration.moveBotTo(bot, x, spot[2], z, spot[4])
     return bot:getID()
+end
+
+-- Puts a bot at this spot in The Colosseum.
+xi.pankration.moveBotTo = function(bot, x, y, z, rotation)
+    if xi.navguard and xi.navguard.setPos then
+        xi.navguard.setPos(bot, x, y, z, rotation, xi.zone.THE_COLOSSEUM, nil)
+    else
+        bot:setPos(x, y, z, rotation, xi.zone.THE_COLOSSEUM)
+    end
 end
 
 -----------------------------------
@@ -1758,6 +1801,14 @@ xi.pankration.ladderTick = function()
     if t >= xi.pankration.nextVisit then
         xi.pankration.nextVisit = t + xi.pankration.LADDER_VISIT_SECONDS
         xi.pankration.sendVisitor()
+    end
+
+    -- Part 5: visiting bots' business at the registrars (pankration_visits.lua).
+    if xi.pankration.visitTick then
+        local ok, err = pcall(xi.pankration.visitTick, t)
+        if not ok then
+            print(string.format('[Pankration] visitTick: %s', tostring(err)))
+        end
     end
 end
 

@@ -17,9 +17,10 @@
 --     gain a level, its discipline rises if the bot gave orders, and on each new level it may learn a feral skill.
 --   !pitbots lists the bot trainers and their monsters. !pitbots catch <bot> gives a bot a monster near your
 --     monster's level now, for testing, instead of waiting for it to catch one.
--- Not retail: bots don't use a Soultrapper item, plates or the Pit's NPCs (bots can't answer NPC menus; that is
--- part 4; exhibitions are in pankration_exhibition.lua, and the ladders, ladder trainers' orders and bots visiting
--- the Pit in pankration_ladder.lua, part 3). A bot's monster is kept in its character variables ([PitBot]...), not
+-- Not retail: bots don't use a Soultrapper item or plates (exhibitions are in pankration_exhibition.lua, and the
+-- ladders, ladder trainers' orders and bots visiting the Pit in pankration_ladder.lua, part 3). From part 5 (Dec 13)
+-- a visiting bot signs up at a registrar and waits in the queue, and findBotOpponent picks a waiting bot first
+-- (pankration_visits.lua). A bot's monster is kept in its character variables ([PitBot]...), not
 -- in an item.
 -----------------------------------
 require('modules/module_utils')
@@ -387,10 +388,19 @@ end
 xi.pankration.findBotOpponent = function(myLevel)
     local ids, bots  = xi.pankration.freeBotTrainers()
     local candidates = {}
+    local waiting    = {}
     for _, id in ipairs(ids) do
         if math.abs(xi.pankration.botMonster(id).level - myLevel) <= xi.pankration.OPPONENT_SPREAD then
             table.insert(candidates, id)
+            if xi.pankration.isWaitingBot and xi.pankration.isWaitingBot(id) then
+                table.insert(waiting, id)
+            end
         end
+    end
+
+    -- Part 5: a bot that signed up at a registrar and waits in the queue (pankration_visits.lua) goes first.
+    if #waiting > 0 then
+        candidates = waiting
     end
 
     if #candidates == 0 then
@@ -398,6 +408,10 @@ xi.pankration.findBotOpponent = function(myLevel)
     end
 
     local id = candidates[math.randomInt(1, #candidates)]
+    if xi.pankration.leaveQueue then
+        xi.pankration.leaveQueue(id)
+    end
+
     return xi.pankration.botOpponent(id, bots[id].name)
 end
 
