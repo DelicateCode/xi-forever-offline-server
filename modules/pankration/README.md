@@ -120,8 +120,9 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_orders.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_shop.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_skills.lua <server root>`,
-`luajit modules/custom/tests/test_pankration_rings.lua <server root>` and
-`luajit modules/custom/tests/test_pankration_bots.lua <server root>`.
+`luajit modules/custom/tests/test_pankration_rings.lua <server root>`,
+`luajit modules/custom/tests/test_pankration_bots.lua <server root>` and
+`luajit modules/custom/tests/test_pankration_exhibition.lua <server root>`.
 
 ## Phase 5, part 1: bot trainers in the Pit
 
@@ -148,6 +149,28 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 - Not retail: bots don't use a Soultrapper, plates or the Pit's NPCs, and they fight you whether or not they are
   online. Bots going to the Pit as a town activity, bots fighting each other in the exhibition cages, the other
   cages, the ladders and the tournament are later parts of phase 5.
+- No rebuild needed: Lua only.
+
+## Phase 5, part 2: exhibition matches between bot trainers
+
+- `lua/pankration_exhibition.lua`: while a player (not a bot) is in The Colosseum, the Bloodlust and Carnage cages
+  each run matches between two bot trainers whose monsters are within 3 levels of each other.
+  - A cage starts its next match a minute after its last one ended, with two bots picked at random among those whose
+    monsters aren't in another match (yours or an exhibition). With no pair, it looks again 10 seconds later.
+  - The match runs like yours: three minutes, temperament, feral skills, and both bots shouting orders in their own
+    style. Afterwards both monsters grow as in part 1, and the winner's bot tells the server news.
+  - Everyone in The Colosseum hears a match start and end, and a monster's new level. Within 30 yalms of a cage you
+    hear its bots' orders. A match that ran past the gong while nobody was there to run its timers is ended at the
+    next tick.
+- `!pitwatch` lists the exhibition cages, the monsters' HP and the time to the gong. `!pitwatch bloodlust` or
+  `!pitwatch carnage` takes you to that cage's platform (in The Colosseum, outside your own match).
+- `pankration_data.lua` has the two cages (`xi.pankration.exhibitionCages`). Which cage is Bloodlust and which is
+  Carnage is a guess (south-west and north-east of the Pit); moving one is one entry.
+- `pankration_bots.lua` now keeps a bot per side (`match.bots.ally`, `match.bots.foe`) and marks a bot busy while
+  its monster is in a match, so it can't be in two at once. `pankration_match.lua` shares its slot, monster and
+  result helpers with the exhibitions.
+- Not retail: no registrars, jettons or bets for exhibitions, and the bots don't need to be in the Pit. The tournament
+  cage (Diablo), the ladders and bots visiting the Pit as a town activity are later parts of phase 5.
 - No rebuild needed: Lua only.
 
 ## Zandjarl's own wares (the plan's phase 2 prizes)

@@ -19,7 +19,7 @@ local m = Module:new('pankration_match')
 xi = xi or {}
 xi.pankration = xi.pankration or {}
 
--- Matches running now, by player ID, and a count that tells one match's timers from the next one's.
+-- Matches running now, by player ID (or 'exhibition:<cage>' for bot exhibitions), and a count that tells one match's timers from the next one's.
 xi.pankration.matches = xi.pankration.matches or {}
 xi.pankration.matchSerial = xi.pankration.matchSerial or 0
 
@@ -136,6 +136,33 @@ local function despawnIfUp(mobId)
     end
 end
 
+-- The exhibition cages (pankration_exhibition.lua) set up their monsters the same way.
+xi.pankration.freeSlots    = freeSlots
+xi.pankration.setUpMonster = setUpMonster
+xi.pankration.despawnIfUp  = despawnIfUp
+xi.pankration.monsterName  = monsterName
+
+-- The ally side's result: the side that fell loses; at the gong, more HP left wins.
+xi.pankration.sideResult = function(match, loserSide)
+    if loserSide == 'foe' then
+        return xi.pankration.result.WIN
+    elseif loserSide == 'ally' then
+        return xi.pankration.result.LOSS
+    end
+
+    local ally    = GetMobByID(match.allyId)
+    local foe     = GetMobByID(match.foeId)
+    local allyHpp = (ally and ally:isAlive()) and ally:getHPP() or 0
+    local foeHpp  = (foe and foe:isAlive()) and foe:getHPP() or 0
+    if allyHpp > foeHpp then
+        return xi.pankration.result.WIN
+    elseif allyHpp < foeHpp then
+        return xi.pankration.result.LOSS
+    end
+
+    return xi.pankration.result.DRAW
+end
+
 -- Ends a match once: decides the result, clears the cage, and tells the trainer if they are online.
 xi.pankration.endMatch = function(playerId, loserSide)
     local match = xi.pankration.matches[playerId]
@@ -146,22 +173,7 @@ xi.pankration.endMatch = function(playerId, loserSide)
     match.over = true
     xi.pankration.matches[playerId] = nil
 
-    local result = xi.pankration.result.DRAW
-    if loserSide == 'foe' then
-        result = xi.pankration.result.WIN
-    elseif loserSide == 'ally' then
-        result = xi.pankration.result.LOSS
-    else
-        local ally = GetMobByID(match.allyId)
-        local foe  = GetMobByID(match.foeId)
-        local allyHpp = (ally and ally:isAlive()) and ally:getHPP() or 0
-        local foeHpp  = (foe and foe:isAlive()) and foe:getHPP() or 0
-        if allyHpp > foeHpp then
-            result = xi.pankration.result.WIN
-        elseif allyHpp < foeHpp then
-            result = xi.pankration.result.LOSS
-        end
-    end
+    local result = xi.pankration.sideResult(match, loserSide)
 
     local player = GetPlayerByID(playerId)
     local note      = xi.pankration.onMatchEnd(match, player)

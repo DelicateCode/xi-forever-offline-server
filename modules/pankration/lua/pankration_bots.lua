@@ -18,8 +18,8 @@
 --   !pitbots lists the bot trainers and their monsters. !pitbots catch <bot> gives a bot a monster near your
 --     monster's level now, for testing, instead of waiting for it to catch one.
 -- Not retail: bots don't use a Soultrapper item, plates or the Pit's NPCs (bots can't answer NPC menus; that and
--- bots going to the Pit as a town activity, exhibition cages and the ladders are later parts of phase 5). A bot's
--- monster is kept in its character variables ([PitBot]...), not in an item.
+-- bots going to the Pit as a town activity and the ladders are later parts of phase 5; exhibitions are in
+-- pankration_exhibition.lua). A bot's monster is kept in its character variables ([PitBot]...), not in an item.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -263,6 +263,15 @@ end
 -- Every second from xi.bots.onTick: every CATCH_SCAN_SECONDS, sets up the catch listener on bots that came online or
 -- changed zone (a listener doesn't follow the bot to a new zone).
 xi.pankration.botTick = function()
+    -- Exhibition matches between bot trainers (pankration_exhibition.lua). Kept apart so a fault there can't stop
+    -- bots catching monsters.
+    if xi.pankration.exhibitionTick then
+        local ok, err = pcall(xi.pankration.exhibitionTick)
+        if not ok then
+            print(string.format('[Pankration] exhibitions: %s', tostring(err)))
+        end
+    end
+
     local now = os.time()
     if now < (xi.pankration.nextCatchScan or 0) or not BotList then
         return
@@ -298,30 +307,49 @@ end
 -----------------------------------
 -- Finding a bot trainer to fight
 -----------------------------------
--- A bot trainer whose monster is within OPPONENT_SPREAD levels, as an opponent for startMatch, or nil.
-xi.pankration.findBotOpponent = function(myLevel)
-    if not BotList then
-        return nil
+-- Bots whose monster is in a match now (yours or an exhibition), by bot ID.
+xi.pankration.botBusy = xi.pankration.botBusy or {}
+
+-- Whether the bot's monster is in a match now. A mark left by a match that's gone is cleared.
+xi.pankration.isBotBusy = function(id)
+    local key = xi.pankration.botBusy[id]
+    if key == nil then
+        return false
     end
 
-    local bots       = BotList()
-    local candidates = {}
+    local match = xi.pankration.matches[key]
+    if match and not match.over then
+        return true
+    end
+
+    xi.pankration.botBusy[id] = nil
+    return false
+end
+
+-- Bots with a monster that can come up on the field and isn't in a match now, by ID in order.
+xi.pankration.freeBotTrainers = function()
+    local ids = {}
+    if not BotList then
+        return ids, {}
+    end
+
+    local bots = BotList()
     for _, id in ipairs(sortedIds(bots)) do
         local mon = xi.pankration.botMonster(id)
         if
             mon and
-            xi.pankration.pools[mon.poolId] and
-            math.abs(mon.level - myLevel) <= xi.pankration.OPPONENT_SPREAD
+            not xi.pankration.isBotBusy(id) and
+            xi.pankration.pools[mon.poolId]
         then
-            table.insert(candidates, id)
+            table.insert(ids, id)
         end
     end
 
-    if #candidates == 0 then
-        return nil
-    end
+    return ids, bots
+end
 
-    local id     = candidates[math.randomInt(1, #candidates)]
+-- The bot's monster as one side of a match (the shape makeOpponent and the reflector data have).
+xi.pankration.botOpponent = function(id, name)
     local mon    = xi.pankration.botMonster(id)
     local skills = {}
     for _, skill in ipairs(mon.feralSkills) do
@@ -339,8 +367,26 @@ xi.pankration.findBotOpponent = function(myLevel)
         discipline     = mon.discipline,
         feralSkills    = skills,
         trainerId      = id,
-        trainerName    = bots[id].name,
+        trainerName    = name,
     }
+end
+
+-- A bot trainer whose monster is within OPPONENT_SPREAD levels, as an opponent for startMatch, or nil.
+xi.pankration.findBotOpponent = function(myLevel)
+    local ids, bots  = xi.pankration.freeBotTrainers()
+    local candidates = {}
+    for _, id in ipairs(ids) do
+        if math.abs(xi.pankration.botMonster(id).level - myLevel) <= xi.pankration.OPPONENT_SPREAD then
+            table.insert(candidates, id)
+        end
+    end
+
+    if #candidates == 0 then
+        return nil
+    end
+
+    local id = candidates[math.randomInt(1, #candidates)]
+    return xi.pankration.botOpponent(id, bots[id].name)
 end
 
 -- A bot trainer if one is near your monster's level, otherwise the computer's monster.
@@ -370,21 +416,29 @@ local function ownOrder()
     end
 end
 
--- The order the bot gives now: hold back when its monster is hurt, press when yours is, otherwise its style's lean.
-xi.pankration.chooseBotOrder = function(match)
+local otherSide = { ally = 'foe', foe = 'ally' }
+
+local function sideMobId(match, side)
+    return side == 'ally' and match.allyId or match.foeId
+end
+
+-- The order the side's bot gives now: hold back when its monster is hurt, press when the other is, otherwise its
+-- style's lean.
+xi.pankration.chooseBotOrder = function(match, side)
+    side = side or 'foe'
     if math.randomInt(1, 100) <= xi.pankration.BOT_OWN_PERCENT then
         return ownOrder()
     end
 
-    local mine  = GetMobByID(match.foeId)
-    local yours = GetMobByID(match.allyId)
+    local mine   = GetMobByID(sideMobId(match, side))
+    local theirs = GetMobByID(sideMobId(match, otherSide[side]))
     local lean
     if mine and mine:getHPP() < xi.pankration.LOW_HPP then
         lean = 'Defensive'
-    elseif yours and yours:getHPP() < xi.pankration.LOW_HPP then
+    elseif theirs and theirs:getHPP() < xi.pankration.LOW_HPP then
         lean = 'Aggressive'
     else
-        local leans = match.bot.style.leans
+        local leans = match.bots[side].style.leans
         lean = leans[math.randomInt(1, #leans)]
     end
 
@@ -392,26 +446,36 @@ xi.pankration.chooseBotOrder = function(match)
     return list[math.randomInt(1, #list)]
 end
 
--- One chance for the bot to give an order. Returns the order given, or nil.
-xi.pankration.botOrderTurn = function(playerId, match)
-    local bot = match.bot
+-- Who hears a bot's order: you in your match; in an exhibition, whoever watches nearby (pankration_exhibition.lua).
+local function hearOrder(key, match, text, name)
+    if match.exhibition then
+        xi.pankration.tellWatchers(match, text, name)
+        return
+    end
+
+    local player = GetPlayerByID(key)
+    if player then
+        player:printToPlayer(text, xi.msg.channel.SAY, name)
+    end
+end
+
+-- One chance for the side's bot to give an order. Returns the order given, or nil.
+xi.pankration.botOrderTurn = function(key, match, side)
+    side = side or 'foe'
+    local bot = match.bots[side]
     if math.randomInt(1, 100) > bot.style.orders then
         return nil
     end
 
-    local order = xi.pankration.chooseBotOrder(match)
+    local order = xi.pankration.chooseBotOrder(match, side)
     bot.orders  = bot.orders + 1
-
-    local player = GetPlayerByID(playerId)
-    if player then
-        player:printToPlayer(string.format('"%s"', order.text), xi.msg.channel.SAY, bot.name)
-    end
+    hearOrder(key, match, string.format('"%s"', order.text), bot.name)
 
     if math.randomInt(1, 100) > xi.pankration.obeyChance(bot.discipline) then
         return order
     end
 
-    local brain = match.brains.foe
+    local brain = match.brains[side]
     if order.own then
         brain.temperPush = 0
         brain.aggroPush  = 0
@@ -423,13 +487,16 @@ xi.pankration.botOrderTurn = function(playerId, match)
     return order
 end
 
--- pankration_match calls this after onMatchStart. With a bot trainer, it starts the bot's orders.
-xi.pankration.onBotMatchStart = function(playerId, match, opponent)
+-- Called after onMatchStart for each side a bot trains (your opponent is the foe side; side defaults to it). Marks
+-- the bot busy and starts its orders. key is the match's key in xi.pankration.matches.
+xi.pankration.onBotMatchStart = function(key, match, opponent, side)
+    side = side or 'foe'
     if not opponent.trainerId then
         return
     end
 
-    match.bot =
+    match.bots       = match.bots or {}
+    match.bots[side] =
     {
         id         = opponent.trainerId,
         name       = opponent.trainerName,
@@ -437,15 +504,16 @@ xi.pankration.onBotMatchStart = function(playerId, match, opponent)
         discipline = opponent.discipline or 0,
         orders     = 0,
     }
+    xi.pankration.botBusy[opponent.trainerId] = key
 
-    local foe = GetMobByID(match.foeId)
-    if not foe then
+    local mob = GetMobByID(sideMobId(match, side))
+    if not mob then
         return
     end
 
     local serial = match.serial
     local function loop(self)
-        local current = xi.pankration.matches[playerId]
+        local current = xi.pankration.matches[key]
         if
             not current or
             current.serial ~= serial or
@@ -455,11 +523,11 @@ xi.pankration.onBotMatchStart = function(playerId, match, opponent)
             return
         end
 
-        xi.pankration.botOrderTurn(playerId, current)
+        xi.pankration.botOrderTurn(key, current, side)
         self:timer(xi.pankration.ORDER_SECONDS * 1000, loop)
     end
 
-    foe:timer(xi.pankration.ORDER_SECONDS * 1000, loop)
+    mob:timer(xi.pankration.ORDER_SECONDS * 1000, loop)
 end
 
 -----------------------------------
@@ -501,24 +569,17 @@ xi.pankration.botSkillToLearn = function(mon)
     return choices[math.randomInt(1, #choices)]
 end
 
--- pankration_match calls this when a match with a bot trainer ends (result is yours). The bot's monster gains
--- experience, skill levels, discipline and its record. Returns the bot's monster afterwards, or nil.
-xi.pankration.onBotMatchEnd = function(match, result, player)
-    local bot = match.bot
-    local mon = bot and xi.pankration.botMonster(bot.id)
+-- A bot's monster after a match: experience and levels, skill levels, discipline if its bot gave orders, a new skill
+-- now and then on a new level, and its record. winNews is told to the server on a win. Returns the monster, or nil.
+xi.pankration.growBotMonster = function(bot, myLevel, theirLevel, result, winNews)
+    xi.pankration.botBusy[bot.id] = nil
+    local mon = xi.pankration.botMonster(bot.id)
     if not mon then
         return nil
     end
 
-    local results   = xi.pankration.result
-    local botResult = results.DRAW
-    if result == results.WIN then
-        botResult = results.LOSS
-    elseif result == results.LOSS then
-        botResult = results.WIN
-    end
-
-    local gained = xi.pankration.matchExp(match.foeLevel, match.allyLevel, botResult)
+    local results = xi.pankration.result
+    local gained  = xi.pankration.matchExp(myLevel, theirLevel, result)
     local levels
     mon.level, mon.exp, levels = xi.pankration.gainExp(mon.level, mon.exp, gained)
 
@@ -544,15 +605,40 @@ xi.pankration.onBotMatchEnd = function(match, result, player)
         mon.discipline = math.min(xi.pankration.MAX_DISCIPLINE, mon.discipline + xi.pankration.DISCIPLINE_PER_MATCH)
     end
 
-    if botResult == results.WIN then
+    if result == results.WIN then
         mon.wins = mon.wins + 1
-        tellNews(bot.id, string.format('won a Pankration match against %s\'s %s', player and player:getName() or 'a trainer', match.allyName))
-    elseif botResult == results.LOSS then
+        if winNews then
+            tellNews(bot.id, winNews)
+        end
+    elseif result == results.LOSS then
         mon.losses = mon.losses + 1
     end
 
     xi.pankration.saveBotMonster(bot.id, mon)
     return mon
+end
+
+-- The result for the other side: a win is the other's loss.
+xi.pankration.otherResult = function(result)
+    local results = xi.pankration.result
+    if result == results.WIN then
+        return results.LOSS
+    elseif result == results.LOSS then
+        return results.WIN
+    end
+
+    return results.DRAW
+end
+
+-- pankration_match calls this when your match ends (result is yours). With a bot trainer, its monster grows.
+xi.pankration.onBotMatchEnd = function(match, result, player)
+    local bot = match.bots and match.bots.foe
+    if not bot then
+        return nil
+    end
+
+    local news = string.format('won a Pankration match against %s\'s %s', player and player:getName() or 'a trainer', match.allyName)
+    return xi.pankration.growBotMonster(bot, match.foeLevel, match.allyLevel, xi.pankration.otherResult(result), news)
 end
 
 -----------------------------------

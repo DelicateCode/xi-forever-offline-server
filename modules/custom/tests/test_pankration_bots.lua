@@ -54,7 +54,7 @@ package.preload['modules/module_utils'] = function()
 end
 
 -- The folder's files, in the order the module loader reads them.
-for _, file in ipairs({ 'pankration_bots', 'pankration_data', 'pankration_door', 'pankration_match', 'pankration_orders', 'pankration_pools', 'pankration_reflectors', 'pankration_skills', 'pankration_zandjarl' }) do
+for _, file in ipairs({ 'pankration_bots', 'pankration_data', 'pankration_door', 'pankration_exhibition', 'pankration_match', 'pankration_orders', 'pankration_pools', 'pankration_reflectors', 'pankration_skills', 'pankration_zandjarl' }) do
     if file ~= 'pankration_door' then
         dofile(string.format('%s/modules/pankration/lua/%s.lua', SERVER, file))
     end
@@ -129,7 +129,9 @@ GetPlayerByID = function(id) return online[id] end
 local zone = {
     queryEntitiesByName = function(_, name) return name == 'Pit_Monster' and slotList or {} end,
     findClosestNavPoint = function() return nil end,
+    getPlayers = function() return {} end,
 }
+GetZone = function(id) return id == COLOSSEUM and zone or nil end
 
 local function newItem(id, data)
     local item = { id = id, data = data or {} }
@@ -423,7 +425,7 @@ check(xi.pankration.botMonster(ayame.id).poolId == 18, 'a bot keeps one monster'
 -----------------------------------
 local p = newPlayer(monster(20))
 local match, ally, foe = startMatch(p, { 0, 1, 1, 1, 7, 7 })
-check(match.bot == nil and foe.level == 20 and not p.lines[#p.lines]:find('\'s'), 'no bot near level 20: the computer\'s monster, as before')
+check(match.bots == nil and foe.level == 20 and not p.lines[#p.lines]:find('\'s'), 'no bot near level 20: the computer\'s monster, as before')
 foe:die()
 call(KAHEEMA .. '.onTrigger', p, npc)
 
@@ -442,7 +444,7 @@ xi.pankration.saveBotMonster(ayame.id, mon)
 
 p.lines = {}
 match, ally, foe = startMatch(p, { 1 })
-check(match.bot and match.bot.id == ayame.id and match.bot.name == 'Ayame' and match.bot.style.name == 'hunter', 'Ayame\'s monster takes the other side')
+check(match.bots and match.bots.foe and match.bots.foe.id == ayame.id and match.bots.foe.name == 'Ayame' and match.bots.foe.style.name == 'hunter', 'Ayame\'s monster takes the other side')
 check(foe.level == 21 and foe.name == xi.pankration.botMonsterName(mon), 'her monster at its level, with its name')
 check(p.lines[#p.lines]:find('against Ayame\'s ' .. xi.pankration.botMonsterName(mon) .. ' %(level 21%)'), 'the start line names the trainer: ' .. tostring(p.lines[#p.lines]))
 check(match.brains.foe.temperament == 12 and match.brains.foe.aggressiveness == 14, 'her monster fights with its own temperament')
@@ -465,7 +467,7 @@ local brain = match.brains.foe
 p.said = {}
 check(botTurn({ 61 }) and #p.said == 0, 'no order this time (a hunter gives one 60% of the time), and the bot waits for the next turn')
 check(botTurn({ 60, 16, 2, 2, 1 }) and p.said[#p.said] == '"Show no mercy!!!"' and brain.aggroPush == 1, 'a hunter presses the attack, and its monster obeys')
-check(match.bot.orders == 1, 'the order is counted')
+check(match.bots.foe.orders == 1, 'the order is counted')
 check(botTurn({ 1, 16, 1, 1, 1 }) and p.said[#p.said] == '"Less thinking, more striking!"' and brain.temperPush == 0.5 and brain.aggroPush == 1, 'or goes wild')
 foe.hpp = 20
 check(botTurn({ 1, 16, 2, 1 }) and p.said[#p.said] == '"Back off a bit!"' and brain.aggroPush == -0.5, 'with its monster hurt, it holds back')
@@ -474,7 +476,7 @@ ally.hpp = 20
 check(botTurn({ 1, 16, 1, 100 }) and p.said[#p.said] == '"Give \'em a little more bite!"' and brain.aggroPush == -0.5, 'with yours hurt, it presses, but its monster ignores it')
 ally.hpp = 100
 check(botTurn({ 1, 15, 1 }) and p.said[#p.said] == '"You\'re on your own!"' and brain.temperPush == 0 and brain.aggroPush == 0, 'sometimes it lets its monster fight its own way')
-check(match.bot.orders == 5, 'every order given counts, obeyed or not')
+check(match.bots.foe.orders == 5, 'every order given counts, obeyed or not')
 
 -----------------------------------
 -- After the match

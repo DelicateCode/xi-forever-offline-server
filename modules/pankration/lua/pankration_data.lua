@@ -96,6 +96,30 @@ xi.pankration.cages =
     },
 }
 
+-- Phase 5 part 2: the cages where two bot trainers' monsters fight each other while you're in the Colosseum
+-- (pankration_exhibition.lua). Retail ran exhibitions in Annihilation, Bloodlust and Carnage, and Diablo held the
+-- tournaments. Which of the four cages is which is a guess: Annihilation is your match's cage (north-west), Bloodlust
+-- the south-west one and Carnage the north-east one. Each has its own key here, so moving one is one line.
+xi.pankration.exhibitionCages =
+{
+    bloodlust =
+    {
+        name     = 'Bloodlust',
+        platform = { -554.0, -5.6, -43.0, 128 },
+        centre   = { -568.0, -2.0, -40.0 },
+        ally     = { -568.0, -2.0, -34.0, 192 },
+        foe      = { -568.0, -2.0, -46.0,  64 },
+    },
+    carnage =
+    {
+        name     = 'Carnage',
+        platform = { -502.0, -5.6, 43.0, 0 },
+        centre   = { -488.0, -2.0, 40.0 },
+        ally     = { -488.0, -2.0, 46.0, 192 },
+        foe      = { -488.0, -2.0, 34.0,  64 },
+    },
+}
+
 -- Experience a result pays: the table row for the level gap, capped, halved for a draw.
 xi.pankration.matchExp = function(myLevel, theirLevel, result)
     local gap = theirLevel - myLevel
