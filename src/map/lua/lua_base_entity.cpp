@@ -19076,8 +19076,9 @@ void CLuaBaseEntity::setRespawnTime(const uint32 seconds) const
         }
     }
 
-    PMob->m_RespawnTime  = std::chrono::seconds(wait);
-    PMob->m_AllowRespawn = true;
+    PMob->m_RespawnTime        = std::chrono::seconds(wait);
+    PMob->m_AllowRespawn       = true;
+    PMob->m_RespawnSetByScript = true; // (2026-12-12) spawn_handler.cpp must not apply "Timed NM wait" a second time
 
     // If mob is not currently spawned, update its pending respawn time in SpawnHandler
     if (!PMob->PAI->IsSpawned() && PMob->loc.zone != nullptr)
