@@ -42,6 +42,7 @@
 #include "items.h"
 #include "lua/lua_base_entity.h"
 #include "lua/luautils.h"
+#include "utils/dropshare.h"
 #include "utils/hardcoreutils.h"
 #include "mob_spell_container.h"
 #include "mobskill.h"
@@ -1204,8 +1205,29 @@ void CMobEntity::DropItems(CCharEntity* PChar)
             }
 
             // Determine if this group should drop an item.
-            if (groupDropRate > 0 && (1 + xirand::GetRandomNumber(10000)) <= groupDropRate * hardcoreutils::rate(PChar, "map.DROP_RATE_MULTIPLIER"))
+            const double dropRateMultiplier = hardcoreutils::rate(PChar, "map.DROP_RATE_MULTIPLIER");
+            if (groupDropRate > 0 && (1 + xirand::GetRandomNumber(10000)) <= groupDropRate * dropRateMultiplier)
             {
+                // (XI: Forever Offline, 2026-12-12, Sethy) "Monster item drops" also reaches inside the group: every item but
+                // the most common has its weight times the setting (utils/dropshare.h). At 1 it is the game's own pick below.
+                if (dropRateMultiplier != 1.0 && dropRateMultiplier > 0.0 && group.Items.size() > 1)
+                {
+                    std::vector<uint16> weights;
+                    weights.reserve(group.Items.size());
+                    for (const DropItem_t& item : group.Items)
+                    {
+                        weights.push_back(item.DropRate);
+                    }
+
+                    const int picked = dropshare::pick(weights, dropRateMultiplier, xirand::GetRandomNumber<double>(0.0, 1.0));
+                    if (picked >= 0)
+                    {
+                        AddItemToPool(group.Items[static_cast<std::size_t>(picked)].ItemID);
+                    }
+
+                    return;
+                }
+
                 // Each item in the group is given its own weight range which is the previous value to the previous value + item.DropRate
                 // Such as 2 items with drop rates of 200 and 800 would be 0-199 and 200-999 respectively
                 uint16 previousRateValue = 0;
