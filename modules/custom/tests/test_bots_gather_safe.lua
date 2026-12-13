@@ -59,6 +59,34 @@ mobs = { mob('Poltergeist', 19, 45) }
 check(H.nodeRisk(zone, node, 13) == nil, 'a roamer up and about 45 yalms off: fine when choosing')
 check(H.nodeRisk(zone, node, 13, { watch = true }) ~= nil, '... the watch at its point: it leaves before it comes')
 
+-- (2026-12-12, the 17:32 session: Poltergeists Lv18-19 killed White Mages Lv20-21 at their points) a weak job alone
+-- (opts.cap, its /check rule alone): anything over easy prey near is unsafe
+local function checking(c) return { checkDifficulty = function() return c end } end
+mobs = { mob('Poltergeist', 18, 20) }
+check(H.nodeRisk(zone, node, 21) == nil, 'a Lv18 one near a Lv21: safe by the level rule')
+check(H.nodeRisk(zone, node, 21, { cap = 2, bot = checking(3) }) ~= nil, '... a White Mage alone (decent challenge for it): unsafe')
+check(H.nodeRisk(zone, node, 21, { cap = 2, bot = checking(2) }) == nil, '... easy prey for it: safe')
+check(H.nodeRisk(zone, node, 21, { cap = 2, bot = { checkDifficulty = function() error('x') end } }) ~= nil, '... no /check: 3 levels under counts')
+
+-- a gatherer killed at its work closes that zone's points for an hour (bots_craft.lua C.noteDeath / C.deathRisk)
+f = assert(io.open(root .. '/modules/custom/lua/bots_craft.lua', 'r'))
+local craft = f:read('*a')
+f:close()
+a = craft:find('C.DEATH_BLOCK = 60 * 60', 1, true)
+b = craft:find('local function safePoints', a, true)
+assert(a and b, 'deathRisk not found')
+local C, clock = {}, 1000
+assert((loadstring or load)('local C, now = ...\n' .. craft:sub(a, b - 1), '=death'))(C, function() return clock end)
+C.noteDeath(126, 21, 'Poltergeist', 18)
+check(C.deathRisk(126, 21) ~= nil, 'a Lv21 died in the zone: closed to a Lv21')
+check(C.deathRisk(126, 14) ~= nil, '... and to a Lv14')
+check(C.deathRisk(126, 22) == nil, '... open to a Lv22')
+check(C.deathRisk(115, 14) == nil, '... another zone stays open')
+C.noteDeath(116, 14, 'Poltergeist', 19)
+check(C.deathRisk(116, 19) ~= nil, 'killed by a Lv19: closed up to Lv19')
+clock = clock + 3601
+check(C.deathRisk(126, 14) == nil and C.deathRisk(116, 14) == nil, 'an hour later: open again')
+
 print(string.format('%d passed, %d failed', passed, failed))
 if failed > 0 then
     os.exit(1)
