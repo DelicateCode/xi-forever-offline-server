@@ -2813,6 +2813,8 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadRefreshEarlyEngine", []() -> int32 { return 1; });
         // (2026-12-08) Sneak Attack + Trick Attack before one weapon skill, normal attacks paused meanwhile (gambits_sata.h MayStack)
         ::lua.set_function("SquadSataStackEngine", []() -> int32 { return 1; });
+        // (2026-12-13) the target PARTY_FALLEN (a knocked out member for a Raise rule, squad_fallen_target.h)
+        ::lua.set_function("SquadFallenEngine", []() -> int32 { return 1; });
         // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
         ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
         // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat

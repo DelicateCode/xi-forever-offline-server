@@ -25,6 +25,7 @@
 #include "gambits_support.h"
 #include "squad_burst_pick.h"
 #include "squad_cond_subject.h"
+#include "squad_fallen_target.h"
 #include "squad_pact_rule.h"
 #include "squad_reaction.h"
 #include "squad_party_role.h"
@@ -193,7 +194,8 @@ static_assert(gambits::support::TargetSelf == static_cast<uint16_t>(G_TARGET::SE
               gambits::support::TargetMelee == static_cast<uint16_t>(G_TARGET::MELEE) && gambits::support::TargetRanged == static_cast<uint16_t>(G_TARGET::RANGED) &&
               gambits::support::TargetCaster == static_cast<uint16_t>(G_TARGET::CASTER) &&
               gambits::support::TargetPartyLowestHpp == static_cast<uint16_t>(G_TARGET::PARTY_LOWEST_HPP) &&
-              gambits::support::TargetHealer == static_cast<uint16_t>(G_TARGET::HEALER));
+              gambits::support::TargetHealer == static_cast<uint16_t>(G_TARGET::HEALER) &&
+              gambits::support::TargetPartyFallen == static_cast<uint16_t>(G_TARGET::PARTY_FALLEN));
 static_assert(gambits::support::ConditionStatus == static_cast<uint16_t>(G_CONDITION::STATUS) &&
               gambits::support::ConditionStatusFlag == static_cast<uint16_t>(G_CONDITION::STATUS_FLAG) &&
               gambits::support::ReactionMagic == static_cast<uint16_t>(G_REACTION::MA));
@@ -241,6 +243,16 @@ auto IsOutOfCombatGambit(const Gambit_t& gambit) -> bool
     return false;
 }
 
+// XI: Forever Offline (2026-12-13): a Raise rule (gambits_support.h IsFallenRule)
+auto IsFallenGambit(const Gambit_t& gambit) -> bool
+{
+    const auto magic = std::ranges::count_if(gambit.actions, [](const Action_t& action)
+                                             {
+                                                 return action.reaction == G_REACTION::MA;
+                                             });
+    return support::IsFallenRule(static_cast<uint16_t>(gambit.target_selector), static_cast<int>(gambit.actions.size()), static_cast<int>(magic));
+}
+
 auto IsSupportGambit(const Gambit_t& gambit) -> bool
 {
     bool anyStatus   = false;
@@ -274,7 +286,7 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
     const auto target  = static_cast<uint16_t>(gambit.target_selector);
     const auto actions = static_cast<int>(gambit.actions.size());
     // (2026-11-30, Discord Cove) an "Out of combat" rule may also use job abilities there (Phantom Roll): gambits_support.h
-    return support::IsSupportRule(target, anyStatus, actions, magic) || support::IsOutOfCombatRule(target, outOfCombat, actions, magic, abilities);
+    return support::IsFallenRule(target, actions, magic) || support::IsSupportRule(target, anyStatus, actions, magic) || support::IsOutOfCombatRule(target, outOfCombat, actions, magic, abilities);
 }
 
 // XI: Forever Offline (job expansion): a party role set for one character by the squad (local var SQUAD_ROLE: 1 tank,
@@ -423,6 +435,37 @@ auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gam
 
     // (2026-11-28) a squad Bard's buff songs reach kSquadSongReach (magic_aoe.lua widens them the same way)
     return reach::FromSpellData(static_cast<uint16_t>(PSpell->getValidTarget()), PSpell->getRange(), SquadSongRadius(POwner, PSpell));
+}
+
+// XI: Forever Offline (2026-12-13) the spell a Raise rule would cast now (its first spell, known before a target is chosen), or
+// nullptr: not a spell on the dead, or none it can cast now
+auto RuleRaiseSpell(CMobSpellContainer* spells, const Gambit_t& gambit) -> const CSpell*
+{
+    if (spells == nullptr || gambit.actions.empty() || gambit.actions.front().reaction != G_REACTION::MA)
+    {
+        return nullptr;
+    }
+
+    const auto&      action  = gambit.actions.front();
+    Maybe<xi::Spell> spellId = std::nullopt;
+    if (action.select == G_SELECT::SPECIFIC)
+    {
+        spellId = spells->GetAvailable(static_cast<xi::Spell>(action.select_arg));
+    }
+    else if (action.select == G_SELECT::HIGHEST)
+    {
+        spellId = spells->GetBestAvailable(static_cast<xi::SpellFamily>(action.select_arg));
+    }
+
+    const CSpell* PSpell = spellId.has_value() ? spell::GetSpell(spellId.value()) : nullptr;
+    return PSpell != nullptr && (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None ? PSpell : nullptr;
+}
+
+// ... and how far it reaches a fallen member: what CMagicState::CanCastSpell allows this caster
+auto RaiseReach(const CBattleEntity* POwner, const CBattleEntity* PFallen, const CSpell* PSpell) -> float
+{
+    const float range = battleutils::PlaysBySquadRules(POwner) ? reach::SquadSpellRange(PSpell->getRange()) : PSpell->getRange();
+    return range + POwner->modelHitboxSize + PFallen->modelHitboxSize;
 }
 
 static_assert(reach::TargetSelf == static_cast<uint16_t>(xi::TargetType::Self) && reach::TargetPlayerParty == static_cast<uint16_t>(xi::TargetType::PlayerParty) &&
@@ -710,7 +753,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         // (B3b) out of combat: the support rules only, in their written order. (F18) resting in a fight: the "Wake to act"
         // rules only, whatever kind they are
-        if (wakeOnly ? !IsWakeGambit(gambit) : (supportOnly && !IsSupportGambit(gambit)))
+        // (2026-12-13) a Raise rule too: a resting mate gets up for a fallen member (it stays seated when the spell cannot start)
+        if (wakeOnly ? !(IsWakeGambit(gambit) || IsFallenGambit(gambit)) : (supportOnly && !IsSupportGambit(gambit)))
         {
             continue;
         }
@@ -844,6 +888,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     });
                 // clang-format on
             }
+        }
+        else if (targetType == G_TARGET::PARTY_FALLEN)
+        {
+            potentialTargets = PickFallen(RuleRaiseSpell(Spells(), gambit));
         }
         else if (RoleBit(targetType) != 0 && (gambit.role_include != 0 || gambit.role_exclude != 0))
         {
@@ -1325,6 +1373,27 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else if (action.reaction == G_REACTION::MA)
             {
+                // XI: Forever Offline (2026-12-13) a Raise out of reach: the mate walks there first. The rules after this one wait, as
+                // after a cast (the rules before it had their turn); no walk: they go on.
+                if (gambit.target_selector == G_TARGET::PARTY_FALLEN)
+                {
+                    const CSpell* PRaise = resolvedSpells[i].has_value() ? spell::GetSpell(resolvedSpells[i].value()) : nullptr;
+                    if (PRaise == nullptr)
+                    {
+                        continue;
+                    }
+
+                    if (distance(POwner->loc.p, target->loc.p) > RaiseReach(POwner, target, PRaise))
+                    {
+                        if (controller->WalkToFallen(target, resolvedSpells[i].value()))
+                        {
+                            co_return;
+                        }
+
+                        continue;
+                    }
+                }
+
                 // Use the pre resolved spell if present, otherwise fall back
                 if (resolvedSpells[i].has_value())
                 {
@@ -1936,6 +2005,77 @@ auto CGambitsContainer::InRole(const CBattleEntity* PMember, uint8 bit) const ->
 
     // (2026-12-01) one role per main job, or the roles set for the member (several possible): squad_party_role.h
     return squad::partyrole::Has(squadRole(const_cast<CBattleEntity*>(PMember)), static_cast<uint8_t>(PMember->GetMJob()), bit);
+}
+
+// XI: Forever Offline (2026-12-13, squad_fallen_target.h) the fallen party members this spell can go on now: those it reaches
+// first, then those the caster can walk to, each in party order
+auto CGambitsContainer::PickFallen(const CSpell* PSpell) -> std::vector<CBattleEntity*>
+{
+    namespace sf = squad::fallen;
+    std::vector<CBattleEntity*> inReach;
+    std::vector<CBattleEntity*> toWalk;
+    if (PSpell == nullptr)
+    {
+        return inReach;
+    }
+
+    const uint32 now        = nowSeconds();
+    const auto   forTheDead = [](const CSpell* PCast)
+    {
+        return PCast != nullptr && (PCast->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None;
+    };
+
+    // (someone, a player included, is casting one on this member; or asked to in party chat: bots.lua claims the target)
+    const auto raiseComing = [&](const CBattleEntity* PFallen) -> bool
+    {
+        bool coming = PFallen->GetLocalVar("GAMBIT_CLAIM_UNTIL") > now && PFallen->GetLocalVar("GAMBIT_CLAIM_BY") != POwner->id &&
+                      PFallen->GetLocalVar("GAMBIT_CLAIM_FAMILY") == static_cast<uint32>(xi::SpellFamily::Raise);
+        Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                                     {
+                                         if (!coming && PMember != POwner && PMember->PAI->IsCurrentState<CMagicState>())
+                                         {
+                                             auto* PState = static_cast<CMagicState*>(PMember->PAI->GetCurrentState());
+                                             coming       = forTheDead(PState->GetSpell()) && PState->target().resolve() == PFallen;
+                                         }
+                                     });
+        return coming;
+    };
+
+    Master()->ForPartyWithTrusts([&](CBattleEntity* PMember)
+                                 {
+                                     if (PMember == POwner || !PMember->isDead())
+                                     {
+                                         return;
+                                     }
+
+                                     const auto* PChar = dynamic_cast<const CCharEntity*>(PMember);
+                                     const auto* PMob  = dynamic_cast<const CMobEntity*>(PMember);
+                                     sf::Facts   facts;
+                                     facts.dead         = true;
+                                     facts.sameZone     = PMember->loc.zone == POwner->loc.zone;
+                                     facts.raisable     = PChar != nullptr || (PMob != nullptr && (PMob->m_Behavior & xi::Behavior::Raisable) != xi::Behavior::None);
+                                     facts.raiseWaiting = PChar != nullptr && (PChar->m_hasRaise != 0 || PChar->m_hasTractor != 0);
+                                     facts.raiseComing  = raiseComing(PMember);
+                                     facts.otherWalks   = PMember->GetLocalVar("GAMBIT_FALLEN_UNTIL") > now && PMember->GetLocalVar("GAMBIT_FALLEN_BY") != POwner->id;
+                                     facts.leftAlone    = POwner->GetLocalVar("GAMBIT_RAISE_SKIP") == PMember->id && POwner->GetLocalVar("GAMBIT_RAISE_SKIP_UNTIL") > now;
+                                     facts.distance     = distance(POwner->loc.p, PMember->loc.p);
+                                     facts.castReach    = RaiseReach(POwner, PMember, PSpell);
+                                     facts.walkReach    = m_Host->FallenWalkReach();
+                                     switch (sf::Judge(facts))
+                                     {
+                                         case sf::Pick::InReach:
+                                             inReach.push_back(PMember);
+                                             break;
+                                         case sf::Pick::WalkTo:
+                                             toWalk.push_back(PMember);
+                                             break;
+                                         case sf::Pick::No:
+                                             break;
+                                     }
+                                 });
+
+    inReach.insert(inReach.end(), toWalk.begin(), toWalk.end());
+    return inReach;
 }
 
 auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool

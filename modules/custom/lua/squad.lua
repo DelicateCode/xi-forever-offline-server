@@ -406,6 +406,7 @@ local function usage(player)
     say(player, '!squad mount ride | wait - ride (the default): mates ride along on chocobos; wait: they wait and come back when you get off')
     say(player, '!squad idle on | off   - on (the default): while you stand still out of a fight, mates do an emote now and then and may sit down')
     say(player, '!squad order <slots, e.g. 3,1,2,4,5>   - who "call all" brings out first (and party order)   |   !squad order reset')
+    say(player, '!squad preset save <1-5> [name]   - keep the mates that are out, with their jobs   |   !squad preset call <1-5 or name>   |   !squad preset')
     say(player, '!squad camp rest on | off   - mates sit and rest at camp while the pull is out')
     say(player, '!squad camp wait on | off   - on: the puller waits while you rest or are low on MP (off, the default: it keeps pulling)')
     say(player, '!squad camp levels <low> <high> | reset   - monster levels the puller goes for, against yours (e.g. -10 0)')
@@ -7333,6 +7334,10 @@ end
 
 local function save(player, mate)
     SaveSquadMate(player:getID(), mate.slot, mate)
+    if xi.squad.quietSave then -- (a preset is being called: squad_presets.lua calls the mate again itself)
+        return
+    end
+
     say(player, 'Saved: ' .. describe(mate, player) .. '  (dismiss and call them again to apply)')
 end
 
@@ -7690,22 +7695,37 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if okSr and handledSr then return end
     end
     -- SQUAD_SEAM v2 end sr_command
+    -- (2026-12-13, Discord #suggestions) !squad preset ...: party presets (squad_presets.lua)
+    if action == 'preset' or action == 'presets' then
+        require('modules/custom/lua/squad_presets').command(player, squad, { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 },
+            { jobNames = jobNames, food = food })
+        return
+    end
+
     if action == 'panel' then
         -- For the in-game Squad panel addon, which reads these lines and hides them from the chat log:
         --   squadpanel:<slot>|<name>|<main job>|<main level>|<sub job or ->|<sub level>|<role>|<mode>|<1 if the mate is out now>|<switch mask>
         local rsCache = {} -- (the Rule Set store, read once for this answer)
+        -- (2026-12-13, Discord #suggestions, 18 squad slots; servermenu 1.75, cap3 panelpage) !squad panel <slots, "3,1,12">: the
+        -- menu's page. Every mate still gets its main line; the lines about jobs, weapon skills and settings (about nine for
+        -- each mate) are said for these slots only, and the Rules line also for every mate that is out. The answer begins with
+        -- squadpanel:page|<slots>: what is not said about another mate has not changed. Without slots: everything, as before.
+        local page, paged = xi.squad.panelPage(squad, arg1)
+        if page then
+            say(player, 'squadpanel:page|' .. page)
+        end
         for _, mate in ipairs(squad) do
             local main, sub, subLevel = levelsFor(mate, nil, player)
             local role, mode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
+            -- (2026-12-10, recruits) an enlisted mate is out as a character, not as a Trust (squad_recruits.lua)
+            local isOut = isSummoned(player, mate.id) or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))
+            local whole = paged.has[mate.slot] == true
             say(player, string.format('squadpanel:%d|%s|%s|%d|%s|%d|%s|%s|%d|%d', mate.slot, mate.name, jobNames[mate.mjob] or '???', main,
-                sub ~= 0 and jobNames[sub] or '-', subLevel, role, mode,
-                -- (2026-12-10, recruits) an enlisted mate is out as a character, not as a Trust (squad_recruits.lua)
-                (isSummoned(player, mate.id) or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))) and 1 or 0,
-                switchesOf(player, mate.id)))
+                sub ~= 0 and jobNames[sub] or '-', subLevel, role, mode, isOut and 1 or 0, switchesOf(player, mate.id)))
             -- (2026-11-23, Dugahst) jl|<slot>|<JOB>:<level>,...: each job's own level, for the Job and Sub lists
             -- (servermenu 1.26m shows "WHM (34)"); an older menu ignores the line
             local levels = {}
-            for job, info in pairs(mate.jobs or {}) do
+            for job, info in pairs(whole and mate.jobs or {}) do
                 if jobNames[job] and info and (info.level or 0) > 0 then
                     levels[#levels + 1] = string.format('%s:%d', jobNames[job], info.level)
                 end
@@ -7716,7 +7736,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
             -- (2026-11-27, Billy, Hasuko) fj|<slot>|<JOB>,...: a random squad mate's fated jobs (servermenu 1.38 offers only
             -- these in the Job and Sub lists); "-" when the random squad is off. An older menu ignores the line.
-            if xi.hardcore ~= nil and type(xi.hardcore.randomSquadJobs) == 'function' then
+            if whole and xi.hardcore ~= nil and type(xi.hardcore.randomSquadJobs) == 'function' then
                 local okFated, fated = pcall(xi.hardcore.randomSquadJobs, player, mate)
                 local names = {}
                 for _, job in ipairs(okFated and fated or {}) do
@@ -7728,6 +7748,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- next call, for the menu's "Rules" line (squad_rulesets.lua R.panelLine; servermenu 1.26n). An older menu
             -- ignores it; without squad_rulesets.lua nothing is said (the menu then shows no Rules line).
             pcall(function()
+                if not (whole or isOut) then
+                    return
+                end
+
                 local rsMod = require('modules/custom/lua/squad_rulesets')
                 rsCache.store = rsCache.store or rsMod.load()
                 say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, summonedMate(player, mate.id) or mateBody(player, mate.id), rsCache.store,
@@ -7823,7 +7847,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local pullLow, pullHigh, pullOwn = squadCampLevels(player)
         say(player, string.format('squadpanel:plvl|%d|%d|%d', pullLow, pullHigh, pullOwn and 1 or 0))
         pcall(function() say(player, SQUAD_CAMPX.fromLine(player)) end) -- (servermenu 1.59; an older menu ignores it)
-        for _, mate in ipairs(squad) do
+        for _, mate in ipairs(paged.list) do
             say(player, string.format('squadpanel:delay|%d|%d', mate.slot, SQUAD_DELAY.secs(player, mate.id, mate.mjob)))
         end
         -- (servermenu 1.12) cd|<slot>|<seconds before this mate can be called again>: a mate who is away waits that long; for a
@@ -7834,7 +7858,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 say(player, string.format('squadpanel:cd|%d|%d', mate.slot, left))
             end
         end
-        for _, mate in ipairs(squad) do
+        for _, mate in ipairs(paged.list) do
             local wsList = '-'
             for _, trust in ipairs(squadTrusts(player)) do
                 if trust:getLocalVar('SQUAD_ID') == mate.id and GetSquadWeaponSkills then
@@ -7934,7 +7958,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- with recslot| lines (servermenu 1.71: Release and Merits on the card, no Recruits list in the Bots tab)
             .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil) and ',recrow' or '')
             -- (2026-12-11, Squadmates V2 piece 3) bodymode = the Classic / New switch: !recruit body and the body| line
-            .. ((xi.recruits ~= nil and xi.recruits.bodyMode ~= nil) and ',bodymode' or ''))
+            .. ((xi.recruits ~= nil and xi.recruits.bodyMode ~= nil) and ',bodymode' or '')
+            -- (2026-12-13) panelpage = !squad panel <slots> and the page| line; presets1 = !squad preset and the preset| lines
+            -- (servermenu 1.75; with every word this line is 98 bytes of at most 150)
+            .. ',panelpage,presets1')
+        pcall(function()
+            require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
+        end)
         if xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil then
             pcall(xi.recruits.panel, player)
         end
@@ -8787,7 +8817,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local room = (xi.squad.MAX_ACTIVE or 5) + 1 - #player:getPartyWithTrusts() -- (a field, not MAX_ACTIVE: this function is at Lua's 60-upvalue limit)
             local index, home = 0, {}
             for _, mate in ipairs(orderedSquad(player, squad)) do
-                if not isSummoned(player, mate.id) then
+                if xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate) then
+                    -- (2026-12-13) out as a character already: it has its place in the party, so it takes none of the room that
+                    -- is left (it did, and mates after it in your order stayed home). Asked all the same: a fallen one rises.
+                    callWithCooldown(player, mate)
+                elseif not isSummoned(player, mate.id) then
                     if index >= room then
                         home[#home + 1] = mate.name
                     else
@@ -9837,6 +9871,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_CALLED_' .. mate.id, 0)
         player:setCharVar('SQUAD_CIPHER_' .. mate.id, 0) -- (2026-12-03) its Cipher look (squad_ciphers.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').clearJobSettings(player, mate.id) end) -- (2026-11-29) per job
+        pcall(function() require('modules/custom/lua/squad_presets').forget(player, mate.id) end) -- (2026-12-13) its place in your presets
         squadBlueSetPut(player, mate.id, nil)
         chatSend('DELETE', mate.name)
         DeleteSquadMate(charId, mate.slot)
@@ -10289,6 +10324,34 @@ do
 end
 
 xi.module.registerCommand('squad', commandObj)
+
+-- (2026-12-13) !squad for another file: squad_presets.lua calls, dismisses and changes mates by the same rules as you do
+xi.squad.command = function(player, ...)
+    return commandObj.onTrigger(player, ...)
+end
+
+-- (2026-12-13) !squad panel <slots>: -> the slots asked for that are yours ("3,1,12"; nil = no page: all of them), and those
+-- mates: { list = in squad order, has = { [slot] = true } }
+xi.squad.panelPage = function(squad, text)
+    local want, names, list, has = {}, {}, {}, {}
+    for slot in string.gmatch(tostring(text or ''), '%d+') do
+        want[tonumber(slot)] = true
+    end
+
+    for _, mate in ipairs(squad) do
+        if next(want) == nil or want[mate.slot] then
+            list[#list + 1] = mate
+            has[mate.slot] = true
+            names[#names + 1] = tostring(mate.slot)
+        end
+    end
+
+    if #list == 0 and next(want) ~= nil then -- (no such slots: the whole answer)
+        return xi.squad.panelPage(squad, nil)
+    end
+
+    return next(want) ~= nil and table.concat(names, ',') or nil, { list = list, has = has }
+end
 
 -----------------------------------
 -- !startergear: the basic level 1 gear for a job (the starter weapon and plain armor)
@@ -11004,7 +11067,10 @@ local function ruleAction(spec)
     elseif kind == 'pact' then
         -- (2026-11-30) a Blood Pact: the engine asks squad_summoner.lua (S.requestFromEngine) to have the avatar use it
         -- (BURST = "Burst pact": ability 0, the Summoner picks the window's element when the rule fires)
-        local id = spec[2] == 'BURST' and 0 or (xi.jobAbility and xi.jobAbility[spec[2]])
+        -- (2026-12-11) WEAK_ELEMENT / WEAK_PHYSICAL = "Weakness pact": ids no ability has (squad_summoner.lua S.WEAK_IDS)
+        local okW, smnW = pcall(require, 'modules/custom/lua/squad_summoner')
+        local weakId = okW and type(smnW) == 'table' and type(smnW.WEAK_IDS) == 'table' and smnW.WEAK_IDS[spec[2] or ''] or nil
+        local id = spec[2] == 'BURST' and 0 or weakId or (xi.jobAbility and xi.jobAbility[spec[2]])
         if id == nil or ai.r.PACT == nil or type(rawget(_G, 'SquadPactEngine')) ~= 'function' then
             print(string.format('[squad] Blood Pact %s needs a known pact and the updated map server - rule skipped', tostring(spec[2])))
             return nil
@@ -11104,6 +11170,11 @@ SQUAD_TWO_HOURS = { MIGHTY_STRIKES = true, HUNDRED_FISTS = true, BENEDICTION = t
     OVERDRIVE = true }
 
 local function applyRules(mob, rules, isSub)
+    local okEx, expander = pcall(require, 'modules/custom/lua/squad_rulesets')
+    if okEx and type(expander) == 'table' and type(expander.expandRules) == 'function' then
+        rules = expander.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+    end
+
     for _, rule in ipairs(rules) do
         local subTwoHour = isSub and type(rule) == 'table' and type(rule.action) == 'table' and rule.action[1] == 'ja'
             and SQUAD_TWO_HOURS[tostring(rule.action[2])]

@@ -113,10 +113,11 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- spell that removes one of the ailments ticked in NAME (a number 1-511, squad_smart.lua S.AILMENTS)
 local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
                        t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', -- (2026-12-12, cap shot1) x = shot: a ranged attack with the ammunition NAME (custom/v2/ammo.lua)
+                       k = 'sata', -- (2026-12-12, cap sata1) k = sata: Sneak + Trick Attack, then the weapon skill NAME (BEST or one by name)
                        x = 'shot' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
 local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
-                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', shot = 'x' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', shot = 'x', sata = 'k' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -537,7 +538,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w or x'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x or k'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -1458,6 +1459,27 @@ function G.capsMore2()
     -- (Squadmates V2, 2026-12-12) shot1: the action "Ranged attack with <ammunition>" (kind x; request aml lists the names)
     if type(v2) == 'table' and type(rawget(v2, 'ammo')) == 'table' and v2.ammo.ready() then
         words[#words + 1] = 'shot1'
+    end
+
+    -- (2026-12-12) sata1: the action "Sneak + Trick Attack, then weapon skill" (kind k)
+    local R = rulesets()
+    if R and type(R.sataReady) == 'function' and R.sataReady() then
+        words[#words + 1] = 'sata1'
+    end
+
+    -- (2026-12-13) fallen1: the target PARTY_FALLEN (a knocked out member, for a Raise). Not in the target list of "cat" / "catm":
+    -- an older editor would offer it without knowing it; the one that knows this word adds it itself
+    if R and type(R.fallenReady) == 'function' and R.fallenReady() then
+        words[#words + 1] = 'fallen1'
+    end
+
+    -- (2026-12-11, Discord thecursedcometh / Jaymz) pact3: the pact names WEAK_PHYSICAL / WEAK_ELEMENT ("Weakness pact": the
+    -- enemy's weakness decides, squad_summoner.lua S.rulePact)
+    if R and type(R.pactReady) == 'function' and R.pactReady() then
+        local okW, smnW = pcall(require, 'modules/custom/lua/squad_summoner')
+        if okW and type(smnW) == 'table' and type(smnW.WEAK_IDS) == 'table' then
+            words[#words + 1] = 'pact3'
+        end
     end
 
     return #words > 0 and table.concat(words, ',') or '-'

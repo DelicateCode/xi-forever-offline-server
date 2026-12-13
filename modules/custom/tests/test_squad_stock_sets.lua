@@ -56,7 +56,7 @@ for _, e in ipairs({ 'SquadCondSubjectEngine', 'SquadEcosystemEngine', 'SquadNot
                      'SquadRoleNotEngine', 'SquadLogicEngine', 'SquadRoleFilterEngine', 'SquadCorEngine', 'SquadPactEngine',
                      'SquadItemEngine', 'SquadAlsoOocEngine', 'SquadStatusTierEngine', 'SquadJobExpansionEngine',
                      'SquadDmgTakeEngine', 'SquadFeedbackEngine', 'SquadPartyCountHp', 'SquadGambitsBatchEngine',
-                     'SquadWsRuleEngine', 'SquadPetRuleEngine', 'SquadWsOnlyRulesEngine' }) do
+                     'SquadWsRuleEngine', 'SquadPetRuleEngine', 'SquadWsOnlyRulesEngine', 'SquadFallenEngine' }) do
     _G[e] = function() return 1 end
 end
 SquadOwnerMerit = function() return 0 end
@@ -773,6 +773,115 @@ do
     check(plain[1] == ai.r.RATTACK and plain[3] == 0, 'a plain ranged attack: no ammunition named')
     SquadAmmoEngine = nil
     check(build and build({ 'shot', 'SLEEP_BOLT' }) == nil, 'shot: an older map server leaves the rule out')
+end
+
+-- ---------------------------------------------------------------- (2026-12-12) Sneak + Trick Attack, then a weapon skill, as one rule
+do
+    local had = { SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine }
+    SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine = function() return 1 end, function() return 1 end, function() return 1 end
+    local rule = { id = 'r1', on = true, target = 'SELF', cond = { 'TP_GTE', 1000 }, action = { 'sata', 'BEST' }, retry = 5 }
+    local other = { id = 'r2', on = true, target = 'SELF', cond = { 'TP_GTE', 1500 }, action = { 'ws', 'BEST' } }
+    local function why(r) return table.concat(R.ruleProblems(r), '; ') end
+    check(why(rule) == '', 'sata: the plain rule is accepted ' .. why(rule))
+    check(why({ target = 'TARGET', cond = { 'TP_GTE', 1000 }, action = { 'sata', 'BEST' } }):find('SELF', 1, true) ~= nil, 'sata: on itself only')
+    check(why({ target = 'SELF', cond = { 'STATUS', 'SNEAK_ATTACK' }, action = { 'sata', 'BEST' } }):find('leave out', 1, true) ~= nil, 'sata: a condition about Sneak Attack is refused')
+    check(why({ target = 'SELF', cond = { 'TP_GTE', 1000 }, action = { 'sata' } }) ~= '', 'sata: needs a weapon skill')
+    SquadSataStackEngine = nil
+    check(why(rule):find('map server', 1, true) ~= nil and R.unusableReason(rule, { job = 6, level = 75 }) ~= nil, 'sata: an older map server says so and leaves it out')
+    SquadSataStackEngine = function() return 1 end
+    check(R.unusableReason(rule, { job = 6, level = 75 }) == nil, 'sata: usable')
+
+    local plainList = { other }
+    check(R.expandRules(plainList) == plainList, 'a set without it: the very same list')
+    local three = R.expandRules({ rule, other })
+    check(#three == 4 and three[1].action[2] == 'TRICK_ATTACK' and three[2].action[2] == 'SNEAK_ATTACK' and three[3].action[1] == 'ws' and three[4] == other,
+          'written out in its place: Trick, Sneak, weapon skill, then the next rule')
+    check(#three[1].conds == 4 and three[1].conds[4][1] == 'NOT_SC_AVAILABLE' and #three[2].conds == 3 and #three[3].conds == 1
+          and three[1].retry == nil and three[3].retry == 5 and rule.conds == nil and #rule.cond == 2, 'each with its own conditions; the saved rule is untouched')
+    check(#R.expandRules({ { on = false, target = 'SELF', cond = { 'ALWAYS' }, action = { 'sata', 'BEST' } } }) == 0, 'a rule that is off adds nothing')
+    local ored = R.expandRules({ { target = 'SELF', conds = { { 'TP_GTE', 2000 }, { 'HPP_LT', 50, orPrev = true } }, action = { 'sata', 'BEST' } } })
+    check(ored[2].conds[2].orPrev == true and ored[2].conds[3][1] == 'TP_GTE' and ored[2].conds[3].orPrev == nil, 'after an "or" group the added conditions are joined by "and"')
+
+    -- put on real mates: a Thief, a Warrior / Thief, a Warrior without it
+    local J = require('modules/custom/lua/squad_jobs')
+    local function put(...)
+        local m = call(...)
+        m.gambits = {}
+        for _, key in ipairs({ 'SQUAD_SATA_MANAGED', 'SQUAD_SATA_WSHOLD', 'SQUAD_WS_RULES' }) do m:setLocalVar(key, 0) end
+        H.setLevel(m:getMainLvl())
+        H.applyRules(m, { rule }, false)
+        J.analyse(m, { rule })
+        local wsRows = 0
+        for _, g in ipairs(m.gambits) do wsRows = wsRows + (g.action[1] == ai.r.WS and 1 or 0) end
+        return m, jaCount(m, 'SNEAK_ATTACK'), jaCount(m, 'TRICK_ATTACK'), wsRows
+    end
+
+    local m, sa, ta, ws = put('THF', 75)
+    check(sa == 1 and ta == 1 and ws == 1 and #m.gambits == 3 and m:getLocalVar('SQUAD_WS_RULES') == 1, 'a Thief 75: three rows, one weapon skill rule counted')
+    check(m:getLocalVar('SQUAD_SATA_MANAGED') == 1 and m:getLocalVar('SQUAD_SATA_WSHOLD') == 1, 'paired with the weapon skill')
+    m, sa, ta, ws = put('THF', 20)
+    check(sa == 1 and ta == 0 and ws == 1, 'a Thief 20: no Trick Attack yet')
+    m, sa, ta, ws = put('THF', 10)
+    check(sa == 0 and ta == 0 and ws == 1, 'a Thief 10: the weapon skill alone')
+    m, sa, ta, ws = put('WAR', 75)
+    check(sa == 0 and ta == 0 and ws == 1 and m:getLocalVar('SQUAD_SATA_MANAGED') == 0, 'no Thief at all: the weapon skill alone, nothing managed')
+
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local wire = G.encodeRule(rule, 1)
+    local back, whyNot = G.decodeRule(wire or '', 1)
+    check(back ~= nil and back.action[1] == 'sata' and back.action[2] == 'BEST', 'sata: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(whyNot))
+    check(G.capsMore2():find('sata1', 1, true) ~= nil, 'the editor is told (sata1)')
+    SquadSataStackEngine = nil
+    check(G.capsMore2():find('sata1', 1, true) == nil, 'not told by an older map server')
+    SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine = had[1], had[2], had[3]
+end
+
+-- ---------------------------------------------------------------- (2026-12-13) a Raise for a fallen party member
+do
+    local function rule(action, target) return { id = 'r1', on = true, target = target or 'PARTY_FALLEN', cond = { 'ALWAYS' }, action = action } end
+    local function why(r) return table.concat(R.ruleProblems(r), '; ') end
+    check(ai.t.PARTY_FALLEN == 17, 'fallen: the engine\'s number (gambits_container.h G_TARGET::PARTY_FALLEN)')
+    for _, a in ipairs({ { 'family', 'RAISE' }, { 'spell', 'RAISE' }, { 'spell', 'RAISE_II' }, { 'spell', 'RAISE_III' }, { 'spell', 'ARISE' } }) do
+        check(why(rule(a)) == '', 'fallen: ' .. a[1] .. ' ' .. a[2] .. ' is accepted ' .. why(rule(a)))
+    end
+
+    for _, a in ipairs({ { 'family', 'CURE' }, { 'spell', 'TRACTOR' }, { 'ja', 'BENEDICTION' }, { 'nuke' } }) do
+        check(why(rule(a)):find('is for a Raise', 1, true) ~= nil, 'fallen: ' .. (a[2] or a[1]) .. ' is refused')
+    end
+
+    check(why(rule({ 'family', 'RAISE' }, 'PARTY')) == '', 'a Raise on the living is still saved as before (the editor warns)')
+    for job, after in pairs({ WHM = 75, RDM = 50 }) do
+        local rows, at = data.sets[job].rules, nil
+        for i, r in ipairs(rows) do at = r.target == 'PARTY_FALLEN' and i or at end
+        check(at ~= nil and rows[at].action[2] == 'RAISE' and rows[at].cond[1] == 'OUT_OF_COMBAT' and rows[at - 1].action[2] == 'CURE' and rows[at - 1].cond[2] == after,
+              'Stock ' .. job .. ': Raise after the fight, right below its cures')
+    end
+
+    for _, job in ipairs(JOBS) do
+        if job ~= 'WHM' and job ~= 'RDM' then
+            for _, r in ipairs(data.sets[job].rules) do check(r.target ~= 'PARTY_FALLEN', 'Stock ' .. job .. ': no Raise row') end
+        end
+    end
+
+    local full = #R.stockSet('WHM').rules
+    local mate = { job = 3, level = 75, subJob = 4, subLevel = 37 }
+    check(R.unusableReason(rule({ 'family', 'RAISE' }), mate) == nil, 'fallen: usable')
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local wire = G.encodeRule(rule({ 'family', 'RAISE' }), 1)
+    local back, whyNot = G.decodeRule(wire or '', 1)
+    check(back ~= nil and back.target == 'PARTY_FALLEN' and back.action[2] == 'RAISE', 'fallen: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(whyNot))
+    check(G.capsMore2():find('fallen1', 1, true) ~= nil, 'the editor is told (fallen1)')
+    local m = call('WHM', 75)
+    local row = nil
+    for _, g in ipairs(m.gambits) do row = g.target == ai.t.PARTY_FALLEN and g or row end
+    check(row ~= nil and row.action[1] == ai.r.MA and row.action[2] == ai.s.HIGHEST and row.action[3] == xi.magic.spellFamily.RAISE, 'a White Mage gets the rule on its body')
+
+    local had = SquadFallenEngine
+    SquadFallenEngine = nil
+    check(why(rule({ 'family', 'RAISE' })):find('map server', 1, true) ~= nil and R.unusableReason(rule({ 'family', 'RAISE' }), mate) ~= nil, 'an older map server says so')
+    check(#R.stockSet('WHM').rules == full - 1, 'an older map server: the Stock White Mage loses only that row')
+    check(G.capsMore2():find('fallen1', 1, true) == nil, 'not told by an older map server')
+    SquadFallenEngine = had
 end
 
 if REPORT then

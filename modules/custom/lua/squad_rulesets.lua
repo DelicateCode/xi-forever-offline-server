@@ -67,7 +67,8 @@ R.JOB_IDS =
 -- { 'cleanse', mask }: the spell that removes one of the ticked ailments the target has (squad_smart.lua S.AILMENTS:
 -- 1 Petrification, 2 Sleep, 4 Silence, 8 Paralysis, 16 Doom / Curse, 32 Blindness, 64 Poison, 128 Disease, 256 the rest
 -- by Erase). Both need R.smartReady's map server.
-local ACTION_KINDS = { shot = true, -- (2026-12-12) { 'shot', NAME }: a ranged attack with that ammunition (custom/v2/ammo.lua)
+local ACTION_KINDS = { sata = true, -- (2026-12-12) { 'sata', NAME }: Sneak + Trick Attack, then that weapon skill (R.expandRules)
+                       shot = true, -- (2026-12-12) { 'shot', NAME }: a ranged attack with that ammunition (custom/v2/ammo.lua)
                        spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
                        pact = true, enweak = false, item = true, pet = true, ws = true, curefit = false, cleanse = 'mask',
                        erase = 'emask' } -- (2026-12-10) erase = { 'erase', mask }: Erase for the ticked erasable effects (squad_smart.lua S.ERASABLES, 1-32767)
@@ -238,6 +239,107 @@ function R.wsProblem(name, target)
     end
 
     return nil
+end
+
+-- (2026-12-12, the owner: "an exception just for SATA") sata = { 'sata', NAME }: Sneak Attack and Trick Attack, then the
+-- weapon skill NAME (BEST or one by name), as one rule. R.expandRules writes it out as the three rows the engine pairs
+-- (gambits_sata.h). true when xi_map can use both before one weapon skill (squad.cpp registers SquadSataStackEngine).
+local SATA = { SNEAK_ATTACK = true, TRICK_ATTACK = true }
+function R.sataReady()
+    return R.wsReady() and R.subjectReady() and type(rawget(_G, 'SquadSataStackEngine')) == 'function'
+end
+
+-- what is wrong with a sata rule, or nil. The action itself looks whether the two are on: a condition that asks for them would
+-- stop it halfway (the weapon skill waits for Sneak Attack, which waits for the weapon skill)
+function R.sataProblem(rule)
+    if not R.sataReady() then
+        return 'Sneak + Trick Attack with a weapon skill needs the updated map server (xi_map, 2026-12-08)'
+    elseif rule.target ~= 'SELF' then
+        return 'Sneak + Trick Attack with a weapon skill is the mate\'s own: its target must be SELF'
+    end
+
+    for _, c in ipairs(R.condList(rule)) do
+        if type(c) == 'table' and (c[1] == 'STATUS' or c[1] == 'NOT_STATUS') and SATA[c[2]] then
+            return 'leave out the condition about ' .. (c[2] == 'SNEAK_ATTACK' and 'Sneak' or 'Trick') .. ' Attack: the action looks for it itself'
+        end
+    end
+
+    return R.wsProblem(rule.action[2], rule.target)
+end
+
+-- (2026-12-13, Discord krazy "possible to make a raise gambit?") the target PARTY_FALLEN: a knocked out party member. Only for a
+-- Raise (the engine picks someone who has none waiting and nobody else is raising: squad_fallen_target.h). true when xi_map
+-- knows it (squad.cpp registers SquadFallenEngine).
+R.RAISE_SPELLS = { RAISE = true, RAISE_II = true, RAISE_III = true, ARISE = true }
+function R.fallenReady()
+    return type(rawget(_G, 'SquadFallenEngine')) == 'function'
+end
+
+function R.isRaise(action)
+    return type(action) == 'table' and (action[1] == 'family' and action[2] == 'RAISE' or action[1] == 'spell' and R.RAISE_SPELLS[action[2]] == true)
+end
+
+-- what is wrong with a rule for that target, or nil
+function R.fallenProblem(rule)
+    if not R.fallenReady() then
+        return 'the target PARTY_FALLEN needs the updated map server (xi_map, 2026-12-13)'
+    elseif not R.isRaise(rule.action) then
+        return 'the target PARTY_FALLEN is for a Raise: the action must be the spell family RAISE, or RAISE, RAISE_II, RAISE_III or ARISE'
+    end
+
+    return nil
+end
+
+-- The rules as the engine runs them: a sata rule becomes, in its place, Trick Attack, Sneak Attack and the weapon skill, each
+-- with the rule's own conditions. Every other rule is the same table; without a sata rule so is the list. An ability the mate
+-- does not have (no Thief, its level) is left out later, like any rule; the weapon skill goes without it. Trick Attack stands
+-- first because the LAST one asked for is prepared first (one request at a time): so Sneak Attack goes first and Trick Attack
+-- follows. Trick Attack is left out while a skillchain is on the enemy: there is time for one of the two before the close.
+function R.expandRules(rules)
+    local any = false
+    for _, rule in ipairs(type(rules) == 'table' and rules or {}) do
+        any = any or (type(rule) == 'table' and type(rule.action) == 'table' and rule.action[1] == 'sata')
+    end
+
+    if not any then
+        return rules
+    end
+
+    local out = {}
+    for _, rule in ipairs(rules) do
+        if type(rule) ~= 'table' or type(rule.action) ~= 'table' or rule.action[1] ~= 'sata' then
+            out[#out + 1] = rule
+        elseif rule.on ~= false then
+            local function row(action, more)
+                local copy = {}
+                for k, v in pairs(rule) do
+                    copy[k] = v
+                end
+
+                local conds = {}
+                for _, c in ipairs(R.condList(rule)) do
+                    conds[#conds + 1] = c
+                end
+
+                for _, c in ipairs(more) do
+                    conds[#conds + 1] = c
+                end
+
+                copy.cond, copy.cond2, copy.conds, copy.action = nil, nil, conds, action
+                if action[1] == 'ja' then
+                    copy.retry = nil -- (the rule's wait is the weapon skill's; the abilities have their recast)
+                end
+
+                out[#out + 1] = copy
+            end
+
+            row({ 'ja', 'TRICK_ATTACK' }, { { 'TP_GTE', 1000 }, { 'NOT_STATUS', 'TRICK_ATTACK' }, { 'NOT_SC_AVAILABLE', of = 'ENEMY' } })
+            row({ 'ja', 'SNEAK_ATTACK' }, { { 'TP_GTE', 1000 }, { 'NOT_STATUS', 'SNEAK_ATTACK' } })
+            row({ 'ws', rule.action[2] }, {})
+        end
+    end
+
+    return out
 end
 
 -- (F22 / F20 / F21 / F10 / F18) true when xi_map has the feedback batch's engine (squad.cpp registers SquadCondSubjectEngine)
@@ -590,6 +692,12 @@ function R.pactInfo(name)
     -- (2026-11-30) "Burst pact" (BURST): the magic pact of the window's element, on the enemy; from level 10 (the II pacts)
     if entry == nil and ok and type(S) == 'table' and S.BURST ~= nil and name == S.BURST then
         entry = { 'ANY', 'rage', 10, 'enemy' }
+    end
+
+    -- (2026-12-11) "Weakness pact (element)": a magic pact, from level 10; "(physical)": a Rage, from level 5 (Poison Nails:
+    -- Carbuncle is the only avatar below 10)
+    if entry == nil and ok and type(S) == 'table' and type(S.WEAK_IDS) == 'table' and S.WEAK_IDS[name or ''] then
+        entry = { 'ANY', 'rage', name == S.WEAK_ELEMENT and 10 or 5, 'enemy' }
     end
 
     return entry, ok and type(S) == 'table' and S or nil
@@ -1249,6 +1357,8 @@ function R.ruleProblems(rule)
         out[#out + 1] = 'the target ' .. rule.target .. ' needs the updated map server (xi_map, feedback batch)'
     elseif rule.target == 'HEALER' and not R.healerReady() then
         out[#out + 1] = 'the target HEALER needs the updated map server (xi_map, 2026-12-03)'
+    elseif rule.target == 'PARTY_FALLEN' then
+        out[#out + 1] = R.fallenProblem(rule)
     end
 
     local roleWhy = R.roleFilterProblem(rule)
@@ -1338,7 +1448,7 @@ function R.ruleProblems(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws|shot, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects } or { ranged|nuke|burst|gaweak|enweak|curefit }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws|shot|sata, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects } or { ranged|nuke|burst|gaweak|enweak|curefit }'
     elseif action[1] == 'pet' then
         problem = 'action pet needs a NAME'
         if isName(action[2]) then
@@ -1352,6 +1462,15 @@ function R.ruleProblems(rule)
         problem = 'action ws needs a NAME (BEST or a weapon skill)'
         if isName(action[2]) then
             problem = R.wsProblem(action[2], rule.target)
+        end
+
+        if problem then
+            out[#out + 1] = problem
+        end
+    elseif action[1] == 'sata' then
+        problem = 'action sata needs a NAME (BEST or a weapon skill)'
+        if isName(action[2]) then
+            problem = R.sataProblem(rule)
         end
 
         if problem then
@@ -1640,6 +1759,10 @@ function R.unusableReason(rule, m)
         return string.format('needs level %d', rule.level)
     end
 
+    if rule.target == 'PARTY_FALLEN' and not R.fallenReady() then
+        return 'a rule for a fallen party member needs the updated map server (xi_map)'
+    end
+
     local action = rule.action
     local kind, name = action[1], action[2]
     -- Spells: only the NAME is checked here. A known spell is not guaranteed to be castable by this mate at its level
@@ -1687,7 +1810,9 @@ function R.unusableReason(rule, m)
         elseif not R.petReady() then
             return 'pet commands need the updated map server (xi_map)'
         end
-    elseif kind == 'ws' then
+    elseif kind == 'sata' and not R.sataReady() then
+        return 'Sneak + Trick Attack with a weapon skill needs the updated map server (xi_map)'
+    elseif kind == 'ws' or kind == 'sata' then
         if not R.wsReady() then
             return 'weapon skill rules need the updated map server (xi_map)'
         elseif R.wsId(name) == nil then

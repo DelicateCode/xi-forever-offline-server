@@ -379,20 +379,27 @@ function R.sayFar(player, mate, spellName, spellId, target)
         spell = pretty(spellName), dist = okD and math.floor(dist + 0.5) or '?', reach = math.floor(reach + 0.5), why = why })
 end
 
--- G9: the first person of your party who is knocked out, in the same zone (a squad mate cannot be raised: it is called again)
+-- G9: the first person of your party who is knocked out, in the same zone
+-- (2026-12-11, the owner on DEV: "raise" while Testpld lay at 0 HP gave "Nobody is down") a fallen player first, as before;
+-- with none, the first fallen squad mate (a mate takes a Raise since 2026-11-28: "raise Testpld" worked, "raise" did not)
 local function firstFallen(player)
     local ok, party = pcall(function()
         return player:getPartyWithTrusts()
     end)
 
+    local mate = nil
     for _, member in pairs(ok and party or {}) do
-        local isPlayer = member:getObjType() == xi.objType.PC
-        if isPlayer and member:isDead() and member:getZoneID() == player:getZoneID() then
-            return member
+        local objType = member:getObjType()
+        if member:isDead() and member:getZoneID() == player:getZoneID() then
+            if objType == xi.objType.PC then
+                return member
+            elseif mate == nil and objType == xi.objType.TRUST then
+                mate = member
+            end
         end
     end
 
-    return nil
+    return mate
 end
 
 -----------------------------------

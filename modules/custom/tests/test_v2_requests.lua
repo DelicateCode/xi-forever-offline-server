@@ -271,6 +271,15 @@ for _, c in ipairs(casts) do early = early or (c.own and c.at < math.max(asked()
 check(#mira.used == 1 and #asked() == 1 and not early, 'a spell and a two-hour asked together: both before its own rules')
 world() say('2 hour') run(3)
 check(#mira.used == 1, '"2 hour" is the two-hour')
+for _, line in ipairs({ '2hr', '2 hr', '2-hour', '2hour', 'two hour', 'Two Hours', '2 hours', '2hours', '2hrs', '2 hrs', 'two hrs', 'two-hour', 'twohour', '2h',
+                        'two hour ability', '2hr ability', 'Mira two hours', 'use your 2 hour please' }) do
+    world() say(line) run(3)
+    check(#mira.used == (line:find('your') and 0 or 1), '"' .. line .. '" (Discord blitz)')
+end
+for _, line in ipairs({ 'give me 2 hours', 'i need two hours', 'back in 2 hours', '2 hours left', 'two hours ago', 'we have 2hrs' }) do
+    world() say(line) run(3)
+    check(#mira.used == 0, '"' .. line .. '" is a time: talk')
+end
 world() say('all 2hr') run(3)
 check(#mira.used == 1 and #sten.used == 1 and sten.used[1].id == 16, '"all 2hr": everyone who can')
 world() sten.fights = you say('provoke') run(3)

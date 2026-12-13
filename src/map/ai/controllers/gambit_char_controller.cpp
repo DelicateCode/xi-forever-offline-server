@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <ctime>
+#include <string_view>
 
 #include "ability.h"
 #include "ai/ai_container.h"
@@ -32,6 +33,7 @@
 #include "ai/helpers/gambits_host.h"
 #include "ai/helpers/gambits_reach.h"
 #include "ai/helpers/gambits_stepin.h"
+#include "ai/helpers/squad_fallen_target.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
@@ -454,6 +456,56 @@ public:
         }
 
         return StepInReach;
+    }
+
+    // XI: Forever Offline (2026-12-13) a bot with a leader walks to a fallen member for its Raise rule, in a fight too
+    auto FallenWalkReach() const -> float override
+    {
+        if (!IsBot() || m_PMaster == nullptr || m_PMaster == m_PChar)
+        {
+            return 0.0f;
+        }
+
+        return squad::fallen::WalkReach;
+    }
+
+    // bots.lua (xi.bots.raiseWalk) moves it while GAMBIT_RAISE_AT is fresh; GAMBIT_FALLEN_* on the fallen member keeps the other
+    // casters from walking there too. Only for a cast that would start there: everything but the reach is fine now.
+    auto WalkToFallen(CBattleEntity* PTarget, const xi::Spell spellid) -> bool override
+    {
+        namespace sf   = squad::fallen;
+        CSpell* PSpell = spell::GetSpell(spellid);
+        if (FallenWalkReach() <= 0.0f || PTarget == nullptr || PSpell == nullptr || !MayAct() || !m_PChar->PAI->CanChangeState() ||
+            !m_PChar->CanUseSpell(PSpell) || m_PChar->PRecastContainer->HasRecast(xi::RecastType::Magic, static_cast<xi::Recast>(spellid), 0s))
+        {
+            return false;
+        }
+
+        if (const char* cannot = SpellCannotStart(PSpell, PTarget); cannot != nullptr && std::string_view(cannot) != "out of reach")
+        {
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), cannot);
+            return false;
+        }
+
+        const auto now   = static_cast<uint32>(std::time(nullptr));
+        const auto since = sf::WalkSince(m_PChar->GetLocalVar("GAMBIT_RAISE_TO") == PTarget->id, m_PChar->GetLocalVar("GAMBIT_RAISE_AT"),
+                                         m_PChar->GetLocalVar("GAMBIT_RAISE_SINCE"), now);
+        if (sf::WalkTooLong(since, now))
+        {
+            m_PChar->SetLocalVar("GAMBIT_RAISE_TO", 0);
+            m_PChar->SetLocalVar("GAMBIT_RAISE_SKIP", PTarget->id);
+            m_PChar->SetLocalVar("GAMBIT_RAISE_SKIP_UNTIL", now + sf::LeaveSeconds);
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), "no way to the fallen member");
+            return false;
+        }
+
+        m_PChar->SetLocalVar("GAMBIT_RAISE_TO", PTarget->id);
+        m_PChar->SetLocalVar("GAMBIT_RAISE_AT", now);
+        m_PChar->SetLocalVar("GAMBIT_RAISE_SINCE", since);
+        PTarget->SetLocalVar("GAMBIT_FALLEN_BY", m_PChar->id);
+        PTarget->SetLocalVar("GAMBIT_FALLEN_UNTIL", now + sf::WalkClaim);
+        gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), "walking to the fallen member");
+        return true;
     }
 
 private:

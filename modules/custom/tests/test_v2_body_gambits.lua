@@ -101,6 +101,7 @@ local function bot(opts)
         spawned[#spawned + 1] = name
         self.pet = { name = name or tostring(petId), hpp = 100, target = nil }
         function self.pet:getName() return self.name end
+        function self.pet:isAlive() return self.hpp > 0 end
         function self.pet:getHPP() return self.hpp end
         function self.pet:getMaxHP() return 1000 end
         function self.pet:addHP() self.hpp = 100 end
@@ -261,6 +262,97 @@ do
     owner.engaged = false
 end
 
+-- ---------------------------------------------------------------- (2026-12-13) pacts chosen when the rule fires, and Auto after a pact
+do
+    local pact = GM.BOT_LISTENERS.SQUAD_PACT_REQUEST
+    local had = { xi.element, xi.mod, xi.data, xi.combat }
+    xi.element = { FIRE = 1, ICE = 2, WIND = 3, EARTH = 4, THUNDER = 5, WATER = 6, LIGHT = 7, DARK = 8 }
+    xi.mod = { SLASH_SDT = 49, PIERCE_SDT = 50, IMPACT_SDT = 51 }
+    xi.data = { element = { dataTable = {} } }
+    for name, id in pairs(xi.element) do
+        xi.mod[name .. '_RES_RANK'] = 190 + id
+        xi.data.element.dataTable[id] = { 0, 0, 0, 0, 0, 190 + id, 0, 0 }
+    end
+
+    local window = {}
+    xi.combat = { magicBurst = { getMagicBurstTier = function(_, element) return window[element] or 0 end } }
+    for i, name in ipairs({ 'FIRE_IV', 'STONE_IV', 'WATER_IV', 'AERO_IV', 'BLIZZARD_IV', 'THUNDER_IV' }) do
+        xi.jobAbility[name] = 600 + i
+    end
+
+    local function enemy(id, mods)
+        local e = target()
+        e.getID = function() return id end
+        e.getMod = function(_, m) return mods[m] or 0 end
+        return e
+    end
+
+    local crab = enemy(801, { [192] = -3, [195] = -3, [191] = -2, [196] = 2 }) -- (ice and lightning weakest)
+    local bird = enemy(802, { [xi.mod.PIERCE_SDT] = 2500 })
+    local plain = enemy(803, {})
+    local function summoner(choice)
+        owner.cv[S.choiceVar(CARD)] = choice
+        local b = bot({ card = CARD, engaged = true })
+        b.vars.GAMBIT_LEADER = owner:getID()
+        abilities = {}
+        return b
+    end
+
+    local b = summoner(S.NONE)
+    pact(b, crab, S.WEAK_IDS.WEAK_ELEMENT)
+    check(b.pet ~= nil and b.pet.name == 'SHIVA', 'weakness pact (element) on a crab: calls Shiva (' .. tostring(b.pet and b.pet.name) .. ')')
+    pact(b, crab, S.WEAK_IDS.WEAK_ELEMENT)
+    check(b.vars.SQUAD_PACT_ACCEPTED == 1 and abilities[1].ability == xi.jobAbility.BLIZZARD_IV, '... and uses Blizzard IV')
+
+    b = summoner(S.NONE)
+    pact(b, plain, S.WEAK_IDS.WEAK_PHYSICAL)
+    check(b.pet == nil and b.vars.SQUAD_PACT_ACCEPTED == 0, 'weakness pact (physical), no such weakness: nothing, the next rule goes')
+    pact(b, bird, S.WEAK_IDS.WEAK_PHYSICAL)
+    pact(b, bird, S.WEAK_IDS.WEAK_PHYSICAL)
+    check(#abilities == 1 and abilities[1].ability == xi.jobAbility.CLAW, '... a bird: Claw (the piercing Rage these stand-ins know)')
+
+    b = summoner(S.NONE)
+    pact(b, plain, 0)
+    check(b.pet == nil, 'burst pact with no window open: nothing')
+    window[xi.element.FIRE] = 1
+    pact(b, plain, 0)
+    pact(b, plain, 0)
+    check(b.pet ~= nil and b.pet.name == 'IFRIT' and abilities[1] and abilities[1].ability == xi.jobAbility.FIRE_IV, 'burst pact in a fire window: Ifrit, Fire IV')
+
+    b = summoner(S.NONE)
+    b.hasRecast = function() return true end
+    pact(b, crab, S.WEAK_IDS.WEAK_ELEMENT)
+    check(b.pet == nil and b.mp == 500, 'the pact is not ready: no avatar is called for it yet')
+
+    -- Auto: the avatar a rule borrowed goes back when a switch is allowed
+    b = summoner(0)
+    local st = {}
+    Pets.fight(b, st, crab)
+    check(b.pet.name == 'SHIVA', 'Auto on a crab: Shiva')
+    clock = clock + S.SWAP_SECONDS + 1
+    Pets.fight(b, st, crab)
+    pact(b, b, xi.jobAbility.AERIAL_ARMOR)
+    pact(b, b, xi.jobAbility.AERIAL_ARMOR)
+    check(b.pet.name == 'GARUDA' and b.vars.SQUAD_PACT_ACCEPTED == 1, '... a rule borrows Garuda')
+    clock = clock + 20
+    Pets.fight(b, st, crab)
+    check(b.pet.name == 'GARUDA', '... within the switch hold she stays')
+    clock = clock + S.SWAP_SECONDS
+    b.mp = 3
+    Pets.fight(b, st, crab)
+    check(b.pet.name == 'GARUDA', '... too little MP for the summon: not now')
+    b.mp = 500
+    Pets.fight(b, st, crab)
+    check(b.pet.name == 'SHIVA', '... then Shiva comes back in the same fight')
+    clock = clock + S.SWAP_SECONDS + 1
+    Pets.swapTo(b, 'RAMUH', true)
+    clock = clock + S.SWAP_SECONDS + 1
+    Pets.fight(b, st, crab)
+    check(b.pet.name == 'RAMUH', 'Auto, an avatar just as good is out: it stays')
+
+    owner.cv[S.choiceVar(CARD)] = nil
+    xi.element, xi.mod, xi.data, xi.combat = had[1], had[2], had[3], had[4]
+end
 -- ---------------------------------------------------------------- E: Reward
 do
     local b = bot({ job = xi.job.BST, level = 30, items = { item(4151), item(17017, 50), item(17016, 12) } })
