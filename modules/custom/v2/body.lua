@@ -259,8 +259,42 @@ B.share = function(calc, member, mob, data)
     return calc(member, mob, data)
 end
 
+-- (2026-12-13, Discord blitz) its place in an EXP chain. The game counts a chain on only when a kill gives the character exp
+-- (charutils AddExperiencePoints), and a body gets 0: it stayed at chain 1 (+20%, and the longest time limit) while its owner
+-- went on. So it is counted here, by the game's rules: a kill that starts a chain makes it 1, each one in time adds 1. The
+-- game still keeps the time limit (data.chainActive), from the window worked out here.
+B.chains = {}
+B.chainData = function(member, data)
+    local number = xi.v2.member.cardOf(member) and data.chainActive and B.chains[member:getID()] or nil
+    if not number then
+        return data
+    end
+
+    local own = {}
+    for key, value in pairs(data) do
+        own[key] = value
+    end
+
+    own.chainNumber = number
+    return own
+end
+
+B.chainCount = function(member, data, result)
+    if type(result) ~= 'table' or not xi.v2.member.cardOf(member) then
+        return
+    end
+
+    if result.chainActive then
+        B.chains[member:getID()] = math.max(tonumber(data.chainNumber) or 0, 1) + 1
+    elseif (tonumber(result.chainWindow) or 0) > 0 then
+        B.chains[member:getID()] = 1
+    end
+end
+
 m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
+    data = B.chainData(member, data)
     local result = B.share(super, member, mob, data)
+    B.chainCount(member, data, result)
     if type(result) ~= 'table' or (tonumber(result.exp) or 0) <= 0 then
         return result
     end
@@ -280,7 +314,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         kept[key] = value
     end
 
-    kept.exp = 0 -- (the record has it; the chain goes on as for any member)
+    kept.exp = 0 -- (the record has it; its place in the chain: B.chainCount)
     return kept
 end)
 

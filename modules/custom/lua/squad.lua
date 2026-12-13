@@ -18,7 +18,8 @@ if SQUAD_PRINT_RAW == nil then
             parts[i] = tostring((select(i, ...)))
         end
 
-        SQUAD_PRINT_RAW((table.concat(parts, '\t'):gsub('[{}]', '')))
+        -- (2026-12-13, Discord blitz) and a "%" is doubled: it was read as a placeholder ("early pull, ... (setting 50%)") and the line lost
+        SQUAD_PRINT_RAW((table.concat(parts, '\t'):gsub('[{}]', ''):gsub('%%', '%%%%')))
     end
 end
 -----------------------------------
@@ -4847,14 +4848,20 @@ function squadAutoEquip(player, mate, sync)
         rangeId = rangeInfo and rangeId or nil
     else
         -- (2026-11-27) locked arrows or bolts: only a bow or crossbow of the same kind (nothing that fits: Ranged stays as it is)
+        -- (2026-12-13, Discord Jaymz: Bibiki Seashell locked, a Kaman +1 put on) any locked ammunition: only what the game lets
+        -- you wear beside it (charutils.cpp EquipArmor: the same skill, and the same kind unless it is a bow). Beside stat
+        -- ammunition nothing that fits means an empty Ranged: the two would push each other off.
         local ammoLock = locked(3) and infoOf(saved[3]) or nil
-        local ammoSkill = ammoLock and (ammoLock.skill or 0) or 0
-        if ammoSkill == 25 or ammoSkill == 26 then
-            rangeId, rangeInfo = best(2, function(i) return (i.skill or 0) == ammoSkill end)
+        if ammoLock then
+            local ammoSkill, ammoKind = ammoLock.skill or 0, ammoLock.subskill or 0
+            rangeId, rangeInfo = best(2, function(i)
+                return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or (i.subskill or 0) == ammoKind)
+            end)
+            pick[2] = rangeId or (ammoSkill ~= 25 and ammoSkill ~= 26 and 0 or nil)
         else
             rangeId, rangeInfo = best(2)
+            pick[2] = rangeId
         end
-        pick[2] = rangeId
     end
 
     if rangeId and not locked(3) then
@@ -12392,14 +12399,23 @@ end
 -- (2026-12-12) a character on its way out to a monster nobody fights yet: must it give the pull up? Asked every second. 'far':
 -- it strayed past the pull range (a ledge, a wall, a long way round), that monster is left alone for two minutes. 'help': a
 -- monster came for the party at camp since it left (foesBase: the one of an early pull does not count). Both are campTick's
--- rules for a Trust puller. nil: carry on.
-xi.squad.campPullStop = function(player, puller, mob)
+-- rules for a Trust puller. nil: carry on. stuck (2026-12-13): it stands still on its way there (bots.lua pullStill): as 'far'.
+xi.squad.campPullStop = function(player, puller, mob, stuck)
     local c, now = camps[player:getID()], os.time()
     if c == nil or mob:isEngaged() then
         return nil
     end
 
     local away = campDistance(c, puller:getPos())
+    if stuck then
+        c.skip = c.skip or {}
+        c.skip[mob:getID()] = now + 120
+        c.state, c.targetEnt, c.nextPull = 'idle', nil, now + 3
+        campSay(player, puller, 'cant get to it, trying another one')
+        print(string.format('[squad] pull: %s still stands still, %.0f yalms from camp; %s is left alone for 2 minutes', puller:getName(), away, mob:getName()))
+        return 'stuck'
+    end
+
     if away > campRange(player) + 25 then
         c.skip = c.skip or {}
         c.skip[mob:getID()] = now + 120

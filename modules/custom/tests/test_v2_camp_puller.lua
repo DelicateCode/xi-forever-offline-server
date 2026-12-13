@@ -422,6 +422,65 @@ do
     check(turn(p, war, st), 'for two minutes')
 end
 
+section('a puller that stands still on its way out (2026-12-13, Discord blitz)')
+do
+    local clock, realTime = os.time(), os.time
+    os.time = function() return clock end
+    local function go(p, war, st, seconds, step)
+        local on = true
+        for _ = 1, seconds do
+            clock = clock + 1
+            war.x = war.x + (step or 0)
+            on = turn(p, war, st)
+        end
+        return on
+    end
+    local lines, rawPrint = {}, print
+    print = function(s) lines[#lines + 1] = s end
+    local p, c, war, _, st = out()
+    war.x = 5
+    check(turn(p, war, st), '(on its way)')
+    DID = {}
+    check(go(p, war, st, 7) and not did('BotStop'), '7 s on one spot: nothing yet')
+    check(go(p, war, st, 1) and did('BotStop') and DID[#DID]:find('BotFollow', 1, true), '8 s: it plans its way again and walks')
+    check(has(lines[#lines], 'stood still for 8 s at 5.0, 0.0, 0.0, 25 yalms from Goblin Thug'), 'the log says where: ' .. tostring(lines[#lines]))
+    DID = {}
+    check(go(p, war, st, 7) and not did('BotStop'), 'once, not every second')
+    check(not go(p, war, st, 1) and st.pull == nil and c.state == 'idle', '16 s: it gives this monster up')
+    check(has(p.printed[#p.printed], 'trying another one') and has(lines[#lines], 'left alone for 2 minutes'), 'it says so, and so does the log')
+    c.nextPull, war.x = 0, 0
+    check(not turn(p, war, st), 'that monster is left alone')
+
+    p, c, war, _, st = out()
+    check(go(p, war, st, 16, 5) and st.pull ~= nil and war.x == 80 and not did('BotStop'), 'walking, also away from the monster: never stuck')
+    p, c, war, _, st = out()
+    go(p, war, st, 10)
+    check(go(p, war, st, 3, 3) and go(p, war, st, 7) and st.pull ~= nil, 'it got going again: the count starts over')
+    p, c, war, _, st = out()
+    st.pull.prepTill, CASTING = clock + 30, true
+    check(go(p, war, st, 20) and st.pull ~= nil and not did('BotStop'), 'casting before the pull is not standing still')
+    CASTING = false
+    p, c, war, _, st = out()
+    pullable.target, FOES = war, {}
+    check(go(p, war, st, 20) and st.pull.phase == 'back', 'the way home is not counted')
+    os.time, print = realTime, rawPrint
+end
+
+section('a percent sign in a log line (2026-12-13, Discord blitz)')
+do
+    local h = assert(io.open(LUA_DIR .. '/squad.lua', 'rb'))
+    local s = h:read('*a'):gsub('\r\n', '\n')
+    h:close()
+    local a = assert(s:find('if SQUAD_PRINT_RAW == nil then', 1, true))
+    local b = assert(s:find('\n%-%-%-%-%-', a))
+    local got
+    local env = { print = function(x) got = x end, select = select, tostring = tostring, table = table }
+    setfenv(assert(loadstring(s:sub(a, b))), env)()
+    env.print('Colibri is at 50% (setting 50%) {x}')
+    check(got == 'Colibri is at 50%% (setting 50%%) x', 'doubled for the server, which reads the line as a template: ' .. tostring(got))
+    check(select(2, pcall(string.format, got)) == 'Colibri is at 50% (setting 50%) x', 'so the log shows it as written')
+end
+
 section('a monster that stops short of the camp is drawn in')
 do
     local p, c, war, _, st = out()

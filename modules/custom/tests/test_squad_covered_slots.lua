@@ -20,6 +20,7 @@ function squadWeaponType() return 0, 0 end
 function squadSubConflict() return nil end
 function squadCanDualWield() return false end
 function squadRaceFits() return true end -- (2026-11-30: the race check, tested in test_squad_race_gear.lua)
+function squadAutoAnimatorFits() return true end
 SQUAD_TWO_HANDED = {}
 xi = xi or {}; xi.squad = xi.squad or {} -- (2026-12-06: squad bags level 3 is off here)
 SQUAD_SHELVED_GEAR = {} -- (gear taken out of the game; none here)
@@ -54,5 +55,31 @@ check(e[5] == 100 and e[4] == nil, 'a locked robe: no hat is put on')
 -- a robe worn with a hat from before the fix: the hat comes off
 e = run({ [100] = item(40, BODY, HEAD), [200] = item(45, HEAD, 0) }, { [4] = 200, [5] = 100 })
 check(e[5] == 100 and e[4] == nil and SET[4] == 0, 'an old hat under a robe is taken off')
+
+-- (2026-12-13, Discord Jaymz) locked ammunition decides what Ranged may hold
+local RANGED, AMMO = 2 ^ 2, 2 ^ 3
+local function weapon(level, slot, skill, kind)
+    local w = item(level, slot, 0)
+    w.skill, w.subskill = skill, kind
+    return w
+end
+local things = { [1] = weapon(50, RANGED, 25, 0), [2] = weapon(1, AMMO, 0, 0), [3] = weapon(40, AMMO, 25, 0),
+    [4] = weapon(45, RANGED, 26, 1), [5] = weapon(30, RANGED, 26, 0), [6] = weapon(20, AMMO, 26, 0), [7] = weapon(10, RANGED, 25, 4) }
+e = run(things, { [3] = 2 }, 2 ^ 3)
+check(e[2] == nil and e[3] == 2, 'stat ammunition locked: no bow beside it')
+e = run(things, { [2] = 1, [3] = 2 }, 2 ^ 3)
+check(e[2] == nil and SET[2] == 0 and e[3] == 2, 'stat ammunition locked: the bow worn from before comes off')
+e = run(things, { [2] = 1, [3] = 2 }, 2 ^ 2 + 2 ^ 3)
+check(e[2] == 1 and e[3] == 2, 'both locked: both stay, your choice')
+e = run(things, { [3] = 3 }, 2 ^ 3)
+check(e[2] == 1 and e[3] == 3, 'arrows locked: the bow')
+e = run({ [3] = things[3], [7] = things[7] }, { [3] = 3 }, 2 ^ 3)
+check(e[2] == 7, 'arrows locked: a bow of the other kind too')
+e = run(things, { [3] = 6 }, 2 ^ 3)
+check(e[2] == 5, 'bolts locked: the crossbow, not the gun of a higher level')
+e = run({ [3] = things[3], [4] = things[4] }, { [2] = 4, [3] = 3 }, 2 ^ 3)
+check(e[2] == 4, 'arrows locked and no bow: Ranged stays as it is')
+e = run(things, {})
+check(e[2] == 1 and e[3] == 3, 'nothing locked: the best bow and its arrows, as before')
 io.write(string.format('passed %d, failed %d\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

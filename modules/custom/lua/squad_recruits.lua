@@ -1750,6 +1750,23 @@ R.handOver = function(id, bot, owner, r, gilSeen)
     return ok and (tonumber(gave) or 0) > 0
 end
 
+-- (2026-12-13, Discord Altair: a Quadav Stew stolen by a New mate stayed in its own bag) who gets what this character steals or
+-- despoils (scripts/globals/job_utils/thief.lua): its owner, with "Gil and drops" on and the two in one party and area, as a
+-- Classic mate's. -> the owner, or nil: it keeps it.
+R.lootOwner = function(bot)
+    local ownerId = R.ownerOf(bot:getID())
+    if ownerId == nil or not perkOn(bot, 'noShare') then
+        return nil
+    end
+
+    local owner = GetPlayerByID(ownerId)
+    if owner == nil or owner:getZoneID() ~= bot:getZoneID() or not inParty(bot, owner) then
+        return nil
+    end
+
+    return owner
+end
+
 R.allowanceOn = function()
     return type(GetServerVariable) == 'function' and GetServerVariable(R.ALLOW_VAR) == 1
 end
@@ -1773,6 +1790,7 @@ local function maxSkills(bot)
     local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
     local last = (type(xi.skill) == 'table' and tonumber(xi.skill.HANDBELL)) or 45
     local memory, id = inMemory(), bot:getID()
+    local raised = false
     for skill = 1, last do
         pcall(function()
             local want = tonumber(bot:getMaxSkillLevel(mlvl, main, skill)) or 0
@@ -1786,7 +1804,20 @@ local function maxSkills(bot)
                 else
                     bot:setSkillLevel(skill, want * 10)
                 end
+
+                raised = true
             end
+        end)
+    end
+
+    -- (2026-12-13, Discord blitz: Penta Thrust "cannot use it now" with a polearm on) a raise teaches only a weapon skill whose
+    -- level it lands on exactly (charutils CheckWeaponSkill): a Warrior's polearm goes from 147 to 151 at level 51, past Penta
+    -- Thrust's 150. The whole list is built again, as a change of weapon does. SQUAD_WSP_REV: its Gambits read the list now,
+    -- not up to 30 s later (gambit_char_controller.cpp RefreshEvery).
+    if raised then
+        pcall(function()
+            bot:recalculateSkillsTable()
+            bot:setLocalVar('SQUAD_WSP_REV', bot:getLocalVar('SQUAD_WSP_REV') + 1)
         end)
     end
 end
