@@ -197,6 +197,8 @@ custom/lua/no_voidwatch.lua
 
 # Crystal Boy: Gobbiebag quests give the Crystal Boy and cartridges (+ GM !cbfame)
 custom/lua/crystalboy_quests.lua
+# Duel Recollection (8110): a one-time thank-you copy in the delivery box of every character that already exists
+custom/lua/duel_recollection_gift.lua
 
 # Tetra Master: card matches against the computer (!tm; the tetramaster addon draws the board). Art: Nalfey
 custom/lua/tetramaster.lua
