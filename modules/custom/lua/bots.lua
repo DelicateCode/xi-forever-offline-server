@@ -761,6 +761,26 @@ local function chat(bot, kind, text)
     end
 end
 
+-- (2026-12-13, SprinklesAK) "No squad or bot chatter" (QUIET_CHATTER, squad.lua xi.squad.quietBots) drops every line a bot
+-- says. An answer to something you asked or ordered ("can't get to Mira", "you need 400 gil for it", "k, staying here") is
+-- not chatter: without it a request that cannot be done fails without a word. Answers go out with the rule on too, through
+-- the game's own BotChat that the rule wraps (BotChatLoud, set at the first log in). With the rule off nothing changes.
+xi.bots.answer = function(botId, kind, text)
+    local say = rawget(_G, 'BotChatLoud')
+    if type(say) ~= 'function' then
+        say = BotChat
+    end
+
+    return say(botId, kind, text)
+end
+
+local function answer(bot, kind, text)
+    xi.bots.answer(bot:getID(), kind, text)
+    if kind == 4 then
+        toSquad(bot, text)
+    end
+end
+
 -----------------------------------
 -- the brain: one decision per second per bot
 -----------------------------------
@@ -4020,7 +4040,7 @@ local function spellRequest(player, read)
         if target:isAlive() then
             if asked then
                 asked:timer(math.random(800, 1600), function(b)
-                    chat(b, 4, target:getID() == player:getID() and 'you are standing, nobody needs a raise' or (target:getName() .. ' is standing'))
+                    answer(b, 4, target:getID() == player:getID() and 'you are standing, nobody needs a raise' or (target:getName() .. ' is standing'))
                 end)
             end
 
@@ -4035,7 +4055,7 @@ local function spellRequest(player, read)
     then
         if asked then
             asked:timer(math.random(800, 1600), function(b)
-                chat(b, 4, spellName .. ' only works on myself')
+                answer(b, 4, spellName .. ' only works on myself')
             end)
         end
 
@@ -4050,7 +4070,7 @@ local function spellRequest(player, read)
             return false
         elseif target == nil then
             if asked or not classicHeard(player) then
-                chat(asked or bots[1], 4, 'no enemy targeted for ' .. spellName)
+                answer(asked or bots[1], 4, 'no enemy targeted for ' .. spellName)
             end
 
             return true
@@ -4085,7 +4105,7 @@ local function spellRequest(player, read)
 
             if n == 1 then
                 bot:timer(math.random(700, 1500), function(b)
-                    chat(b, 4, string.format('%s on %s', spellName, target:getName()))
+                    answer(b, 4, string.format('%s on %s', spellName, target:getName()))
                 end)
             end
         end
@@ -4123,7 +4143,7 @@ local function spellRequest(player, read)
         BotFollow(far:getID(), target, 8)
         claimForRequest(far, spellId, { target }, 10)
         far:timer(math.random(700, 1500), function(b)
-            chat(b, 4, 'on my way, ' .. spellName .. ' in a moment')
+            answer(b, 4, 'on my way, ' .. spellName .. ' in a moment')
         end)
 
         local playerId, targetId, targetName = player:getID(), target:getID(), target:getID() == player:getID() and 'you' or target:getName()
@@ -4133,7 +4153,7 @@ local function spellRequest(player, read)
             if t and b:isAlive() and t:isAlive() and b:checkDistance(t) <= 20 then
                 BotCast(b:getID(), spellId, t)
             else
-                chat(b, 4, "can't get to " .. targetName)
+                answer(b, 4, "can't get to " .. targetName)
             end
         end)
 
@@ -4150,7 +4170,7 @@ local function spellRequest(player, read)
                             recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName })[why or 'far'] or
                 'too far away for ' .. spellName
             speaker:timer(math.random(800, 1600), function(b)
-                chat(b, 4, line)
+                answer(b, 4, line)
             end)
         end
 
@@ -4171,7 +4191,7 @@ local function spellRequest(player, read)
         if fee ~= nil then
             if player:getGil() < fee then
                 caster:timer(math.random(800, 1600), function(b)
-                    chat(b, 4, 'Teleport-' .. crag .. ' is ' .. fee .. ' gil from me, you need that first')
+                    answer(b, 4, 'Teleport-' .. crag .. ' is ' .. fee .. ' gil from me, you need that first')
                 end)
 
                 return true
@@ -4200,7 +4220,7 @@ local function spellRequest(player, read)
         requestLog('%s asks %s, %s: an area spell from %s (%.0f yalms from you)', player:getName(), spellName, caster:getName(),
             caster:getName(), caster:checkDistance(player))
         caster:timer(math.random(700, 1500), function(b)
-            chat(b, 4, string.format('sure, %s for everyone near me', spellName))
+            answer(b, 4, string.format('sure, %s for everyone near me', spellName))
         end)
 
         local casterId, playerId = caster:getID(), player:getID()
@@ -4237,7 +4257,7 @@ local function spellRequest(player, read)
         claimForRequest(caster, spellId, list, 6 * #list + 10)
         requestLog('%s asks %s for everyone, %s: %s', player:getName(), spellName, caster:getName(), table.concat(names, ', '))
         caster:timer(math.random(700, 1500), function(b)
-            chat(b, 4, 'sure, ' .. spellName .. ' on everyone')
+            answer(b, 4, 'sure, ' .. spellName .. ' on everyone')
         end)
 
         local okS, spell = pcall(GetSpell, spellId)
@@ -4260,7 +4280,7 @@ local function spellRequest(player, read)
     claimForRequest(caster, spellId, { target }, 20)
     requestLog('%s asks %s on %s, %s (%.0f yalms)', player:getName(), spellName, target:getName(), caster:getName(), caster:checkDistance(target))
     caster:timer(math.random(700, 1500), function(b)
-        chat(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
+        answer(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
     end)
 
     local okS, spell = pcall(GetSpell, spellId)
@@ -4388,11 +4408,11 @@ local function abilityRequest(player, read)
                 after.bot = there
                 ask(n + 1)
             else
-                chat(b, 4, "can't do that right now")
+                answer(b, 4, "can't do that right now")
             end
         end)
         row.bot:timer(math.random(300, 700), function(b)
-            chat(b, 4, waits and 'ok, right after this' or 'ok')
+            answer(b, 4, waits and 'ok, right after this' or 'ok')
         end)
     end
 
@@ -4409,7 +4429,7 @@ local function abilityRequest(player, read)
     local speaker = named or (known and not read.vague and not classicHeard(player) and bots[1]) or nil
     if speaker then
         speaker:timer(math.random(800, 1600), function(b)
-            chat(b, 4, named and "can't do that right now" or 'none of us can do ' .. read.name .. ' right now')
+            answer(b, 4, named and "can't do that right now" or 'none of us can do ' .. read.name .. ' right now')
         end)
 
         return true
@@ -4442,7 +4462,7 @@ local function bodyRequest(player, text)
         canCast = requestCanCast,
         busy = xi.v2.requests.busy,
         say = function(bot, line)
-            chat(bot, 4, line)
+            answer(bot, 4, line)
         end,
         start = function(run, target)
             local caster = GetPlayerByID(run.casterId)
@@ -4525,7 +4545,7 @@ xi.bots.partyOrder = function(player, text)
 
         if speaker ~= nil then
             speaker:timer(math.random(700, 1500), function(b)
-                chat(b, 4, read.problem)
+                answer(b, 4, read.problem)
             end)
         end
 
@@ -4598,7 +4618,7 @@ xi.bots.partyOrder = function(player, text)
                                 release = b:isDead() and 'ok, see you back in town' or nil })[word]
                 if line and not (oneVoice and answered) then
                     answered = true
-                    chat(b, 4, line)
+                    answer(b, 4, line)
                 end
             end)
         end
