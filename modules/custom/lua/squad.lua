@@ -11104,6 +11104,11 @@ SQUAD_TWO_HOURS = { MIGHTY_STRIKES = true, HUNDRED_FISTS = true, BENEDICTION = t
     OVERDRIVE = true }
 
 local function applyRules(mob, rules, isSub)
+    local okEx, expander = pcall(require, 'modules/custom/lua/squad_rulesets')
+    if okEx and type(expander) == 'table' and type(expander.expandRules) == 'function' then
+        rules = expander.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+    end
+
     for _, rule in ipairs(rules) do
         local subTwoHour = isSub and type(rule) == 'table' and type(rule.action) == 'table' and rule.action[1] == 'ja'
             and SQUAD_TWO_HOURS[tostring(rule.action[2])]

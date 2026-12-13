@@ -41,6 +41,20 @@ local ORDERS   = { follow = set('me'), stay = set('here there put'), attack = {}
 local ROMAN    = { ['2'] = 'II', ['3'] = 'III', ['4'] = 'IV', ['5'] = 'V', ['6'] = 'VI' }
 local NINJUTSU = { ['1'] = 'ICHI', ['2'] = 'NI', ['3'] = 'SAN' }
 local TWO_HOUR = set('2hr 1hr 2hour sp twohour 2_hr 1_hr 2_hour two_hour two_hr one_hour sp_ability')
+-- (2026-12-12, Discord blitz) "2 hours", "two hours", "2hrs", "2h", and each of them with "ability" after it. HOURS are a time too:
+-- "give me 2 hours", "i need two hours" stay talk
+local HOURS    = set('2h 2_h 2hrs 2_hrs 2hours 2_hours two_hrs two_hours twohours')
+do
+    local more = {}
+    for _, list in ipairs({ TWO_HOUR, HOURS }) do
+        for key in pairs(list) do
+            more[key], more[key .. '_ability'] = true, true
+        end
+    end
+
+    TWO_HOUR = more
+end
+
 -- (alone on the line these are talk when nobody can do them: "ready?", "break?")
 local VAGUE    = set('ready rage roar rush gauge focus hide dodge boost fight leave stay heel sic steal release retreat repair reward run cover charge ' ..
     'break burst burn freeze choke drown death flash fire water light holy virus curse flood quake foil drain')
@@ -285,6 +299,12 @@ function W.read(player, text)
         return nil
     end
 
+    if selfTalk or toks[1] == 'give' or toks[2] == 'give' then
+        if read.key == '2HR' and HOURS[join(toks, '_', i, after - 1)] then
+            return nil
+        end
+    end
+
     read.name = read.key:lower():gsub('_', ' ')
     read.vague = #toks == 1 and VAGUE[toks[1]] == true
     local function problem(line, ...)
@@ -417,7 +437,7 @@ W.LIST =
     'What you can say in party chat (/p) to the squad mates and bots in your party:',
     'Buffs and cures: cure, haste, protect, sneak, invis, stealth, raise, erase, "cure 3" or "c3" ... on you; on others: "haste Sten", "haste all".',
     'Attack spells: "dispel", "sleep 2", "silence it", "stone <t>" - on what you target, or name a monster that fights your party.',
-    'Abilities: "provoke", "provoke <t>", "2hr". Orders: "follow", "stay", "attack", "stop", "release" (a fallen one goes home).',
+    'Abilities: "provoke", "provoke <t>", "2hr" or "two hour". Orders: "follow", "stay", "attack", "stop", "release" (a fallen one goes home).',
     'One of them: the name first, "Lina dispel". Every one that can: "all stone", "all 2hr".',
     'Items: "Lina echo drops", "Lina hi-potion Sten".   Small words are fine ("can you dispel please"); any other word makes it talk.',
 }

@@ -775,6 +775,67 @@ do
     check(build and build({ 'shot', 'SLEEP_BOLT' }) == nil, 'shot: an older map server leaves the rule out')
 end
 
+-- ---------------------------------------------------------------- (2026-12-12) Sneak + Trick Attack, then a weapon skill, as one rule
+do
+    local had = { SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine }
+    SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine = function() return 1 end, function() return 1 end, function() return 1 end
+    local rule = { id = 'r1', on = true, target = 'SELF', cond = { 'TP_GTE', 1000 }, action = { 'sata', 'BEST' }, retry = 5 }
+    local other = { id = 'r2', on = true, target = 'SELF', cond = { 'TP_GTE', 1500 }, action = { 'ws', 'BEST' } }
+    local function why(r) return table.concat(R.ruleProblems(r), '; ') end
+    check(why(rule) == '', 'sata: the plain rule is accepted ' .. why(rule))
+    check(why({ target = 'TARGET', cond = { 'TP_GTE', 1000 }, action = { 'sata', 'BEST' } }):find('SELF', 1, true) ~= nil, 'sata: on itself only')
+    check(why({ target = 'SELF', cond = { 'STATUS', 'SNEAK_ATTACK' }, action = { 'sata', 'BEST' } }):find('leave out', 1, true) ~= nil, 'sata: a condition about Sneak Attack is refused')
+    check(why({ target = 'SELF', cond = { 'TP_GTE', 1000 }, action = { 'sata' } }) ~= '', 'sata: needs a weapon skill')
+    SquadSataStackEngine = nil
+    check(why(rule):find('map server', 1, true) ~= nil and R.unusableReason(rule, { job = 6, level = 75 }) ~= nil, 'sata: an older map server says so and leaves it out')
+    SquadSataStackEngine = function() return 1 end
+    check(R.unusableReason(rule, { job = 6, level = 75 }) == nil, 'sata: usable')
+
+    local plainList = { other }
+    check(R.expandRules(plainList) == plainList, 'a set without it: the very same list')
+    local three = R.expandRules({ rule, other })
+    check(#three == 4 and three[1].action[2] == 'TRICK_ATTACK' and three[2].action[2] == 'SNEAK_ATTACK' and three[3].action[1] == 'ws' and three[4] == other,
+          'written out in its place: Trick, Sneak, weapon skill, then the next rule')
+    check(#three[1].conds == 4 and three[1].conds[4][1] == 'NOT_SC_AVAILABLE' and #three[2].conds == 3 and #three[3].conds == 1
+          and three[1].retry == nil and three[3].retry == 5 and rule.conds == nil and #rule.cond == 2, 'each with its own conditions; the saved rule is untouched')
+    check(#R.expandRules({ { on = false, target = 'SELF', cond = { 'ALWAYS' }, action = { 'sata', 'BEST' } } }) == 0, 'a rule that is off adds nothing')
+    local ored = R.expandRules({ { target = 'SELF', conds = { { 'TP_GTE', 2000 }, { 'HPP_LT', 50, orPrev = true } }, action = { 'sata', 'BEST' } } })
+    check(ored[2].conds[2].orPrev == true and ored[2].conds[3][1] == 'TP_GTE' and ored[2].conds[3].orPrev == nil, 'after an "or" group the added conditions are joined by "and"')
+
+    -- put on real mates: a Thief, a Warrior / Thief, a Warrior without it
+    local J = require('modules/custom/lua/squad_jobs')
+    local function put(...)
+        local m = call(...)
+        m.gambits = {}
+        for _, key in ipairs({ 'SQUAD_SATA_MANAGED', 'SQUAD_SATA_WSHOLD', 'SQUAD_WS_RULES' }) do m:setLocalVar(key, 0) end
+        H.setLevel(m:getMainLvl())
+        H.applyRules(m, { rule }, false)
+        J.analyse(m, { rule })
+        local wsRows = 0
+        for _, g in ipairs(m.gambits) do wsRows = wsRows + (g.action[1] == ai.r.WS and 1 or 0) end
+        return m, jaCount(m, 'SNEAK_ATTACK'), jaCount(m, 'TRICK_ATTACK'), wsRows
+    end
+
+    local m, sa, ta, ws = put('THF', 75)
+    check(sa == 1 and ta == 1 and ws == 1 and #m.gambits == 3 and m:getLocalVar('SQUAD_WS_RULES') == 1, 'a Thief 75: three rows, one weapon skill rule counted')
+    check(m:getLocalVar('SQUAD_SATA_MANAGED') == 1 and m:getLocalVar('SQUAD_SATA_WSHOLD') == 1, 'paired with the weapon skill')
+    m, sa, ta, ws = put('THF', 20)
+    check(sa == 1 and ta == 0 and ws == 1, 'a Thief 20: no Trick Attack yet')
+    m, sa, ta, ws = put('THF', 10)
+    check(sa == 0 and ta == 0 and ws == 1, 'a Thief 10: the weapon skill alone')
+    m, sa, ta, ws = put('WAR', 75)
+    check(sa == 0 and ta == 0 and ws == 1 and m:getLocalVar('SQUAD_SATA_MANAGED') == 0, 'no Thief at all: the weapon skill alone, nothing managed')
+
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local wire = G.encodeRule(rule, 1)
+    local back, whyNot = G.decodeRule(wire or '', 1)
+    check(back ~= nil and back.action[1] == 'sata' and back.action[2] == 'BEST', 'sata: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(whyNot))
+    check(G.capsMore2():find('sata1', 1, true) ~= nil, 'the editor is told (sata1)')
+    SquadSataStackEngine = nil
+    check(G.capsMore2():find('sata1', 1, true) == nil, 'not told by an older map server')
+    SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine = had[1], had[2], had[3]
+end
+
 if REPORT then
     local f = assert(io.open(REPORT, 'wb'))
     f:write(table.concat(report, '\n'))
