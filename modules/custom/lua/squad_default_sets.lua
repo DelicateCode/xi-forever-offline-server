@@ -217,9 +217,10 @@ return {
                 { id = 'r3', on = true, target = 'PARTY', cond = { 'HPP_LT', 50 }, action = { 'pact', 'HEALING_RUBY' } },
                 { id = 'r4', on = true, target = 'SELF', cond = { 'OUT_OF_COMBAT' }, cond2 = { 'NOT_STATUS', 'STONESKIN' }, action = { 'pact', 'EARTHEN_WARD' } },
                 { id = 'r5', on = true, target = 'MASTER', cond = { 'NOT_STATUS', 'HASTE' }, action = { 'pact', 'HASTEGA' } },
-                { id = 'r6', on = true, target = 'TARGET', conds = { { 'MPP_GTE', 60, of = 'SELF' } }, action = { 'pact', 'CLAW' } },
-                { id = 'r7', on = true, target = 'TARGET', conds = { { 'MPP_GTE', 60, of = 'SELF' }, { 'LVL_LT', 10, of = 'SELF' } }, action = { 'pact', 'POISON_NAILS' } },
-                { id = 'r8', on = true, target = 'PARTY', cond = { 'HPP_LT', 50 }, action = { 'family', 'CURE' } },
+                { id = 'r6', on = true, target = 'TARGET', conds = { { 'MPP_GTE', 60, of = 'SELF' } }, action = { 'pact', 'WEAK_PHYSICAL' } },
+                { id = 'r7', on = true, target = 'TARGET', conds = { { 'MPP_GTE', 60, of = 'SELF' } }, action = { 'pact', 'WEAK_ELEMENT' } },
+                { id = 'r8', on = true, target = 'TARGET', conds = { { 'MPP_GTE', 60, of = 'SELF' }, { 'LVL_LT', 10, of = 'SELF' } }, action = { 'pact', 'POISON_NAILS' } },
+                { id = 'r9', on = true, target = 'PARTY', cond = { 'HPP_LT', 50 }, action = { 'family', 'CURE' } },
             } },
         BLU = { name = 'Stock Blue Mage',
             rules = {

@@ -694,6 +694,12 @@ function R.pactInfo(name)
         entry = { 'ANY', 'rage', 10, 'enemy' }
     end
 
+    -- (2026-12-11) "Weakness pact (element)": a magic pact, from level 10; "(physical)": a Rage, from level 5 (Poison Nails:
+    -- Carbuncle is the only avatar below 10)
+    if entry == nil and ok and type(S) == 'table' and type(S.WEAK_IDS) == 'table' and S.WEAK_IDS[name or ''] then
+        entry = { 'ANY', 'rage', name == S.WEAK_ELEMENT and 10 or 5, 'enemy' }
+    end
+
     return entry, ok and type(S) == 'table' and S or nil
 end
 

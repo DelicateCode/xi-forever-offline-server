@@ -1473,6 +1473,15 @@ function G.capsMore2()
         words[#words + 1] = 'fallen1'
     end
 
+    -- (2026-12-11, Discord thecursedcometh / Jaymz) pact3: the pact names WEAK_PHYSICAL / WEAK_ELEMENT ("Weakness pact": the
+    -- enemy's weakness decides, squad_summoner.lua S.rulePact)
+    if R and type(R.pactReady) == 'function' and R.pactReady() then
+        local okW, smnW = pcall(require, 'modules/custom/lua/squad_summoner')
+        if okW and type(smnW) == 'table' and type(smnW.WEAK_IDS) == 'table' then
+            words[#words + 1] = 'pact3'
+        end
+    end
+
     return #words > 0 and table.concat(words, ',') or '-'
 end
 

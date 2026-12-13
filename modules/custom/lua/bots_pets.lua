@@ -246,6 +246,7 @@ local function avatarHas(bot)
 
     return nil
 end
+Pets.avatarHas = avatarHas -- (gambits_member.lua: the avatars a Blood Pact rule may take)
 
 -- (Squadmates V2, 2026-12-11, "Gambits on bot bodies" A) the Summoner section of Gambits for a Summoner bot: what its player
 -- chose for it in that section (squad_summoner.lua, char vars on the player under the bot's settings id, which is the card's
@@ -787,11 +788,18 @@ function Pets.smnSettle(bot, st, prefs, target)
         return fixed ~= current and Pets.swapTo(bot, fixed)
     end
 
-    if prefs.choice == 0 and target ~= nil and st.smnTarget ~= target:getID() then
-        st.smnTarget = target:getID()
-        local best = S.bestFor(target, bot:getMainLvl(), avatarHas(bot))
-        if best ~= nil and best ~= current then
-            return Pets.swapTo(bot, best)
+    -- (2026-12-13, as squad_summoner.lua's plan) Auto looks at the enemy again after a rule borrowed another avatar, and not
+    -- before a switch is allowed: an avatar borrowed for one pact stayed out for the whole fight
+    local swapAt = bot:getLocalVar('BOT_PACT_SWAP_AT')
+    if prefs.choice == 0 and target ~= nil and now() >= swapAt then
+        local seen = string.format('%d:%d:%d', target:getID(), bot:getLocalVar('BOT_PACT_AT'), swapAt)
+        if st.smnSeen ~= seen then
+            local best = S.betterAvatar(target, bot:getMainLvl(), avatarHas(bot), current)
+            if best ~= nil then
+                return Pets.swapTo(bot, best) -- (not now, too little MP: it looks again)
+            end
+
+            st.smnSeen = seen
         end
     end
 

@@ -11004,7 +11004,10 @@ local function ruleAction(spec)
     elseif kind == 'pact' then
         -- (2026-11-30) a Blood Pact: the engine asks squad_summoner.lua (S.requestFromEngine) to have the avatar use it
         -- (BURST = "Burst pact": ability 0, the Summoner picks the window's element when the rule fires)
-        local id = spec[2] == 'BURST' and 0 or (xi.jobAbility and xi.jobAbility[spec[2]])
+        -- (2026-12-11) WEAK_ELEMENT / WEAK_PHYSICAL = "Weakness pact": ids no ability has (squad_summoner.lua S.WEAK_IDS)
+        local okW, smnW = pcall(require, 'modules/custom/lua/squad_summoner')
+        local weakId = okW and type(smnW) == 'table' and type(smnW.WEAK_IDS) == 'table' and smnW.WEAK_IDS[spec[2] or ''] or nil
+        local id = spec[2] == 'BURST' and 0 or weakId or (xi.jobAbility and xi.jobAbility[spec[2]])
         if id == nil or ai.r.PACT == nil or type(rawget(_G, 'SquadPactEngine')) ~= 'function' then
             print(string.format('[squad] Blood Pact %s needs a known pact and the updated map server - rule skipped', tostring(spec[2])))
             return nil

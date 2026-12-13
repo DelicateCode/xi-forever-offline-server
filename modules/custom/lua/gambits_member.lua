@@ -362,12 +362,17 @@ M.BOT_LISTENERS =
             end
 
             local S = require('modules/custom/lua/squad_summoner')
-            local avatar, kind
-            for name, entry in pairs(S.PACTS) do
-                if xi.jobAbility[name] == abilityId then
-                    avatar, kind = entry[1], entry[2]
-                end
+            local pets = require('modules/custom/lua/bots_pets')
+            -- (2026-12-13) the pact the rule means now: also Burst pact and the Weakness pacts, which no ability id stands for
+            -- (a Classic mate chose them, a bot or a mate's body did nothing with such a rule)
+            local name = S.rulePact(bot, nil, aim, abilityId, pets.avatarHas(bot))
+            local entry = name and S.PACTS[name] or nil
+            if entry == nil then
+                return
             end
+
+            local avatar, kind = entry[1], entry[2]
+            abilityId = xi.jobAbility[name]
 
             if kind == 'rage' and not bot:isEngaged() then
                 local leaderId = bot:getLocalVar('GAMBIT_LEADER')
@@ -377,13 +382,14 @@ M.BOT_LISTENERS =
                 end
             end
 
-            local pet = bot:getPet()
-            if avatar and (pet == nil or string.upper(pet:getName()) ~= avatar) then
-                require('modules/custom/lua/bots_pets').swapTo(bot, avatar)
+            -- (2026-12-13) not ready yet: no avatar is called for it either (two rules for two avatars sent them back and forth)
+            if bot:hasRecast(xi.recast.ABILITY, GetAbility(abilityId):getRecastID()) then
                 return
             end
 
-            if pet == nil or bot:hasRecast(xi.recast.ABILITY, GetAbility(abilityId):getRecastID()) then
+            local pet = bot:getPet()
+            if avatar and (pet == nil or string.upper(pet:getName()) ~= avatar) then
+                pets.swapTo(bot, avatar)
                 return
             end
 
