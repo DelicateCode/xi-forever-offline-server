@@ -185,6 +185,9 @@ xi.pankration.endMatch = function(playerId, loserSide)
 
     match.over = true
     xi.pankration.matches[playerId] = nil
+    if match.rivalId then
+        xi.pankration.matches[match.rivalId] = nil
+    end
 
     local result = xi.pankration.sideResult(match, loserSide)
 
@@ -212,6 +215,14 @@ xi.pankration.endMatch = function(playerId, loserSide)
     despawnIfUp(match.allyId)
     despawnIfUp(match.foeId)
 
+    -- A co-op rival (part 4) gets their side's result, training and skills too.
+    if match.rivalId then
+        local okRival, errRival = pcall(xi.pankration.finishRival, match, result)
+        if not okRival then
+            print(string.format('[Pankration] co-op rival after the match: %s', tostring(errRival)))
+        end
+    end
+
     if not player then
         return
     end
@@ -224,7 +235,7 @@ xi.pankration.endMatch = function(playerId, loserSide)
     player:setCharVar(xi.pankration.vars.EXP, exp, expires)
 
     system(player, string.format('The gong sounds. %s %s against %s. Confirm the result with %s within 3 days: %d experience and %d jettons.',
-        match.allyName, xi.pankration.resultName[result], match.foeName, match.cage.registrar, exp, exp))
+        match.allyName, xi.pankration.resultName[result], match.foeText or match.foeName, match.cage.registrar, exp, exp))
 
     if note then
         system(player, note)
@@ -242,6 +253,102 @@ xi.pankration.endMatch = function(playerId, loserSide)
         local exit = match.cage.exit
         player:setPos(exit[1], exit[2], exit[3], exit[4])
     end
+end
+
+-- The rival's side of a co-op match, after the gong: the result to confirm, what their orders taught their monster,
+-- its skills, and back to the exit.
+xi.pankration.finishRival = function(match, result)
+    local rival = GetPlayerByID(match.rivalId)
+    if not rival then
+        return
+    end
+
+    local theirs    = xi.pankration.otherResult(result)
+    local note      = xi.pankration.trainFromOrders(rival, match.rivalTraining, match.foeName)
+    local skillNote = xi.pankration.growReflectorSkills(rival, match.foeName, match.bare and xi.pankration.INNATE_SLOT or nil)
+    local exp       = xi.pankration.matchExp(match.foeLevel, match.allyLevel, theirs)
+    local expires   = os.time() + xi.pankration.CONFIRM_SECONDS
+    rival:setCharVar(xi.pankration.vars.BOOKED, 0)
+    rival:setCharVar(xi.pankration.vars.RESULT, theirs, expires)
+    rival:setCharVar(xi.pankration.vars.EXP, exp, expires)
+    if xi.pankration.saveSnapshot then
+        xi.pankration.saveSnapshot(rival)
+    end
+
+    if xi.pankration.markSeen then
+        xi.pankration.markSeen(rival)
+    end
+
+    system(rival, string.format('The gong sounds. %s %s against %s. Confirm the result with %s within 3 days: %d experience and %d jettons.',
+        match.foeName, xi.pankration.resultName[theirs], match.allyText or match.allyName, match.cage.registrar, exp, exp))
+
+    for _, line in ipairs({ note, skillNote }) do
+        system(rival, line)
+    end
+
+    if rival:getZoneID() == xi.zone.THE_COLOSSEUM then
+        local exit = match.cage.exit
+        rival:setPos(exit[1], exit[2], exit[3], exit[4])
+    end
+end
+
+-- The special ladder's bare hands weeks (pankration_special.lua): only the innate feral skill comes onto the field.
+local function innateOnly(data)
+    local copy = {}
+    for key, value in pairs(data) do
+        copy[key] = value
+    end
+
+    copy.feralSkills = {}
+    for slot = 1, xi.pankration.FERAL_SLOTS do
+        local skill = (data.feralSkills or {})[slot]
+        if slot == xi.pankration.INNATE_SLOT and skill then
+            copy.feralSkills[slot] = skill
+        else
+            copy.feralSkills[slot] = { skillId = 0, level = 0 }
+        end
+    end
+
+    return copy
+end
+
+-- The death listeners, the one-minute warning (to every trainer in it) and the gong for a match kept under key.
+local function armMatch(key, match, ally, foe)
+    local serial = match.serial
+    ally:removeListener('PANKRATION_DEATH')
+    foe:removeListener('PANKRATION_DEATH')
+    ally:addListener('DEATH', 'PANKRATION_DEATH', function(mob)
+        local current = xi.pankration.matches[key]
+        if current and current.serial == serial then
+            xi.pankration.endMatch(key, 'ally')
+        end
+    end)
+    foe:addListener('DEATH', 'PANKRATION_DEATH', function(mob)
+        local current = xi.pankration.matches[key]
+        if current and current.serial == serial then
+            xi.pankration.endMatch(key, 'foe')
+        end
+    end)
+
+    local roundMs   = xi.pankration.ROUND_SECONDS * 1000
+    local warningMs = (xi.pankration.ROUND_SECONDS - xi.pankration.WARNING_SECONDS) * 1000
+    foe:timer(warningMs, function(mob)
+        local current = xi.pankration.matches[key]
+        if current and current.serial == serial then
+            for _, id in ipairs({ key, current.rivalId }) do
+                local trainer = GetPlayerByID(id)
+                if trainer then
+                    system(trainer, 'One minute to the gong.')
+                end
+            end
+        end
+    end)
+    ally:timer(roundMs, function(mob)
+        local current = xi.pankration.matches[key]
+        if current and current.serial == serial then
+            xi.pankration.endMatch(key, nil)
+        end
+    end)
 end
 
 local function startMatch(player, npc, cage)
@@ -265,13 +372,22 @@ local function startMatch(player, npc, cage)
     -- your monster's level, or the computer's monster.
     local opponent, challenge
     if player:getCharVar(xi.pankration.vars.CHALLENGE) ~= 0 and xi.pankration.ladderOpponent then
-        local problem
-        opponent, challenge, problem = xi.pankration.ladderOpponent(player, cage, data)
+        local problem, keep
+        opponent, challenge, problem, keep = xi.pankration.ladderOpponent(player, cage, data)
         if not opponent then
             say(player, npc, problem or 'That challenge can\'t go ahead now. Book it again with the registrar.')
-            player:setCharVar(xi.pankration.vars.BOOKED, 0)
-            player:setCharVar(xi.pankration.vars.CHALLENGE, 0)
+            -- Kept when the other trainer was asked to come and fight it out live (pankration_coop.lua).
+            if not keep then
+                player:setCharVar(xi.pankration.vars.BOOKED, 0)
+                player:setCharVar(xi.pankration.vars.CHALLENGE, 0)
+            end
+
             return
+        end
+
+        -- This week's special ladder rules (pankration_special.lua).
+        if challenge.rules and challenge.rules.bare then
+            data = innateOnly(data)
         end
     else
         opponent = xi.pankration.chooseOpponent(data.level)
@@ -327,23 +443,13 @@ local function startMatch(player, npc, cage)
         foeName   = foeSide.name,
         challenge = challenge,
         startedAt = os.time(),
+        bare      = challenge and challenge.rules and challenge.rules.bare or nil,
+        silent    = challenge and challenge.rules and challenge.rules.silent or nil,
     }
 
-    ally:removeListener('PANKRATION_DEATH')
-    foe:removeListener('PANKRATION_DEATH')
-    ally:addListener('DEATH', 'PANKRATION_DEATH', function(mob)
-        local match = xi.pankration.matches[playerId]
-        if match and match.serial == serial then
-            xi.pankration.endMatch(playerId, 'ally')
-        end
-    end)
-    foe:addListener('DEATH', 'PANKRATION_DEATH', function(mob)
-        local match = xi.pankration.matches[playerId]
-        if match and match.serial == serial then
-            xi.pankration.endMatch(playerId, 'foe')
-        end
-    end)
+    armMatch(playerId, xi.pankration.matches[playerId], ally, foe)
 
+    say(player, npc, 'Your opponent is ready. To the command platform!')
     local platform = cage.platform
     player:setPos(platform[1], platform[2], platform[3], platform[4])
 
@@ -356,30 +462,135 @@ local function startMatch(player, npc, cage)
         print(string.format('[Pankration] bot trainer\'s orders: %s', tostring(err)))
     end
 
-    local roundMs   = xi.pankration.ROUND_SECONDS * 1000
-    local warningMs = (xi.pankration.ROUND_SECONDS - xi.pankration.WARNING_SECONDS) * 1000
-    foe:timer(warningMs, function(mob)
-        local trainer = GetPlayerByID(playerId)
-        local match   = xi.pankration.matches[playerId]
-        if trainer and match and match.serial == serial then
-            system(trainer, 'One minute to the gong.')
-        end
-    end)
-    ally:timer(roundMs, function(mob)
-        local match = xi.pankration.matches[playerId]
-        if match and match.serial == serial then
-            xi.pankration.endMatch(playerId, nil)
-        end
-    end)
-
     local foeText = foeSide.name
     if opponent.trainerName then
         foeText = string.format('%s\'s %s', opponent.trainerName, foeSide.name)
     end
 
+    xi.pankration.matches[playerId].foeText = foeText
+
     local what = challenge and challenge.title or (cage.name .. ' cage')
-    system(player, string.format('%s: %s (level %d) against %s (level %d). Three minutes, starting now. Talk to a speaking tube to give orders.',
-        what, allySide.name, allySide.level, foeText, foeSide.level))
+    local talk = xi.pankration.matches[playerId].silent and 'No orders this week.' or 'Talk to a speaking tube to give orders.'
+    system(player, string.format('%s: %s (level %d) against %s (level %d). Three minutes, starting now. %s',
+        what, allySide.name, allySide.level, foeText, foeSide.level, talk))
+end
+
+-----------------------------------
+-- A co-op match (phase 5 part 4): two trainers who are both here, each giving orders to their own monster
+-----------------------------------
+-- The rival stands by the same speaking tubes, a little way along the platform.
+local function rivalSpot(cage)
+    local platform = cage.platform
+    local step     = platform[3] > 0 and -4 or 4
+    return { platform[1], platform[2], platform[3] + step, platform[4] }
+end
+
+-- Starts a match in this cage between the host's monster (the ally side) and the rival's (the foe side). challenge
+-- is a ladder challenge, or nil for a friendly match. Returns true, or false and why.
+xi.pankration.startCoopMatch = function(host, rival, cage, challenge)
+    local _, hostData  = officialData(host)
+    local _, rivalData = officialData(rival)
+    if not hostData or not rivalData then
+        return false, 'Both trainers need an official soul reflector with a monster in it.'
+    end
+
+    if not xi.pankration.pools[hostData.poolId] or not xi.pankration.pools[rivalData.poolId] then
+        return false, 'One of the monsters\' images can\'t come onto the field yet.'
+    end
+
+    if xi.pankration.cageBusy(cage.key) then
+        return false, string.format('The %s cage is in use. Try again after its gong.', cage.name)
+    end
+
+    local rules = challenge and challenge.rules or {}
+    if rules.bare then
+        hostData  = innateOnly(hostData)
+        rivalData = innateOnly(rivalData)
+    end
+
+    local zone      = host:getZone()
+    local ally, foe = freeSlots(zone)
+    if not ally then
+        return false, 'Every cage is in use. Try again in a moment.'
+    end
+
+    local allySide =
+    {
+        poolId     = hostData.poolId,
+        level      = hostData.level,
+        name       = monsterName(hostData),
+        spot       = cage.ally,
+        allegiance = xi.allegiance.PLAYER,
+    }
+    local foeSide =
+    {
+        poolId     = rivalData.poolId,
+        level      = rivalData.level,
+        name       = monsterName(rivalData),
+        spot       = cage.foe,
+        allegiance = xi.allegiance.MOB,
+    }
+
+    if not setUpMonster(zone, ally, allySide) then
+        return false, string.format('%s\'s image won\'t come up on the field.', allySide.name)
+    end
+
+    if not setUpMonster(zone, foe, foeSide) then
+        despawnIfUp(ally:getID())
+        return false, string.format('%s\'s image won\'t come up on the field.', foeSide.name)
+    end
+
+    local hostId  = host:getID()
+    local rivalId = rival:getID()
+    xi.pankration.matchSerial = xi.pankration.matchSerial + 1
+    local match =
+    {
+        serial    = xi.pankration.matchSerial,
+        cage      = cage,
+        allyId    = ally:getID(),
+        foeId     = foe:getID(),
+        allyLevel = allySide.level,
+        foeLevel  = foeSide.level,
+        allyName  = allySide.name,
+        foeName   = foeSide.name,
+        allyText  = string.format('%s\'s %s', host:getName(), allySide.name),
+        foeText   = string.format('%s\'s %s', rival:getName(), foeSide.name),
+        challenge = challenge,
+        startedAt = os.time(),
+        rivalId   = rivalId,
+        bare      = rules.bare or nil,
+        silent    = rules.silent or nil,
+    }
+    xi.pankration.matches[hostId]  = match
+    xi.pankration.matches[rivalId] = match
+
+    armMatch(hostId, match, ally, foe)
+
+    local platform = cage.platform
+    local spot     = rivalSpot(cage)
+    host:setPos(platform[1], platform[2], platform[3], platform[4])
+    rival:setPos(spot[1], spot[2], spot[3], spot[4])
+
+    ally:addEnmity(foe, 1, 1)
+    foe:addEnmity(ally, 1, 1)
+    xi.pankration.onMatchStart(hostId, match, hostData, rivalData)
+    match.rivalTraining =
+    {
+        discipline  = rivalData.discipline or 0,
+        orders      = 0,
+        temper      = 0,
+        aggro       = 0,
+        nextOrderAt = 0,
+    }
+    xi.pankration.onSkillsStart(match, hostData, rivalData)
+
+    local what = challenge and challenge.title or (cage.name .. ' cage, a match between trainers')
+    local talk = match.silent and 'No orders this week.' or 'Talk to a speaking tube to give orders.'
+    system(host, string.format('%s: %s (level %d) against %s (level %d). Three minutes, starting now. %s',
+        what, allySide.name, allySide.level, match.foeText, foeSide.level, talk))
+    system(rival, string.format('%s: %s (level %d) against %s (level %d). Three minutes, starting now. %s',
+        what, foeSide.name, foeSide.level, match.allyText, allySide.level, talk))
+    return true
 end
 
 -----------------------------------
@@ -499,7 +710,6 @@ for _, cage in pairs(xi.pankration.cages) do
             return
         end
 
-        say(player, npc, 'Your opponent is ready. To the command platform!')
         startMatch(player, npc, cage)
     end)
 

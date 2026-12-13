@@ -7,6 +7,9 @@ A soul reflector holds only a monster pool ID. Mob pools live in data/zones/*/mo
 Lua can't read at run time, so this copies the few fields a Pit monster uses: its model, size, hitbox and move list.
 Only standard looks (monsters, not dressed people) are kept. Also writes the computer monsters' pools: ordinary
 monsters of common, Pit-legal species. Run it again after a pool change in the yaml files.
+
+It also writes modules/pankration/lua/pankration_pool_groups.lua: the pools of each ecosystem (data/ecosystems.yaml,
+by each template's species), for the special ladder's family weeks (pankration_special.lua).
 """
 import glob
 import os
@@ -15,6 +18,11 @@ import yaml
 
 SERVER = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 OUT = os.path.join(SERVER, "modules", "pankration", "lua", "pankration_pools.lua")
+GROUPS_OUT = os.path.join(SERVER, "modules", "pankration", "lua", "pankration_pool_groups.lua")
+
+# The ecosystems a family week can pick (the kinds of monster the Pit had).
+FAMILY_ECOSYSTEMS = ("amorph", "aquan", "arcana", "beast", "bird", "demon", "dragon", "lizard", "plantoid", "undead",
+                     "vermin")
 
 # Species the computer picks its monsters from (ordinary wildlife that can fight in the Pit, in era).
 OPPONENT_SPECIES = {
@@ -38,8 +46,33 @@ LATER_ZONE_PREFIXES = (
 )
 
 
+def species_ecosystems():
+    """Species key -> ecosystem key, from data/ecosystems.yaml."""
+    with open(os.path.join(SERVER, "data", "ecosystems.yaml"), encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    found = {}
+    for ecosystem, body in (data.get("ecosystems") or {}).items():
+        for family in ((body or {}).get("families") or {}).values():
+            for species in ((family or {}).get("species") or {}):
+                found[species] = ecosystem
+    return found
+
+
+def write_rows(handle, numbers):
+    row = []
+    for number in numbers:
+        row.append("%d," % number)
+        if len(row) == 12:
+            handle.write("        %s\n" % " ".join(row))
+            row = []
+    if row:
+        handle.write("        %s\n" % " ".join(row))
+
+
 def main():
     pools, opponents = {}, set()
+    ecosystem_of = species_ecosystems()
+    groups = {key: set() for key in FAMILY_ECOSYSTEMS}
     for path in sorted(glob.glob(os.path.join(SERVER, "data", "zones", "*", "mobs.yaml"))):
         zone = os.path.basename(os.path.dirname(path))
         in_era = not zone.endswith(LATER_ZONE_SUFFIXES) and not zone.startswith(LATER_ZONE_PREFIXES)
@@ -55,6 +88,9 @@ def main():
             kinds = template.get("type") or []
             if in_era and template.get("species") in OPPONENT_SPECIES and "notorious" not in kinds:
                 opponents.add(pool)
+            ecosystem = ecosystem_of.get(template.get("species"))
+            if ecosystem in groups:
+                groups[ecosystem].add(pool)
 
     with open(OUT, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("-----------------------------------\n")
@@ -79,6 +115,20 @@ def main():
             handle.write("    %s\n" % " ".join(row))
         handle.write("}\n")
     print("%d pools, %d computer monster pools -> %s" % (len(pools), len(opponents), OUT))
+
+    with open(GROUPS_OUT, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("-----------------------------------\n")
+        handle.write("-- XI: Forever Offline: Pankration. Made by modules/pankration/tools/make_pool_data.py from\n")
+        handle.write("-- data/ecosystems.yaml and data/zones/*/mobs.yaml; don't edit by hand. The pools of each ecosystem.\n")
+        handle.write("-----------------------------------\n")
+        handle.write("xi = xi or {}\nxi.pankration = xi.pankration or {}\n\n")
+        handle.write("xi.pankration.ecosystemPools =\n{\n")
+        for key in FAMILY_ECOSYSTEMS:
+            handle.write("    %s =\n    {\n" % key)
+            write_rows(handle, sorted(groups[key]))
+            handle.write("    },\n")
+        handle.write("}\n")
+    print("%s -> %s" % (", ".join("%s %d" % (key, len(groups[key])) for key in FAMILY_ECOSYSTEMS), GROUPS_OUT))
 
 
 if __name__ == "__main__":

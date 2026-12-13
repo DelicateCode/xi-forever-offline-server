@@ -242,18 +242,10 @@ xi.pankration.onMatchStart = function(playerId, match, data, opponent)
     startThinking(playerId, match.serial, 'foe')
 end
 
--- pankration_match calls this when the match ends. It clears both monsters, and if the trainer is online, writes what
--- the match taught their monster to the official reflector. Returns a line for the trainer, or nil.
-xi.pankration.onMatchEnd = function(match, player)
-    if not match.brains then
-        return nil
-    end
-
-    clearMind(match.brains.ally)
-    clearMind(match.brains.foe)
-
-    local training = match.training
-    if not player or training.orders == 0 then
+-- Writes what a match's orders taught the trainer's monster to their official reflector. Returns a line for them,
+-- or nil. (A co-op rival's monster learns from their own orders the same way, pankration_match.lua.)
+xi.pankration.trainFromOrders = function(player, training, monsterName)
+    if not player or not training or training.orders == 0 then
         return nil
     end
 
@@ -270,10 +262,33 @@ xi.pankration.onMatchEnd = function(match, player)
     item:setExData({ discipline = discipline, temperament = temperament, aggressiveness = aggressiveness })
 
     return string.format('Your orders trained %s: %s discipline, %s, %s.',
-        match.allyName,
+        monsterName,
         xi.pankration.enumName(xi.pankration.discipline, math.floor(discipline / 16)),
         xi.pankration.enumName(xi.pankration.temperament, math.floor(temperament / 2)),
         xi.pankration.enumName(xi.pankration.aggressiveness, math.floor(aggressiveness / 2)))
+end
+
+-- pankration_match calls this when the match ends. It clears both monsters, and if the trainer is online, writes what
+-- the match taught their monster to the official reflector. Returns a line for the trainer, or nil.
+xi.pankration.onMatchEnd = function(match, player)
+    if not match.brains then
+        return nil
+    end
+
+    clearMind(match.brains.ally)
+    clearMind(match.brains.foe)
+
+    return xi.pankration.trainFromOrders(player, match.training, match.allyName)
+end
+
+-- The side a trainer's orders go to, its training and its monster's name: yours is the ally side, a co-op rival's
+-- (phase 5 part 4) the foe side.
+xi.pankration.sideOf = function(match, playerId)
+    if match.rivalId and match.rivalId == playerId then
+        return 'foe', match.rivalTraining, match.foeName
+    end
+
+    return 'ally', match.training, match.allyName
 end
 
 -----------------------------------
@@ -286,10 +301,16 @@ xi.pankration.giveOrder = function(player, order)
         return
     end
 
-    local training = match.training
+    -- The special ladder's silent weeks (pankration_special.lua).
+    if match.silent then
+        system(player, 'This week\'s special ladder is fought without orders. The speaking tube is closed.')
+        return
+    end
+
+    local side, training, monsterName = xi.pankration.sideOf(match, player:getID())
     local now      = os.time()
     if now < training.nextOrderAt then
-        system(player, string.format('%s is still taking in your last order.', match.allyName))
+        system(player, string.format('%s is still taking in your last order.', monsterName))
         return
     end
 
@@ -299,15 +320,15 @@ xi.pankration.giveOrder = function(player, order)
     player:printToPlayer(string.format('"%s"', order.text), xi.msg.channel.SAY, player:getName())
 
     if math.randomInt(1, 100) > xi.pankration.obeyChance(training.discipline) then
-        system(player, string.format('%s ignores your order.', match.allyName))
+        system(player, string.format('%s ignores your order.', monsterName))
         return
     end
 
-    local brain = match.brains.ally
+    local brain = match.brains[side]
     if order.own then
         brain.temperPush = 0
         brain.aggroPush  = 0
-        system(player, string.format('%s fights its own way.', match.allyName))
+        system(player, string.format('%s fights its own way.', monsterName))
         return
     end
 
@@ -321,7 +342,7 @@ xi.pankration.giveOrder = function(player, order)
         training.aggro  = training.aggro + order.aggro
     end
 
-    system(player, string.format('%s heeds your order.', match.allyName))
+    system(player, string.format('%s heeds your order.', monsterName))
 end
 
 -----------------------------------
@@ -369,7 +390,8 @@ xi.pankration.ordersMenu = function(player)
         xi.pankration.giveOrder(p, own)
     end })
 
-    sendMenu(player, { title = string.format('Speaking tube: orders for %s', match.allyName), options = options })
+    local _, _, monsterName = xi.pankration.sideOf(match, player:getID())
+    sendMenu(player, { title = string.format('Speaking tube: orders for %s', monsterName), options = options })
 end
 
 m:addOverride('xi.zones.The_Colosseum.npcs.Speaking_Tubes.onTrigger', function(player, npc)

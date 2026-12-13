@@ -24,9 +24,13 @@
 --   looked.
 --   Visits: now and then an online bot with a Pit monster, idle in town, goes to The Colosseum and stands by a
 --   platform for a few minutes (bots_life.lua sends it home again); exhibitions pick visiting bots first.
--- Not retail and not yet: the bots don't sign up through the Pit's NPCs; no ladder titles or Mog House trophy yet
--- (they need client text); the rotating weekly ladders, the weekly tournament and co-op fights are part 4. The weekly
--- reset is Monday 00:00 UTC and pays one week's standings however long the server was off.
+--   Part 4 (Dec 12): reaching rank 1 of Novice, Veteran or Master and taking the Diablo title each give a retail
+--   title (pitTitles); a registrar opens on the cage's menu (its ladder, this week's special ladder in
+--   pankration_special.lua, the weekly tournament in pankration_tournament.lua, a live match in pankration_coop.lua);
+--   a challenge against a player who's here becomes a live match if they accept, otherwise their monster defends as
+--   it was when they last came to a registrar (its snapshot, [PitMine]...).
+-- Not retail and not yet: the bots don't sign up through the Pit's NPCs. The weekly reset is Monday 00:00 UTC and pays
+-- one week's standings however long the server was off.
 -- Kept in server variables ([PitLadder]...: each rank's trainer, the champion, the week, the last step) and character
 -- variables (a bot's ladder monster as [PitLadder<n>]...; your ladder, best ranks and the rest as [Pankration]...).
 -----------------------------------
@@ -128,6 +132,19 @@ xi.pankration.ladders =
     },
 }
 
+-- This week's special ladder (pankration_special.lua) is kept as ladder number SPECIAL; ladderDef finds either kind.
+xi.pankration.SPECIAL      = 6
+xi.pankration.TOURNEY      = 7 -- the number a booked weekly tournament match carries (pankration_tournament.lua)
+xi.pankration.COOP         = 8 -- and a match between two trainers who are both here (co-op, pankration_match.lua)
+
+xi.pankration.ladderDef = function(index)
+    if index == xi.pankration.SPECIAL then
+        return xi.pankration.specialLadder
+    end
+
+    return xi.pankration.ladders[index]
+end
+
 -- The Diablo title: paid each week it's held.
 xi.pankration.CHAMPION_WEEKLY_GIL     = 25000
 xi.pankration.CHAMPION_WEEKLY_JETTONS = 3000
@@ -167,6 +184,31 @@ xi.pankration.ladderVars =
     TARGET      = '[Pankration]ChallengeWho',
     OWED_GIL    = '[Pankration]OwedGil',     -- weekly pay waiting for you to come online
     OWED_JETTON = '[Pankration]OwedJettons',
+    OWED_TITLES = '[Pankration]OwedTitles',  -- titles won while you were away (one bit each, pitTitles below)
+    OWED_TROPHY = '[Pankration]OwedTrophy',  -- a trophy waiting for you
+}
+
+-- Part 4: the Pit's titles and trophy are retail ones, so the game already has their names and the trophy's look.
+xi.pankration.MYTHRIL_TROPHY = 307 -- a furnishing (rare, exclusive): the weekly tournament's trophy
+
+-- The titles, in the order of the bits that keep them owed while you're away.
+xi.pankration.pitTitles =
+{
+    { key = 'novice',     title = 'ANIMAL_TRAINER',                 name = 'Animal Trainer' },                 -- Novice rank 1
+    { key = 'veteran',    title = 'MASTER_TAMER',                   name = 'Master Tamer' },                   -- Veteran rank 1
+    { key = 'master',     title = 'MASTER_BRAWLER',                 name = 'Master Brawler' },                 -- Master rank 1
+    { key = 'diablo',     title = 'CHAMPION_OF_AHT_URHGAN',         name = 'Champion of Aht Urhgan' },         -- the Diablo title
+    { key = 'tournament', title = 'ULTIMATE_CHAMPION_OF_THE_WORLD', name = 'Ultimate Champion of the World' }, -- a tournament win
+}
+
+-- Your monster as it last came to a registrar, so it can defend while you're away: [PitMine]...
+xi.pankration.snapshotVars =
+{
+    MONSTER = '[PitMine]Monster',
+    NAME    = '[PitMine]Name',
+    EXP     = '[PitMine]Exp',
+    RECORD  = '[PitMine]Record',
+    SKILL   = '[PitMine]Skill',
 }
 
 local seenChampion = 99
@@ -219,7 +261,7 @@ end
 -- The ranks, in server variables
 -----------------------------------
 local function rankVar(index, rank)
-    return string.format('[PitLadder]%s:%d', xi.pankration.ladders[index].key, rank)
+    return string.format('[PitLadder]%s:%d', xi.pankration.ladderDef(index).key, rank)
 end
 
 local championVar = '[PitLadder]Champion'
@@ -251,7 +293,7 @@ end
 -- rank until they win.
 xi.pankration.ladderRanks = function(index)
     local list = {}
-    for rank = 1, xi.pankration.ladders[index].ranks + 1 do
+    for rank = 1, xi.pankration.ladderDef(index).ranks + 1 do
         local id = GetServerVariable(rankVar(index, rank)) or 0
         if id > 0 then
             table.insert(list, id)
@@ -262,7 +304,7 @@ xi.pankration.ladderRanks = function(index)
 end
 
 xi.pankration.saveLadderRanks = function(index, list)
-    for rank = 1, xi.pankration.ladders[index].ranks + 1 do
+    for rank = 1, xi.pankration.ladderDef(index).ranks + 1 do
         SetServerVariable(rankVar(index, rank), list[rank] or 0)
     end
 end
@@ -327,7 +369,7 @@ end
 
 -- The level a monster fights at on this rank: the ladder's top level at rank 1, its bottom one at the last rank.
 xi.pankration.rankLevel = function(index, rank)
-    local ladder = xi.pankration.ladders[index]
+    local ladder = xi.pankration.ladderDef(index)
     local spread = ladder.high - ladder.low
     local steps  = math.max(1, ladder.ranks - 1)
     local place  = math.min(math.max(rank, 1), ladder.ranks)
@@ -389,9 +431,9 @@ end
 
 -- A new ladder monster for the bot, in its style's temperament and the ladder's discipline and skills.
 xi.pankration.newLadderMonster = function(index, botId)
-    local ladder = xi.pankration.ladders[index]
+    local ladder = xi.pankration.ladderDef(index)
     local style  = xi.pankration.botStyle(botId)
-    local pools  = xi.pankration.opponentPools or {}
+    local pools  = ladder.pools and ladder.pools() or xi.pankration.opponentPools or {}
     if #pools == 0 then
         return nil
     end
@@ -456,11 +498,14 @@ end
 
 -- Makes sure the bot has a monster for this ladder. Returns false if none can be made.
 local function readyBot(index, botId)
-    if xi.pankration.ladderMonster(index, botId) then
+    local ladder = xi.pankration.ladderDef(index)
+    local mon    = xi.pankration.ladderMonster(index, botId)
+    -- The special ladder's monster must fit this week's rules (pankration_special.lua).
+    if mon and (not ladder.fits or ladder.fits(mon)) then
         return true
     end
 
-    local mon = xi.pankration.newLadderMonster(index, botId)
+    mon = xi.pankration.newLadderMonster(index, botId)
     if not mon then
         return false
     end
@@ -472,14 +517,16 @@ end
 -- Fills the ladder's empty ranks with bots that aren't on a ladder yet, and drops trainers that are gone (a bot that
 -- left the roster). Players keep their places.
 xi.pankration.fillLadder = function(index)
-    local ladder   = xi.pankration.ladders[index]
+    local ladder    = xi.pankration.ladderDef(index)
+    local memberVar = ladder.memberVar or xi.pankration.ladderVars.LADDER
     local ids, bots = botIds()
-    local list     = {}
+    local list      = {}
     for _, id in ipairs(xi.pankration.ladderRanks(index)) do
-        -- A player who joined has the ladder's number in [Pankration]Ladder; a bot never does.
+        -- A player who joined has the ladder's number in [Pankration]Ladder (the special ladder's own variable for
+        -- it); a bot never does.
         if
             bots[id] or
-            (GetCharVar(id, xi.pankration.ladderVars.LADDER) or 0) == index
+            (GetCharVar(id, memberVar) or 0) == index
         then
             table.insert(list, id)
         end
@@ -490,7 +537,12 @@ xi.pankration.fillLadder = function(index)
         bottomPlayer = table.remove(list)
     end
 
-    local used = trainersInUse()
+    -- The special ladder takes any bot that isn't on it already; the four ladders, bots on none of them.
+    local used = ladder.sharesBots and {} or trainersInUse()
+    for _, id in ipairs(list) do
+        used[id] = true
+    end
+
     local free = {}
     for _, id in ipairs(ids) do
         if not used[id] then
@@ -582,6 +634,12 @@ local function botPower(index, botId, rank)
 end
 
 local function trainerPower(index, id, rank)
+    -- The special ladder's monsters match your level, so there strength leaves level out (pankration_special.lua).
+    local ladder = xi.pankration.ladderDef(index)
+    if ladder.power then
+        return ladder.power(id, rank)
+    end
+
     if isBot(id) then
         return botPower(index, id, rank)
     end
@@ -639,7 +697,7 @@ end
 
 -- The ranks you may challenge now on your ladder (the trainers' ranks), best first.
 xi.pankration.challengeTargets = function(index, myRank, myLevel, blocked)
-    local ladder  = xi.pankration.ladders[index]
+    local ladder  = xi.pankration.ladderDef(index)
     local list    = xi.pankration.ladderRanks(index)
     local targets = {}
     local best    = math.max(1, myRank - xi.pankration.LADDER_REACH)
@@ -698,23 +756,115 @@ local function pay(id, gil, jettons)
     return false
 end
 
--- Pays what waited for you. Returns the line to show, or nil.
-xi.pankration.payOwed = function(player)
-    local vars    = xi.pankration.ladderVars
-    local gil     = player:getCharVar(vars.OWED_GIL)
-    local jettons = player:getCharVar(vars.OWED_JETTON)
-    if gil <= 0 and jettons <= 0 then
+xi.pankration.pay = pay
+
+-----------------------------------
+-- Titles and the trophy
+-----------------------------------
+local function hasBit(value, bit)
+    return math.floor(value / 2 ^ (bit - 1)) % 2 == 1
+end
+
+local function titleEntry(key)
+    for bit, entry in ipairs(xi.pankration.pitTitles) do
+        if entry.key == key then
+            return entry, bit
+        end
+    end
+
+    return nil, nil
+end
+
+local function addTitleNow(player, entry)
+    local titleId = xi.title and xi.title[entry.title]
+    if titleId then
+        player:addTitle(titleId)
+    end
+
+    return string.format('You earned the title %s.', entry.name)
+end
+
+-- Gives the title now if you're online (returns the line), otherwise the next time the Pit sees you.
+xi.pankration.giveTitle = function(id, key)
+    local entry, bit = titleEntry(key)
+    if not entry then
         return nil
     end
 
-    player:setCharVar(vars.OWED_GIL, 0)
-    player:setCharVar(vars.OWED_JETTON, 0)
-    if gil > 0 then
-        player:addGil(gil)
+    local player = GetPlayerByID(id)
+    if player then
+        return addTitleNow(player, entry)
     end
 
-    local given = addJettons(player, jettons)
-    return string.format('Pit ladder pay that waited for you: %d gil and %d jettons.', gil, given)
+    local owed = GetCharVar(id, xi.pankration.ladderVars.OWED_TITLES) or 0
+    if not hasBit(owed, bit) then
+        SetCharVar(id, xi.pankration.ladderVars.OWED_TITLES, owed + 2 ^ (bit - 1))
+    end
+
+    return nil
+end
+
+local function giveTrophyNow(player)
+    if player:hasItem(xi.pankration.MYTHRIL_TROPHY) then
+        return 'You already have a Mythril Trophy, and it\'s one of a kind, so this one stays with the Pit.'
+    end
+
+    if player:addItem({ id = xi.pankration.MYTHRIL_TROPHY, silent = true }) then
+        return 'You received a Mythril Trophy to set out in your Mog House.'
+    end
+
+    player:setCharVar(xi.pankration.ladderVars.OWED_TROPHY, 1)
+    return 'Your Mythril Trophy waits for you: make room in your inventory and talk to a registrar.'
+end
+
+-- Gives the trophy now if you're online (returns the line), otherwise the next time the Pit sees you.
+xi.pankration.giveTrophy = function(id)
+    local player = GetPlayerByID(id)
+    if player then
+        return giveTrophyNow(player)
+    end
+
+    SetCharVar(id, xi.pankration.ladderVars.OWED_TROPHY, 1)
+    return nil
+end
+
+-- Pays what waited for you: gil, jettons, titles and a trophy. Returns the line to show, or nil.
+xi.pankration.payOwed = function(player)
+    local vars    = xi.pankration.ladderVars
+    local lines   = {}
+    local gil     = player:getCharVar(vars.OWED_GIL)
+    local jettons = player:getCharVar(vars.OWED_JETTON)
+    if gil > 0 or jettons > 0 then
+        player:setCharVar(vars.OWED_GIL, 0)
+        player:setCharVar(vars.OWED_JETTON, 0)
+        if gil > 0 then
+            player:addGil(gil)
+        end
+
+        local given = addJettons(player, jettons)
+        table.insert(lines, string.format('Pit ladder pay that waited for you: %d gil and %d jettons.', gil, given))
+    end
+
+    local titles = player:getCharVar(vars.OWED_TITLES)
+    if titles > 0 then
+        player:setCharVar(vars.OWED_TITLES, 0)
+        for bit, entry in ipairs(xi.pankration.pitTitles) do
+            if hasBit(titles, bit) then
+                table.insert(lines, addTitleNow(player, entry))
+            end
+        end
+    end
+
+    if player:getCharVar(vars.OWED_TROPHY) > 0 then
+        player:setCharVar(vars.OWED_TROPHY, 0)
+        table.insert(lines, giveTrophyNow(player))
+    end
+
+    if #lines == 0 then
+        return nil
+    end
+
+    return table.concat(lines, ' ')
 end
 
 -- The rewards for reaching a rank: jettons the first time, and gil the first time at rank 1. Returns lines.
@@ -738,6 +888,11 @@ local function reachRank(player, index, rank)
         else
             table.insert(lines, string.format('You cleared the %s ladder: %d gil. You may challenge the Diablo champion with Salyadh.', ladder.name, ladder.clearGil))
         end
+
+        local titleLine = xi.pankration.giveTitle(player:getID(), ladder.key)
+        if titleLine then
+            table.insert(lines, titleLine)
+        end
     elseif rank <= 3 and xi.pankration.ladders[index + 1] then
         table.insert(lines, string.format('A top 3 rank: the %s ladder is open to you.', xi.pankration.ladders[index + 1].name))
     end
@@ -755,6 +910,8 @@ local function markSeen(player)
     local _, rank = playerLadder(id)
     player:setCharVar(xi.pankration.ladderVars.SEEN, rank or 0)
 end
+
+xi.pankration.markSeen = markSeen
 
 -- What changed for you while you weren't looking, as a line, or nil.
 xi.pankration.ladderNews = function(player)
@@ -802,6 +959,97 @@ local function skillCount(data)
     end
 
     return count
+end
+
+xi.pankration.officialData = officialData
+xi.pankration.skillCount   = skillCount
+
+-----------------------------------
+-- Your monster's snapshot: how it defends a challenge (or a tournament match) while you're away
+-----------------------------------
+-- Keeps the official reflector's monster (its innate skill first, then up to 5 equipped ones) in your character
+-- variables. Called whenever the registrars see it: joining, booking, a tournament sign-up, after a match.
+xi.pankration.saveSnapshot = function(player, data)
+    data = data or officialData(player)
+    if not data then
+        return false
+    end
+
+    local slots  = xi.pankration.LADDER_LADDER_SLOTS
+    local skills = {}
+    local list   = data.feralSkills or {}
+    local innate = list[xi.pankration.INNATE_SLOT]
+    if innate and (innate.skillId or 0) > 0 then
+        table.insert(skills, { skillId = innate.skillId, level = innate.level or 0 })
+    end
+
+    for slot = 1, xi.pankration.FERAL_SLOTS do
+        local skill = list[slot]
+        if
+            slot ~= xi.pankration.INNATE_SLOT and
+            skill and
+            (skill.skillId or 0) > 0 and
+            #skills < slots
+        then
+            table.insert(skills, { skillId = skill.skillId, level = skill.level or 0 })
+        end
+    end
+
+    local mon =
+    {
+        poolId         = data.poolId,
+        level          = data.level or 1,
+        exp            = 0,
+        discipline     = data.discipline or 0,
+        temperament    = data.temperament or 0,
+        aggressiveness = data.aggressiveness or 0,
+        nameFirst      = data.nameFirst or 0,
+        nameLast       = data.nameLast or 0,
+        wins           = 0,
+        losses         = 0,
+        feralSkills    = skills,
+    }
+    for name, value in pairs(xi.pankration.packBotMonster(mon, xi.pankration.snapshotVars, slots)) do
+        player:setCharVar(name, value)
+    end
+
+    return true
+end
+
+-- A player's snapshot as the other side of a match (no trainer gives it orders), or nil if there's none yet.
+xi.pankration.snapshotOpponent = function(id)
+    local function get(name)
+        return getVar(id, name)
+    end
+
+    local mon = xi.pankration.unpackBotMonster(get, xi.pankration.snapshotVars, xi.pankration.LADDER_LADDER_SLOTS)
+    if not mon then
+        return nil
+    end
+
+    return
+    {
+        poolId         = mon.poolId,
+        level          = mon.level,
+        nameFirst      = mon.nameFirst,
+        nameLast       = mon.nameLast,
+        temperament    = mon.temperament,
+        aggressiveness = mon.aggressiveness,
+        discipline     = mon.discipline,
+        feralSkills    = mon.feralSkills,
+        trainerName    = trainerName(id),
+        snapshotOf     = id,
+    }
+end
+
+-- How strong your monster's snapshot is, for a match played out away from the cage.
+xi.pankration.snapshotPower = function(id)
+    local opponent = xi.pankration.snapshotOpponent(id)
+    if not opponent then
+        return 0
+    end
+
+    return xi.pankration.ladderPower(opponent.level, opponent.discipline, #opponent.feralSkills)
 end
 
 local function leaveLadder(id)
@@ -857,6 +1105,7 @@ xi.pankration.joinLadder = function(player, index)
     xi.pankration.saveLadderRanks(index, list)
     player:setCharVar(xi.pankration.ladderVars.LADDER, index)
     player:setCharVar(xi.pankration.ladderVars.POWER, xi.pankration.ladderPower(data.level, data.discipline, skillCount(data)))
+    xi.pankration.saveSnapshot(player, data)
     markSeen(player)
     system(player, string.format('You joined the %s ladder, below rank %d. Challenge a trainer up to %d ranks above you here.', ladder.name, ladder.ranks, xi.pankration.LADDER_REACH))
     return true
@@ -872,7 +1121,7 @@ end
 
 -- A trainer's monster as the other side of your match (the shape botOpponent gives).
 xi.pankration.ladderBotOpponent = function(index, botId, rank)
-    local ladder = xi.pankration.ladders[index]
+    local ladder = xi.pankration.ladderDef(index)
     local mon    = xi.pankration.ladderMonster(index, botId)
     if not mon then
         return nil
@@ -927,7 +1176,11 @@ local function book(player, cage, ladderNumber, rank, targetId, data)
     player:setCharVar(xi.pankration.vars.CHALLENGE, ladderNumber * 100 + rank)
     player:setCharVar(xi.pankration.ladderVars.TARGET, targetId)
     player:setCharVar(xi.pankration.ladderVars.POWER, xi.pankration.ladderPower(data.level, data.discipline, skillCount(data)))
+    xi.pankration.saveSnapshot(player, data)
 end
+
+xi.pankration.book = book
+xi.pankration.canBook = canBook
 
 xi.pankration.bookChallenge = function(player, index, rank)
     local data = canBook(player)
@@ -988,12 +1241,53 @@ xi.pankration.bookChampionBout = function(player)
     return true
 end
 
--- pankration_match.lua asks for the other side of a booked challenge: the opponent, the challenge, or nil and why.
+-- Players a challenger turned down a live match with: their monsters defend on their own (by challenger ID).
+xi.pankration.declined = xi.pankration.declined or {}
+
+-- A challenge against a player: a live match if they're in The Colosseum and free to take it (pankration_coop.lua),
+-- otherwise their monster's snapshot defends on its own. Returns what ladderOpponent does.
+local function playerTargetOpponent(player, cage, challenge)
+    local targetId = challenge.targetId
+    local target   = GetPlayerByID(targetId)
+    if xi.pankration.inviteWaiting and xi.pankration.inviteWaiting(player:getID(), targetId) then
+        return nil, nil, string.format('%s hasn\'t answered yet. Ask me again once they have.', trainerName(targetId)), true
+    end
+
+    if
+        target and
+        xi.pankration.canTakeInvite and
+        xi.pankration.canTakeInvite(target) and
+        xi.pankration.declined[player:getID()] ~= targetId
+    then
+        xi.pankration.sendInvite(player, target, cage, challenge)
+        return nil, nil, string.format('%s is here in the Pit, so I\'ve asked them to come and fight it out. They have %d minutes to answer at a registrar.',
+            trainerName(targetId), math.floor(xi.pankration.INVITE_SECONDS / 60)), true
+    end
+
+    local opponent = xi.pankration.snapshotOpponent(targetId)
+    if not opponent then
+        return nil, nil, 'That trainer\'s monster isn\'t on record yet. Book again later.'
+    end
+
+    return opponent, challenge
+end
+
+-- pankration_match.lua asks for the other side of a booked challenge: the opponent and the challenge, or nil and why
+-- (and true when the booking stays, because the other trainer was asked to come and fight live).
 xi.pankration.ladderOpponent = function(player, cage, data)
     local code     = player:getCharVar(xi.pankration.vars.CHALLENGE)
     local number   = math.floor(code / 100)
     local rank     = code % 100
     local targetId = player:getCharVar(xi.pankration.ladderVars.TARGET)
+
+    -- A weekly tournament match (pankration_tournament.lua).
+    if number == xi.pankration.TOURNEY then
+        if not xi.pankration.tourneyOpponent then
+            return nil, nil, 'The tournament isn\'t running.'
+        end
+
+        return xi.pankration.tourneyOpponent(player, cage, data, rank, targetId)
+    end
 
     if number == xi.pankration.CHAMPION_BOUT then
         local index = xi.pankration.ladderIndex('champion')
@@ -1001,20 +1295,26 @@ xi.pankration.ladderOpponent = function(player, cage, data)
             return nil, nil, 'The Diablo title changed hands. Book again with Salyadh.'
         end
 
+        local challenge = { ladder = xi.pankration.CHAMPION_BOUT, rank = 1, targetId = targetId, title = 'Diablo title bout' }
+        if not isBot(targetId) then
+            return playerTargetOpponent(player, cage, challenge)
+        end
+
         if xi.pankration.isBotBusy(targetId) then
             return nil, nil, 'The champion is in another match right now. Ask me again after its gong.'
         end
 
-        local opponent = isBot(targetId) and xi.pankration.ladderBotOpponent(index, targetId, 1)
+        local opponent = xi.pankration.ladderBotOpponent(index, targetId, 1)
         if not opponent then
             return nil, nil, 'The champion\'s monster isn\'t here. Book again later.'
         end
 
-        return opponent, { ladder = xi.pankration.CHAMPION_BOUT, rank = 1, targetId = targetId, title = 'Diablo title bout' }
+        return opponent, challenge
     end
 
-    local ladder = xi.pankration.ladders[number]
-    if not ladder or ladder.cage ~= cage.key then
+    -- One of the four ladders, or this week's special ladder (which runs in any cage).
+    local ladder = xi.pankration.ladderDef(number)
+    if not ladder or (ladder.cage and ladder.cage ~= cage.key) then
         return nil, nil, 'That challenge is booked in another cage.'
     end
 
@@ -1022,20 +1322,42 @@ xi.pankration.ladderOpponent = function(player, cage, data)
         return nil, nil, 'The ranks changed since you booked. Look at the ladder again with the registrar.'
     end
 
-    if not isBot(targetId) then
-        return nil, nil, 'Challenges between players come with co-op fights, later.'
+    local challenge =
+    {
+        ladder   = number,
+        rank     = rank,
+        targetId = targetId,
+        title    = string.format('%s ladder, rank %d', ladder.name, rank),
+        rules    = ladder.rules,
+    }
+
+    local opponent, problem, keep
+    if isBot(targetId) then
+        if xi.pankration.isBotBusy(targetId) then
+            return nil, nil, 'That trainer is in another match right now. Ask me again after its gong.'
+        end
+
+        opponent = xi.pankration.ladderBotOpponent(number, targetId, rank)
+        if not opponent then
+            return nil, nil, 'That trainer\'s monster isn\'t here. Book again later.'
+        end
+    else
+        opponent, challenge, problem, keep = playerTargetOpponent(player, cage, challenge)
+        if not opponent then
+            return nil, nil, problem, keep
+        end
+
+        if not ladder.adjust then
+            opponent.level = math.min(opponent.level, ladder.high)
+        end
     end
 
-    if xi.pankration.isBotBusy(targetId) then
-        return nil, nil, 'That trainer is in another match right now. Ask me again after its gong.'
+    -- The special ladder sets the level and this week's rules (pankration_special.lua).
+    if ladder.adjust then
+        opponent = ladder.adjust(opponent, data, rank)
     end
 
-    local opponent = xi.pankration.ladderBotOpponent(number, targetId, rank)
-    if not opponent then
-        return nil, nil, 'That trainer\'s monster isn\'t here. Book again later.'
-    end
-
-    return opponent, { ladder = number, rank = rank, targetId = targetId, title = string.format('%s ladder, rank %d', ladder.name, rank) }
+    return opponent, challenge
 end
 
 local function recordBot(index, botId, won)
@@ -1083,6 +1405,11 @@ xi.pankration.onLadderMatchEnd = function(match, result, playerId, player)
     local challenge = match.challenge
     local lines     = {}
     setVar(playerId, vars.BLOCK, 0)
+    xi.pankration.declined[playerId] = nil
+    if player then
+        xi.pankration.saveSnapshot(player)
+    end
+
     if not challenge then
         return lines
     end
@@ -1092,6 +1419,15 @@ xi.pankration.onLadderMatchEnd = function(match, result, playerId, player)
     local results = xi.pankration.result
     local won     = result == results.WIN
 
+    -- A weekly tournament match (pankration_tournament.lua).
+    if challenge.ladder == xi.pankration.TOURNEY then
+        if xi.pankration.onTourneyMatchEnd then
+            return xi.pankration.onTourneyMatchEnd(match, result, playerId, player)
+        end
+
+        return lines
+    end
+
     if challenge.ladder == xi.pankration.CHAMPION_BOUT then
         local index = xi.pankration.ladderIndex('champion')
         recordBot(index, challenge.targetId, not won and result ~= results.DRAW)
@@ -1099,6 +1435,10 @@ xi.pankration.onLadderMatchEnd = function(match, result, playerId, player)
             takeTitle(playerId, challenge.targetId)
             table.insert(lines, string.format('You beat %s and hold the Diablo title! It pays %d gil and %d jettons each week you keep it.',
                 trainerName(challenge.targetId), xi.pankration.CHAMPION_WEEKLY_GIL, xi.pankration.CHAMPION_WEEKLY_JETTONS))
+            local titleLine = xi.pankration.giveTitle(playerId, 'diablo')
+            if titleLine then
+                table.insert(lines, titleLine)
+            end
         elseif result == results.LOSS then
             setVar(playerId, vars.BLOCK, challenge.targetId)
             table.insert(lines, string.format('%s keeps the Diablo title.', trainerName(challenge.targetId)))
@@ -1114,7 +1454,7 @@ xi.pankration.onLadderMatchEnd = function(match, result, playerId, player)
     end
 
     local index  = challenge.ladder
-    local ladder = xi.pankration.ladders[index]
+    local ladder = xi.pankration.ladderDef(index)
     recordBot(index, challenge.targetId, not won and result ~= results.DRAW)
 
     if won then
@@ -1130,14 +1470,19 @@ xi.pankration.onLadderMatchEnd = function(match, result, playerId, player)
             end
 
             table.insert(lines, string.format('You took rank %d of the %s ladder from %s.', challenge.rank, ladder.name, trainerName(challenge.targetId)))
-            if player then
+            -- First-time rewards are for the four ladders; the special ladder pays at the weekly reset.
+            local mainLadder = xi.pankration.ladders[index] ~= nil
+            if mainLadder and player then
                 for _, line in ipairs(reachRank(player, index, challenge.rank)) do
                     table.insert(lines, line)
                 end
-            else
+            elseif mainLadder then
                 local best = GetCharVar(playerId, bestVar(index)) or 0
                 if best == 0 or best > challenge.rank then
                     SetCharVar(playerId, bestVar(index), challenge.rank)
+                    if challenge.rank == 1 then
+                        xi.pankration.giveTitle(playerId, ladder.key)
+                    end
                 end
             end
         else
@@ -1171,8 +1516,10 @@ end
 -- One challenge on the ladder: a trainer below challenges the one just above it (a bot two above, now and then).
 -- at is the time it happens. Returns true if the ranks changed.
 xi.pankration.ladderStep = function(index, at)
-    local list = xi.pankration.ladderRanks(index)
-    local last = math.min(#list, xi.pankration.ladders[index].ranks)
+    local ladder  = xi.pankration.ladderDef(index)
+    local dropVar = ladder.dropVar or xi.pankration.ladderVars.DROP_DAY
+    local list    = xi.pankration.ladderRanks(index)
+    local last    = math.min(#list, ladder.ranks)
     if last < 2 then
         return false
     end
@@ -1195,7 +1542,7 @@ xi.pankration.ladderStep = function(index, at)
         if
             target ~= challenger - 1 or
             playerBusy(holder) or
-            getVar(holder, xi.pankration.ladderVars.DROP_DAY) == dayOf(at)
+            getVar(holder, dropVar) == dayOf(at)
         then
             return false
         end
@@ -1217,7 +1564,7 @@ xi.pankration.ladderStep = function(index, at)
 
     swapRanks(index, target, challenger)
     if not isBot(holder) then
-        setVar(holder, xi.pankration.ladderVars.DROP_DAY, dayOf(at))
+        setVar(holder, dropVar, dayOf(at))
     end
 
     return true
@@ -1377,6 +1724,10 @@ xi.pankration.ladderTick = function()
                 xi.pankration.ladderStep(index, at)
             end
 
+            if xi.pankration.specialLadder then
+                xi.pankration.ladderStep(xi.pankration.SPECIAL, at)
+            end
+
             xi.pankration.championStep(at)
         end
 
@@ -1393,6 +1744,17 @@ xi.pankration.ladderTick = function()
         xi.pankration.payWeek()
     end
 
+    -- This week's special ladder and the weekly tournament (part 4) keep their own weeks. Kept apart, so a fault in
+    -- one stops neither the other nor the ladders.
+    for _, part in ipairs({ 'specialTick', 'tourneyTick' }) do
+        if xi.pankration[part] then
+            local ok, err = pcall(xi.pankration[part], t)
+            if not ok then
+                print(string.format('[Pankration] %s: %s', part, tostring(err)))
+            end
+        end
+    end
+
     if t >= xi.pankration.nextVisit then
         xi.pankration.nextVisit = t + xi.pankration.LADDER_VISIT_SECONDS
         xi.pankration.sendVisitor()
@@ -1403,13 +1765,17 @@ end
 -- The registrars' menu and !pitladder
 -----------------------------------
 local function standingLines(index, myId)
-    local ladder = xi.pankration.ladders[index]
+    local ladder = xi.pankration.ladderDef(index)
     local lines  = {}
     local list   = xi.pankration.ladderRanks(index)
     for rank = 1, math.min(5, #list) do
         local id  = list[rank]
         local you = id == myId and ' (you)' or ''
-        table.insert(lines, string.format('%d. %s%s, level %d', rank, trainerName(id), you, xi.pankration.rankLevel(index, rank)))
+        if ladder.relative then
+            table.insert(lines, string.format('%d. %s%s', rank, trainerName(id), you))
+        else
+            table.insert(lines, string.format('%d. %s%s, level %d', rank, trainerName(id), you, xi.pankration.rankLevel(index, rank)))
+        end
     end
 
     local mine = xi.pankration.ladderRankOf(index, myId)
@@ -1423,6 +1789,9 @@ local function standingLines(index, myId)
 
     return lines
 end
+
+xi.pankration.standingLines = standingLines
+xi.pankration.trainerName   = trainerName
 
 xi.pankration.showStandings = function(player, index)
     local ladder = xi.pankration.ladders[index]
@@ -1441,20 +1810,11 @@ local function championLine()
     return string.format('Diablo champion: %s.', trainerName(champion))
 end
 
-xi.pankration.registrarMenu = function(player, cage)
+-- The cage's own ladder: challenges, joining, the standings.
+local function ladderMenu(player, cage)
     local ladder, index = xi.pankration.ladderOfCage(cage.key)
     if not ladder then
         return
-    end
-
-    local owed = xi.pankration.payOwed(player)
-    if owed then
-        system(player, owed)
-    end
-
-    local news = xi.pankration.ladderNews(player)
-    if news then
-        system(player, news)
     end
 
     local id              = player:getID()
@@ -1508,6 +1868,62 @@ xi.pankration.registrarMenu = function(player, cage)
     sendMenu(player, { title = title, options = options })
 end
 
+-- The registrar's menu: anything that waited for you, then a live challenge waiting for your answer
+-- (pankration_coop.lua), otherwise the cage's ladder, this week's special ladder (pankration_special.lua), the weekly
+-- tournament (pankration_tournament.lua) and challenging someone here.
+xi.pankration.registrarMenu = function(player, cage)
+    local owed = xi.pankration.payOwed(player)
+    if owed then
+        system(player, owed)
+    end
+
+    local news = xi.pankration.ladderNews(player)
+    if news then
+        system(player, news)
+    end
+
+    if xi.pankration.inviteMenu and xi.pankration.inviteMenu(player, cage) then
+        return
+    end
+
+    xi.pankration.mainMenu(player, cage)
+end
+
+xi.pankration.mainMenu = function(player, cage)
+    local ladder = xi.pankration.ladderOfCage(cage.key)
+    if not ladder then
+        return
+    end
+
+    local options =
+    {
+        { string.format('The %s ladder', ladder.name), function(p)
+            ladderMenu(p, cage)
+        end },
+    }
+
+    if xi.pankration.specialMenu and xi.pankration.specialLadder then
+        table.insert(options, { string.format('This week\'s special ladder: %s', xi.pankration.specialLadder.name), function(p)
+            xi.pankration.specialMenu(p, cage)
+        end })
+    end
+
+    if xi.pankration.tourneyMenu then
+        table.insert(options, { 'The weekly tournament', xi.pankration.tourneyMenu })
+    end
+
+    if xi.pankration.rivalMenu then
+        table.insert(options, { 'Challenge someone here', function(p)
+            xi.pankration.rivalMenu(p, cage)
+        end })
+    end
+
+    table.insert(options, { 'Never mind', function(p)
+    end })
+
+    sendMenu(player, { title = string.format('The %s cage\'s registrar', cage.name), options = options })
+end
+
 local ladderCommand = {}
 ladderCommand.cmdprops = { permission = 0, parameters = 's' }
 
@@ -1520,6 +1936,17 @@ ladderCommand.onTrigger = function(player, which)
     local news = xi.pankration.ladderNews(player)
     if news then
         system(player, news)
+    end
+
+    -- This week's special ladder (pankration_special.lua).
+    if
+        which and
+        string.lower(which) == 'special' and
+        xi.pankration.showSpecial and
+        xi.pankration.specialLadder
+    then
+        xi.pankration.showSpecial(player)
+        return
     end
 
     local index = which and xi.pankration.ladderIndex(string.lower(which))
@@ -1546,7 +1973,11 @@ ladderCommand.onTrigger = function(player, which)
     end
 
     system(player, championLine())
-    system(player, '!pitladder <novice, veteran, master or champion> shows a ladder\'s top 5. Its cage\'s registrar books challenges.')
+    if xi.pankration.specialLadder then
+        system(player, string.format('This week\'s special ladder: %s (%s). Any registrar books it.', xi.pankration.specialLadder.name, xi.pankration.specialLadder.text))
+    end
+
+    system(player, '!pitladder <novice, veteran, master, champion or special> shows a ladder\'s standings. Its cage\'s registrar books challenges.')
 end
 
 xi.module.registerCommand('pitladder', ladderCommand)

@@ -53,7 +53,7 @@ package.preload['modules/module_utils'] = function()
 end
 
 -- The folder's files, in the order the module loader reads them.
-for _, file in ipairs({ 'pankration_bots', 'pankration_data', 'pankration_door', 'pankration_exhibition', 'pankration_ladder', 'pankration_match', 'pankration_orders', 'pankration_pools', 'pankration_reflectors', 'pankration_skills', 'pankration_zandjarl' }) do
+for _, file in ipairs({ 'pankration_bots', 'pankration_coop', 'pankration_data', 'pankration_door', 'pankration_exhibition', 'pankration_ladder', 'pankration_match', 'pankration_orders', 'pankration_pool_groups', 'pankration_pools', 'pankration_reflectors', 'pankration_skills', 'pankration_special', 'pankration_tournament', 'pankration_zandjarl' }) do
     if file ~= 'pankration_door' then
         dofile(string.format('%s/modules/pankration/lua/%s.lua', SERVER, file))
     end
@@ -64,6 +64,19 @@ local function call(target, ...)
     local fn = assert(overrides[target], 'no override for ' .. target)
     setfenv(fn, setmetatable({ super = function() end }, { __index = _G }))
     return fn(...)
+end
+
+-- From part 4 a registrar opens on the cage's main menu (the ladder, the special ladder, the tournament, a live match):
+-- these tests go straight on to the cage's ladder.
+local baseCall = call
+call = function(target, p, ...)
+    local result = baseCall(target, p, ...)
+    if type(p) == 'table' and p.menu and p.menu.title and p.menu.title:find('cage\'s registrar', 1, true) then
+        local first = p.menu.options[1]
+        p.menu = nil
+        first[2](p)
+    end
+    return result
 end
 
 -- The game: Pit monster slots, players, time
@@ -206,6 +219,12 @@ newPlayer = function(data, id)
     p.customMenu = function(self, menu) self.menu = menu end
     p.checkDistance = function(self) return self.distance end
     p.delCurrency = function(self, kind, n) assert(kind == 'jetton'); self.jettons = self.jettons - n end
+    p.titles = {}
+    p.addTitle = function(self, t) self.titles[t] = true end
+    p.hasItem = function(self, itemId) return self:findItem(itemId) ~= nil end
+    p.addItem = function(self, t) table.insert(self.items, newItem(t.id)); return self.items[#self.items] end
+    p.addGil = function(self, n) self.gil = (self.gil or 0) + n end
+    p.getGMLevel = function() return 0 end
     return p
 end
 
@@ -592,7 +611,7 @@ xi.pankration.ladderTick()
 check(serverVars['[PitLadder]LastStep'] == start and serverVars['[PitLadder]Week'] == xi.pankration.weekOf(start), 'the first tick notes the time and the week')
 local steps = 0
 local baseStep = xi.pankration.ladderStep
-xi.pankration.ladderStep = function(...) steps = steps + 1; return false end
+xi.pankration.ladderStep = function(index) if index <= 4 then steps = steps + 1 end; return false end
 now = start + 5 * xi.pankration.LADDER_STEP_SECONDS + 30
 xi.pankration.ladderTick()
 check(steps == 20 and serverVars['[PitLadder]LastStep'] == now, 'steps missed while away are caught up (5 per ladder)')

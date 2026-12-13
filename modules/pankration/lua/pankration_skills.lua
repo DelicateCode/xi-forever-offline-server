@@ -600,6 +600,13 @@ xi.pankration.onSkillsEnd = function(match, player)
     removeSkills(match.foeId, applied.foe)
     match.skills = nil
 
+    -- In the special ladder's bare hands weeks (pankration_special.lua) only the innate skill fought.
+    return xi.pankration.growReflectorSkills(player, match.allyName, match.bare and xi.pankration.INNATE_SLOT or nil)
+end
+
+-- Levels the feral skills on the trainer's official reflector after a match (only the one in onlySlot, if given).
+-- Returns a line for them, or nil. (A co-op rival's monster grows the same way, pankration_match.lua.)
+xi.pankration.growReflectorSkills = function(player, monsterName, onlySlot)
     local item = player and player:findItem(xi.item.OFFICIAL_SOUL_REFLECTOR)
     local data = item and item:getExData()
     if not data or (data.poolId or 0) == 0 then
@@ -608,8 +615,13 @@ xi.pankration.onSkillsEnd = function(match, player)
 
     local skills = copySkills(data.feralSkills)
     local grew   = 0
-    for _, skill in ipairs(skills) do
-        if skill.skillId > 0 and skill.level < xi.pankration.SKILL_LEVEL_CAP and xi.pankration.skillLevels(skill.skillId) then
+    for slot, skill in ipairs(skills) do
+        if
+            (not onlySlot or slot == onlySlot) and
+            skill.skillId > 0 and
+            skill.level < xi.pankration.SKILL_LEVEL_CAP and
+            xi.pankration.skillLevels(skill.skillId)
+        then
             skill.level = skill.level + 1
             grew = grew + 1
         end
@@ -621,7 +633,7 @@ xi.pankration.onSkillsEnd = function(match, player)
 
     item:setExData({ feralSkills = skills })
 
-    return string.format('%d of %s\'s feral skills gained a level. !pitskills shows them.', grew, match.allyName)
+    return string.format('%d of %s\'s feral skills gained a level. !pitskills shows them.', grew, monsterName)
 end
 
 -----------------------------------

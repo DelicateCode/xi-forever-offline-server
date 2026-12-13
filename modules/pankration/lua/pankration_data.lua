@@ -78,6 +78,8 @@ xi.pankration.vars =
     RESULT    = '[Pankration]Result',
     EXP       = '[Pankration]ResultExp',
     WINS      = '[Pankration]Wins', -- confirmed wins, counted from phase 4 (Zandjarl's skill rings)
+    -- The week (plus 1) your official reflector was made, for the special ladder's fresh catch weeks (phase 5 part 4).
+    OFFICIAL_WEEK = '[Pankration]OfficialWeek',
 }
 
 -- The four cages, numbered in the order the [Pankration]Booked variable keeps them. Positions are { x, y, z, rotation }

@@ -222,6 +222,49 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
   text); rotating weekly ladders, the weekly tournament and co-op fights are part 4.
 - No rebuild needed: Lua only.
 
+## Phase 5, part 4: the special ladder, the weekly tournament, co-op matches, titles and the trophy (Dec 12)
+
+- Every registrar now opens on its cage's menu: the cage's ladder (part 3's menu), this week's special ladder, the
+  weekly tournament, and "Challenge someone here". Pay, titles or a trophy that waited for you come first, then any
+  live match you've been asked to.
+- `lua/pankration_special.lua`: one more ladder that every registrar books, in their own cage. It starts over each
+  Monday 00:00 UTC with a new rule, in turn: a family week (only one family may fight: Beasts, then Vermin,
+  Plantoids, Birds, Lizards, Amorphs, Aquans, Undead, Arcana, Demons, Dragons), bare hands (only the innate feral
+  skill fights), silent trainers (no orders on either side), upset week (every opponent 5 levels above your monster,
+  which may be at most level 45) and fresh catch (only a monster made official this week).
+  - 10 ranks of bot trainers, the same bots as the four ladders (only a few bots are left over), each with a monster
+    for the week's rules. An opponent's level follows yours: 3 above at rank 1 down to 2 below at rank 10.
+  - Join and challenge as on the other ladders. Each week ranks 1-3 get 1,500/750/375 gil and 300/200/100 jettons,
+    then everyone starts over. No first-time rewards.
+  - `lua/pankration_pool_groups.lua` (made by `tools/make_pool_data.py` with `pankration_pools.lua`) lists each
+    family's monster pools.
+- `lua/pankration_tournament.lua`: the weekly tournament, 16 trainers.
+  - Sign up at any registrar during the week for the next one: 100 jettons, a monster of level 30 or more. Withdraw
+    for your jettons back.
+  - After the Monday reset the bracket is drawn: the Diablo champion first, then the sign-ups, then the Champion and
+    Master ladders' bots. It only runs when someone signed up. One match a minute while someone is online.
+  - Your match: if you're in The Colosseum and free, it's booked in the Diablo cage and Niwawa starts it, with your
+    orders (10 minutes to start it). Otherwise your monster fights on its own, as it was when you last came to a
+    registrar, and the stronger monster is likelier to win. Bot against bot and player against player are played out
+    the same way, and everyone in The Colosseum hears each result.
+  - Prizes for players: 100/200/300/500 jettons for each win by round; the winner gets 100,000 gil, a Mythril Trophy
+    (the retail Mog House furnishing, rare) and the title Ultimate Champion of the World; the runner-up 50,000 gil;
+    the other two semi-finalists 25,000 gil. Offline, it waits until you next talk to a registrar.
+  - `!pitladder special` shows the special ladder's standings and this week's rule.
+  - `!pittourney` shows the bracket. A GM can start one now with `!pittourney start`, from whoever signed up.
+- `lua/pankration_coop.lua`: co-op matches, two trainers in one cage, each giving orders to their own monster from
+  the same command platform.
+  - A ladder challenge (any ladder, or the Diablo title) against a player who's in The Colosseum and free asks them
+    to fight it out live: they have 2 minutes to answer at any registrar. If they accept, the match starts at once.
+    If they turn it down or don't answer, the challenger's next try fights their monster as it defends on its own.
+  - "Challenge someone here" asks another trainer here to a friendly match: no ranks, the usual experience and
+    jettons for both. Both results are confirmed with the registrar as usual.
+- Titles (retail ones, so no client change): Novice rank 1 Animal Trainer, Veteran rank 1 Master Tamer, Master rank 1
+  Master Brawler, the Diablo title Champion of Aht Urhgan, a tournament win Ultimate Champion of the World.
+- Not retail: retail had no special ladders, tournament or matches between players. Not yet: two players who meet in
+  the tournament don't fight live, and bot against bot isn't shown in a cage.
+- No rebuild needed: Lua only.
+
 ## Zandjarl's own wares (the plan's phase 2 prizes)
 
 - `lua/pankration_shop.lua`: `!pitshop`, said while standing by Zandjarl, opens a menu (his retail shop scene still

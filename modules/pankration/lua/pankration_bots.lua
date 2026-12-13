@@ -458,8 +458,9 @@ end
 
 xi.pankration.chooseBotOrder = function(match, side)
     side = side or 'foe'
-    local bot = match.bots[side]
-    if math.randomInt(1, 100) <= (bot.ownPercent or xi.pankration.BOT_OWN_PERCENT) then
+    local bot        = match.bots[side]
+    local ownPercent = bot.ownPercent or xi.pankration.BOT_OWN_PERCENT
+    if math.randomInt(1, 100) <= ownPercent then
         return ownOrder()
     end
 

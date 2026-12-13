@@ -262,6 +262,11 @@ local function screenerTrade(player, npc, trade)
     end
 
     official:setExData(data)
+    -- The special ladder's fresh catch weeks look at when (pankration_special.lua).
+    if xi.pankration.weekOf then
+        player:setCharVar(xi.pankration.vars.OFFICIAL_WEEK, xi.pankration.weekOf(os.time()) + 1)
+    end
+
     player:messageSpecial(zones[xi.zone.THE_COLOSSEUM].text.ITEM_OBTAINED, xi.item.OFFICIAL_SOUL_REFLECTOR)
     say(player, npc, 'It passes every test. This reflector is now official.')
 end
