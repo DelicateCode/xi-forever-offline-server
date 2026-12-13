@@ -564,6 +564,8 @@ sleep(master)
 -----------------------------------
 -- A ladder challenge
 -----------------------------------
+-- Played out on the monsters' strength here; test_pankration_bouts.lua fights them in a cage (part 6).
+xi.pankration.BOUTS_LIVE = false
 local novice = ranks(NOVICE)
 local climber = wake(botById(novice[4]))
 local third = novice[3]

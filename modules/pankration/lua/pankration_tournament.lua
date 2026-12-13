@@ -16,8 +16,10 @@
 --   Part 5 (Dec 13): bots on the Champion and Master ladders sign up at a registrar too, when they visit the Pit
 --   (pankration_visits.lua), in at most TOURNEY_BOT_SEATS seats and with no fee, and are drawn with that ladder's
 --   monster.
+--   Part 6 (Dec 13): a match that no player here fights themselves (bot against bot, or a player's monster defending
+--   on its own) is fought in a cage, Diablo first, while someone is in The Colosseum to watch; otherwise played out.
 -- Not retail: retail had no tournament. Two players who meet in the bracket don't fight live (the one online fights
--- the other's monster as it defends on its own); bot against bot isn't shown in a cage yet.
+-- the other's monster as it defends on its own).
 -- Kept in server variables ([PitTourney]...: the sign-ups, the bracket, the round and match, the winners).
 -----------------------------------
 require('modules/module_utils')
@@ -494,7 +496,71 @@ local function offer(t, playerId, otherId)
         string.lower(roundNames[round]), name(otherId), cage.official, math.floor(xi.pankration.TOURNEY_OFFER_SECONDS / 60)))
 end
 
--- The next match: offered to a player who's here and free, otherwise played out.
+-- Part 6 (Dec 13): a match no player here fights themselves, between bots or a monster defending on its own, is
+-- fought in a cage (Diablo first) while someone is in The Colosseum to see it (pankration_exhibition.lua's bouts).
+-- The bout being fought, in memory: { week, round, match }. A restart forgets it, and the match is played again.
+xi.pankration.tourneyBout = nil
+
+local function boutOn()
+    local bout = xi.pankration.tourneyBout
+    if not bout then
+        return false
+    end
+
+    local match = xi.pankration.matches[bout.key]
+    if match and not match.over and match.serial == bout.serial then
+        return true
+    end
+
+    xi.pankration.tourneyBout = nil
+    return false
+end
+
+local function startBout(a, b)
+    if a == 0 or b == 0 or not xi.pankration.startBout then
+        return false
+    end
+
+    local round   = get(tv.ROUND)
+    local match   = get(tv.MATCH)
+    local week    = get(tv.WEEK)
+    local cageKey = xi.pankration.startBout(xi.pankration.cageKeysFrom('diablo'), opponentFor(a), opponentFor(b),
+    {
+        title = string.format('Weekly tournament, %s', string.lower(roundNames[round])),
+        holds = { a, b },
+        onEnd = function(result, bout)
+            xi.pankration.tourneyBout = nil
+            if get(tv.WEEK) ~= week or get(tv.ROUND) ~= round or get(tv.MATCH) ~= match then
+                return
+            end
+
+            local aWins = result == xi.pankration.result.WIN
+            if result == xi.pankration.result.DRAW then
+                -- A draw at the gong: the stronger monster is likelier to go through, as when it's played out.
+                aWins = math.randomInt(1, 100) <= xi.pankration.challengeChance(power(a), power(b))
+            end
+
+            local how = string.format(' in the %s cage', bout.cage.name)
+            if aWins then
+                record(a, b, how)
+            else
+                record(b, a, how)
+            end
+
+            set(tv.NEXT, os.time() + xi.pankration.TOURNEY_GAP_SECONDS)
+        end,
+    })
+    if not cageKey then
+        return false
+    end
+
+    local key = xi.pankration.exhibitionKey(cageKey)
+    xi.pankration.tourneyBout = { key = key, serial = xi.pankration.matches[key].serial }
+    return true
+end
+
+-- The next match: offered to a player who's here and free, otherwise fought in a cage for those here to watch, or
+-- played out.
 local function nextMatch(t)
     local a, b = xi.pankration.tourneyPair(get(tv.ROUND), get(tv.MATCH))
     for _, pair in ipairs({ { a, b }, { b, a } }) do
@@ -503,6 +569,10 @@ local function nextMatch(t)
             offer(t, id, pair[2])
             return
         end
+    end
+
+    if startBout(a, b) then
+        return
     end
 
     playOut(a, b)
@@ -529,6 +599,7 @@ end
 
 -- A tournament still running is played out to its end.
 local function playOutAll()
+    xi.pankration.tourneyBout = nil
     local guard = 0
     while
         get(tv.ROUND) >= 1 and
@@ -582,6 +653,11 @@ xi.pankration.tourneyTick = function(t)
 
     local round = get(tv.ROUND)
     if round < 1 or round > xi.pankration.TOURNEY_ROUNDS then
+        return
+    end
+
+    -- A bout in a cage: its gong moves the tournament on.
+    if boutOn() then
         return
     end
 

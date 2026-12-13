@@ -1513,7 +1513,9 @@ local function dayOf(t)
 end
 
 local function playerBusy(id)
-    return xi.pankration.matches[id] ~= nil or getVar(id, xi.pankration.vars.BOOKED) ~= 0
+    return xi.pankration.matches[id] ~= nil or
+        getVar(id, xi.pankration.vars.BOOKED) ~= 0 or
+        (xi.pankration.inBout ~= nil and xi.pankration.inBout(id))
 end
 
 -- One challenge on the ladder: a trainer below challenges the one just above it (a bot two above, now and then).
@@ -1567,21 +1569,11 @@ xi.pankration.canLadderChallenge = function(index, challenger, target, at)
     return true
 end
 
--- The bot at rank challenger challenges the trainer at rank target, played out on the two monsters' strength. Returns
--- true if it won (the ranks swap), false if it lost, nil if the challenge can't be made now (canLadderChallenge).
--- Part 5 (Dec 13): bots visiting the Pit book these at a registrar too (pankration_visits.lua).
-xi.pankration.ladderChallenge = function(index, challenger, target, at)
-    if not xi.pankration.canLadderChallenge(index, challenger, target, at) then
-        return nil
-    end
-
+-- What a challenge's result does: both records, and a win swaps the two trainers' places (wherever they stand by
+-- then: a bout takes three minutes) and costs a player who lost their day. Returns won.
+xi.pankration.settleLadderChallenge = function(index, id, holder, won, at)
     local ladder  = xi.pankration.ladderDef(index)
     local dropVar = ladder.dropVar or xi.pankration.ladderVars.DROP_DAY
-    local list    = xi.pankration.ladderRanks(index)
-    local id      = list[challenger]
-    local holder  = list[target]
-    local chance  = xi.pankration.challengeChance(trainerPower(index, id, target), trainerPower(index, holder, target))
-    local won     = math.randomInt(1, 100) <= chance
     recordBot(index, id, won)
     if isBot(holder) then
         recordBot(index, holder, not won)
@@ -1591,12 +1583,74 @@ xi.pankration.ladderChallenge = function(index, challenger, target, at)
         return false
     end
 
-    swapRanks(index, target, challenger)
+    local mine   = xi.pankration.ladderRankOf(index, id)
+    local theirs = xi.pankration.ladderRankOf(index, holder)
+    if mine and theirs and theirs < mine then
+        swapRanks(index, theirs, mine)
+    end
+
     if not isBot(holder) then
         setVar(holder, dropVar, dayOf(at))
     end
 
     return true
+end
+
+-- The bot at rank challenger challenges the trainer at rank target, played out on the two monsters' strength. Returns
+-- true if it won (the ranks swap), false if it lost, nil if the challenge can't be made now (canLadderChallenge).
+-- Part 5 (Dec 13): bots visiting the Pit book these at a registrar too (pankration_visits.lua).
+xi.pankration.ladderChallenge = function(index, challenger, target, at)
+    if not xi.pankration.canLadderChallenge(index, challenger, target, at) then
+        return nil
+    end
+
+    local list   = xi.pankration.ladderRanks(index)
+    local id     = list[challenger]
+    local holder = list[target]
+    local chance = xi.pankration.challengeChance(trainerPower(index, id, target), trainerPower(index, holder, target))
+    return xi.pankration.settleLadderChallenge(index, id, holder, math.randomInt(1, 100) <= chance, at)
+end
+
+-- Part 6 (Dec 13): the same challenge fought in a cage, the ladder's own first, while someone is in The Colosseum
+-- (pankration_exhibition.lua's bouts). Both monsters fight at the target rank's level, as when it's played out; a
+-- player's monster defends as its snapshot. onEnd(won) comes after the gong, once the result is settled. Returns the
+-- cage's key, or nil if it wasn't started (then play it out with ladderChallenge).
+xi.pankration.startLadderBout = function(index, challenger, target, at, onEnd)
+    if
+        not xi.pankration.startBout or
+        index > #xi.pankration.ladders or
+        not xi.pankration.canLadderChallenge(index, challenger, target, at)
+    then
+        return nil
+    end
+
+    local ladder  = xi.pankration.ladderDef(index)
+    local list    = xi.pankration.ladderRanks(index)
+    local id      = list[challenger]
+    local holder  = list[target]
+    local allyOpp = xi.pankration.ladderBotOpponent(index, id, target)
+    local foeOpp
+    if isBot(holder) then
+        foeOpp = xi.pankration.ladderBotOpponent(index, holder, target)
+    else
+        foeOpp = xi.pankration.snapshotOpponent(holder)
+    end
+
+    if not allyOpp or not foeOpp then
+        return nil
+    end
+
+    return xi.pankration.startBout(xi.pankration.cageKeysFrom(ladder.cage), allyOpp, foeOpp,
+    {
+        title = string.format('%s ladder, rank %d', ladder.name, target),
+        holds = { id, holder },
+        onEnd = function(result)
+            local won = xi.pankration.settleLadderChallenge(index, id, holder, result == xi.pankration.result.WIN, at)
+            if onEnd then
+                onEnd(won)
+            end
+        end,
+    })
 end
 
 -- The Champion ladder's rank 1 bot challenges the champion. You lose the title at most once a day this way.
@@ -1744,13 +1798,15 @@ end
 -----------------------------------
 -- The tick (pankration_bots.lua's, every second while a real player is online)
 -----------------------------------
-xi.pankration.ladderFilled = xi.pankration.ladderFilled or false
+xi.pankration.ladderFilled = xi.pankration.ladderFilled or 0
 
 xi.pankration.ladderTick = function()
     local t = now()
 
-    if not xi.pankration.ladderFilled then
-        xi.pankration.ladderFilled = true
+    -- Filled at start and every hour: a trainer who is gone from this world (a visitor's character removed when it
+    -- went home) drops off, and bots take the free ranks (part 6).
+    if t >= (xi.pankration.ladderFilled or 0) then
+        xi.pankration.ladderFilled = t + 3600
         xi.pankration.fillLadders()
     end
 

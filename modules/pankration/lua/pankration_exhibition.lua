@@ -15,6 +15,10 @@
 -- Not retail: the bots and their monsters don't queue at the registrars, no jettons change hands, and you can't bet
 -- or cheer. From part 3 (Dec 12) a cage where a trainer's own match is on runs no exhibition until its gong, and bots
 -- that visit the Pit (pankration_ladder.lua) are picked first.
+-- Part 6 (Dec 13): bouts. A visiting bot's ladder challenge (pankration_visits.lua) and a tournament match no player
+-- here is offered (pankration_tournament.lua) are fought in a free cage the same way while someone is in The Colosseum,
+-- in the ladder's cage or Diablo first. A player's monster that defends there fights on its own, as it was when they
+-- last came to a registrar. !pitwatch lists and takes you to those cages too.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -86,14 +90,17 @@ xi.pankration.tellWatchers = function(match, text, name)
 end
 
 local function trainerText(match, side)
-    local bot  = match.bots and match.bots[side]
-    local name = side == 'ally' and match.allyName or match.foeName
-    if bot and bot.name then
-        return string.format('%s\'s %s', bot.name, name)
+    local bot     = match.bots and match.bots[side]
+    local name    = side == 'ally' and match.allyName or match.foeName
+    local trainer = (bot and bot.name) or (side == 'ally' and match.allyTrainer or match.foeTrainer)
+    if trainer then
+        return string.format('%s\'s %s', trainer, name)
     end
 
     return name
 end
+
+xi.pankration.trainerText = trainerText
 
 -- Two bot trainers whose monsters can fight each other, or nil.
 xi.pankration.pickExhibitionPair = function()
@@ -171,7 +178,9 @@ local function growSide(match, side, result)
     return nil
 end
 
--- Ends an exhibition once: decides the result, grows both monsters, clears the cage and tells the Colosseum.
+-- Ends an exhibition (or a bot bout, below) once: decides the result, clears the cage and tells the Colosseum. An
+-- exhibition grows both bots' Pit monsters; a bout hands its result to its own onEnd, which tells the Colosseum what
+-- it means (a ladder rank, a tournament round).
 xi.pankration.endExhibition = function(cageKey, loserSide)
     local key   = exhibitionKey(cageKey)
     local match = xi.pankration.matches[key]
@@ -186,11 +195,30 @@ xi.pankration.endExhibition = function(cageKey, loserSide)
     xi.pankration.onMatchEnd(match, nil)
     xi.pankration.onSkillsEnd(match, nil)
 
-    local allyGrew = growSide(match, 'ally', result)
-    local foeGrew  = growSide(match, 'foe', xi.pankration.otherResult(result))
-
     xi.pankration.despawnIfUp(match.allyId)
     xi.pankration.despawnIfUp(match.foeId)
+    for id in pairs(match.holds or {}) do
+        if xi.pankration.boutHolds[id] == key then
+            xi.pankration.boutHolds[id] = nil
+        end
+    end
+
+    if match.onEnd then
+        for _, bot in pairs(match.bots or {}) do
+            xi.pankration.botBusy[bot.id] = nil
+        end
+
+        -- A bout leaves the cage free for the next exhibition at once.
+        local ok, err = pcall(match.onEnd, result, match)
+        if not ok then
+            print(string.format('[Pankration] bout, after the match: %s', tostring(err)))
+        end
+
+        return
+    end
+
+    local allyGrew = growSide(match, 'ally', result)
+    local foeGrew  = growSide(match, 'foe', xi.pankration.otherResult(result))
     xi.pankration.exhibitions[cageKey] = os.time() + xi.pankration.EXHIBITION_GAP_SECONDS
 
     local line
@@ -213,16 +241,13 @@ end
 -----------------------------------
 -- The start of an exhibition
 -----------------------------------
--- Starts an exhibition in the cage if two bots can fight and two slots are free. Returns true if it started.
-xi.pankration.startExhibition = function(cageKey, zone)
-    local cage = xi.pankration.exhibitionCages[cageKey]
-    local allyOpp, foeOpp = xi.pankration.pickExhibitionPair()
-    if not allyOpp then
-        return false
-    end
-
+-- Puts two monsters in the cage and starts their match, under the cage's exhibition key. opts (for a bout): onEnd,
+-- called with the ally side's result; holds, trainers whose monsters are fighting here (a player's snapshot defending
+-- is held so nothing else challenges it meanwhile); title, the start line's opening. Returns true if it started.
+local function startInCage(cageKey, zone, allyOpp, foeOpp, opts)
+    local cage = xi.pankration.cages[cageKey]
     local ally, foe = xi.pankration.freeSlots(zone)
-    if not ally then
+    if not cage or not ally then
         return false
     end
 
@@ -252,6 +277,7 @@ xi.pankration.startExhibition = function(cageKey, zone)
         return false
     end
 
+    opts = opts or {}
     local key = exhibitionKey(cageKey)
     xi.pankration.matchSerial = xi.pankration.matchSerial + 1
     local serial = xi.pankration.matchSerial
@@ -267,8 +293,17 @@ xi.pankration.startExhibition = function(cageKey, zone)
         foeLevel   = foeSide.level,
         allyName   = allySide.name,
         foeName    = foeSide.name,
+        onEnd      = opts.onEnd,
+        holds      = {},
+        -- Trainers' names for the lines, also for a side no bot gives orders to (a snapshot defending).
+        allyTrainer = allyOpp.trainerName,
+        foeTrainer  = foeOpp.trainerName,
     }
     xi.pankration.matches[key] = match
+    for _, id in ipairs(opts.holds or {}) do
+        match.holds[id] = true
+        xi.pankration.boutHolds[id] = key
+    end
 
     for side, mob in pairs({ ally = ally, foe = foe }) do
         mob:removeListener('PANKRATION_DEATH')
@@ -298,9 +333,117 @@ xi.pankration.startExhibition = function(cageKey, zone)
         end
     end)
 
-    announce(string.format('Exhibition in the %s cage: %s (level %d) against %s (level %d). !pitwatch %s takes you to its platform.',
-        cage.name, trainerText(match, 'ally'), allySide.level, trainerText(match, 'foe'), foeSide.level, cageKey))
+    announce(string.format('%s in the %s cage: %s (level %d) against %s (level %d). !pitwatch %s takes you to its platform.',
+        opts.title or 'Exhibition', cage.name, trainerText(match, 'ally'), allySide.level, trainerText(match, 'foe'), foeSide.level, cageKey))
     return true
+end
+
+-- Starts an exhibition in the cage if two bots can fight and two slots are free. Returns true if it started.
+xi.pankration.startExhibition = function(cageKey, zone)
+    local allyOpp, foeOpp = xi.pankration.pickExhibitionPair()
+    if not allyOpp then
+        return false
+    end
+
+    return startInCage(cageKey, zone, allyOpp, foeOpp, nil)
+end
+
+-----------------------------------
+-- Bouts: bot trainers' ladder challenges and tournament matches, fought in a cage while someone watches
+-----------------------------------
+-- (2026-12-13, Hurami: "can bot vs bot matches be shown in the cage?") A match between trainers who aren't here to
+-- give orders themselves (bots, or a player's monster defending on its own) is fought in a free cage while a player
+-- is in The Colosseum to see it, and played out on the monsters' strength otherwise, as before. BOUTS_LIVE switches it.
+xi.pankration.BOUTS_LIVE = true
+
+-- Trainers whose monsters are fighting a bout now, with the bout's key.
+xi.pankration.boutHolds = xi.pankration.boutHolds or {}
+
+xi.pankration.inBout = function(id)
+    local key = xi.pankration.boutHolds[id]
+    if key == nil then
+        return false
+    end
+
+    local match = xi.pankration.matches[key]
+    if match and not match.over and match.holds and match.holds[id] then
+        return true
+    end
+
+    xi.pankration.boutHolds[id] = nil
+    return false
+end
+
+-- A trainer who is here and has booked this cage for their own match keeps it free.
+local function bookedHere(cage)
+    for _, player in ipairs(xi.pankration.colosseumWatchers()) do
+        if player:getCharVar(xi.pankration.vars.BOOKED) == cage.number then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The cage a bout can use now: the first of these keys that's free, or nil. Always nil with nobody here to watch.
+xi.pankration.freeBoutCage = function(cageKeys)
+    if not xi.pankration.BOUTS_LIVE or #xi.pankration.colosseumWatchers() == 0 then
+        return nil
+    end
+
+    for _, cageKey in ipairs(cageKeys) do
+        local cage = xi.pankration.cages[cageKey]
+        if
+            cage and
+            not xi.pankration.cageBusy(cageKey) and
+            not bookedHere(cage)
+        then
+            return cageKey
+        end
+    end
+
+    return nil
+end
+
+-- Starts a bout between two opponents (the shape botOpponent gives) in the first free cage of cageKeys. opts as
+-- startInCage's. Returns the cage's key, or nil if it wasn't started (then play it out away from the cage).
+xi.pankration.startBout = function(cageKeys, allyOpp, foeOpp, opts)
+    if not allyOpp or not foeOpp then
+        return nil
+    end
+
+    for _, opponent in ipairs({ allyOpp, foeOpp }) do
+        if
+            not xi.pankration.pools[opponent.poolId] or
+            (opponent.trainerId and xi.pankration.isBotBusy(opponent.trainerId))
+        then
+            return nil
+        end
+    end
+
+    local cageKey = xi.pankration.freeBoutCage(cageKeys)
+    local zone    = GetZone(xi.zone.THE_COLOSSEUM)
+    if not cageKey or not zone then
+        return nil
+    end
+
+    if not startInCage(cageKey, zone, allyOpp, foeOpp, opts) then
+        return nil
+    end
+
+    return cageKey
+end
+
+-- Every cage, the given one first.
+xi.pankration.cageKeysFrom = function(first)
+    local keys = { first }
+    for _, key in ipairs({ 'annihilation', 'bloodlust', 'carnage', 'diablo' }) do
+        if key ~= first and xi.pankration.cages[key] then
+            table.insert(keys, key)
+        end
+    end
+
+    return keys
 end
 
 -- Called every second from the bot tick (pankration_bots.lua). Starts exhibitions while someone is in The Colosseum
@@ -311,7 +454,7 @@ xi.pankration.exhibitionTick = function()
     end
 
     local now = os.time()
-    for _, cageKey in ipairs(sortedCageKeys()) do
+    for _, cageKey in ipairs(xi.pankration.cageKeysFrom('annihilation')) do
         local match = xi.pankration.matches[exhibitionKey(cageKey)]
         if match and now > match.startedAt + xi.pankration.ROUND_SECONDS + 10 then
             xi.pankration.endExhibition(cageKey, nil)
@@ -339,9 +482,20 @@ end
 -- !pitwatch
 -----------------------------------
 local function listExhibitions(player)
-    local now = os.time()
-    for _, cageKey in ipairs(sortedCageKeys()) do
-        local cage  = xi.pankration.exhibitionCages[cageKey]
+    local now  = os.time()
+    local keys = sortedCageKeys()
+    -- A bout in another cage is listed too.
+    for _, cageKey in ipairs(xi.pankration.cageKeysFrom('annihilation')) do
+        if
+            not xi.pankration.exhibitionCages[cageKey] and
+            xi.pankration.matches[exhibitionKey(cageKey)]
+        then
+            table.insert(keys, cageKey)
+        end
+    end
+
+    for _, cageKey in ipairs(keys) do
+        local cage  = xi.pankration.cages[cageKey]
         local match = xi.pankration.matches[exhibitionKey(cageKey)]
         if match then
             local ally = GetMobByID(match.allyId)
@@ -362,7 +516,12 @@ local function listExhibitions(player)
 end
 
 local function goWatch(player, cageKey)
+    -- Exhibition cages, and a cage where a bout is on.
     local cage = xi.pankration.exhibitionCages[cageKey]
+    if not cage and xi.pankration.matches[exhibitionKey(cageKey or '')] then
+        cage = xi.pankration.cages[cageKey]
+    end
+
     if not cage then
         system(player, string.format('Usage: !pitwatch, or !pitwatch with a cage: %s.', table.concat(sortedCageKeys(), ' or ')))
         return

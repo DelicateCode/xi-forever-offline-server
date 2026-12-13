@@ -12,14 +12,15 @@
 --   - A ladder challenge (VISIT_CHALLENGE_PERCENT of the time, or always for a bot with no Pit monster): the bot books
 --     a trainer up to LADDER_REACH ranks above it at its ladder's registrar, by the same rules as the ladder's other
 --     challenges (canLadderChallenge: a player defends from directly above only, once a day, and never while they're
---     here), then goes to the cage's command platform, and the result is told VISIT_BOUT_SECONDS later.
+--     here), then goes to the cage's command platform, and VISIT_BOUT_SECONDS later the two monsters fight it out in
+--     a free cage, its ladder's first (part 6, pankration_exhibition.lua's bouts), or it's played out on their
+--     strength when no cage is free.
 --   - The queue: the bot signs up for a match and waits by that cage's command platform for QUEUE_SECONDS. When you
 --     sign up for a match, a waiting bot whose monster is within OPPONENT_SPREAD levels of yours takes the other side
 --     before any other bot trainer, and before the computer's monster (pankration_bots.lua's findBotOpponent).
 --   The bot bows to the registrar and says what it wants in /say, and everyone in The Colosseum is told what was
 --   signed or booked. bots_life.lua sends the bot home again after a few minutes, as before.
--- Not retail: bots pay no fees (they have no jettons), a bot's ladder challenge is played out on the two monsters'
--- strength rather than fought in the cage, and a bot doesn't challenge a player who is in The Colosseum.
+-- Not retail: bots pay no fees (they have no jettons), and a bot doesn't challenge a player who is in The Colosseum.
 -- Kept in memory only: a visit or a place in the queue is lost if the server restarts.
 -----------------------------------
 require('modules/module_utils')
@@ -294,12 +295,9 @@ local function book(id, visit, registrar, t)
     return true
 end
 
--- Plays out a booked challenge and tells The Colosseum how it went.
-local function bout(id, visit, t)
+-- Tells The Colosseum how a challenge went (won: true, false, or nil when it was called off).
+local function tellResult(id, visit, target, won)
     local index  = visit.index
-    local rank   = xi.pankration.ladderRankOf(index, id)
-    local target = rank and xi.pankration.ladderRankOf(index, visit.holder)
-    local won    = target and xi.pankration.ladderChallenge(index, rank, target, t)
     local name   = xi.pankration.trainerName(id)
     local holder = xi.pankration.trainerName(visit.holder)
     if won == nil then
@@ -311,6 +309,26 @@ local function bout(id, visit, t)
         botSay(id, 'Next time...')
         tellColosseum(string.format('%s holds rank %d of the %s against %s.', holder, target, ladderText(index), name))
     end
+end
+
+-- Fights a booked challenge in a cage while someone watches (part 6), or plays it out, and tells The Colosseum how it
+-- went. A bot that went home has it played out.
+local function bout(id, visit, t, here)
+    local index  = visit.index
+    local rank   = xi.pankration.ladderRankOf(index, id)
+    local target = rank and xi.pankration.ladderRankOf(index, visit.holder)
+    if
+        here and
+        target and
+        xi.pankration.startLadderBout(index, rank, target, t, function(won)
+            tellResult(id, visit, target, won)
+        end)
+    then
+        return
+    end
+
+    local won = target and xi.pankration.ladderChallenge(index, rank, target, t)
+    tellResult(id, visit, target, won)
 end
 
 -- Signs up for a match and waits in the queue.
@@ -364,14 +382,14 @@ xi.pankration.visitTick = function(t)
             if bot:getZoneID() ~= xi.zone.THE_COLOSSEUM then
                 -- Gone home already: a booked challenge is still played out, as the ladder's own are.
                 if visit.phase == 'bout' then
-                    bout(id, visit, t)
+                    bout(id, visit, t, false)
                 end
 
                 xi.pankration.visits[id] = nil
             elseif visit.phase == 'talk' then
                 talk(id, visit, t)
             else
-                bout(id, visit, t)
+                bout(id, visit, t, true)
                 xi.pankration.visits[id] = nil
             end
         end

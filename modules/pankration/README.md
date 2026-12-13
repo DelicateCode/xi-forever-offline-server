@@ -280,9 +280,42 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
     When you sign up for a match, a waiting bot whose monster is near your monster's level takes the other side first,
     before any other bot trainer or the computer's monster.
 - Bots still can't open a menu, so, as with `bots_bcnm.lua`, the bot walks up to the NPC and the exchange is made for
-  it. Not retail: bots pay no fees, and a bot's ladder challenge is played out on the two monsters' strength, not
-  fought in the cage. A visit or a place in the queue is lost if the server restarts.
+  it. Not retail: bots pay no fees. A visit or a place in the queue is lost if the server restarts. Part 6 (below)
+  fights a bot's ladder challenge in a cage while someone watches.
 - No rebuild needed: Lua only.
+
+## Phase 5, part 6: bot matches in the cages, and co-op in the Hub and friends' worlds (Dec 13)
+
+Hurami asked: "can we have co op fights in the hub (or in peoples worlds or co op games) and can bot vs bot matches be
+shown in the cage?"
+
+- Bouts (`lua/pankration_exhibition.lua`): a match between trainers who aren't here to give orders themselves is
+  fought in a cage while a player is in The Colosseum to see it, and played out on the two monsters' strength
+  otherwise, as before:
+  - A visiting bot's ladder challenge (`lua/pankration_visits.lua`), in its ladder's cage first, then any free cage.
+    Both monsters fight at the target rank's level, as when it's played out; the ranks change at the gong.
+  - A weekly tournament match that no player here is offered (bot against bot, or a player's monster defending on its
+    own), in the Diablo cage first. The tournament waits for the gong, and the next match comes a minute later. A
+    draw at the gong goes to the stronger monster's side, as when played out.
+  - A player's monster that defends fights on its own, as it was when they last came to a registrar, and nothing
+    else can challenge it meanwhile. Bots give orders as their ladder's trainers do.
+  - A cage that a player here has booked for their own match isn't used. Everyone in The Colosseum hears the start
+    and the result; `!pitwatch` lists these cages too and takes you to them.
+  - `xi.pankration.BOUTS_LIVE = false` plays them all out, as before part 6.
+- Co-op in the Hub and in a friend's world: co-op matches (part 4) need both trainers in The Colosseum of the same
+  world, which is what visiting gives you: on The Hub, or in a friend's world you visit by code, the Pit is that
+  world's, with its own ladders, tournament and exhibitions. It's there once that world's server has this module.
+  - What travels with your character: your reflectors and their monsters, jettons, your Pit wins, and a result you
+    haven't confirmed yet (confirm it at any registrar).
+  - What stays in each world: your ladder places, best ranks, the special ladder, a booked match, pay and titles a
+    world's ladder owes you, and your monster's defending snapshot (the kit's `launcher_passport.py` keeps
+    `[Pankration]Booked`, `Challenge...`, `Ladder...`, `Owed...`, `Special...` and `[PitMine]...` home, as it does
+    with bot settings). Before this, they would have travelled and come back over what your home world wrote while
+    you were away.
+  - A friend's world removes a visitor's character when they go home, so a ladder place there ends with the visit;
+    The Hub keeps it for your next visit. The ladders are now checked every hour as well as at start, so a trainer
+    whose character is gone drops off and a bot takes the rank.
+- No rebuild needed: Lua only. The kit change is in `launcher_passport.py` (a launcher restart).
 
 ## Zandjarl's own wares (the plan's phase 2 prizes)
 
