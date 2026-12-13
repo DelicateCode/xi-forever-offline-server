@@ -1,6 +1,7 @@
--- (2026-12-12) Pankration (modules/pankration/lua/pankration_shop.lua): !pitshop by Zandjarl sells the three
--- experience bands for jettons under exp_band's rules (modules/custom/late/exp_band.lua, loaded for real), and the
--- Mandragora, Goblin, Quadav and Worm costume belts. Stand-ins for the module system and the game; nothing is written.
+-- (2026-12-12) Pankration (modules/pankration/lua/pankration_shop.lua): !pitshop by Zandjarl sells the Mandragora,
+-- Goblin, Quadav and Worm costume belts. The experience bands left his shop for Pankration's own experience rings
+-- (test_pankration_exp_rings.lua); the conquest overseers still sell the bands (modules/custom/late/exp_band.lua,
+-- loaded for real). Stand-ins for the module system and the game; nothing is written.
 --   luajit test_pankration_shop.lua <server root>
 local SERVER = assert(arg[1], 'usage: test_pankration_shop.lua <server root>')
 local passed, failed = 0, 0
@@ -82,15 +83,8 @@ local function last(p) return p.lines[#p.lines] end
 -----------------------------------
 -- The wares
 -----------------------------------
-check(xi.expBand and #xi.expBand.bands == 3, 'exp_band shares its three bands')
-local prices = {}
-for _, band in ipairs(xi.expBand.bands) do
-    prices[band.id] = xi.pankration.bandPrices[band.key]
-end
-check(prices[EMPRESS] == 1250 and prices[EMPEROR] == 1375 and prices[CHARIOT] == 1500, 'bands at 1,250, 1,375 and 1,500 jettons')
-for _, band in ipairs(xi.expBand.bands) do
-    check(prices[band.id] == math.floor(band.price * 1.25 + 0.5), string.format('%s costs 25%% more than its conquest points', band.name))
-end
+check(xi.expBand and #xi.expBand.bands == 3, 'exp_band still has its three bands, for the overseers')
+check(xi.pankration.bandPrices == nil and xi.pankration.buyBand == nil, 'Zandjarl no longer sells the bands')
 check(#xi.pankration.belts == 4 and xi.pankration.belts[3].itemId == 10848, 'four belts: Mandragora, Goblin, Quadav, Worm')
 for _, belt in ipairs(xi.pankration.belts) do
     local file = io.open(string.format('%s/scripts/items/%s.lua', SERVER, belt.name:lower():gsub(' ', '_')), 'r')
@@ -109,39 +103,16 @@ check(p.menu == nil and last(p):find('Stand by Zandjarl'), 'only by Zandjarl')
 p.distance = 2
 p.jettons = 5000
 commands.pitshop.onTrigger(p)
-check(p.menu and #p.menu.options == 3 and p.menu.title:find('5000 jettons'), 'bands, belts and never mind, with your jettons')
-pick(p, 'Experience bands')
-check(#p.menu.options == 4 and p.menu.options[1][1] == 'Empress Band: +50%, 1250 jettons', 'the band list shows bonus and price')
-pick(p, 'Chariot Band')
-check(p.menu.title == 'Buy the Chariot Band for 1500 jettons?', 'you confirm before paying')
+check(p.menu and #p.menu.options == 2 and p.menu.title:find('5000 jettons') and p.menu.options[1][1] == 'Costume belts', 'belts and never mind, with your jettons')
+pick(p, 'Costume belts')
+pick(p, 'Mandragora Belt')
 pick(p, 'No')
 check(p.jettons == 5000 and #p.items == 0, 'no keeps your jettons')
-
-commands.pitshop.onTrigger(p)
-pick(p, 'Experience bands')
-pick(p, 'Chariot Band')
-pick(p, 'Buy it')
-check(p.jettons == 3500 and p.items[1] == CHARIOT and last(p):find('1500 jettons for the Chariot Band'), 'the Chariot Band for 1,500 jettons')
-check(p.vars.CONQUEST_RING_RECHARGE == 1 and p.vars['[ExpBand]Uses'] == 0, 'it counts as this period\'s band and comes fully charged')
-
-xi.pankration.buyBand(p, xi.expBand.bands[1])
-check(p.jettons == 3500 and #p.items == 1 and last(p):find('Only one at a time'), 'one band at a time')
-table.remove(p.items, 1)
-xi.pankration.buyBand(p, xi.expBand.bands[1])
-check(p.jettons == 3500 and #p.items == 0 and last(p):find('this conquest period'), 'one purchase a conquest period')
-p.vars.CONQUEST_RING_RECHARGE = 0
-p.jettons = 1000
-xi.pankration.buyBand(p, xi.expBand.bands[1])
-check(p.jettons == 1000 and #p.items == 0 and last(p):find('costs 1250'), 'not without the jettons')
-p.jettons = 1250
-giveWorks = false
-xi.pankration.buyBand(p, xi.expBand.bands[1])
-check(p.jettons == 1250 and p.vars.CONQUEST_RING_RECHARGE == 0, 'a full inventory takes nothing')
-giveWorks = true
 p.distance = 20
-xi.pankration.buyBand(p, xi.expBand.bands[1])
-check(p.jettons == 1250 and #p.items == 0, 'a menu left open after walking away sells nothing')
+xi.pankration.buyBelt(p, xi.pankration.belts[1])
+check(p.jettons == 5000 and #p.items == 0, 'a menu left open after walking away sells nothing')
 p.distance = 2
+p.jettons = 1250
 
 -- Belts
 commands.pitshop.onTrigger(p)

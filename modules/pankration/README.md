@@ -121,8 +121,9 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_shop.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_skills.lua <server root>`,
 `luajit modules/custom/tests/test_pankration_rings.lua <server root>`,
-`luajit modules/custom/tests/test_pankration_bots.lua <server root>` and
-`luajit modules/custom/tests/test_pankration_exhibition.lua <server root>`.
+`luajit modules/custom/tests/test_pankration_bots.lua <server root>`,
+`luajit modules/custom/tests/test_pankration_exhibition.lua <server root>` and
+`luajit modules/custom/tests/test_pankration_exp_rings.lua <server root>`.
 
 ## Phase 5, part 1: bot trainers in the Pit
 
@@ -177,15 +178,33 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 
 - `lua/pankration_shop.lua`: `!pitshop`, said while standing by Zandjarl, opens a menu (his retail shop scene still
   sells retail's 8 items):
-  - Experience bands for jettons, at about 25% over their conquest point prices: Empress Band 1,250, Emperor Band
-    1,375, Chariot Band 1,500. The same rules as at a Conquest Overseer (`modules/custom/late/exp_band.lua`): one band
-    at a time, and a purchase counts as that conquest period's purchase or recharge. Recharging stays with the
-    overseers, for conquest points.
+  - Pankration's own experience rings and their recharges (below, `lua/pankration_exp_rings.lua`). Until
+    Dec 12 he sold the three experience bands instead; the Conquest Overseers still sell those.
   - Costume belts that turn you into a monster for an hour: Mandragora, Goblin, Quadav and Worm, 500 jettons each
     (not retail: our price). The items and their effects are the core's own. The Quadav Belt isn't rare; the others
     are one per person.
   - Each purchase asks for a yes first.
-- `exp_band.lua` shares its band list and rules as `xi.expBand` for this.
+
+## Experience rings (Dec 12)
+
+- `lua/pankration_exp_rings.lua` and `sql/pankration_exp_rings.sql`: four rings of Pankration's own, items
+  23887-23890, sold and recharged by Zandjarl from `!pitshop`:
+
+  | Ring | Bonus | Lasts | Most bonus exp | Charges | Between uses | Jettons | Recharge |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Brawler's Ring | +25% | 120 min | 750 | 10 | 15 min | 1,750 | 875 |
+  | Gladiator's Ring | +50% | 180 min | 1,500 | 5 | 1 hour | 2,250 | 1,125 |
+  | Champion's Ring | +75% | 180 min | 3,000 | 3 | 8 hours | 3,000 | 1,500 |
+  | Pankrator's Ring | +100% | 240 min | 5,000 | 2 | 16 hours | 4,000 (after 30 Pit wins) | 2,000 |
+
+  - You can hold any two different rings at a time. Their bonuses don't add up: like the bands, a ring can't be used
+    while an experience bonus is on.
+  - Recharging costs half the ring's price, any time, for a ring in your inventory (not worn): Zandjarl swaps it for
+    a fully charged one.
+  - Charges and the wait between uses are the game's own (`item_usable`), so the game window shows them. The game
+    files (names, descriptions, icons, charges, waits) come from the kit's `pankration_exp_rings.py`, run by the
+    launcher at PLAY.
+- Not retail: retail's Zandjarl sold no experience rings. These are ours.
 
 ## Switch
 

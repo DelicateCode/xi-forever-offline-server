@@ -14,7 +14,8 @@
 --     the next tally), so a band bought this period can't be recharged until the next one.
 --
 -- The tutorial's Conquest Promotion Voucher (Alaune / Gulldago / Selele) pays for one band of your choice.
--- Zandjarl in The Colosseum also sells them for jettons (Pankration, !pitshop), under the same two rules.
+-- Zandjarl in The Colosseum sold them for jettons until 2026-12-12; he now sells Pankration's own experience rings
+-- instead (modules/pankration/lua/pankration_exp_rings.lua). xi.expBand below is kept for other modules.
 -- Buying: the era game's overseer list has lines for the Chariot and Empress Bands (not the Emperor Band, and the
 -- prices it shows are the era's). Picking either line opens this server's own band list with all three bands and the
 -- prices above. Recharging: trade the band to a Conquest Overseer; a part-used band costs that share of the price.
