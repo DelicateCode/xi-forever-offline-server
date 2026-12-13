@@ -273,9 +273,8 @@ local function itemSlot(bot, itemId)
     return nil
 end
 
-M.ITEM_GAP = 5 -- seconds between two item uses of a bot's "Use item" rules
-
--- the player who leads this bot's engine (GAMBIT_LEADER), or nil (none, or another bot)
+-- the player who leads this bot's engine (GAMBIT_LEADER), or nil (none, or another bot): whose squad's unlocks an invited bot
+-- uses (Squadmates V2, 2026-12-12)
 function M.leaderOf(bot)
     local id = bot:getLocalVar('GAMBIT_LEADER')
     if id == 0 or id == bot:getID() or (type(BotIsBot) == 'function' and BotIsBot(id)) or type(GetPlayerByID) ~= 'function' then
@@ -285,57 +284,35 @@ function M.leaderOf(bot)
     return GetPlayerByID(id)
 end
 
--- (2026-12-11, Gambits on bot bodies C) an item the bot does not carry, but its player traded to its settings id at bag levels
--- 1-2 (the squad's medicine and juice counters, squad_meds.lua / squad_juice.lua, as for a squad mate: a squad mate's body
--- reads its card's counters). Used the squad mate's way (squad_item_rule.lua U.use: the item's own script, one off the
--- counter, the "*uses Echo Drops* (2 left)" line), with the bot answering as that mate. At level 3 (squad bags) the body's
--- items are in its own bags, so this is not used. A bot nobody traded anything to has empty counters: nothing changes.
-function M.useTraded(bot, itemId, itemRule)
-    local leader = M.leaderOf(bot)
-    if leader == nil then
-        return false
-    end
-
-    local okB, bags = pcall(require, 'modules/custom/lua/squad_bags')
-    if not okB or type(bags) ~= 'table' or bags.mode(leader) then
-        return false
-    end
-
-    local id = M.memberId(bot, leader)
-    local meds, juice = require('modules/custom/lua/squad_meds'), require('modules/custom/lua/squad_juice')
-    local stock = meds.items[itemId] and meds.stock(leader, id) or juice.items[itemId] and juice.stock(leader, id) or {}
-    if (stock[itemId] or 0) <= 0 then
-        return false
-    end
-
-    local asMate = setmetatable({}, { __index = function(_, key)
-        return function(_, ...)
-            return bot[key](bot, ...)
-        end
-    end })
-
-    function asMate:getMaster()
-        return leader
-    end
-
-    function asMate:getLocalVar(key)
-        return key == 'SQUAD_ID' and id or bot:getLocalVar(key)
-    end
-
-    local ok, used = pcall(itemRule.use, asMate, itemId, { user = bot })
-    return ok and used == true
-end
+M.ITEM_GAP = 5 -- seconds between two item uses of a bot's "Use item" rules
 
 M.BOT_LISTENERS =
 {
     -- "Use item" (squad_item_rule.lua for a mate): a bot uses the item from its own bag, as a player does, when it would do
     -- something now (the same test as for a mate: a status it cures is on, HP / MP missing, no Refresh yet)
-    SQUAD_ITEM_REQUEST = function(bot, itemId)
+    -- (Squadmates V2, 2026-12-12, the owner: every item) any item unlocked for the squad (custom/v2/items.lua), on the
+    -- rule's target (gambits_container.cpp passes it last): itself, an enemy (an Anima), a party member. The game's own item
+    -- use decides the rest (its check, the target, distance, zone, recast). The medicines and juices of the Classic lists
+    -- need no unlock (they always could be used from its bag).
+    SQUAD_ITEM_REQUEST = function(bot, itemId, ruleIndex, target)
         local used = false
         pcall(function()
             local itemRule = require('modules/custom/lua/squad_item_rule')
-            if not itemRule.useful(bot, itemId) then
+            local on = (target ~= nil and target.getID and target:getID() ~= bot:getID()) and target or bot
+            local classic = itemRule.NAME_OF[itemId] ~= nil
+            if classic and not itemRule.useful(on, itemId) then
                 return
+            end
+
+            if not classic then
+                local v2 = rawget(xi, 'v2')
+                local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+                local owner = type(IT) == 'table' and (IT.bodyOwner(bot:getID()) or M.leaderOf(bot)) or nil
+                -- (2026-12-12, the owner) world level 3: what its bag holds is enough (nothing is unlocked there)
+                local bagOnly = type(IT) == 'table' and type(IT.levelThree) == 'function' and IT.levelThree()
+                if owner == nil or IT.why(itemId) ~= nil or not (bagOnly or IT.unlocked(owner, itemId)) then
+                    return
+                end
             end
 
             -- (a character's item use takes a moment, a squad mate's is at once: one use at a time, or a second Echo Drops
@@ -345,17 +322,28 @@ M.BOT_LISTENERS =
             end
 
             local slot = itemSlot(bot, itemId)
+            if not slot and type(BotUseItem) == 'function' then
+                -- (2026-12-12, the owner: one supplies model) a squad mate's body with the "Supplies" perk, at levels 1 and 2:
+                -- the item is issued now and kept from then on (squad_recruit_kit.lua K.supplyFor). Your traded juice and
+                -- medicine are already in its bag (K.supplyMoveIn), so the counts are never read here (was M.useTraded).
+                local kit = rawget(xi, 'recruits') and xi.recruits.kit
+                if type(kit) == 'table' and type(kit.supplyFor) == 'function' and kit.supplyFor(bot, itemId) then
+                    slot = itemSlot(bot, itemId)
+                end
+            end
+
             if slot and type(BotUseItem) == 'function' then
-                used = BotUseItem(bot:getID(), xi.inv.INVENTORY, slot) == true
-            elseif not slot then
-                used = M.useTraded(bot, itemId, itemRule)
+                if on ~= bot then
+                    used = BotUseItem(bot:getID(), xi.inv.INVENTORY, slot, on:getID(), on:getTargID()) == true
+                else
+                    used = BotUseItem(bot:getID(), xi.inv.INVENTORY, slot) == true
+                end
             end
 
             if used then
                 bot:setLocalVar('GAMBIT_ITEM_AT', os.time())
             end
         end)
-
         bot:setLocalVar('SQUAD_ITEM_USED', used and 1 or 0)
     end,
 
@@ -374,12 +362,17 @@ M.BOT_LISTENERS =
             end
 
             local S = require('modules/custom/lua/squad_summoner')
-            local avatar, kind
-            for name, entry in pairs(S.PACTS) do
-                if xi.jobAbility[name] == abilityId then
-                    avatar, kind = entry[1], entry[2]
-                end
+            local pets = require('modules/custom/lua/bots_pets')
+            -- (2026-12-13) the pact the rule means now: also Burst pact and the Weakness pacts, which no ability id stands for
+            -- (a Classic mate chose them, a bot or a mate's body did nothing with such a rule)
+            local name = S.rulePact(bot, nil, aim, abilityId, pets.avatarHas(bot))
+            local entry = name and S.PACTS[name] or nil
+            if entry == nil then
+                return
             end
+
+            local avatar, kind = entry[1], entry[2]
+            abilityId = xi.jobAbility[name]
 
             if kind == 'rage' and not bot:isEngaged() then
                 local leaderId = bot:getLocalVar('GAMBIT_LEADER')
@@ -389,13 +382,14 @@ M.BOT_LISTENERS =
                 end
             end
 
-            local pet = bot:getPet()
-            if avatar and (pet == nil or string.upper(pet:getName()) ~= avatar) then
-                require('modules/custom/lua/bots_pets').swapTo(bot, avatar)
+            -- (2026-12-13) not ready yet: no avatar is called for it either (two rules for two avatars sent them back and forth)
+            if bot:hasRecast(xi.recast.ABILITY, GetAbility(abilityId):getRecastID()) then
                 return
             end
 
-            if pet == nil or bot:hasRecast(xi.recast.ABILITY, GetAbility(abilityId):getRecastID()) then
+            local pet = bot:getPet()
+            if avatar and (pet == nil or string.upper(pet:getName()) ~= avatar) then
+                pets.swapTo(bot, avatar)
                 return
             end
 
@@ -459,6 +453,24 @@ function M.settingsKey(leader, bot)
     return table.concat(parts, ':')
 end
 
+-- (2026-12-12, Discord blitz) the Auto-attack setting on a character (BotAutoAttack, bots.cpp; bots only, never a player). A
+-- squad mate's character follows it as a Trust does (tuned: what the rule build chose, by its job unless you chose). An
+-- invited bot stops its normal attacks only when you chose Off for it.
+function M.autoAttack(member, leader, tuned)
+    if type(rawget(_G, 'BotAutoAttack')) ~= 'function' or not (type(BotIsBot) == 'function' and BotIsBot(member:getID())) then
+        return
+    end
+
+    local on = tuned ~= false
+    local v2 = rawget(xi, 'v2')
+    local card = type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.cardOf) == 'function' and v2.member.cardOf(member)
+    if not card and not on then
+        on = leader:getCharVar('SQUAD_AUTOATK_' .. M.memberId(member, leader)) ~= 2
+    end
+
+    BotAutoAttack(member:getID(), on)
+end
+
 -- (re)build the rules in member's engine: the squad's own rule build with member answering as a squad mate of leader
 -- (memberId = its own character id); the job profile alone when squad.lua is older (no spawnRules). Returns true when built.
 function M.install(member, leader)
@@ -469,16 +481,35 @@ function M.install(member, leader)
             local proxy = M.proxy(member, leader)
             local count = 0
             local add = proxy.addGambit
-            proxy.addGambit = function(self, ...)
+            -- (2026-12-12, the owner: option 1) the items of its "Use item" rules: the Supplies perk keeps them in its bag from
+            -- now on (squad_recruit_kit.lua K.wantItems), not only after a rule asked for one once
+            local ruleItems = {}
+            proxy.addGambit = function(self, target, condition, action, ...)
                 count = count + 1
-                return add(self, ...)
+                -- (the action only: { ai.r.ITEM, ai.s.SPECIFIC, item id }, squad.lua; never a condition)
+                if type(action) == 'table' and ai.r.ITEM ~= nil and action[1] == ai.r.ITEM and tonumber(action[3]) then
+                    ruleItems[#ruleItems + 1] = tonumber(action[3])
+                end
+
+                return add(self, target, condition, action, ...)
             end
 
             xi.squad.spawnRules(proxy)
+            -- (2026-12-12) "Ranged attack with <ammunition>" rules: custom/v2/ammo.lua puts it on when the engine asks
+            local v2 = rawget(xi, 'v2')
+            if type(v2) == 'table' and type(rawget(v2, 'ammo')) == 'table' then
+                pcall(v2.ammo.listen, member)
+            end
+
+            local kit = rawget(xi, 'recruits') and xi.recruits.kit
+            if #ruleItems > 0 and type(kit) == 'table' and type(kit.wantItems) == 'function' then
+                pcall(kit.wantItems, member, ruleItems)
+            end
             -- (roadmap M4) the combat distance the build chose, as a squad mate's TRUST_DISTANCE (+100 so a negative movement
             -- type fits; 0 = none chosen): bots_party.lua places the bot by it
             local dist = proxy.tuning.mobMods[xi.mobMod.TRUST_DISTANCE]
             member:setLocalVar('GAMBIT_DIST', dist ~= nil and dist + 100 or 0)
+            M.autoAttack(member, leader, proxy.tuning.autoAttack)
             if member:getLocalVar('GAMBIT_TRACE') ~= 0 then
                 print(string.format('[gambits] %s: %d rules put in (job %d, level %d)', member:getName(), count, member:getMainJob(), member:getMainLvl()))
             end

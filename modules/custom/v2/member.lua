@@ -34,7 +34,7 @@ M.CONTROL =
 -- design 3.3, in the order of its table
 M.PERKS =
 {
-    supplies      = true, -- food, ammunition, ninja tools, cards and jugs are free
+    supplies      = true, -- food, juice, medicine, the items its Use item rules ask for, ammunition, ninja tools, cards and jugs are free (world levels 1-2)
     sharedGear    = true, -- one collection, worn by many
     spells        = true, -- all by level, or one scroll teaches the squad
     maxSkills     = true, -- skills at their maximum (laid over its own, never written)
@@ -42,7 +42,6 @@ M.PERKS =
     callBack      = true, -- back after a fall when you call it
     fastRest      = true, -- rests fast
     noShare       = true, -- takes no share of gil and drops
-    noPlace       = true, -- takes no place in a battlefield
     ownerMerits   = true, -- yours replace its own (3.4)
     ownerProgress = true, -- your limit breaks, quested weapon skills and open jobs (laid over, never written)
     jobAnywhere   = true, -- changes jobs anywhere

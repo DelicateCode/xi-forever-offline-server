@@ -2563,8 +2563,9 @@ auto SpawnMob(uint32 mobid, const sol::object& arg2, const sol::object& arg3) ->
 
         if (arg3.is<uint32>())
         {
-            PMob->m_RespawnTime  = std::chrono::seconds(arg3.as<uint32>());
-            PMob->m_AllowRespawn = true;
+            PMob->m_RespawnTime        = std::chrono::seconds(arg3.as<uint32>());
+            PMob->m_AllowRespawn       = true;
+            PMob->m_RespawnSetByScript = true; // (XI: Forever Offline) a script's own wait: left as it is (spawn_handler.cpp)
         }
         else
         {
@@ -6700,8 +6701,9 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
                             PZone->getName().c_str());
             }
 
-            PMob->m_RespawnTime  = std::chrono::seconds(respawn);
-            PMob->m_AllowRespawn = true;
+            PMob->m_RespawnTime        = std::chrono::seconds(respawn);
+            PMob->m_AllowRespawn       = true;
+            PMob->m_RespawnSetByScript = true; // (XI: Forever Offline) a script's own wait: left as it is (spawn_handler.cpp)
         }
         else
         {

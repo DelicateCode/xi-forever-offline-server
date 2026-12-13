@@ -13,6 +13,8 @@
 --   * A Thief in Norg!? (SAM AF3, 2026-12-07, Jaymz): era = the helm is repaired at Japanese midnight; short = 1 minute.
 --   * Chasing Quotas (DRG AF2, 2026-12-11, Minx): era = Ceraulian waits for Japanese midnight; short = 1 minute.
 --   * Smoke on the Mountain (2026-12-11, koaka_koala): era = the meat cooks for a Vana'diel day; short = 1 minute.
+--   * Sin Hunting (RNG AF1, 2026-12-12, Minx): era = the ??? in Jugner Forest only answers on a full moon; short = a
+--     Vana'diel hour after Alexius sends you there (a full moon still works at once).
 --   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
@@ -226,6 +228,42 @@ m:addOverride('xi.server.onServerStart', function()
             print('[quest_waits] Chasing Quotas not changed: ' .. tostring(errQ))
         elseif ourQuotas then
             dropOtherCopies(ourQuotas)
+        end
+    end
+
+    -- (2026-12-12, Minx; Hurami: "put that on the short quest waits, make it an in game hour instead") Sin Hunting
+    -- (RNG AF1): the era module lets the ??? in Jugner Forest answer only on a full moon, which can be days away (retail
+    -- dropped that in June 2014). With short waits the ??? also answers once a Vana'diel hour (144 seconds) has passed
+    -- since Alexius sent you to it; a full moon still works at once. A quest already waiting for the moon when this
+    -- arrives has no time saved, so it is ready. Only touched with short waits: loading the quest again here replaces
+    -- the era copy.
+    if short then
+        local ourSin = nil
+        local okS, errS = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/windurst/RNG_AF1_Sin_Hunting', function(quest)
+            ourSin = quest
+            local jugner     = quest.sections[2][xi.zone.JUGNER_FOREST]
+            local baseFinish = jugner.onEventFinish[10]
+            jugner.onEventFinish[10] = function(player, csid, option, npc)
+                baseFinish(player, csid, option, npc)
+                if quest:getVar(player, 'Prog') == 3 then
+                    quest:setVar(player, 'Wait', GetSystemTime() + 144)
+                end
+            end
+
+            local baseTrigger = jugner['qm2'].onTrigger
+            jugner['qm2'].onTrigger = function(player, npc)
+                if
+                    getVanadielMoonCycle() == xi.moonCycle.FULL_MOON or
+                    quest:getVar(player, 'Wait') <= GetSystemTime()
+                then
+                    return baseTrigger(player, npc)
+                end
+            end
+        end)
+        if not okS then
+            print('[quest_waits] Sin Hunting not changed: ' .. tostring(errS))
+        elseif ourSin then
+            dropOtherCopies(ourSin) -- (the era copy would still ask for a full moon)
         end
     end
 

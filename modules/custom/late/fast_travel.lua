@@ -308,6 +308,15 @@ local function pagedMenu(player, title, entries, page, backFunc, perPage)
                 later(playerArg, backFunc)
             else
                 playerArg:setFreezeFlag(false)
+                -- (2026-12-12, Pochy: Esc pressed quickly through the Ru'Lude Gardens guide's menus left the game locked)
+                -- the last cancel came, but the game was still waiting to be let go: once no menu of ours and no
+                -- event is open, let go (what the 20-second check below does when no cancel came at all)
+                playerArg:timer(600, function(e)
+                    if e:getLocalVar('[FT]MenuOpen') == 0 and not e:isInEvent() then
+                        e:setFreezeFlag(false)
+                        e:release()
+                    end
+                end)
             end
         end,
         onEnd = function(playerArg)

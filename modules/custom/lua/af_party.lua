@@ -171,6 +171,9 @@ local EXTRA_QUESTS =
     { 'scripts/quests/jeuno/The_Circle_of_Time',             J.BRD }, -- BRD AF3
     { 'scripts/quests/outlands/Ill_Take_the_Big_Box',        J.NIN }, -- NIN AF2
     { 'scripts/quests/sandoria/Chasing_Quotas',              J.DRG }, -- DRG AF2
+    -- (2026-12-12, tealeah_: Oggbi would not start Ghosts of the Past with a MNK mate out) the only listed quest whose
+    -- job rule sits in the NPC's trigger and not in a section check, so the check alone never passed for a mate's job
+    { 'scripts/quests/bastok/MNK_AF1_Ghosts_of_the_Past',    J.MNK }, -- MNK AF1
     -- (2026-11-21, Tasou: Guslam would not give Borghertz's Healing Hands with a WHM mate out) the Borghertz hands quests
     -- ask for the job inside Guslam's trigger, and his cutscene's finish asks again, so their event finishes are wrapped too
     { 'scripts/quests/jeuno/Borghertzs_Warring_Hands', J.WAR, true },

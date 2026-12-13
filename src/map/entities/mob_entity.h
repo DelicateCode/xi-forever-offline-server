@@ -167,6 +167,9 @@ public:
     bool            m_AllowRespawn; // If true, this mob or another mob in the same slot is allowed to spawn
     bool            m_CanSpawn;     // If true, it can currently spawn (usually based on time of day or weather)
     timer::duration m_RespawnTime;  // respawn time
+    // (XI: Forever Offline, 2026-12-12) true once a script has set this mob's respawn wait (setRespawnTime, SpawnMob with a
+    // respawn, a dynamic entity): the wait then already carries "Timed NM wait". False = the wait from the zone data.
+    bool m_RespawnSetByScript{ false };
     timer::duration m_DropItemTime; // time until monster death animation
 
     timer::duration   m_FishingRespawnDuration{}; // Armed when a timed NM is landed
