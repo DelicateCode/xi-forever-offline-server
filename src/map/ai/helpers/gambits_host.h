@@ -90,6 +90,20 @@ public:
     {
         return 0.0f;
     }
+
+    // XI: Forever Offline (2026-12-13) a Raise rule (G_TARGET::PARTY_FALLEN): how far away a fallen member may be when the owner
+    // can walk to it, 0 = it does not walk (a trust; the player's own character is never moved)
+    virtual auto FallenWalkReach() const -> float
+    {
+        return 0.0f;
+    }
+
+    // ... and start, or go on with, that walk for this spell. False when the spell could not be cast there either (MP, recast,
+    // silenced ...) or the walk was given up.
+    virtual auto WalkToFallen(CBattleEntity* /* PTarget */, xi::Spell /* spellid */) -> bool
+    {
+        return false;
+    }
 };
 
 // a trace line for each action the engine asks a host for, while the owner's local var GAMBIT_TRACE is not 0 (squad mates and

@@ -56,7 +56,7 @@ for _, e in ipairs({ 'SquadCondSubjectEngine', 'SquadEcosystemEngine', 'SquadNot
                      'SquadRoleNotEngine', 'SquadLogicEngine', 'SquadRoleFilterEngine', 'SquadCorEngine', 'SquadPactEngine',
                      'SquadItemEngine', 'SquadAlsoOocEngine', 'SquadStatusTierEngine', 'SquadJobExpansionEngine',
                      'SquadDmgTakeEngine', 'SquadFeedbackEngine', 'SquadPartyCountHp', 'SquadGambitsBatchEngine',
-                     'SquadWsRuleEngine', 'SquadPetRuleEngine', 'SquadWsOnlyRulesEngine' }) do
+                     'SquadWsRuleEngine', 'SquadPetRuleEngine', 'SquadWsOnlyRulesEngine', 'SquadFallenEngine' }) do
     _G[e] = function() return 1 end
 end
 SquadOwnerMerit = function() return 0 end
@@ -834,6 +834,54 @@ do
     SquadSataStackEngine = nil
     check(G.capsMore2():find('sata1', 1, true) == nil, 'not told by an older map server')
     SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine = had[1], had[2], had[3]
+end
+
+-- ---------------------------------------------------------------- (2026-12-13) a Raise for a fallen party member
+do
+    local function rule(action, target) return { id = 'r1', on = true, target = target or 'PARTY_FALLEN', cond = { 'ALWAYS' }, action = action } end
+    local function why(r) return table.concat(R.ruleProblems(r), '; ') end
+    check(ai.t.PARTY_FALLEN == 17, 'fallen: the engine\'s number (gambits_container.h G_TARGET::PARTY_FALLEN)')
+    for _, a in ipairs({ { 'family', 'RAISE' }, { 'spell', 'RAISE' }, { 'spell', 'RAISE_II' }, { 'spell', 'RAISE_III' }, { 'spell', 'ARISE' } }) do
+        check(why(rule(a)) == '', 'fallen: ' .. a[1] .. ' ' .. a[2] .. ' is accepted ' .. why(rule(a)))
+    end
+
+    for _, a in ipairs({ { 'family', 'CURE' }, { 'spell', 'TRACTOR' }, { 'ja', 'BENEDICTION' }, { 'nuke' } }) do
+        check(why(rule(a)):find('is for a Raise', 1, true) ~= nil, 'fallen: ' .. (a[2] or a[1]) .. ' is refused')
+    end
+
+    check(why(rule({ 'family', 'RAISE' }, 'PARTY')) == '', 'a Raise on the living is still saved as before (the editor warns)')
+    for job, after in pairs({ WHM = 75, RDM = 50 }) do
+        local rows, at = data.sets[job].rules, nil
+        for i, r in ipairs(rows) do at = r.target == 'PARTY_FALLEN' and i or at end
+        check(at ~= nil and rows[at].action[2] == 'RAISE' and rows[at].cond[1] == 'OUT_OF_COMBAT' and rows[at - 1].action[2] == 'CURE' and rows[at - 1].cond[2] == after,
+              'Stock ' .. job .. ': Raise after the fight, right below its cures')
+    end
+
+    for _, job in ipairs(JOBS) do
+        if job ~= 'WHM' and job ~= 'RDM' then
+            for _, r in ipairs(data.sets[job].rules) do check(r.target ~= 'PARTY_FALLEN', 'Stock ' .. job .. ': no Raise row') end
+        end
+    end
+
+    local full = #R.stockSet('WHM').rules
+    local mate = { job = 3, level = 75, subJob = 4, subLevel = 37 }
+    check(R.unusableReason(rule({ 'family', 'RAISE' }), mate) == nil, 'fallen: usable')
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local wire = G.encodeRule(rule({ 'family', 'RAISE' }), 1)
+    local back, whyNot = G.decodeRule(wire or '', 1)
+    check(back ~= nil and back.target == 'PARTY_FALLEN' and back.action[2] == 'RAISE', 'fallen: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(whyNot))
+    check(G.capsMore2():find('fallen1', 1, true) ~= nil, 'the editor is told (fallen1)')
+    local m = call('WHM', 75)
+    local row = nil
+    for _, g in ipairs(m.gambits) do row = g.target == ai.t.PARTY_FALLEN and g or row end
+    check(row ~= nil and row.action[1] == ai.r.MA and row.action[2] == ai.s.HIGHEST and row.action[3] == xi.magic.spellFamily.RAISE, 'a White Mage gets the rule on its body')
+
+    local had = SquadFallenEngine
+    SquadFallenEngine = nil
+    check(why(rule({ 'family', 'RAISE' })):find('map server', 1, true) ~= nil and R.unusableReason(rule({ 'family', 'RAISE' }), mate) ~= nil, 'an older map server says so')
+    check(#R.stockSet('WHM').rules == full - 1, 'an older map server: the Stock White Mage loses only that row')
+    check(G.capsMore2():find('fallen1', 1, true) == nil, 'not told by an older map server')
+    SquadFallenEngine = had
 end
 
 if REPORT then

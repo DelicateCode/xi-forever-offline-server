@@ -267,6 +267,29 @@ function R.sataProblem(rule)
     return R.wsProblem(rule.action[2], rule.target)
 end
 
+-- (2026-12-13, Discord krazy "possible to make a raise gambit?") the target PARTY_FALLEN: a knocked out party member. Only for a
+-- Raise (the engine picks someone who has none waiting and nobody else is raising: squad_fallen_target.h). true when xi_map
+-- knows it (squad.cpp registers SquadFallenEngine).
+R.RAISE_SPELLS = { RAISE = true, RAISE_II = true, RAISE_III = true, ARISE = true }
+function R.fallenReady()
+    return type(rawget(_G, 'SquadFallenEngine')) == 'function'
+end
+
+function R.isRaise(action)
+    return type(action) == 'table' and (action[1] == 'family' and action[2] == 'RAISE' or action[1] == 'spell' and R.RAISE_SPELLS[action[2]] == true)
+end
+
+-- what is wrong with a rule for that target, or nil
+function R.fallenProblem(rule)
+    if not R.fallenReady() then
+        return 'the target PARTY_FALLEN needs the updated map server (xi_map, 2026-12-13)'
+    elseif not R.isRaise(rule.action) then
+        return 'the target PARTY_FALLEN is for a Raise: the action must be the spell family RAISE, or RAISE, RAISE_II, RAISE_III or ARISE'
+    end
+
+    return nil
+end
+
 -- The rules as the engine runs them: a sata rule becomes, in its place, Trick Attack, Sneak Attack and the weapon skill, each
 -- with the rule's own conditions. Every other rule is the same table; without a sata rule so is the list. An ability the mate
 -- does not have (no Thief, its level) is left out later, like any rule; the weapon skill goes without it. Trick Attack stands
@@ -1328,6 +1351,8 @@ function R.ruleProblems(rule)
         out[#out + 1] = 'the target ' .. rule.target .. ' needs the updated map server (xi_map, feedback batch)'
     elseif rule.target == 'HEALER' and not R.healerReady() then
         out[#out + 1] = 'the target HEALER needs the updated map server (xi_map, 2026-12-03)'
+    elseif rule.target == 'PARTY_FALLEN' then
+        out[#out + 1] = R.fallenProblem(rule)
     end
 
     local roleWhy = R.roleFilterProblem(rule)
@@ -1726,6 +1751,10 @@ function R.unusableReason(rule, m)
 
     if (rule.level or 0) > m.level then
         return string.format('needs level %d', rule.level)
+    end
+
+    if rule.target == 'PARTY_FALLEN' and not R.fallenReady() then
+        return 'a rule for a fallen party member needs the updated map server (xi_map)'
     end
 
     local action = rule.action

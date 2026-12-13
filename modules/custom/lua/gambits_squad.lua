@@ -1467,6 +1467,12 @@ function G.capsMore2()
         words[#words + 1] = 'sata1'
     end
 
+    -- (2026-12-13) fallen1: the target PARTY_FALLEN (a knocked out member, for a Raise). Not in the target list of "cat" / "catm":
+    -- an older editor would offer it without knowing it; the one that knows this word adds it itself
+    if R and type(R.fallenReady) == 'function' and R.fallenReady() then
+        words[#words + 1] = 'fallen1'
+    end
+
     return #words > 0 and table.concat(words, ',') or '-'
 end
 

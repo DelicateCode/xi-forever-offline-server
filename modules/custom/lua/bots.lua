@@ -969,6 +969,58 @@ xi.bots.stepIn = function(bot, leader)
     end
 end
 
+-- (2026-12-13) its gambit engine has a Raise for a fallen party member it does not reach (gambit_char_controller.cpp WalkToFallen
+-- writes GAMBIT_RAISE_TO / _AT every 2-3 s while it wants to go there): it walks there, in a fight too and also when you are the
+-- one who fell. Within reach it stands still and the engine casts. true = this turn was the walk.
+xi.bots.RAISE_STOP = 15
+xi.bots.raiseWalk = function(bot, st)
+    local to = bot:getLocalVar('GAMBIT_RAISE_TO')
+    if to == 0 or os.time() - bot:getLocalVar('GAMBIT_RAISE_AT') > 5 or (st.requestUntil or 0) > os.time() then
+        return false
+    end
+
+    local id = bot:getID()
+    if st.mode == 'stay' then
+        -- (told to stay: it does not go; the engine leaves this member alone for a while, so its other rules run)
+        bot:setLocalVar('GAMBIT_RAISE_TO', 0)
+        bot:setLocalVar('GAMBIT_RAISE_SKIP', to)
+        bot:setLocalVar('GAMBIT_RAISE_SKIP_UNTIL', os.time() + 30)
+        return false
+    end
+
+    local fallen = nil
+    for _, m in pairs(bot:getPartyWithTrusts() or {}) do
+        if m:getID() == to and not m:isAlive() and m:getZoneID() == bot:getZoneID() and not (m:isPC() and m:hasRaiseTractorMenu()) then
+            fallen = m
+        end
+    end
+
+    if fallen == nil then
+        bot:setLocalVar('GAMBIT_RAISE_TO', 0) -- (up again, gone, or raised by someone else)
+        return false
+    end
+
+    if xi.bots.isCasting(bot) then
+        return true -- (it stands still until the spell is out)
+    end
+
+    if bot:checkDistance(fallen) <= xi.bots.RAISE_STOP then
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        return true
+    end
+
+    if st.resting or bot:getAnimation() == xi.animation.HEALING then
+        st.resting = nil
+        BotHeal(id, false)
+    end
+
+    BotFollow(id, fallen, 8)
+    return true
+end
+
 -- (2026-12-06, the user: "are bots dying a lot, and why?") one line per bot death, to count causes: level, job, zone, the
 -- monster and its level, alone / bot party / with a player, party size, whether the gambit engine ran it, the party's HP
 xi.bots.deathLine = function(bot, st)
@@ -1807,6 +1859,12 @@ think = function(bot, token)
             schedule(bot, token)
             return
         end
+    end
+
+    -- (2026-12-13) a fallen party member its Raise rule wants to reach
+    if leader and leader:getZoneID() == bot:getZoneID() and bot:getGambitsEnabled() and xi.bots.raiseWalk(bot, st) then
+        schedule(bot, token)
+        return
     end
 
     if leader and leader:getZoneID() == bot:getZoneID() then
