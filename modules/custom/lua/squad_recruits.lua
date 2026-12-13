@@ -2920,6 +2920,16 @@ R.mateNameOf = function(botId)
     return nil
 end
 
+-- (2026-12-13) its card was changed by a preset (squad_presets.lua): the look at its jobs runs now, not up to a minute later
+R.lookNow = function(player, mate)
+    local id = linked(player:getID(), mate, false)
+    if id then
+        run[id] = run[id] or {}
+        run[id].syncAt = 0
+        busy, lastTick = true, 0
+    end
+end
+
 -- is this mate out as a recruit (called, on its way or with its owner)? For the Squads menu's mate list.
 R.mateOut = function(player, mate)
     if type(mate) ~= 'table' then
