@@ -884,6 +884,10 @@ function H.nodeRisk(zone, pos, lvl, opts)
         return nil
     end
 
+    -- (2026-12-12, the 17:32 session: two White Mages alone, Lv20-21, killed by Lv18-19 Poltergeists at their points;
+    -- Meli: "do the fix number 1, 2 and 3") opts.cap with opts.bot: a weak job alone (H.SOLO_WEAK_JOBS) counts any of
+    -- them tougher than that /check (H.SOLO_CHECK_WEAK: "easy prey") as unsafe, the rule it hunts alone by
+    local tough = nil
     local gang, worst, worstLvl = 0, nil, -1
     for _, m in ipairs(mobs) do
         local okR, near, ml = pcall(function()
@@ -917,6 +921,19 @@ function H.nodeRisk(zone, pos, lvl, opts)
             return close, m:getMainLvl()
         end)
         if okR and near and type(ml) == 'number' then
+            if opts.cap and opts.bot and not tough then
+                local okC, c = pcall(function()
+                    return opts.bot:checkDifficulty(m)
+                end)
+                if not okC or type(c) ~= 'number' then
+                    c = (ml >= lvl - 3) and 3 or 2 -- (cannot tell: "decent challenge" from 3 levels under it)
+                end
+
+                if c > opts.cap then
+                    tough = { m, ml }
+                end
+            end
+
             if ml >= lvl - H.NODE_GANG_UNDER then
                 gang = gang + 1
             end
@@ -932,6 +949,13 @@ function H.nodeRisk(zone, pos, lvl, opts)
             return worst:getName()
         end)
         return string.format('%s Lv%d%s', okN and name or '?', worstLvl, gang >= H.NODE_GANG and string.format(', %d aggressive ones near', gang) or '')
+    end
+
+    if tough then
+        local okN, name = pcall(function()
+            return tough[1]:getName()
+        end)
+        return string.format('%s Lv%d, too tough for its job alone', okN and name or '?', tough[2])
     end
 
     return nil

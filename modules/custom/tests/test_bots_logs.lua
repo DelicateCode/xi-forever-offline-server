@@ -32,7 +32,10 @@ check(hunt:find('would hunt alone in %s, but finds no camp', 1, true) ~= nil, 'b
 check(craft:find("note(string.format('%s goes %s in %s (%d points free there, %d safe for its Lv%d%s, %d tools)'", 1, true) ~= nil, 'HELM: a trip starts')
 check(craft:find("finds no place it would live through", 1, true) ~= nil, 'HELM: no safe point anywhere, said why')
 check(craft:find("'%s stops %s after %d min: %s | %d tries, %d items more in its bag'", 1, true) ~= nil, 'HELM: a trip ends, why, what it got')
-for _, why in ipairs({ 'it was killed', 'its time is up', 'out of tools', 'its bag is full' }) do
+check(craft:find("endGather(bot, st, 'it was killed' .. (killer", 1, true) ~= nil, 'HELM stop reason: it was killed, by what')
+check(craft:find('gathering closed for an hour to gatherers up to Lv%d', 1, true) ~= nil, 'HELM: a death closes the zone, said')
+check(craft:find("'%s rests at its %s point (HP %d%%, MP %d%%)'", 1, true) ~= nil, 'HELM: a gatherer rests, said')
+for _, why in ipairs({ 'its time is up', 'out of tools', 'its bag is full' }) do
     check(craft:find("endGather(bot, st, '" .. why .. "')", 1, true) ~= nil, 'HELM stop reason: ' .. why)
 end
 check(craft:find("why and ('no safe point left (' .. why .. ')') or 'no free point left'", 1, true) ~= nil, 'HELM stop reason: no safe or no free point left')
