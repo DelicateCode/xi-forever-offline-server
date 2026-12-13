@@ -13,7 +13,8 @@
 --   you hear its bots' orders. !pitwatch lists the exhibition cages and how their matches stand; !pitwatch <cage>
 --   takes you to that cage's platform.
 -- Not retail: the bots and their monsters don't queue at the registrars, no jettons change hands, and you can't bet
--- or cheer (bots going to the Pit as a town activity and the ladders are later parts of phase 5).
+-- or cheer. From part 3 (Dec 12) a cage where a trainer's own match is on runs no exhibition until its gong, and bots
+-- that visit the Pit (pankration_ladder.lua) are picked first.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -101,7 +102,27 @@ xi.pankration.pickExhibitionPair = function()
         return nil
     end
 
-    local first = math.randomInt(1, #ids)
+    -- A bot that came to the Pit (pankration_ladder.lua's visits) goes first if it has a monster.
+    local here = {}
+    local zone = GetZone(xi.zone.THE_COLOSSEUM)
+    for _, who in ipairs(zone and zone:getPlayers() or {}) do
+        here[who:getID()] = true
+    end
+
+    local visiting = {}
+    for index, id in ipairs(ids) do
+        if here[id] then
+            table.insert(visiting, index)
+        end
+    end
+
+    local first
+    if #visiting > 0 then
+        first = visiting[math.randomInt(1, #visiting)]
+    else
+        first = math.randomInt(1, #ids)
+    end
+
     for step = 0, #ids - 1 do
         local id       = ids[(first + step - 1) % #ids + 1]
         local level    = xi.pankration.botMonster(id).level
@@ -304,7 +325,7 @@ xi.pankration.exhibitionTick = function()
     local zone = GetZone(xi.zone.THE_COLOSSEUM)
     for _, cageKey in ipairs(sortedCageKeys()) do
         if
-            not xi.pankration.matches[exhibitionKey(cageKey)] and
+            not xi.pankration.cageBusy(cageKey) and
             now >= (xi.pankration.exhibitions[cageKey] or 0)
         then
             if not xi.pankration.startExhibition(cageKey, zone) then

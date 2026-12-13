@@ -54,12 +54,18 @@ package.preload['modules/module_utils'] = function()
 end
 
 -- The folder's files, in the order the module loader reads them.
-for _, file in ipairs({ 'pankration_bots', 'pankration_data', 'pankration_door', 'pankration_exhibition', 'pankration_match', 'pankration_orders', 'pankration_pools', 'pankration_reflectors', 'pankration_skills', 'pankration_zandjarl' }) do
+for _, file in ipairs({ 'pankration_bots', 'pankration_data', 'pankration_door', 'pankration_exhibition', 'pankration_ladder', 'pankration_match', 'pankration_orders', 'pankration_pools', 'pankration_reflectors', 'pankration_skills', 'pankration_zandjarl' }) do
     if file ~= 'pankration_door' then
         dofile(string.format('%s/modules/pankration/lua/%s.lua', SERVER, file))
     end
 end
 xi.pankration.JETTON_LIMIT = 100000000
+-- The Pit ladders (pankration_ladder.lua) keep their ranks in server variables.
+local ladderVars = {}
+GetServerVariable = GetServerVariable or function(name) return ladderVars[name] or 0 end
+SetServerVariable = SetServerVariable or function(name, value) ladderVars[name] = value end
+-- The ladders' tick has its own test (test_pankration_ladder.lua); here it would take this test's random numbers.
+xi.pankration.ladderTick = nil
 
 local function call(target, ...)
     local fn = assert(overrides[target], 'no override for ' .. target)

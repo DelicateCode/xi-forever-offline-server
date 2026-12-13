@@ -17,9 +17,10 @@
 --     gain a level, its discipline rises if the bot gave orders, and on each new level it may learn a feral skill.
 --   !pitbots lists the bot trainers and their monsters. !pitbots catch <bot> gives a bot a monster near your
 --     monster's level now, for testing, instead of waiting for it to catch one.
--- Not retail: bots don't use a Soultrapper item, plates or the Pit's NPCs (bots can't answer NPC menus; that and
--- bots going to the Pit as a town activity and the ladders are later parts of phase 5; exhibitions are in
--- pankration_exhibition.lua). A bot's monster is kept in its character variables ([PitBot]...), not in an item.
+-- Not retail: bots don't use a Soultrapper item, plates or the Pit's NPCs (bots can't answer NPC menus; that is
+-- part 4; exhibitions are in pankration_exhibition.lua, and the ladders, ladder trainers' orders and bots visiting
+-- the Pit in pankration_ladder.lua, part 3). A bot's monster is kept in its character variables ([PitBot]...), not
+-- in an item.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -94,8 +95,10 @@ local pack =
     skill      = 64,       -- skill levels are at most 50
 }
 
-xi.pankration.packBotMonster = function(mon)
-    local vars = xi.pankration.botVars
+-- vars and slots default to the bot's own monster's; a ladder monster (pankration_ladder.lua) has its own.
+xi.pankration.packBotMonster = function(mon, vars, slots)
+    vars  = vars or xi.pankration.botVars
+    slots = slots or xi.pankration.BOT_MOST_SKILLS
     local packed =
     {
         [vars.MONSTER] = mon.poolId + mon.level * pack.level + mon.temperament * pack.temper + mon.aggressiveness * pack.aggro,
@@ -104,7 +107,7 @@ xi.pankration.packBotMonster = function(mon)
         [vars.RECORD]  = math.min(mon.wins, pack.most) * pack.wins + math.min(mon.losses, pack.most),
     }
 
-    for slot = 1, xi.pankration.BOT_MOST_SKILLS do
+    for slot = 1, slots do
         local skill = mon.feralSkills[slot]
         packed[vars.SKILL .. slot] = skill and (skill.skillId * pack.skill + skill.level) or 0
     end
@@ -113,8 +116,9 @@ xi.pankration.packBotMonster = function(mon)
 end
 
 -- The monster from its variables (get(name) returns one), or nil if the bot has none.
-xi.pankration.unpackBotMonster = function(get)
-    local vars    = xi.pankration.botVars
+xi.pankration.unpackBotMonster = function(get, vars, slots)
+    vars          = vars or xi.pankration.botVars
+    slots         = slots or xi.pankration.BOT_MOST_SKILLS
     local monster = get(vars.MONSTER)
     if monster <= 0 then
         return nil
@@ -138,7 +142,7 @@ xi.pankration.unpackBotMonster = function(get)
         feralSkills    = {},
     }
 
-    for slot = 1, xi.pankration.BOT_MOST_SKILLS do
+    for slot = 1, slots do
         local value = get(vars.SKILL .. slot)
         if value > 0 then
             table.insert(mon.feralSkills, { skillId = math.floor(value / pack.skill), level = value % pack.skill })
@@ -269,6 +273,14 @@ xi.pankration.botTick = function()
         local ok, err = pcall(xi.pankration.exhibitionTick)
         if not ok then
             print(string.format('[Pankration] exhibitions: %s', tostring(err)))
+        end
+    end
+
+    -- The Pit ladders and bot visits (pankration_ladder.lua), kept apart the same way.
+    if xi.pankration.ladderTick then
+        local ok, err = pcall(xi.pankration.ladderTick)
+        if not ok then
+            print(string.format('[Pankration] ladders: %s', tostring(err)))
         end
     end
 
@@ -424,9 +436,30 @@ end
 
 -- The order the side's bot gives now: hold back when its monster is hurt, press when the other is, otherwise its
 -- style's lean.
+-- The lean that answers the other side's last obeyed order (ladder bots on Master and Champion), or nil.
+local function counterLean(match, side)
+    local theirs = match.brains and match.brains[otherSide[side]]
+    if not theirs then
+        return nil
+    end
+
+    if (theirs.aggroPush or 0) > 0 then
+        return 'Defensive'
+    elseif (theirs.aggroPush or 0) < 0 then
+        return 'Aggressive'
+    elseif (theirs.temperPush or 0) > 0 then
+        return 'Tame'
+    elseif (theirs.temperPush or 0) < 0 then
+        return 'Wild'
+    end
+
+    return nil
+end
+
 xi.pankration.chooseBotOrder = function(match, side)
     side = side or 'foe'
-    if math.randomInt(1, 100) <= xi.pankration.BOT_OWN_PERCENT then
+    local bot = match.bots[side]
+    if math.randomInt(1, 100) <= (bot.ownPercent or xi.pankration.BOT_OWN_PERCENT) then
         return ownOrder()
     end
 
@@ -437,8 +470,10 @@ xi.pankration.chooseBotOrder = function(match, side)
         lean = 'Defensive'
     elseif theirs and theirs:getHPP() < xi.pankration.LOW_HPP then
         lean = 'Aggressive'
+    elseif bot.counter and counterLean(match, side) then
+        lean = counterLean(match, side)
     else
-        local leans = match.bots[side].style.leans
+        local leans = bot.style.leans
         lean = leans[math.randomInt(1, #leans)]
     end
 
@@ -463,7 +498,7 @@ end
 xi.pankration.botOrderTurn = function(key, match, side)
     side = side or 'foe'
     local bot = match.bots[side]
-    if math.randomInt(1, 100) > bot.style.orders then
+    if math.randomInt(1, 100) > (bot.orderChance or bot.style.orders) then
         return nil
     end
 
@@ -503,6 +538,11 @@ xi.pankration.onBotMatchStart = function(key, match, opponent, side)
         style      = xi.pankration.botStyle(opponent.trainerId),
         discipline = opponent.discipline or 0,
         orders     = 0,
+        -- A ladder trainer (pankration_ladder.lua) gives orders as its ladder does and keeps its ladder monster.
+        orderChance = opponent.orderChance,
+        ownPercent  = opponent.ownPercent,
+        counter     = opponent.counter,
+        ladder      = opponent.ladderKey,
     }
     xi.pankration.botBusy[opponent.trainerId] = key
 
@@ -634,6 +674,12 @@ end
 xi.pankration.onBotMatchEnd = function(match, result, player)
     local bot = match.bots and match.bots.foe
     if not bot then
+        return nil
+    end
+
+    -- A ladder monster's level comes from its rank, and pankration_ladder.lua keeps its record.
+    if bot.ladder then
+        xi.pankration.botBusy[bot.id] = nil
         return nil
     end
 

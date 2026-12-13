@@ -148,8 +148,8 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 - `!pitbots` lists the bot trainers and their monsters, highest level first. `!pitbots catch <bot>` gives that bot a
   monster at your monster's level now, to test with, instead of waiting for a catch.
 - Not retail: bots don't use a Soultrapper, plates or the Pit's NPCs, and they fight you whether or not they are
-  online. Bots going to the Pit as a town activity, bots fighting each other in the exhibition cages, the other
-  cages, the ladders and the tournament are later parts of phase 5.
+  online. Bots fighting each other came in part 2; the other cages, the ladders and bots visiting the Pit in part 3
+  (below); the tournament is part 4.
 - No rebuild needed: Lua only.
 
 ## Phase 5, part 2: exhibition matches between bot trainers
@@ -170,8 +170,56 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
 - `pankration_bots.lua` now keeps a bot per side (`match.bots.ally`, `match.bots.foe`) and marks a bot busy while
   its monster is in a match, so it can't be in two at once. `pankration_match.lua` shares its slot, monster and
   result helpers with the exhibitions.
-- Not retail: no registrars, jettons or bets for exhibitions, and the bots don't need to be in the Pit. The tournament
-  cage (Diablo), the ladders and bots visiting the Pit as a town activity are later parts of phase 5.
+- Not retail: no registrars, jettons or bets for exhibitions, and the bots don't need to be in the Pit (bots that
+  visit it, part 3, go first).
+- No rebuild needed: Lua only.
+
+## Phase 5, part 3: the four cages, the Pit ladders, the Diablo title and bots visiting (Dec 12)
+
+- `pankration_data.lua` now has all four cages (`xi.pankration.cages`): Annihilation (north-west), Bloodlust
+  (south-west), Carnage (north-east) and Diablo (south-east), each with its registrar and official. Kaheema and
+  Kanawawa serve Annihilation as before; Rayeewa and Kumumu, Tadeewa and Nalpupu, Salyadh and Niwawa are the other
+  three in that order, a guess (`EVENTS.md` lists them in no order). Diablo's platform and cage are a guess too:
+  moving one is one entry. Every cage sends you back to Annihilation's exit.
+  - `[Pankration]Booked` now keeps the booked cage's number. Any registrar takes your official reflector for a free
+    match in their cage, and its official starts it. An exhibition match never starts in a cage that's in use, and
+    you can't start a match in a cage that's running one.
+- `lua/pankration_ladder.lua`: the Pit ladders, one per cage, all filled with bot trainers (each bot gets a ladder
+  monster of its own, kept apart from the one it catches):
+
+  | Ladder | Cage | Levels | Ranks | Feral skills | Discipline | Bot orders |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Novice | Annihilation | 1-15 | 10 | 1-2 | 0-20 | rare, mostly "You're on your own!" |
+  | Veteran | Bloodlust | 15-30 | 15 | 3 | 30-60 | often |
+  | Master | Carnage | 30-45 | 20 | 5 | 60-100 | most of the time, answering yours |
+  | Champion | Diablo | 45-50 | 10 | 5, built as a tank or a striker | 100-127 | nearly always, answering yours |
+
+  - A rank's monster fights at the ladder's top level at rank 1 and its bottom level at the last rank.
+  - Join at the cage's registrar with your official reflector's monster within the ladder's levels. Novice is open
+    to all; Veteran needs a top 3 Novice rank or 10 Pit wins; Master a top 3 Veteran rank; Champion a top 3 Master
+    rank. You start below the last rank, and you're on one ladder at a time.
+  - The registrar's menu books a challenge up to 2 ranks above you; the official starts it. A win swaps your places,
+    a loss keeps the ranks, and you wait one match before challenging the same trainer again. A monster above the
+    ladder's top level can't climb above rank 3 there.
+  - Rewards: jettons the first time you reach each rank (25, 50, 100, 200 by ladder); gil the first time at rank 1
+    (5,000, 15,000, 40,000, 75,000); each week ranks 1-3 get gil (Novice 1,000/500/250, Veteran 3,000/1,500/750,
+    Master 8,000/4,000/2,000, Champion 20,000/10,000/5,000) and jettons (300/200/100, 600/400/200,
+    1,200/800/400, 2,400/1,600/800). Weekly pay is on Monday 00:00 UTC; offline, it waits until you next look.
+  - The Diablo title: Champion rank 1 can challenge the champion at Salyadh. Win and you hold the title, which pays
+    25,000 gil and 3,000 jettons a week until Champion rank 1 takes it from you.
+  - While you're away: every 10 minutes a bot on each ladder challenges the trainer above it, played out on the
+    monsters' strength, and missed steps are caught up (a day's worth at most). A bot may challenge you from the rank
+    just below: your monster defends as strong as when you last booked, and you drop at most one rank (or lose the
+    title) a day this way. The registrar and `!pitladder` say what changed since you last looked.
+  - `!pitladder` lists each ladder's top 3, your rank and the champion; `!pitladder novice` (or veteran, master,
+    champion) shows a ladder's top 5.
+  - Bot visits: every 5 minutes an online bot with a Pit monster, idle alone in town, goes to The Colosseum and
+    stands by a command platform; the bots' own life sends it home after 2 to 5 minutes. At most 6 visit at once.
+    Exhibitions pick visiting bots first.
+  - Kept in server variables (`[PitLadder]...`) and character variables (`[PitLadder<n>]...` on bots,
+    `[Pankration]Ladder...` on you).
+- Not yet: the bots don't sign up through the Pit's NPCs; ladder titles and the Mog House trophy (they need client
+  text); rotating weekly ladders, the weekly tournament and co-op fights are part 4.
 - No rebuild needed: Lua only.
 
 ## Zandjarl's own wares (the plan's phase 2 prizes)

@@ -73,51 +73,93 @@ xi.pankration.resultName =
 -- Character variables: the booking, and the result that waits for its confirmation.
 xi.pankration.vars =
 {
-    BOOKED = '[Pankration]Booked',
-    RESULT = '[Pankration]Result',
-    EXP    = '[Pankration]ResultExp',
-    WINS   = '[Pankration]Wins', -- confirmed wins, counted from phase 4 (Zandjarl's skill rings)
+    BOOKED    = '[Pankration]Booked',    -- the booked cage's number (phase 5 part 3; 1 was Annihilation before)
+    CHALLENGE = '[Pankration]Challenge', -- a booked ladder challenge (pankration_ladder.lua), 0 for a free match
+    RESULT    = '[Pankration]Result',
+    EXP       = '[Pankration]ResultExp',
+    WINS      = '[Pankration]Wins', -- confirmed wins, counted from phase 4 (Zandjarl's skill rings)
 }
 
--- The cages. Only Annihilation runs matches in phase 2. Positions are { x, y, z, rotation } in The Colosseum.
--- A guess: the command platform is where the speaking tubes stand (-556.5, -5.6, 43), and the cage the doors at
--- x -568 close (z 11 to 69). Move these if the monsters or you land in the wrong place.
+-- The four cages, numbered in the order the [Pankration]Booked variable keeps them. Positions are { x, y, z, rotation }
+-- in The Colosseum. A guess: the command platform is where the speaking tubes stand (-556.5, -5.6, 43), and the cage
+-- the doors at x -568 close (z 11 to 69). Annihilation is the north-west cage; phase 5 part 2 put Bloodlust south-west
+-- and Carnage north-east, and part 3 (Dec 12) Diablo south-east. Which registrar and official serve which of the other
+-- three cages is a guess too (EVENTS.md lists them in no order). Every cage sends you back to Annihilation's exit.
+-- Move any of these if a monster, you or an NPC is in the wrong place.
 xi.pankration.cages =
 {
     annihilation =
     {
+        key       = 'annihilation',
+        number    = 1,
         name      = 'Annihilation',
         registrar = 'Kaheema',
         official  = 'Kanawawa',
         platform  = { -554.0, -5.6, 43.0, 128 },
+        centre    = { -568.0, -2.0, 40.0 },
         ally      = { -568.0, -2.0, 46.0, 192 },
         foe       = { -568.0, -2.0, 34.0,  64 },
         exit      = { -597.0,  0.0, 35.9,   0 },
     },
-}
-
--- Phase 5 part 2: the cages where two bot trainers' monsters fight each other while you're in the Colosseum
--- (pankration_exhibition.lua). Retail ran exhibitions in Annihilation, Bloodlust and Carnage, and Diablo held the
--- tournaments. Which of the four cages is which is a guess: Annihilation is your match's cage (north-west), Bloodlust
--- the south-west one and Carnage the north-east one. Each has its own key here, so moving one is one line.
-xi.pankration.exhibitionCages =
-{
     bloodlust =
     {
-        name     = 'Bloodlust',
-        platform = { -554.0, -5.6, -43.0, 128 },
-        centre   = { -568.0, -2.0, -40.0 },
-        ally     = { -568.0, -2.0, -34.0, 192 },
-        foe      = { -568.0, -2.0, -46.0,  64 },
+        key       = 'bloodlust',
+        number    = 2,
+        name      = 'Bloodlust',
+        registrar = 'Rayeewa',
+        official  = 'Kumumu',
+        platform  = { -554.0, -5.6, -43.0, 128 },
+        centre    = { -568.0, -2.0, -40.0 },
+        ally      = { -568.0, -2.0, -34.0, 192 },
+        foe       = { -568.0, -2.0, -46.0,  64 },
+        exit      = { -597.0,  0.0,  35.9,   0 },
     },
     carnage =
     {
-        name     = 'Carnage',
-        platform = { -502.0, -5.6, 43.0, 0 },
-        centre   = { -488.0, -2.0, 40.0 },
-        ally     = { -488.0, -2.0, 46.0, 192 },
-        foe      = { -488.0, -2.0, 34.0,  64 },
+        key       = 'carnage',
+        number    = 3,
+        name      = 'Carnage',
+        registrar = 'Tadeewa',
+        official  = 'Nalpupu',
+        platform  = { -502.0, -5.6, 43.0, 0 },
+        centre    = { -488.0, -2.0, 40.0 },
+        ally      = { -488.0, -2.0, 46.0, 192 },
+        foe       = { -488.0, -2.0, 34.0,  64 },
+        exit      = { -597.0,  0.0, 35.9,   0 },
     },
+    diablo =
+    {
+        key       = 'diablo',
+        number    = 4,
+        name      = 'Diablo',
+        registrar = 'Salyadh',
+        official  = 'Niwawa',
+        platform  = { -502.0, -5.6, -43.0, 0 },
+        centre    = { -488.0, -2.0, -40.0 },
+        ally      = { -488.0, -2.0, -34.0, 192 },
+        foe       = { -488.0, -2.0, -46.0,  64 },
+        exit      = { -597.0,  0.0,  35.9,   0 },
+    },
+}
+
+-- The cage with this [Pankration]Booked number, or nil.
+xi.pankration.cageByNumber = function(number)
+    for _, cage in pairs(xi.pankration.cages) do
+        if cage.number == number then
+            return cage
+        end
+    end
+
+    return nil
+end
+
+-- Phase 5 part 2: the cages where two bot trainers' monsters fight each other while you're in the Colosseum
+-- (pankration_exhibition.lua). Retail ran exhibitions in Annihilation, Bloodlust and Carnage, and Diablo held the
+-- tournaments. Here Bloodlust and Carnage run them, whenever nobody's own match is on there (part 3).
+xi.pankration.exhibitionCages =
+{
+    bloodlust = xi.pankration.cages.bloodlust,
+    carnage   = xi.pankration.cages.carnage,
 }
 
 -- Experience a result pays: the table row for the level gap, capped, halved for a draw.

@@ -7,8 +7,10 @@
 -- your monster's level takes the other side when there is one (pankration_bots.lua); otherwise the computer's monster,
 -- with a random name and temperament, near your monster's level.
 -- Not retail yet: the officers speak in chat lines, not their retail scenes and menus (see EVENTS.md); you sign up
--- by trading the reflector to Kaheema; only Annihilation runs matches; the monsters' stats are the core's for their
--- level; where the cage and platform are is a guess (pankration_data.lua). Orders and temperament (phase 3) are in
+-- by trading the reflector to a cage's registrar; the monsters' stats are the core's for their level; where the cages
+-- and platforms are is a guess (pankration_data.lua). From phase 5 part 3 all four cages run matches: each cage's
+-- registrar books you there and its official starts it, a cage with an exhibition or another match on waits for its
+-- gong, and a booked ladder challenge brings that trainer's monster (pankration_ladder.lua). Orders and temperament (phase 3) are in
 -- pankration_orders.lua, and feral skills (phase 4) in pankration_skills.lua; this file calls both when a match
 -- starts and ends.
 -----------------------------------
@@ -142,6 +144,17 @@ xi.pankration.setUpMonster = setUpMonster
 xi.pankration.despawnIfUp  = despawnIfUp
 xi.pankration.monsterName  = monsterName
 
+-- What holds the cage now: 'exhibition' (pankration_exhibition.lua), 'match' (a trainer's own match) or nil.
+xi.pankration.cageBusy = function(cageKey)
+    for key, match in pairs(xi.pankration.matches) do
+        if not match.over and match.cage and match.cage.key == cageKey then
+            return match.exhibition and 'exhibition' or 'match'
+        end
+    end
+
+    return nil
+end
+
 -- The ally side's result: the side that fell loses; at the gong, more HP left wins.
 xi.pankration.sideResult = function(match, loserSide)
     if loserSide == 'foe' then
@@ -184,6 +197,18 @@ xi.pankration.endMatch = function(playerId, loserSide)
         print(string.format('[Pankration] bot trainer after the match: %s', tostring(err)))
     end
 
+    -- A ladder challenge moves the ranks (phase 5 part 3, pankration_ladder.lua), whether or not you're online; any
+    -- match ends the wait to challenge the trainer who last beat you.
+    local ladderNotes = {}
+    if xi.pankration.onLadderMatchEnd then
+        local okLadder, notes = pcall(xi.pankration.onLadderMatchEnd, match, result, playerId, player)
+        if not okLadder then
+            print(string.format('[Pankration] ladder after the match: %s', tostring(notes)))
+        elseif type(notes) == 'table' then
+            ladderNotes = notes
+        end
+    end
+
     despawnIfUp(match.allyId)
     despawnIfUp(match.foeId)
 
@@ -194,6 +219,7 @@ xi.pankration.endMatch = function(playerId, loserSide)
     local exp     = xi.pankration.matchExp(match.allyLevel, match.foeLevel, result)
     local expires = os.time() + xi.pankration.CONFIRM_SECONDS
     player:setCharVar(xi.pankration.vars.BOOKED, 0)
+    player:setCharVar(xi.pankration.vars.CHALLENGE, 0)
     player:setCharVar(xi.pankration.vars.RESULT, result, expires)
     player:setCharVar(xi.pankration.vars.EXP, exp, expires)
 
@@ -206,6 +232,10 @@ xi.pankration.endMatch = function(playerId, loserSide)
 
     if skillNote then
         system(player, skillNote)
+    end
+
+    for _, line in ipairs(ladderNotes) do
+        system(player, line)
     end
 
     if player:getZoneID() == xi.zone.THE_COLOSSEUM then
@@ -222,7 +252,31 @@ local function startMatch(player, npc, cage)
         return
     end
 
-    local opponent = xi.pankration.chooseOpponent(data.level)
+    local busy = xi.pankration.cageBusy(cage.key)
+    if busy == 'exhibition' then
+        say(player, npc, 'An exhibition match is on in this cage. Ask me again after its gong.')
+        return
+    elseif busy then
+        say(player, npc, 'Another match is on in this cage. Ask me again after its gong.')
+        return
+    end
+
+    -- A booked ladder challenge brings that trainer's monster (pankration_ladder.lua); otherwise a bot trainer near
+    -- your monster's level, or the computer's monster.
+    local opponent, challenge
+    if player:getCharVar(xi.pankration.vars.CHALLENGE) ~= 0 and xi.pankration.ladderOpponent then
+        local problem
+        opponent, challenge, problem = xi.pankration.ladderOpponent(player, cage, data)
+        if not opponent then
+            say(player, npc, problem or 'That challenge can\'t go ahead now. Book it again with the registrar.')
+            player:setCharVar(xi.pankration.vars.BOOKED, 0)
+            player:setCharVar(xi.pankration.vars.CHALLENGE, 0)
+            return
+        end
+    else
+        opponent = xi.pankration.chooseOpponent(data.level)
+    end
+
     local zone     = player:getZone()
     local ally, foe = freeSlots(zone)
     if not opponent or not ally then
@@ -271,6 +325,8 @@ local function startMatch(player, npc, cage)
         foeLevel  = foeSide.level,
         allyName  = allySide.name,
         foeName   = foeSide.name,
+        challenge = challenge,
+        startedAt = os.time(),
     }
 
     ally:removeListener('PANKRATION_DEATH')
@@ -321,8 +377,9 @@ local function startMatch(player, npc, cage)
         foeText = string.format('%s\'s %s', opponent.trainerName, foeSide.name)
     end
 
-    system(player, string.format('%s cage: %s (level %d) against %s (level %d). Three minutes, starting now. Talk to a speaking tube to give orders.',
-        cage.name, allySide.name, allySide.level, foeText, foeSide.level))
+    local what = challenge and challenge.title or (cage.name .. ' cage')
+    system(player, string.format('%s: %s (level %d) against %s (level %d). Three minutes, starting now. Talk to a speaking tube to give orders.',
+        what, allySide.name, allySide.level, foeText, foeSide.level))
 end
 
 -----------------------------------
@@ -381,12 +438,17 @@ for _, cage in pairs(xi.pankration.cages) do
             return
         end
 
-        if player:getCharVar(xi.pankration.vars.BOOKED) ~= 0 then
-            say(player, npc, string.format('Your match in %s is booked. %s will take you to the command platform.', cage.name, cage.official))
+        local booked = xi.pankration.cageByNumber(player:getCharVar(xi.pankration.vars.BOOKED))
+        if booked then
+            say(player, npc, string.format('Your match in %s is booked. %s will take you to the command platform.', booked.name, booked.official))
             return
         end
 
         say(player, npc, string.format('Welcome to the %s cage. Hand me your official soul reflector to sign up for a match.', cage.name))
+        -- The ladders, the standings and the Diablo champion (pankration_ladder.lua).
+        if xi.pankration.registrarMenu then
+            xi.pankration.registrarMenu(player, cage)
+        end
     end)
 
     m:addOverride(string.format('xi.zones.The_Colosseum.npcs.%s.onTrade', cage.registrar), function(player, npc, trade)
@@ -411,7 +473,8 @@ for _, cage in pairs(xi.pankration.cages) do
             return
         end
 
-        player:setCharVar(xi.pankration.vars.BOOKED, 1)
+        player:setCharVar(xi.pankration.vars.BOOKED, cage.number)
+        player:setCharVar(xi.pankration.vars.CHALLENGE, 0)
         say(player, npc, string.format('%s, level %d, is signed up. Talk to %s when you\'re ready.', monsterName(data), data.level, cage.official))
     end)
 
@@ -425,8 +488,14 @@ for _, cage in pairs(xi.pankration.cages) do
             return
         end
 
-        if player:getCharVar(xi.pankration.vars.BOOKED) == 0 then
+        local booked = xi.pankration.cageByNumber(player:getCharVar(xi.pankration.vars.BOOKED))
+        if not booked then
             say(player, npc, string.format('Sign up with %s first, then I\'ll send you to the command platform.', cage.registrar))
+            return
+        end
+
+        if booked ~= cage then
+            say(player, npc, string.format('Your match is booked in the %s cage. %s will take you there.', booked.name, booked.official))
             return
         end
 
