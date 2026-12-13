@@ -170,6 +170,12 @@ commandObj.cmdprops =
 }
 
 local function say(player, msg)
+    -- (2026-12-13) while "!squad panel ... k<id>" is answered, its lines are taken by squad_panel_diff.lua
+    local take = xi ~= nil and xi.squad ~= nil and xi.squad.panelTake or nil
+    if type(take) == 'function' and take(player, msg) then
+        return
+    end
+
     player:printToPlayer(msg)
 end
 
@@ -4851,13 +4857,18 @@ function squadAutoEquip(player, mate, sync)
         -- (2026-12-13, Discord Jaymz: Bibiki Seashell locked, a Kaman +1 put on) any locked ammunition: only what the game lets
         -- you wear beside it (charutils.cpp EquipArmor: the same skill, and the same kind unless it is a bow). Beside stat
         -- ammunition nothing that fits means an empty Ranged: the two would push each other off.
+        -- Only for a mate that comes as New: a Classic one is no character and wears both, so a Bard kept its instrument.
         local ammoLock = locked(3) and infoOf(saved[3]) or nil
-        if ammoLock then
-            local ammoSkill, ammoKind = ammoLock.skill or 0, ammoLock.subskill or 0
+        local ammoSkill = ammoLock and (ammoLock.skill or 0) or 0
+        if ammoLock and xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate) then
+            local ammoKind = ammoLock.subskill or 0
             rangeId, rangeInfo = best(2, function(i)
                 return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or (i.subskill or 0) == ammoKind)
             end)
             pick[2] = rangeId or (ammoSkill ~= 25 and ammoSkill ~= 26 and 0 or nil)
+        elseif ammoSkill == 25 or ammoSkill == 26 then
+            rangeId, rangeInfo = best(2, function(i) return (i.skill or 0) == ammoSkill end)
+            pick[2] = rangeId
         else
             rangeId, rangeInfo = best(2)
             pick[2] = rangeId
@@ -8002,8 +8013,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-12-11, Squadmates V2 piece 3) bodymode = the Classic / New switch: !recruit body and the body| line
             .. ((xi.recruits ~= nil and xi.recruits.bodyMode ~= nil) and ',bodymode' or '')
             -- (2026-12-13) panelpage = !squad panel <slots> and the page| line; presets1 = !squad preset and the preset| lines
-            -- (servermenu 1.75; with every word this line is 98 bytes of at most 150)
-            .. ',panelpage,presets1')
+            -- (servermenu 1.75) paneldiff = !squad panel <slots | all> k<id> (servermenu 1.78; with every word this line is 108
+            -- bytes of at most 150)
+            .. ',panelpage,presets1' .. (xi.squad.panelDiff ~= nil and ',paneldiff' or ''))
         pcall(function()
             require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
         end)
@@ -10365,6 +10377,37 @@ do
     end
 end
 
+-- (2026-12-13) what each rule of a member's Rule Set is doing now, for the Gambits editor (squad_rule_notes.lua)
+do
+    local okN, ruleNotes = pcall(require, 'modules/custom/lua/squad_rule_notes')
+    xi.squad.ruleNotes = okN and type(ruleNotes) == 'table' and ruleNotes or nil
+    if not xi.squad.ruleNotes then
+        print('[squad] could not load squad_rule_notes.lua - the Gambits editor shows no status on the rules: ' .. tostring(ruleNotes))
+    end
+end
+
+-- (2026-12-13) !squad panel <slots | all> k<id>: the menu says which answer it still holds and gets what changed since
+-- (squad_panel_diff.lua). Here, not in the command function: that one is at Lua's limit of outside names.
+do
+    local okD, panelDiff = pcall(require, 'modules/custom/lua/squad_panel_diff')
+    if okD and type(panelDiff) == 'table' then
+        xi.squad.panelDiff = panelDiff
+        local run = commandObj.onTrigger
+        commandObj.onTrigger = function(player, action, arg1, arg2, ...)
+            local holds = string.lower(tostring(action or '')) == 'panel' and panelDiff.holds(arg2) or nil
+            if holds == nil then
+                return run(player, action, arg1, arg2, ...)
+            end
+
+            panelDiff.answer(player, arg1, holds, function()
+                run(player, action, arg1)
+            end)
+        end
+    else
+        print('[squad] could not load squad_panel_diff.lua - the Squads menu gets the whole answer each time: ' .. tostring(panelDiff))
+    end
+end
+
 xi.module.registerCommand('squad', commandObj)
 
 -- (2026-12-13) !squad for another file: squad_presets.lua calls, dismisses and changes mates by the same rules as you do
@@ -10592,10 +10635,10 @@ local function addGambit(mob, target, condition, action, retry)
     end
     -- SQUAD_SEAM v2 end sr_gambit
     if retry ~= nil then
-        mob:addGambit(target, condition, action, retry)
-    else
-        mob:addGambit(target, condition, action)
+        return mob:addGambit(target, condition, action, retry)
     end
+
+    return mob:addGambit(target, condition, action)
 end
 
 -- Adds a job ability gambit if the mate's level for that job allows it
@@ -10971,6 +11014,18 @@ local function ruleCondition(spec, isSub)
         return { id, typeId }
     end
 
+    -- (2026-12-13) ENEMY_NAMED / NOT_ENEMY_NAMED / ENEMY_MOVE name a monster or its move: the engine wants the name's number
+    if spec[1] == 'ENEMY_NAMED' or spec[1] == 'NOT_ENEMY_NAMED' or spec[1] == 'ENEMY_MOVE' then
+        local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local hash = okR and type(R) == 'table' and R.hateNameReady and R.hateNameReady() and R.nameHash(spec[2]) or nil
+        if hash == nil then
+            print(string.format('[squad] %s needs a name and the updated map server - rule skipped', spec[1]))
+            return nil
+        end
+
+        return { id, hash }
+    end
+
     -- (2026-12-10, the owner) UNDER_TWO_HOUR names one 2-hour or ANY (none given = ANY): the engine wants its effect id, 0 = any
     if spec[1] == 'UNDER_TWO_HOUR' then
         local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
@@ -11233,7 +11288,8 @@ local function applyRules(mob, rules, isSub)
                 local list = (okRs and type(Rs) == 'table' and Rs.condList) and Rs.condList(rule) or { rule.cond, rule.cond2 }
                 local parts, broken = {}, (#list == 0)
                 local orGroup = nil -- (2026-12-01: and / or) the "or" group the conditions just built belong to
-                for _, spec in ipairs(list) do
+                local condOf = {}   -- (2026-12-13) which condition each part begins with (squad_rule_notes.lua)
+                for specIndex, spec in ipairs(list) do
                     local c = ruleCondition(spec, isSub)
                     if c == nil then
                         broken = true
@@ -11264,6 +11320,7 @@ local function applyRules(mob, rules, isSub)
                         else
                             orGroup = nil
                             parts[#parts + 1] = c
+                            condOf[#parts] = specIndex
                         end
                     end
                 end
@@ -11308,7 +11365,11 @@ local function applyRules(mob, rules, isSub)
                 end
 
                 if target ~= nil then
-                    addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
+                    local id = addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
+                    if xi.squad.ruleNotes ~= nil and okRs then
+                        xi.squad.ruleNotes.add(mob, rule, id, condOf, Rs.rowOf)
+                    end
+
                     -- (2026-11-30) the set has Blood Pact rules: they replace the Summoner section's fight rules and the
                     -- built-in Rage / Ward choice of this mate (squad_summoner.lua plan)
                     if condition ~= nil and type(rule.action) == 'table' and rule.action[1] == 'pact' and ai.r.PACT ~= nil
@@ -11415,6 +11476,10 @@ local function squadSpawn(mob)
     -- The built-in lists below run only when there is no Stock set either (squad_default_sets.lua or the module missing).
     local okRs, rulesets = pcall(require, 'modules/custom/lua/squad_rulesets')
     local customSet = okRs and type(rulesets) == 'table' and rulesets.forMob(mob) or nil
+    if xi.squad.ruleNotes ~= nil then
+        xi.squad.ruleNotes.start(mob, customSet) -- (2026-12-13) the status of each rule in the Gambits editor
+    end
+
     mob:setLocalVar('SQUAD_WAKE_RULES', 0) -- (F18) counted again by applyRules; the default job rules have none
     mob:setLocalVar('SQUAD_PACT_RULES', 0) -- (2026-11-30) Blood Pact rules of the set, counted by applyRules
     mob:setLocalVar('SQUAD_PET_RULES', 0)  -- (Gambits-only plan, phase 2c) pet commands of the set, counted by applyRules

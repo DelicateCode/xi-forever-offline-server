@@ -2971,6 +2971,21 @@ R.mateOut = function(player, mate)
     return id ~= nil and e ~= nil and e.out == 1
 end
 
+-- (2026-12-13) does this mate come as its character (New) the next time it is called, or is it out as one now? The same
+-- rules as R.callMate. squad.lua squadAutoEquip asks: a character cannot wear every pair of pieces a Trust can.
+R.comesNew = function(player, mate)
+    if type(mate) ~= 'table' or not ready() then
+        return false
+    end
+
+    local id, e = linked(player:getID(), mate, false)
+    if id and e and e.out == 1 then
+        return true
+    end
+
+    return R.newBodies(player) and (id ~= nil or bodyVar(player) == 2 or R.convertedOn()) or false
+end
+
 -- what the conversion would do with each of this player's squad mates: lines for the player
 R.conversionCheck = function(player)
     local squad = type(GetSquad) == 'function' and squadOf(player:getID()) or nil
@@ -3244,6 +3259,14 @@ end
 -- (2026-12-11, Squadmates V2; servermenu 1.71, cap3 recrow) and for a recruit with a squad card:
 -- squadpanel:recslot|<id>|<slot>|<r: a recruited bot player | e: an enlisted squad mate> (an older menu ignores it)
 R.panel = function(player)
+    -- (2026-12-13) in an answer to !squad panel the lines go the way of its other lines (squad_panel_diff.lua)
+    local function say(line)
+        local take = xi.squad ~= nil and xi.squad.panelTake or nil
+        if not (type(take) == 'function' and take(player, line)) then
+            player:printToPlayer(line)
+        end
+    end
+
     local st, list = load(), ready() and BotList() or {}
     local ids = R.of(player:getID())
     local slots = {}
@@ -3256,19 +3279,19 @@ R.panel = function(player)
     for _, id in ipairs(ids) do
         local e = st[id]
         local s = status(player, id, e, list)
-        player:printToPlayer(string.format('squadpanel:rec|%d|%s|%s|%d|%s|%d|%d', id, e.name, jobName(e.mj), e.ml,
+        say(string.format('squadpanel:rec|%d|%s|%s|%d|%s|%d|%d', id, e.name, jobName(e.mj), e.ml,
             e.sj ~= 0 and jobName(e.sj) or '-', e.sl, s))
         local slot = (e.mate or 0) ~= 0 and slots[e.mate] or nil
         if slot then
-            player:printToPlayer(string.format('squadpanel:recslot|%d|%d|%s', id, slot, (e.rec or 0) == 1 and 'r' or 'e'))
+            say(string.format('squadpanel:recslot|%d|%d|%s', id, slot, (e.rec or 0) == 1 and 'r' or 'e'))
         end
     end
 
     -- (Squadmates V2 step 5) the world's perks: squadpanel:recperks|<comforts | normal | mixed>|<the perks that are on,
     -- comma separated, or ->  (sent before recend; an older menu ignores it)
     local perks = R.perksLine()
-    player:printToPlayer(string.format('squadpanel:recperks|%s|%s', perks.preset, perks.on))
-    player:printToPlayer(string.format('squadpanel:recend|%d|%d', #ids, R.MAX_OWNED))
+    say(string.format('squadpanel:recperks|%s|%s', perks.preset, perks.on))
+    say(string.format('squadpanel:recend|%d|%d', #ids, R.MAX_OWNED))
 end
 
 -- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
