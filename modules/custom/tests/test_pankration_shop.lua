@@ -12,7 +12,7 @@ local EMPRESS, EMPEROR, CHARIOT = 15762, 15763, 15761
 local MANDRAGORA, GOBLIN, WORM = 15299, 15929, 15298
 
 xi = {
-    item = { MANDRAGORA_BELT = MANDRAGORA, GOBLIN_BELT = GOBLIN, WORM_BELT = WORM },
+    item = { MANDRAGORA_BELT = MANDRAGORA, GOBLIN_BELT = GOBLIN, WORM_BELT = WORM, KUPO_SHIELD = 26406 },
     zone = { THE_COLOSSEUM = COLOSSEUM },
     msg = { channel = { SYSTEM_3 = 29 } },
     keyItem = { CONQUEST_PROMOTION_VOUCHER = 1 },
@@ -103,7 +103,8 @@ check(p.menu == nil and last(p):find('Stand by Zandjarl'), 'only by Zandjarl')
 p.distance = 2
 p.jettons = 5000
 commands.pitshop.onTrigger(p)
-check(p.menu and #p.menu.options == 2 and p.menu.title:find('5000 jettons') and p.menu.options[1][1] == 'Costume belts', 'belts and never mind, with your jettons')
+check(p.menu and #p.menu.options == 2 and p.menu.title:find('5000 jettons') and p.menu.options[1][1] == 'Prizes: costume belts, the Kupo Shield', 'prizes and never mind, with your jettons')
+pick(p, 'Prizes: costume belts, the Kupo Shield')
 pick(p, 'Costume belts')
 pick(p, 'Mandragora Belt')
 pick(p, 'No')
@@ -116,8 +117,12 @@ p.jettons = 1250
 
 -- Belts
 commands.pitshop.onTrigger(p)
+pick(p, 'Prizes: costume belts, the Kupo Shield')
 pick(p, 'Costume belts')
 check(#p.menu.options == 5 and p.menu.options[1][1] == 'Mandragora Belt: 500 jettons', 'four belts and Back')
+pick(p, 'Back')
+check(p.menu.title == 'Prizes', 'Back goes to the prizes')
+pick(p, 'Costume belts')
 pick(p, 'Mandragora Belt')
 check(p.menu.title:find('a Mandragora for an hour') and p.menu.title:find('500 jettons'), 'the confirmation says what it does')
 pick(p, 'Buy it')
@@ -130,6 +135,21 @@ xi.pankration.buyBelt(p, xi.pankration.belts[3])
 check(p.jettons == 0 and #p.items == 3, 'the Quadav Belt is not rare')
 xi.pankration.buyBelt(p, xi.pankration.belts[4])
 check(#p.items == 3 and last(p):find('you have 0'), 'not without the jettons')
+
+-- The Kupo Shield: the top prize
+p.jettons = 99999
+commands.pitshop.onTrigger(p)
+pick(p, 'Prizes: costume belts, the Kupo Shield')
+check(#p.menu.options == 3 and p.menu.options[2][1] == 'Kupo Shield: 100000 jettons', 'the prizes: the belts, the Kupo Shield for 100000 jettons, and Back')
+pick(p, 'Kupo Shield: 100000 jettons')
+pick(p, 'Buy it')
+check(p.jettons == 99999 and #p.items == 3 and last(p):find('you have 99999'), 'not for 99999 jettons')
+p.jettons = 150000
+xi.pankration.buyBelt(p, xi.pankration.kupoShield)
+check(p.jettons == 50000 and p.items[4] == xi.item.KUPO_SHIELD, 'with 100000 it\'s yours')
+p.jettons = 150000
+xi.pankration.buyBelt(p, xi.pankration.kupoShield)
+check(p.jettons == 150000 and #p.items == 4 and last(p):find('only hold one'), 'one per person')
 
 -- The overseer still sells bands for conquest points through the same rules
 local q = newPlayer()

@@ -6,7 +6,7 @@
 -- the conquest overseers still sell those.
 -- Not retail: retail's Zandjarl sold only the Soultrappers, soul plates and 4 beastman headpieces, which his own
 -- shop scene (event 1900) still does. These come from a menu, !pitshop, said while standing by him.
--- The belts' price is ours, set below.
+-- The belts' price is ours, set below. The Kupo Shield (Hurami's ask, Dec 12) is the Pit's top prize, 100,000 jettons.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -24,6 +24,9 @@ xi.pankration.belts =
     { itemId = xi.pankration.QUADAV_BELT, name = 'Quadav Belt',     monster = 'a Quadav',     price = 500, rare = false },
     { itemId = xi.item.WORM_BELT,         name = 'Worm Belt',       monster = 'a Worm',       price = 500, rare = true  },
 }
+
+-- The Pit's top prize (the retail Kupo Shield, rare and ex): the most expensive thing Zandjarl sells.
+xi.pankration.kupoShield = { itemId = xi.item.KUPO_SHIELD, name = 'Kupo Shield', price = 100000, rare = true }
 
 local function system(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
@@ -67,6 +70,7 @@ local canPay = xi.pankration.canPay
 -----------------------------------
 -- Buying
 -----------------------------------
+-- A belt, or the Kupo Shield: anything with itemId, name, price and rare.
 xi.pankration.buyBelt = function(player, belt)
     if not canPay(player, belt.price) then
         return false
@@ -105,6 +109,9 @@ end
 
 local confirm = xi.pankration.confirmBuy
 
+-- Set below: the belts' Back goes to it, and it lists the belts.
+local prizesMenu
+
 local function beltsMenu(player)
     local options = {}
 
@@ -116,11 +123,26 @@ local function beltsMenu(player)
         end })
     end
 
+    table.insert(options, { 'Back', prizesMenu })
+
+    sendMenu(player, { title = 'Costume belts', options = options })
+end
+
+prizesMenu = function(player)
+    local shield  = xi.pankration.kupoShield
+    local options = { { 'Costume belts', beltsMenu } }
+
+    table.insert(options, { string.format('%s: %d jettons', shield.name, shield.price), function(p)
+        confirm(p, string.format('Buy the %s for %d jettons?', shield.name, shield.price), function(buyer)
+            xi.pankration.buyBelt(buyer, shield)
+        end)
+    end })
+
     table.insert(options, { 'Back', function(p)
         xi.pankration.shopMenu(p)
     end })
 
-    sendMenu(player, { title = 'Costume belts', options = options })
+    sendMenu(player, { title = 'Prizes', options = options })
 end
 
 xi.pankration.shopMenu = function(player)
@@ -131,13 +153,14 @@ xi.pankration.shopMenu = function(player)
         table.insert(options, { 'Recharge a ring', xi.pankration.rechargeMenu })
     end
 
-    table.insert(options, { 'Costume belts', beltsMenu })
+    table.insert(options, { 'Prizes: costume belts, the Kupo Shield', prizesMenu })
 
     if xi.pankration.ringsMenu then
         table.insert(options, { 'Skill rings', function(p)
             xi.pankration.ringsMenu(p, 1)
         end })
     end
+
     table.insert(options, { 'Never mind', function(p)
     end })
 

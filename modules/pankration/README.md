@@ -274,6 +274,8 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
   - Costume belts that turn you into a monster for an hour: Mandragora, Goblin, Quadav and Worm, 500 jettons each
     (not retail: our price). The items and their effects are the core's own. The Quadav Belt isn't rare; the others
     are one per person.
+  - The Kupo Shield (the retail shield, rare and ex), the Pit's top prize: 100,000 jettons (Hurami's price, Dec 12).
+    It sits with the belts under "Prizes", since a menu holds at most 5 options.
   - Each purchase asks for a yes first.
 
 ## Experience rings (Dec 12)
