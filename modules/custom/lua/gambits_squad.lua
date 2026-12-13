@@ -1193,6 +1193,12 @@ end
 -- (slot = the bot's character id), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
 local function squadOf(player)
     local list = (GetSquad and GetSquad(player:getID())) or {}
+    -- (2026-12-13, Discord blitz) in your call order, as the Squads menu lists them
+    if xi and xi.squad and type(xi.squad.orderedSquad) == 'function' then
+        local okO, ordered = pcall(xi.squad.orderedSquad, player, list)
+        list = okO and type(ordered) == 'table' and ordered or list
+    end
+
     -- (review #68 S6) members1: gambits_member.lua is loaded; the member list itself is only sent to an editor that asks
     if xi and xi.squad and type(xi.squad.extraMembers) == 'function' then
         local copy = {}

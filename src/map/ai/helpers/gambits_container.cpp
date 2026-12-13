@@ -46,6 +46,7 @@
 #include "ai/states/weaponskill_state.h"
 #include "enmity_container.h"
 #include "lua/luautils.h"
+#include "mobskill.h"
 #include "notoriety_container.h"
 #include "recast_container.h"
 #include "spell.h"
@@ -3470,9 +3471,27 @@ auto CGambitsContainer::InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, con
     return distance(POwner->loc.p, target->loc.p) <= PWeaponSkill->getRange() + target->modelHitboxSize + POwner->modelHitboxSize;
 }
 
+// XI: Forever Offline (2026-12-13, Discord Jaymz: a Bard at mid range counted as a skillchain partner): can this member hit the
+// enemy with one of its weapon skills from where it stands? A bow or gun reaches from afar, a melee weapon does not.
+// Many Trusts have only monster-style skills (G_REACTION::MS): those count by their own distance.
+auto CGambitsContainer::ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool
+{
+    return std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
+    {
+        if (skill.skill_type == G_REACTION::MS)
+        {
+            const auto* PMobSkill = battleutils::GetMobSkill(static_cast<xi::MobSkill>(skill.skill_id));
+            return PMobSkill != nullptr && target != nullptr &&
+                   distance(POwner->loc.p, target->loc.p) <= PMobSkill->getDistance() + target->modelHitboxSize + POwner->modelHitboxSize;
+        }
+
+        return skill.skill_type == G_REACTION::WS && InWeaponSkillRange(battleutils::GetWeaponSkill(skill.skill_id), target);
+    });
+}
+
 // XI: Forever Offline (Gambits weapon skill settings): is another party member ready to follow an opening weapon skill?
 // Alive, in the same zone, within 20 yalms of the enemy, with at least 1000 TP, and - for a Trust or squad mate - with
-// weapon skills and a TP setting that closes (not an opener: OPENER / OPEN_AT_TP; AT_TP only once its own threshold is
+// a weapon skill that reaches the enemy and a TP setting that closes (not an opener: OPENER / OPEN_AT_TP; AT_TP only once its own threshold is
 // reached). Players (and bots) count when they have the TP: they choose their own weapon skills.
 auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const -> bool
 {
@@ -3509,7 +3528,7 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             {
                 // (2026-12-08, the owner) and only with a row that closes ("a skillchain is open"): a member that uses its
                 // weapon skill by itself is not a partner
-                ready = other.HasClosingWeaponSkillRule() && !other.tp_skills.empty();
+                ready = other.HasClosingWeaponSkillRule() && other.ReachesWithWeaponSkill(target);
                 return;
             }
 
@@ -3519,6 +3538,11 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             }
 
             if ((other.tp_trigger == G_TP_TRIGGER::AT_TP || other.tp_trigger == G_TP_TRIGGER::RANDOM) && PMember->health.tp < other.tp_value)
+            {
+                return;
+            }
+
+            if (!other.ReachesWithWeaponSkill(target))
             {
                 return;
             }

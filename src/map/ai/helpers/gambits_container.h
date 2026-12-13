@@ -550,6 +550,7 @@ private:
     auto CloserOpening(const CBattleEntity* target) const -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
+    auto ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool;
     // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by
     // the player, the only one in the list, is always allowed); (2026-12-06, Discord Rysan) out of melee reach, also false for
     // a melee weapon's weapon skill when the list has ranged ones (bow, gun, throwing)

@@ -311,6 +311,13 @@ do
     check(paid() == 450, 'the body still has it on that kill')
     here.getID = function() return 556 end
     check(paid() == 300, 'the next kill: no ring, no bonus')
+    -- (2026-12-13, Discord Leith Valkyrian) only 10 left in it: the body gets no more from it than its owner
+    has.ring, cap = true, 10
+    here.getID = function() return 557 end
+    check(paid() == 310 and cap == 10, 'the body worked out first: the 10 that are left: ' .. tostring(paid()))
+    mine = calc(owner, here, {})
+    check(mine.exp == 310 and has.ring == false, 'the owner gets 10 as well')
+    check(paid() == 310, 'the body worked out after its owner: the same 10: ' .. tostring(paid()))
     has.ring = true
     here.getZoneID = function() return 101 end
     owner.getZoneID = function() return 102 end

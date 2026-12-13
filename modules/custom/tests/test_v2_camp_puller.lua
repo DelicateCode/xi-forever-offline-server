@@ -492,6 +492,39 @@ do
     CASTING = false
 end
 
+section('the puller comes back the other way: New to Classic and back (2026-12-13, Discord Jaymz)')
+do
+    local war = character(WARP, 'War', 1)
+    local p, c = world({ war }, WARP)
+    c.paused = true
+    xi.squad.campKeep(p)
+    check(c.pullerBot == WARP and c.puller == 0, 'out as a character: it stays the puller')
+    local all = p:getParty()
+    all[2] = nil
+    c.keepAt = 0
+    xi.squad.campKeep(p)
+    check(c.pullerBot == WARP, 'dismissed: remembered')
+    local trust = character(500, 'War', 1)
+    function trust:getObjType() return xi.objType.TRUST end
+    trust.vars.SQUAD_ID = 7
+    all[2], CARD[WARP], c.keepAt = trust, nil, 0
+    xi.squad.campKeep(p)
+    check(c.puller == 7 and c.pullerBot == nil and c.paused == true, 'called as a Trust: its card pulls, still paused')
+    CARD[WARP], all[2], c.keepAt = 7, war, 0
+    xi.squad.campKeep(p)
+    check(c.puller == 0 and c.pullerBot == WARP, 'and a character again')
+    all[2] = character(WHMB, 'Whm', WHM)
+    c.keepAt = 0
+    xi.squad.campKeep(p)
+    check(c.pullerBot == WARP and c.puller == 0, 'another mate does not take its place')
+    c.pullerBot, c.pullerCard, c.keepAt = INVITED, nil, 0
+    xi.squad.campKeep(p)
+    check(c.pullerBot == INVITED, 'an invited bot has no card: left alone')
+    c.pullerBot, c.puller, c.keepAt = nil, 0, 0
+    xi.squad.campKeep(p)
+    check(c.puller == 0 and c.pullerBot == nil, 'you pull: nothing changes')
+end
+
 section('E1, E2: a new camp keeps the puller; the camp is looked after without a Trust mate')
 do
     local war = character(WARP, 'War', 1)

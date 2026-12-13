@@ -392,7 +392,7 @@ local function usage(player)
     say(player, '!squad defend on | off   - mates fight any monster that attacks your party, also without your weapon drawn (also: !squad fighton)')
     say(player, '!squad attack   - your squad attacks the monster you have targeted, without you drawing your weapon (also while you rest)   |   !squad stop')
     say(player, '!squad sync <name> | off   - Level Sync to a player, bot or squad mate in your party (party menu works too)')
-    say(player, '!squad autoequip on | off   - mates wear the best gear you gave the squad (picked again at each call); with "Squad gets all gear" on, the best their jobs can wear')
+    say(player, '!squad autoequip on | off   - mates wear the best gear you gave the squad (picked again at each call); with Squad gear set to All gear, the best their jobs can wear')
     say(player, '!squad autoequip now [slot]   - put the best gear on once, right now, and keep choosing by hand')
     say(player, '!squad gearlock <slot> [<equip slot> | all] [on | off]   - slots auto-equip leaves alone (per job); a piece chosen by hand there keeps auto-equip on')
     say(player, '!squad weapon <slot> main <type> | sub <type>   - the kind of weapon auto-equip uses (per job): it picks the best of that kind')
@@ -2519,8 +2519,43 @@ end
 -- (2026-12-12, Discord Altair / blitz) the camp's work that does not depend on who pulls, in pieces: campTick (below, a Trust
 -- mate's tick) and the characters' side (xi.squad.campKeep / campNextPull / campPullEnd, for bots.lua) run the same code.
 
+-- (2026-12-13, Discord Jaymz: nobody pulled after the squad changed from New to Classic) the puller is one mate, whichever way
+-- it is out: a character (pullerBot) or a Trust (puller, its card). When it comes back the other way it is the puller still.
+function SQUAD_CAMPX.samePuller(player, c)
+    local card = c.puller or 0
+    if c.pullerBot and card == 0 then
+        local v2 = rawget(xi, 'v2')
+        local cardOf = type(v2) == 'table' and type(v2.member) == 'table' and v2.member.cardOf or nil
+        local ok, mateId, ownerId = pcall(cardOf or function() end, c.pullerBot)
+        if ok and mateId and ownerId == player:getID() then
+            c.pullerCard = { bot = c.pullerBot, mate = mateId }
+        end
+
+        -- (remembered: on Classic the character may be nobody's any more)
+        card = c.pullerCard and c.pullerCard.bot == c.pullerBot and c.pullerCard.mate or 0
+        if card ~= 0 and isSummoned(player, card) and mateBody(player, card) == nil then
+            c.puller, c.pullerBot = card, nil
+        else
+            return
+        end
+    elseif card ~= 0 and not isSummoned(player, card) then
+        local body = mateBody(player, card)
+        if body == nil then
+            return
+        end
+
+        c.puller, c.pullerBot = 0, body:getID()
+    else
+        return
+    end
+
+    c.state, c.targetEnt, c.nextPull = 'idle', nil, os.time() + 2
+    SQUAD_CAMPX.push(player, true)
+end
+
 -- once a second: tell the menu, lift the camp when you leave the area, move it with you to another floor. False: lifted.
 function SQUAD_CAMPX.keep(player, c, now)
+    SQUAD_CAMPX.samePuller(player, c)
     SQUAD_CAMPX.push(player) -- (F7) the menu's compact controls: what changed since the last tick
     if player:getZoneID() ~= c.zone then
         camps[player:getID()] = nil
@@ -9201,7 +9236,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local wanted = string.lower(arg1 or '')
         -- (2026-11-22) with "Squad gets all gear" on the choice is from everything their jobs can wear, and the lines say so
         local allGear = squadAllGear()
-        local fromWhat = allGear and 'the best gear their jobs and levels can wear ("Squad gets all gear" is on)' or 'the best gear you have given them'
+        local fromWhat = allGear and 'the best gear their jobs and levels can wear (Squad gear: All gear)' or 'the best gear you have given them'
         local noPool = allGear and type(GetSquadGearPool) ~= 'function'
             and ' This server build cannot list all gear yet (update or rebuild it), so only the gear you gave was looked at.' or ''
         if wanted == 'on' or wanted == '1' then
@@ -11681,15 +11716,16 @@ end)
 local warnedProxy = false
 
 -- Your character as the exp calculation sees it for a mate: everything is yours, except that the Dedication (ring) effect is
--- a copy whose cap never runs out and which is never removed.
-local function memberForMate(master, ringPower)
+-- a copy which is never used up or removed. (2026-12-13, Discord Leith Valkyrian) ringLeft: the bonus that was left in the
+-- ring before this kill. On the kill that ends it a mate gets no more from it than you could.
+local function memberForMate(master, ringPower, ringLeft)
     local fakeDedication = nil
     if ringPower ~= nil then
         local power = ringPower
         fakeDedication =
         {
             getPower    = function() return power end,
-            getSubPower = function() return 1000000000 end,
+            getSubPower = function() return ringLeft or 1000000000 end,
             setSubPower = function() end,
         }
     end
@@ -11727,7 +11763,7 @@ local function memberForMate(master, ringPower)
 end
 
 local function calcForMate(calc, master, mob, mateData)
-    local ok, result = pcall(calc, memberForMate(master, mateData.ringPower), mob, mateData)
+    local ok, result = pcall(calc, memberForMate(master, mateData.ringPower, mateData.ringLeft), mob, mateData)
     if ok then
         return result
     end
@@ -12192,6 +12228,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
     -- read before your own share uses the ring up, so the mates still get it on the kill that ends it
     local ring = member:getStatusEffect(xi.effect.DEDICATION)
     shared.ringPower = ring and ring:getPower() or nil
+    shared.ringLeft  = ring and ring:getSubPower() or nil
     for _, entry in ipairs(sharing) do
         local level = entry.mate:getMainLvl()
         if splitting and level > (shared.highestMemberLevel or 0) then
