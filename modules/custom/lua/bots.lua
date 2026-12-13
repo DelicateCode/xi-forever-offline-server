@@ -35,6 +35,7 @@
 require('modules/module_utils')
 require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
 require('modules/custom/v2/arena') -- (Squadmates V2, 2026-12-12) xi.v2.arena: in a battlefield with you
+require('modules/custom/v2/pace') -- (Squadmates V2, 2026-12-13) xi.v2.pace: keeps up with you
 require('modules/custom/v2/words') -- (Squadmates V2, 2026-12-12) xi.v2.words: one reading of a party chat line
 require('modules/custom/v2/requests') -- (Squadmates V2) xi.v2.requests: what you ask for in party chat
 pcall(require, 'modules/custom/lua/nav_guard') -- (xi.navguard: keeps units out of walls, nav_guard.lua)
@@ -1642,6 +1643,15 @@ think = function(bot, token)
             end
         elseif os.time() - st.withLostAt > 60 then
             st.withName, st.withLostAt = nil, nil
+        end
+    end
+
+    if not bot:isDead() then
+        -- (2026-12-13, Discord blitz) it runs at your pace, faster when it is behind, and is put behind you when it is far away
+        local follows = leader ~= nil and campOf(leader) == nil and not st.arenaTold and st.mode == 'follow' and not st.hunt
+        local okPace, errPace = pcall(xi.v2.pace.tick, bot, st, leader, follows)
+        if not okPace then
+            print('[bots-pace] ' .. tostring(errPace))
         end
     end
 
