@@ -48,3 +48,5 @@ lua/festival_now.txt
 lua/squad_recruits_state.lua
 lua/squad_recruit_merits_sheet.txt
 lua/squad_recruit_merits_wishes.txt
+# launcher mods (launcher_mods.py): which mods are on this session, rewritten at every PLAY
+lua/mods_state.lua

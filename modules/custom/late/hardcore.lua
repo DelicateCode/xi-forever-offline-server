@@ -665,6 +665,21 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         tell(player, 'This character was changed with the character editor, so it is a regular character now (no hardcore shield).')
         mode = 0
     end
+    -- (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
+    -- character that logs in while a launcher mod is on (the launcher writes modules/custom/lua/mods_state.lua at PLAY,
+    -- launcher_mods.py) keeps its mode, rates and rules, but loses its shield for good ([HC]Modded, hardcoreutils::modeMarks)
+    if mode > 0 and player:getCharVar('[HC]Modded') == 0 then
+        local okM, mods = pcall(require, 'modules/custom/lua/mods_state')
+        if okM and type(mods) == 'table' and mods.active then
+            player:setCharVar('[HC]Modded', os.time())
+            print(string.format('[hardcore] %s played with mods on (%s): shield off for good', player:getName(), tostring(mods.names or '')))
+            tell(player, string.format('Mods are on (%s), so this character keeps its %s rules but no longer shows its shield.',
+                tostring(mods.names or 'a mod'), H.modeName(mode)))
+            pcall(function()
+                player:recalculateStats()
+            end)
+        end
+    end
     if mode == 0 and not zoning then
         local wanted, entry = pendingFor(player)
         if wanted > 0 then
@@ -2540,7 +2555,7 @@ iconsCommand.onTrigger = function(player)
     local parts = {}
     for _, other in pairs(zonePlayers(player)) do
         local mode = H.mode(other)
-        if mode > 0 and other:getCharVar(VAR_DEAD) == 0 then
+        if mode > 0 and other:getCharVar(VAR_DEAD) == 0 and other:getCharVar('[HC]Modded') == 0 then
             parts[#parts + 1] = other:getName() .. '=' .. mode
         end
     end
@@ -2552,7 +2567,7 @@ xi.module.registerCommand('hcicons', iconsCommand)
 
 H.tellIcons = function(player)
     local mode = H.mode(player)
-    if mode == 0 then
+    if mode == 0 or player:getCharVar('[HC]Modded') > 0 then   -- (2026-12-14) played with mods on: no badge either
         return
     end
 
