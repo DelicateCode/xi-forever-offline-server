@@ -547,7 +547,9 @@ end
 local function say(bot, text)
     if type(BotChat) == 'function' then
         bot:timer(math.random(600, 1200), function(b)
-            BotChat(b:getID(), 4, text)
+            -- (2026-12-13) an answer to your item request: said with "No squad or bot chatter" on too (bots.lua xi.bots.answer)
+            local answer = type(xi.bots) == 'table' and xi.bots.answer or BotChat
+            answer(b:getID(), 4, text)
         end)
     end
 end
