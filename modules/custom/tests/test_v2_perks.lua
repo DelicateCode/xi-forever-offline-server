@@ -223,7 +223,78 @@ R.command(owner, 'perk', 'spells', 'preset')
 check(serverVars[M.PERK_VAR .. 'spells'] == 0 and M.perk(body, 'spells') == false, '!recruit perk spells preset: back to Normal rules')
 told = {}
 R.command(owner, 'perks')
-check(toldAbout('Normal rules') and toldAbout('spells off'), '!recruit perks tells the preset and each perk')
+check(toldAbout('all off') and toldAbout('spells off'), '!recruit perks tells the launcher\'s choice and each perk')
+
+-- ------------------------------------------------------------ 1b. (2026-12-14) the launcher's switch per perk
+local function config(cfg)
+    package.preload[M.CONFIG_PATH] = function() return cfg end
+    package.loaded[M.CONFIG_PATH] = nil
+    return M.reload()
+end
+
+local SWITCHED = { 'supplies', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare', 'ownerMerits',
+    'ownerProgress', 'jobAnywhere', 'levelLimit', 'noAfflictor' }
+local function switches(value, but)
+    local t = {}
+    for _, name in ipairs(SWITCHED) do t[name] = value end
+    if but then t[but] = not value end
+    return t
+end
+
+check(not M.perPerk(), 'an older launcher (a preset alone): no switch per perk')
+for _, one in ipairs(SWITCHED) do
+    for _, value in ipairs({ true, false }) do
+        check(config({ preset = 'comforts', notice = false, perks = switches(value, one) }) == 'chosen' and M.perPerk(), one .. ': chosen one by one')
+        for _, name in ipairs(SWITCHED) do
+            check(M.perk(body, name) == (name == one and not value or name ~= one and value), one .. ' alone ' .. tostring(not value) .. ': ' .. name)
+            check(M.perk(stranger, name) == false, 'never for an invited bot')
+        end
+        check(M.perk(body, 'sharedGear') and M.perk(body, 'unseen'), 'the squad\'s gear and "unseen" have their own choices')
+    end
+end
+check(config({ preset = 'comforts', notice = true, perks = switches(true) }) == 'comforts' and not M.perk(body, 'unseen'), 'all on, monsters notice them: only unseen off')
+check(config({ preset = 'normal', notice = false, perks = switches(false) }) == 'normal' and M.perk(body, 'unseen') and not M.perk(body, 'spells'),
+    'all off, monsters do not notice them')
+check(config({ preset = 'normal', perks = {} }) == 'comforts' and M.perk(body, 'spells'), 'a perk the launcher does not name is on')
+
+-- the line for the menu: whole names, inside a chat line's 150 bytes
+local sentLines = {}
+local function perkLine()
+    sentLines = {}
+    owner.printToPlayer = function(_, s) sentLines[#sentLines + 1] = s end
+    pcall(R.panel, owner)
+    owner.printToPlayer = function(_, s) told[#told + 1] = s end
+    for _, s in ipairs(sentLines) do
+        if s:find('squadpanel:recperks|', 1, true) then return s end
+    end
+    return ''
+end
+for _, one in ipairs(SWITCHED) do
+    config({ preset = 'comforts', perks = switches(true, one) })
+    local l = perkLine()
+    local on = ',' .. (l:match('recperks|mixed|(.*)$') or '') .. ','
+    local whole = not on:find(',' .. one .. ',', 1, true)
+    for _, name in ipairs(SWITCHED) do
+        whole = whole and (name == one or on:find(',' .. name .. ',', 1, true) ~= nil)
+    end
+    check(#l > 0 and #l < 150 and whole, 'the menu line without ' .. one .. ': ' .. #l .. ' bytes, ' .. l)
+end
+
+-- a GM's own setting: in memory, until the next PLAY
+config({ preset = 'comforts', perks = switches(true, 'spells') })
+serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'supplies'] = 1, 2
+check(not M.perk(body, 'spells') and M.perk(body, 'supplies'), 'what a GM once set in the world no longer goes before the launcher\'s switch')
+told = {}
+R.command(owner, 'perk', 'spells', 'on')
+check(M.perk(body, 'spells') and toldAbout('until the next PLAY') and serverVars[M.PERK_VAR .. 'spells'] == 1, 'a GM sets one, and is told how long it holds')
+R.command(owner, 'perk', 'supplies', 'off')
+check(not M.perk(body, 'supplies') and R.perksLine().preset == 'mixed', 'off too')
+R.command(owner, 'perk', 'supplies', 'preset')
+check(M.perk(body, 'supplies'), 'back to the launcher\'s choice')
+config({ preset = 'comforts', perks = switches(true, 'spells') }) -- (the next PLAY)
+check(not M.perk(body, 'spells'), 'the next PLAY: the launcher\'s switch again')
+serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'supplies'] = 0, 0
+preset('normal')
 
 -- ------------------------------------------------------------ 2. "Levels when it falls" off: exp lost, levels too
 BotJobExp = function(id, job) return id == 16000020 and body.jobs[job].exp or -1 end
