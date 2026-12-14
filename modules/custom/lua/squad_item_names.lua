@@ -41,6 +41,9 @@ function N.key(text)
         s = s:gsub(mark, '')
     end
 
+    -- (2026-12-14, Discord krazy: "!squad give cipher: zeid" said Item not found) the game shows a Cipher as "Cipher: Zeid",
+    -- and no stored item name has a colon, so a typed one is left out
+    s = s:gsub(':', ' ')
     s = s:gsub('^%s+', ''):gsub('%s+$', ''):gsub('%s+', ' ')
     return (s:lower():gsub(' ', '_'))
 end
@@ -259,6 +262,13 @@ function N.resolve(text, env, owned)
         -- (2026-11-25, jainfarstrider: "!squad give Sneak" said Item not found) a spell scroll by the spell's own name:
         -- the game files a scroll's short name as the spell (sneak, cure_ii). Scrolls are items 4609-5631.
         if single >= 4609 and single <= 5631 then
+            return single, 'name'
+        end
+
+        -- (2026-12-14, Discord krazy) any other item that is not equipment, a Cipher (cipher_zeid) for one: the name is
+        -- the item's own, so it is the item. What may be given is decided by the command (!squad give: scrolls,
+        -- attachments, Ciphers), as for an id.
+        if not info(env, single).valid then
             return single, 'name'
         end
 

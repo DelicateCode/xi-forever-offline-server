@@ -90,6 +90,14 @@ local before = F.calls.byName
 expect('light%', nil, 'notfound') -- (a % is never sent to LIKE; the fixture asserts it)
 check(F.calls.byName == before, 'a typed % does not reach GetItemIDByName')
 
+section('a Cipher by its name (Discord krazy: "!squad give cipher: zeid" said Item not found)')
+expect('cipher: zeid', 10112, 'name')
+expect('Cipher: Zeid', 10112, 'name')
+expect('cipher_zeid', 10112, 'name')
+expect('cipher zeid', 10112, 'name')
+expect('Cipher: Zeid II', 10160, 'name')
+expect('ciper: zeid', nil, 'notfound') -- (a typo is still not found)
+
 section('a name several items share is never answered with an arbitrary one')
 expect('Gastraphetes', nil, 'ambiguous')
 expect('gastraphetes', 19001, 'owned', owns(19001))
