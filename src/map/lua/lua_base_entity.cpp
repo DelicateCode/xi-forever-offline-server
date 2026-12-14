@@ -450,7 +450,42 @@ void CLuaBaseEntity::printToPlayer(const std::string& message, const sol::object
 
     if (auto* PChar = static_cast<CCharEntity*>(m_PBaseEntity))
     {
-        PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, messageType, message, name);
+        // XI: Forever Offline (2026-12-14, Hexblood's ticket: Pankration NPC lines cut off mid-word) one chat packet holds
+        // 150 bytes (GP_SERV_COMMAND_CHAT_STD Mes[150]) and the rest used to be cut without a word. A longer message now
+        // goes over several lines, broken at a space (or at the limit when a piece has none). Lines that fit are sent as
+        // before, so the hidden lines add-ons read (all well under the limit) are unchanged.
+        constexpr std::size_t maxLine = 148;
+        if (message.size() <= maxLine)
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, messageType, message, name);
+            return;
+        }
+
+        std::size_t start = 0;
+        while (start < message.size())
+        {
+            while (start < message.size() && message[start] == ' ')
+            {
+                ++start;
+            }
+            if (start >= message.size())
+            {
+                break;
+            }
+
+            std::size_t end = std::min(message.size(), start + maxLine);
+            if (end < message.size())
+            {
+                const std::size_t space = message.rfind(' ', end);
+                if (space != std::string::npos && space > start)
+                {
+                    end = space;
+                }
+            }
+
+            PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, messageType, message.substr(start, end - start), name);
+            start = end;
+        }
     }
 }
 
