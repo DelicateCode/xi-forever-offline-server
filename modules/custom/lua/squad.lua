@@ -11374,12 +11374,18 @@ local function applyRules(mob, rules, isSub)
                     if c == nil then
                         broken = true
                     else
-                        if type(spec) == 'table' and spec.of ~= nil and spec.of ~= 'TARGET' then
+                        -- (2026-12-14) a skillchain condition of a rule on the mate itself is about its enemy (R.subjectFor)
+                        local of = type(spec) == 'table' and spec.of or nil
+                        if okRs and type(Rs) == 'table' and Rs.subjectFor ~= nil then
+                            of = Rs.subjectFor(rule, spec)
+                        end
+
+                        if of ~= nil and of ~= 'TARGET' then
                             if not (okRs and Rs.subjectReady and Rs.subjectReady()) then
                                 print('[squad] a condition about SELF or ENEMY needs the updated map server - rule skipped')
                                 broken = true
                             else
-                                c = { Rs.subjectId(c[1], spec.of), c[2] }
+                                c = { Rs.subjectId(c[1], of), c[2] }
                             end
                         end
 

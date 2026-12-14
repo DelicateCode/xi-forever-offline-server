@@ -547,7 +547,9 @@ end
 -- it stood on its camp spot, 2-4 yalms from the middle of the camp, whatever its Range was. After the fight it goes back there.
 xi.bots.backTurn = function(bot, st, leader, target, camp, play)
     local keep = play.standOff and play.standOff(bot) or nil
-    if not camp and xi.bots.steppingIn(bot) and not xi.bots.isCasting(bot) then
+    if (st.requestWalk or 0) > os.time() then
+        -- (2026-12-14) it walks to the enemy of an ability you asked for (abilityRequest)
+    elseif not camp and xi.bots.steppingIn(bot) and not xi.bots.isCasting(bot) then
         xi.bots.stepIn(bot, leader) -- (stepping in for an area spell of its own: Protectra ...; one that holds a camp does not)
     elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
         BotFollow(bot:getID(), leader, 2.5) -- (unified gambits: !squad position <bot> withyou)
@@ -2041,7 +2043,9 @@ think = function(bot, token)
                 end
 
                 -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate)
-                if bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
+                if (st.requestWalk or 0) > os.time() then
+                    -- (2026-12-14) it walks to the enemy of an ability you asked for (abilityRequest)
+                elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
                     BotFollow(id, leader, 2.5)
                 elseif xi.bots.behindTankTurn(bot, target, MELEE_STOP, true) then
                     -- (2026-12-10) !squad position <bot> tank: at the tank's side, so the monster does not turn for it
@@ -2141,7 +2145,9 @@ think = function(bot, token)
                 BotHeal(id, false)
             end
 
-            if camp then
+            if (st.requestWalk or 0) > os.time() then
+                -- (2026-12-14) it walks to the enemy of an ability you asked for (abilityRequest)
+            elseif camp then
                 -- holding camp: back to its spot, then rest there when low (the camp rest switch)
                 local spot = campSpot(bot, st, camp)
                 local bp = bot:getPos()
@@ -4375,6 +4381,40 @@ local function abilityRequest(player, read)
         return not e.sp and not e.main and bot:getSubJob() == e[1] and e[2] > 0 and bot:getSubLvl() >= e[2]
     end
 
+    -- (2026-12-14, Discord Jaymz: "steal" only worked when the mate already stood beside the monster) out of the ability's
+    -- reach (ability_state.cpp: its range and both hitboxes) it walks there first; then back to its own place, as after a
+    -- spell you asked for. One you told to stay does not. -> true while it walks, 'stay' when it may not
+    local function walkTo(b, target, id)
+        local ability = GetAbility(id)
+        local range = ability ~= nil and ability.getRange and ability:getRange() or 0
+        local bst = state[b:getID()]
+        if range <= 0 or bst == nil then
+            return false
+        end
+
+        local reach = range + b:getHitboxSize() + target:getHitboxSize()
+        if b:checkDistance(target) <= reach then
+            if bst.requestWalk ~= nil then
+                bst.requestWalk, bst.requestUntil = nil, math.max(bst.requestUntil or 0, os.time() + 2) -- (it stands for it)
+                BotStop(b:getID())
+            end
+
+            return false
+        elseif bst.mode == 'stay' then
+            return 'stay'
+        end
+
+        if bst.resting then
+            bst.resting = nil
+            BotHeal(b:getID(), false)
+        end
+
+        bst.requestWalk = os.time() + 3
+        bst.requestUntil = math.max(bst.requestUntil or 0, bst.requestWalk)
+        BotFollow(b:getID(), target, math.max(0.5, reach - 1))
+        return true
+    end
+
     -- on the monster or the member you named; a monster's own ability else on what the bot fights, or what you target
     local function use(botId, id, b)
         local target = b
@@ -4387,6 +4427,14 @@ local function abilityRequest(player, read)
             target = xi.bots.partyMember(player:getID(), whoId) or b
         end
 
+        if type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(id) then
+            local mob = target:getID() ~= botId and target or b:getTarget() -- (BotAbility aims at what it fights)
+            local walks = mob ~= nil and walkTo(b, mob, id)
+            if walks then
+                return false, walks == 'stay' and 'stay' or 'far'
+            end
+        end
+
         return BotAbility(botId, id, target)
     end
 
@@ -4394,7 +4442,7 @@ local function abilityRequest(player, read)
         local bst = state[b:getID()]
         return bst ~= nil and bst.requestBusy ~= nil
     end }
-    local can = {}
+    local can, notReady, noEnemy = {}, false, false
     for n, bot in ipairs(named and { named } or bots) do
         local id = oneHour and xi.jobAbility[ONE_HOUR[bot:getMainJob()] or ''] or (not oneHour and read.id or nil)
         local ability = id and canUse(bot, id) and GetAbility(id) or nil
@@ -4405,7 +4453,11 @@ local function abilityRequest(player, read)
 
             -- (BotAbility aims an enemy-only ability at the monster the bot fights: one that fights nothing cannot use it)
             local needs = type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(id)
-            if not (okR and onRecast) and not (needs and foeId == nil and bot:getTarget() == nil) then
+            if okR and onRecast then
+                notReady = true
+            elseif needs and foeId == nil and bot:getTarget() == nil then
+                noEnemy = true
+            else
                 local busy = not xi.v2.requests.free(bot) or E.busy(bot)
                 can[#can + 1] = { bot = bot, botId = bot:getID(), id = id, recastId = ability:getRecastID(), busy = busy and 1 or 0,
                     idle = needs and bot:getTarget() == nil and 1 or 0, n = n }
@@ -4430,14 +4482,15 @@ local function abilityRequest(player, read)
     local playerId = player:getID()
     local function ask(n)
         local row = can[n]
-        local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, function(b)
+        local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, function(b, why)
             local after = not everyone and can[n + 1] or nil
             local there = after ~= nil and xi.bots.partyMember(playerId, after.botId) or nil -- (looked up again: it may have left)
             if there ~= nil and there:isAlive() then
                 after.bot = there
                 ask(n + 1)
             else
-                answer(b, 4, "can't do that right now")
+                answer(b, 4, (why == 'far' and "can't get to it") or (why == 'stay' and "you told me to stay, i can't reach it") or
+                    "can't do that right now")
             end
         end)
         row.bot:timer(math.random(300, 700), function(b)
@@ -4458,7 +4511,9 @@ local function abilityRequest(player, read)
     local speaker = named or (known and not read.vague and not classicHeard(player) and bots[1]) or nil
     if speaker then
         speaker:timer(math.random(800, 1600), function(b)
-            answer(b, 4, named and "can't do that right now" or 'none of us can do ' .. read.name .. ' right now')
+            -- (2026-12-14) why: it is on recast, or there is nothing to use it on
+            answer(b, 4, (notReady and (oneHour and 'not ready yet' or read.name .. " isn't ready yet")) or (noEnemy and 'no enemy targeted') or
+                (named and "can't do that right now") or 'none of us can do ' .. read.name .. ' right now')
         end)
 
         return true

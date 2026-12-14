@@ -521,6 +521,28 @@ check(toldAbout('Zelda: logged in after 0 s') and toldAbout('The pass:'), '!recr
 R.command(owner, 'perf', 'off')
 check(R.perf.on == false, '!recruit perf off')
 
+-- ------------------------------------------------------------ 13b. (2026-12-14, Discord Jaymz) the Curse in Beadeaux
+do
+    local cursed, over = 0, nil
+    local preload, module, super0 = package.preload['modules/module_utils'], Module, super
+    package.preload['modules/module_utils'] = function() return true end
+    Module = { new = function() return { addOverride = function(_, name, fn) over = { name, fn } end } end }
+    super = function() cursed = cursed + 1 end
+    assert(loadfile(SERVER .. '/modules/custom/late/beadeaux_squad_curse.lua'))()
+    check(over[1] == 'xi.zones.Beadeaux.Zone.onTriggerAreaEnter', 'the Curse: the area\'s own handler')
+    preset(nil)
+    over[2](body, {})
+    check(cursed == 0, 'Squadmate comforts: a squad mate is spared')
+    over[2](stranger, {})
+    over[2](owner, {})
+    check(cursed == 2, 'an invited bot and you are cursed as before')
+    preset('normal')
+    over[2](body, {})
+    check(cursed == 3, 'Normal rules: the squad mate too')
+    preset(nil)
+    package.preload['modules/module_utils'], Module, super = preload, module, super0
+end
+
 -- ------------------------------------------------------------ 14. (2026-12-11, Discord) "Monsters don't notice it"
 -- players want squad mates that monsters ignore, as trusts were: a perk of Squadmate comforts. The recruit pass keeps the
 -- map server's list (V2BodyUnseen, v2_body.cpp; mob_controller.cpp CanAggroTarget skips those characters)
