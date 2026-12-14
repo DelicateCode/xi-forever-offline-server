@@ -143,14 +143,17 @@ V.look = function(player, squad, dismiss, say)
             end
             local names, news = {}, {}
             for part in mates:gmatch('[^,]+') do
-                local slot, exp = part:match('^(%d+):(%d+)$')
+                -- (2026-12-14, blitz) slot:exp:job: the exp goes to the job the mate went out on (it may have
+                -- changed jobs since, for another venture); slot:exp (an older launcher) goes to its main job
+                local slot, exp, wentJob = part:match('^(%d+):(%d+):?(%d*)$')
                 local mate = bySlot[tonumber(slot)]
                 if mate ~= nil then
                     names[#names + 1] = mate.name
                     local gain = tonumber(exp) or 0
                     best = math.max(best, gain)
                     if gain > 0 and type(AddSquadExp) == 'function' then
-                        local ok, outcome = pcall(AddSquadExp, mate.id, mate.mjob, gain, MAX_LEVEL)
+                        local job = tonumber(wentJob) or 0
+                        local ok, outcome = pcall(AddSquadExp, mate.id, job > 0 and job or mate.mjob, gain, MAX_LEVEL)
                         if ok and type(outcome) == 'table' and (outcome.gained or 0) > 0 then
                             news[#news + 1] = string.format('%s reaches level %d!', mate.name, outcome.level)
                         end
