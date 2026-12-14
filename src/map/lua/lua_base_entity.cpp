@@ -5822,7 +5822,41 @@ void CLuaBaseEntity::equipItem(const uint16 itemID, const sol::object& container
         return;
     }
 
-    const uint8 slotId = PChar->getStorage(containerID)->SearchItem(itemID);
+    uint8 slotId = PChar->getStorage(containerID)->SearchItem(itemID);
+    // XI: Forever Offline (2026-12-14, Discord Zerikferil: two Balance Rings, only one went on): the first copy may be worn in
+    // another slot already (ring, earring, the other weapon), and EquipItem refuses that one. A copy that is not worn goes on.
+    if (slotId != ERROR_SLOTID && equipSlot.is<uint8>())
+    {
+        const auto wornIn = [&](const CItem* PCopy) -> int
+        {
+            for (uint8 i = SLOT_MAIN; i <= SLOT_BACK; ++i)
+            {
+                if (PCopy != nullptr && PChar->getEquip(static_cast<SLOTTYPE>(i)) == PCopy)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        };
+
+        const uint8 wanted = equipSlot.as<uint8>();
+        const auto* PWorn  = wanted <= SLOT_BACK ? PChar->getEquip(static_cast<SLOTTYPE>(wanted)) : nullptr;
+        if (PWorn != nullptr && PWorn->getID() == itemID)
+        {
+            return; // (a copy is on in that slot)
+        }
+
+        for (const uint8 copy : PChar->getStorage(containerID)->SearchItems(itemID))
+        {
+            if (wornIn(PChar->getStorage(containerID)->GetItem(copy)) < 0)
+            {
+                slotId = copy;
+                break;
+            }
+        }
+    }
+
     if (slotId != ERROR_SLOTID)
     {
         if (const auto* PItem = dynamic_cast<CItemEquipment*>(PChar->getStorage(containerID)->GetItem(slotId)))

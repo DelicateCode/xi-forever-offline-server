@@ -1283,14 +1283,26 @@ local function applyRecord(bot, owner, e, mate)
     end
 
     local changed = applyJobs(bot, mate, false)
+    learnSpells(bot, owner) -- (2026-12-14: at each log in, so a scroll the squad learned meanwhile reaches it)
     if changed then
-        learnSpells(bot, owner)
         if perkOn(bot, 'maxSkills') then
             pcall(R.maxSkills, bot) -- (the caps of its new level, laid over in memory: R.maxSkills)
         end
     end
 
     return remember(bot, e)
+end
+
+-- (2026-12-14) the squad just learned a scroll (squad.lua squadLearnScroll): the mates out as characters know it at once
+R.learnScrolls = function(owner)
+    for id, e in pairs(load()) do
+        if type(e) == 'table' and e.owner == owner:getID() and (e.mate or 0) ~= 0 and e.built == 1 and e.out == 1 then
+            local bot = GetPlayerByID(id)
+            if bot then
+                learnSpells(bot, owner)
+            end
+        end
+    end
 end
 
 -- a town: a city zone (the capitals, Jeuno) or one with a Mog House menu (as bots_inventory.lua inTown)
@@ -2733,8 +2745,9 @@ end
 --   New (test): every squad mate comes as a character: an enlisted or recruited one as its own, and one that is not
 --   enlisted yet is enlisted the first time it is called (as the world's conversion did).
 -- The player's own choice is SQUAD_BODYMODE (1 Classic, 2 New; not a mate variable: no number at the end). Never chosen:
--- New when the world's conversion is on or the player has recruits, else Classic. (Never chosen, its squad comes as
--- before the switch: recruits as characters, the others as Trusts unless the world's conversion is on.)
+-- New when the world's conversion is on or the player has recruits, else Classic.
+-- (2026-12-14, the owner) New is New, chosen or not: the menu showed New while a mate that was no recruit yet came as a
+-- Trust, with nothing said. Now every mate follows R.bodyMode, the answer the menu shows.
 -- It changes only while none of the player's squad mates is out, as a Trust or as a character.
 -----------------------------------
 R.BODY_VAR = 'SQUAD_BODYMODE'
@@ -2842,9 +2855,8 @@ R.callMate = function(player, mate)
         return false
     end
 
-    -- (a player who never chose: its recruits come as characters, the others as Trusts, as before the switch)
-    if not id and (bodyVar(player) == 2 or R.convertedOn()) and not onVenture(player, mate) then
-        -- the conversion: a mate that is not a recruit yet becomes one now. When that is refused (it says why: a full
+    if not id and not onVenture(player, mate) then
+        -- New: a mate that is not a recruit yet becomes one now. When that is refused (it says why: a full
         -- list, no name left, a Mog House), it still comes as the squad mate it is.
         if R.enlist(player, tostring(mate.slot)) then
             id, e = linked(player:getID(), mate, false)
@@ -2983,7 +2995,7 @@ R.comesNew = function(player, mate)
         return true
     end
 
-    return R.newBodies(player) and (id ~= nil or bodyVar(player) == 2 or R.convertedOn()) or false
+    return R.newBodies(player)
 end
 
 -- what the conversion would do with each of this player's squad mates: lines for the player
@@ -3074,8 +3086,8 @@ local function nameChoices(name, list, st, now)
 end
 
 R.enlist = function(player, word)
-    -- (2026-12-11, Squadmates V2) a player who chose New enlists its squad mates by calling them
-    if not (R.enlistmentOn() or isGM(player) or bodyVar(player) == 2) then
+    -- (2026-12-11, Squadmates V2) a player whose squad is New enlists its squad mates by calling them
+    if not (R.enlistmentOn() or isGM(player) or R.newBodies(player)) then
         tell(player, 'Enlisting squad mates is switched off in this world (a trial: !recruit enlistment on, GM).')
         return false
     end
@@ -3177,7 +3189,10 @@ R.enlist = function(player, word)
     local zone, x, y, z = spotBy(player)
     local race = (tonumber(mate.race) or 0) > 0 and mate.race or 1 -- (race 0 is drawn as race 1 for a squad mate too)
     local id, name, why = 0, nil, 'every name was taken'
-    local names, free = nameChoices(tostring(mate.name), BotList(), st, now)
+    -- (2026-12-14, the owner's mate "test" came as a Trust each time) a character's name starts with a capital (bots.cpp
+    -- validName), a squad mate's need not: "test" was refused. Its character is "Test"; the mate keeps its own name.
+    local wanted = tostring(mate.name):gsub('^%l', string.upper)
+    local names, free = nameChoices(wanted, BotList(), st, now)
     for _, candidate in ipairs(names) do
         local newId, message = BotCreate(candidate, race, tonumber(mate.face) or 0, tonumber(mate.mjob) or 1,
             tonumber(mate.nation) or 0, zone, x, y, z)
@@ -3211,7 +3226,7 @@ R.enlist = function(player, word)
     save()
     busy, lastTick = true, 0
     tell(player, string.format('%s is enlisted%s and on the way. !recruit release %s makes it a squad mate again.',
-        mate.name, name ~= mate.name and string.format(' (as %s: the name %s is taken)', name, mate.name) or '', name))
+        mate.name, name ~= wanted and string.format(' (as %s: the name %s is taken)', name, wanted) or '', name))
     return true
 end
 
