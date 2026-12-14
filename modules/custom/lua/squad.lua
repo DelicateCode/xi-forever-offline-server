@@ -5984,6 +5984,12 @@ function squadLearnScroll(owner, tell, itemId, takeOne)
     end
 
     UnlockSquadItem(owner:getID(), SQUAD_SPELL_KEY + sc.spell)
+    -- (2026-12-14) the mates out as characters learn it now
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.learnScrolls) == 'function' then
+        pcall(recruits.learnScrolls, owner)
+    end
+
     if sc.level < 18 then -- (2026-11-29, UnNamedKiller) some jobs had it already
         tell(string.format('Your squad learns %s. Jobs that get it below level 18 already had it; the rest can cast it from their next call once their level fits.', name))
         return true
@@ -7450,7 +7456,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-11, Squadmates V2) per player: the body switch (!recruit body), New = characters
         local chars = false
         if xi.recruits ~= nil and type(xi.recruits.newBodies) == 'function' then
-            chars = player:getCharVar('SQUAD_BODYMODE') == 2 or xi.recruits.convertedOn()
+            chars = xi.recruits.newBodies(player)
         elseif xi.recruits ~= nil and type(xi.recruits.convertedOn) == 'function' then
             chars = xi.recruits.convertedOn()
         end

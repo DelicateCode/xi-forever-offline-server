@@ -173,6 +173,16 @@ xi.bots.thiefTurn = function(bot, target, leader)
     local tank = target:getTarget()
     -- (the server's own test, battleutils::IsSquadPositionFree: the setting, and the bot plays by the squad's rules)
     local free = (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1 and bot:playsBySquadRules()
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+
+    -- (2026-12-14) near enough to use them: 4 yalms, or its swing's reach on a large monster (J.inSwingReach)
+    local function near()
+        if free and okJ and type(J) == 'table' and type(J.inSwingReach) == 'function' then
+            return J.inSwingReach(bot, target)
+        end
+
+        return bot:checkDistance(target) < 4
+    end
 
     -- (2026-12-06, parity audit gap 2) a Rule Set that uses Sneak / Trick Attack: the squad's managed thief (squad_jobs.lua
     -- J.thiefManaged, as for a squad mate thief): the engine asks for the ability, this moves the bot and says when it stands
@@ -191,7 +201,6 @@ xi.bots.thiefTurn = function(bot, target, leader)
             end
         end
 
-        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
         local okF, flank = false, 0
         if okJ and type(J) == 'table' and type(J.thiefManaged) == 'function' then
             okF, flank = pcall(J.thiefManaged, bot, lvl, target, os.time())
@@ -233,7 +242,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
     if not tanking and (bot:hasStatusEffect(xi.effect.SNEAK_ATTACK) or saReady) then
         -- (the position-free setting: Sneak Attack works from any side, so no walking behind it)
         if free or (bot:isBehind(target) and bot:checkDistance(target) < 3.5) then
-            if bot:checkDistance(target) < 4 then
+            if near() then
                 use = (saReady and not bot:hasStatusEffect(xi.effect.SNEAK_ATTACK)) and xi.jobAbility.SNEAK_ATTACK or nil
             end
         else
@@ -249,7 +258,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
         if want and (bp.x - want.x) ^ 2 + (bp.z - want.z) ^ 2 > 0.6 * 0.6 then
             spot = want
         elseif
-            taReady and not bot:hasStatusEffect(xi.effect.TRICK_ATTACK) and bot:checkDistance(target) < 4
+            taReady and not bot:hasStatusEffect(xi.effect.TRICK_ATTACK) and near()
         then
             use = xi.jobAbility.TRICK_ATTACK
         end
@@ -1233,10 +1242,11 @@ local function campPullOver(leader, mob, wait)
     end
 end
 
--- (2026-12-12) a puller with Ninja as main or support job puts up Utsusemi: Ichi and Monomi: Ichi (Sneak) before it runs out,
--- as a squad mate puller does: each only when it knows it, it is ready and the effect is not on. One try of each a pull (no
+-- (2026-12-12) a puller with Ninja as main or support job puts up Utsusemi: Ichi before it runs out, as a squad mate puller
+-- does: only when it knows it, it is ready and the effect is not on. (2026-12-14, Discord Syfin; the owner) Not Monomi: Ichi any
+-- more: Sneak is gone after each fight, so it cost a cast before nearly every pull. One try of each a pull (no
 -- tools, or interrupted: it goes without), and never longer than 12 seconds in all. True while it is at it.
-xi.bots.PULL_BUFFS = { { spell = 338, level = 12, effect = 'COPY_IMAGE' }, { spell = 318, level = 25, effect = 'SNEAK' } }
+xi.bots.PULL_BUFFS = { { spell = 338, level = 12, effect = 'COPY_IMAGE' } }
 xi.bots.pullPrep = function(bot, p)
     local t = os.time()
     p.prepTill = p.prepTill or t + 12
@@ -1278,7 +1288,7 @@ end
 
 -- (2026-12-12, Discord Robbie: a Bard puller stopped to sing on its way back) while it is out on a pull its own gambit rules
 -- wait, as a squad mate puller's do on the way back: gambit_char_controller.cpp runs none while GAMBIT_PULLING lies ahead.
--- Its opener, Utsusemi and Monomi are the pull's own and go on. Set every turn of the pull, so a pull that just stops being
+-- Its opener and Utsusemi are the pull's own and go on. Set every turn of the pull, so a pull that just stops being
 -- played (it left the party, changed area) holds its rules at most these few seconds.
 xi.bots.PULL_HOLD = 3
 xi.bots.holdForPull = function(bot, out)
@@ -1291,7 +1301,7 @@ end
 
 -- (2026-12-13, Discord blitz: a puller stood still for a minute, "Pulling") the seconds it has stood on one spot on its way out.
 -- Counted from where it stands, not from how near the monster is: a long way round takes it away from the monster first. Its
--- opener and Utsusemi / Monomi do not count (p.stillAt is set anew there). At REPLAN it plans its way again, at GIVE_UP it
+-- opener and Utsusemi do not count (p.stillAt is set anew there). At REPLAN it plans its way again, at GIVE_UP it
 -- leaves this monster alone. Each gives a log line with the spot.
 xi.bots.PULL_STILL = { move = 2, replan = 8, giveUp = 16 }
 xi.bots.pullStill = function(bot, p, mob, t)
@@ -1407,7 +1417,8 @@ local function campPullTurn(bot, st, leader, c)
         end)
 
         if mob:isEngaged() then
-            BotAttackOff(id)
+            -- (2026-12-14, Discord Jaymz: "brd puller stands still to long after Elegy") it turns for the camp on this same turn
+            -- (below), not a second later
             p.phase = 'back'
         elseif partyPlay and partyPlay.pullOpen then
             -- (unified AI, B10) it opens as a squad mate puller: your opener for it, Provoke, a pull spell, a real ranged weapon
@@ -1436,7 +1447,9 @@ local function campPullTurn(bot, st, leader, c)
             BotFollow(id, mob, 2)
         end
 
-        return true
+        if p.phase ~= 'back' then
+            return true
+        end
     end
 
     -- back to camp with it on its tail (or too hurt: it drops the pull and runs)
