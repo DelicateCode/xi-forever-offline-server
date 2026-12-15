@@ -22,6 +22,7 @@ Q.HOLD         = 12  -- seconds its own rules wait, renewed while it works on th
 Q.REACH        = 50  -- yalms: one further away than this is not asked
 Q.TRY_SECS     = 8   -- seconds an ability, an item or a shot is tried once the bot is free
 Q.MOST_SECS    = 60  -- and at most this long in all
+Q.WALK_SECS    = 20  -- seconds it may walk to the enemy of an ability you asked for
 Q.waiting      = Q.waiting or {} -- [bot id] = how many of those wait
 Q.pending      = Q.pending or {} -- [player id] = { ['family:target id'] = until }: the same line typed again is not a second cast
 
@@ -370,7 +371,7 @@ end
 -- act may answer 'look': it was sent, and confirm(bot) tells Q.LOOK_MS later whether it really started (else it is tried again)
 Q.LOOK_MS = 700 -- (longer than one server tick, shorter than an ability's animation)
 function Q.whenFree(bot, act, failed, busy, confirm)
-    local id, started, untilT = bot:getID(), os.time(), nil
+    local id, started, untilT, walkFrom = bot:getID(), os.time(), nil, nil
     Q.waiting[id] = (Q.waiting[id] or 0) + 1
 
     local function finish(b)
@@ -416,6 +417,12 @@ function Q.whenFree(bot, act, failed, busy, confirm)
             end
 
             why = reason
+            if why == 'far' then -- (on its way there: the time to try starts when it has arrived)
+                walkFrom = walkFrom or os.time()
+                untilT = walkFrom + Q.WALK_SECS
+            elseif walkFrom ~= nil then
+                walkFrom, untilT = nil, os.time() + Q.TRY_SECS
+            end
         else
             untilT = nil -- (a cast, an item, a shot: waited out, then it has its full time)
         end
@@ -449,7 +456,8 @@ function Q.ability(bot, id, recastId, E, failed)
     -- (the ability state begins before the server looks at reach, sight, Amnesia and the ability's own rules: one it refuses has
     -- left that state a tick later, without a recast)
     return Q.whenFree(bot, function(b)
-        return E.use(b:getID(), id, b) and started(b) and 'look'
+        local sent, reason = E.use(b:getID(), id, b)
+        return sent and started(b) and 'look', reason
     end, failed, E.busy, started)
 end
 

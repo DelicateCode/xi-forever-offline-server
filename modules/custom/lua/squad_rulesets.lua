@@ -428,6 +428,33 @@ function R.subjectId(id, of)
     return id + (R.SUBJECTS[of or 'TARGET'] or 0) * R.SUBJECT_STEP
 end
 
+-- (2026-12-14, Discord Jaymz: his "Self: TP >= 1000 + Skillchain open" never ran) a skillchain lies on the enemy, never on the mate:
+-- in a rule on the mate itself such a condition that names nobody is read on the mate's enemy. "No skillchain" was always true
+-- there; in a rule that also runs out of combat it stays so, as there is no enemy to ask. Returns the subject to use (nil = the
+-- rule's target). The saved rule is not changed.
+R.CHAIN_CONDS = { SC_AVAILABLE = true, NOT_SC_AVAILABLE = true, MB_AVAILABLE = true, LUNGE_MB_AVAILABLE = true }
+function R.subjectFor(rule, cond)
+    local of = type(cond) == 'table' and cond.of or nil
+    if (of ~= nil and of ~= 'TARGET') or type(cond) ~= 'table' or not R.CHAIN_CONDS[cond[1]] or not R.subjectReady()
+        or (rule.target ~= 'SELF' and rule.target ~= 'TRIGGER_SELF_ACTION_TARGET') then
+        return of
+    end
+
+    if cond[1] == 'NOT_SC_AVAILABLE' then
+        if rule.ooc == true then
+            return of
+        end
+
+        for _, c in ipairs(R.condList(rule)) do
+            if type(c) == 'table' and c[1] == 'OUT_OF_COMBAT' then
+                return of
+            end
+        end
+    end
+
+    return 'ENEMY'
+end
+
 -- The argument each condition takes, as gambits_container.cpp CheckTrigger reads it (condition_arg is a uint32, so a
 -- negative number would wrap around; the TP and HP checks cast it to int16):
 --   'none'                 the engine ignores the argument (it must be left out)

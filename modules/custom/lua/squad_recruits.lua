@@ -3326,20 +3326,28 @@ R.panel = function(player)
     end
 
     -- (Squadmates V2 step 5) the world's perks: squadpanel:recperks|<comforts | normal | mixed>|<the perks that are on,
-    -- comma separated, or ->  (sent before recend; an older menu ignores it)
+    -- comma separated, or ->  (sent before recend; an older menu ignores it). (2026-12-14) without the two that have a
+    -- choice of their own (Squad gear, Monsters notice squad mates): a game chat line holds at most 150 bytes
     local perks = R.perksLine()
-    say(string.format('squadpanel:recperks|%s|%s', perks.preset, perks.on))
+    local names = {}
+    for _, row in ipairs(perks.list) do
+        if row.on and row.name ~= 'sharedGear' and row.name ~= 'unseen' then
+            names[#names + 1] = row.name
+        end
+    end
+
+    say(string.format('squadpanel:recperks|%s|%s', perks.preset, #names > 0 and table.concat(names, ',') or '-'):sub(1, 150))
     say(string.format('squadpanel:recend|%d|%d', #ids, R.MAX_OWNED))
 end
 
 -- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
 -- list = { { name, on, own } } in the order of the design's table }
 R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare',
-    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'unseen' }
+    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'noAfflictor', 'unseen' }
 R.perksLine = function()
     local M = member()
     local base = (type(M) == 'table' and type(M.preset) == 'function') and M.preset() or 'comforts'
-    local on, list, mixed = {}, {}, false
+    local on, list, mixed = {}, {}, base == 'chosen'
     for _, name in ipairs(R.PERK_ORDER) do
         local yes = perkWorld(name)
         local own = (type(M) == 'table' and type(M.override) == 'function') and M.override(name) or nil
@@ -3356,16 +3364,11 @@ end
 -- (GM) one perk apart from the preset: 'on' | 'off' | 'preset'
 R.setPerk = function(name, want)
     local M = member()
-    if type(M) ~= 'table' or not M.PERKS or not M.PERKS[name] or type(SetServerVariable) ~= 'function' then
+    if type(M) ~= 'table' or not M.PERKS or not M.PERKS[name] then
         return false
     end
 
-    SetServerVariable(M.PERK_VAR .. name, (want == 'on' and 1) or (want == 'off' and 2) or 0)
-    if type(M.forget) == 'function' then
-        M.forget() -- (step 5b: the kept answers go, so the change counts at once)
-    end
-
-    return true
+    return M.setOverride(name, want)
 end
 
 -----------------------------------
@@ -3457,15 +3460,17 @@ R.command = function(player, action, a1, a2, a3, a4)
         local want = string.lower(tostring(a2 or ''))
         if name and (want == 'on' or want == 'off' or want == 'preset') then
             if not isGM(player) then
-                tell(player, 'Only a GM can set a perk apart from the world\'s preset (the launcher chooses the preset).')
+                tell(player, 'Only a GM can set a perk apart from the launcher\'s choice (Rules > Squad).')
             elseif R.setPerk(name, want) then
-                tell(player, string.format('The perk %s is %s in this world.', name,
-                    want == 'preset' and ('back to the preset: ' .. (perkWorld(name) and 'ON' or 'off')) or (want == 'on' and 'ON' or 'off')))
+                local M = member()
+                tell(player, string.format('The perk %s is %s in this world%s.', name,
+                    want == 'preset' and ('back to the launcher\'s choice: ' .. (perkWorld(name) and 'ON' or 'off')) or (want == 'on' and 'ON' or 'off'),
+                    (want ~= 'preset' and M.perPerk()) and ', until the next PLAY (the launcher: Rules > Squad)' or ''))
             end
         else
             local p = R.perksLine()
-            local titles = { comforts = 'Squadmate comforts', normal = 'Normal rules', mixed = 'set by a GM' }
-            tell(player, string.format('Perks in this world: %s (preset from the launcher: %s).', titles[p.preset], titles[p.base]))
+            local titles = { comforts = 'all on', normal = 'all off', chosen = 'your own choices' }
+            tell(player, string.format('Perks in this world, from the launcher (Rules > Squad): %s.', titles[p.base] or p.base))
             local parts = {}
             for _, row in ipairs(p.list) do
                 parts[#parts + 1] = string.format('%s %s%s', row.name, row.on and 'ON' or 'off', row.own and '*' or '')
