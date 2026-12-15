@@ -330,6 +330,7 @@ function R.expandRules(rules)
                 copy.cond, copy.cond2, copy.conds, copy.action = nil, nil, conds, action
                 if action[1] == 'ja' then
                     copy.retry = nil -- (the rule's wait is the weapon skill's; the abilities have their recast)
+                    copy.gs = nil    -- (2026-12-14, gear swaps) the rule's gear set is the weapon skill's
                 end
 
                 out[#out + 1] = copy
@@ -1580,6 +1581,73 @@ function R.ruleProblems(rule)
         out[#out + 1] = 'level must be a whole number, 0-75'
     end
 
+    -- (2026-12-14, gear swaps) gs: the name of the gear set a squad mate's body wears for this rule's action
+    if rule.gs ~= nil then
+        local kind = type(rule.action) == 'table' and rule.action[1] or nil
+        if not R.gearSetName(rule.gs) then
+            out[#out + 1] = 'gs must be the name of a gear set (letters, digits, spaces, at most 16)'
+        elseif not R.GEAR_SET_ACTIONS[kind or ''] then
+            out[#out + 1] = 'a gear set goes with a spell, a song, a weapon skill, a job ability or a ranged attack'
+        end
+    end
+
+    return out
+end
+
+-- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not Blood Pacts, pet commands or items: later)
+R.GEAR_SET_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
+    curefit = true, cleanse = true, erase = true, ws = true, sata = true, ja = true, ranged = true, shot = true }
+
+-- is this a gear set's name as squad_gearsets.lua keeps it?
+function R.gearSetName(name)
+    if type(name) ~= 'string' then
+        return false
+    end
+
+    local ok, G = pcall(require, 'modules/custom/lua/squad_gearsets')
+    if ok and type(G) == 'table' and type(G.cleanName) == 'function' then
+        return G.cleanName(name) == name
+    end
+
+    return name ~= '' and #name <= 16 and not name:find('[^%w %-%.]')
+end
+
+-- (2026-12-14, gear swaps) a gear set of this job (its id) got another name: the Rule Sets that name it follow
+-- (squad_rulesets_store.lua St.renameGearSet). -> how many places changed | nil, why
+function R.renameGearSet(_, jobId, old, new)
+    local job = nil
+    for name, id in pairs(R.JOB_IDS) do
+        if id == jobId then
+            job = name
+        end
+    end
+
+    local ok, St = pcall(require, 'modules/custom/lua/squad_rulesets_store')
+    if job == nil or not ok or type(St) ~= 'table' or type(St.renameGearSet) ~= 'function' then
+        return nil, 'the Rule Sets could not be reached'
+    end
+
+    return St.renameGearSet(job, old, new)
+end
+
+-- (2026-12-14, gear swaps) set.gear: the gear sets for the body's modes, { fight = NAME, idle = NAME, rest = NAME }, each optional
+R.GEAR_MODES = { fight = true, idle = true, rest = true }
+function R.gearProblems(gear)
+    local out = {}
+    if gear == nil then
+        return out
+    elseif type(gear) ~= 'table' then
+        return { 'gear must be { fight = NAME, idle = NAME, rest = NAME }' }
+    end
+
+    for mode, name in pairs(gear) do
+        if not R.GEAR_MODES[mode] then
+            out[#out + 1] = 'gear: unknown mode ' .. tostring(mode) .. ' (fight, idle or rest)'
+        elseif not R.gearSetName(name) then
+            out[#out + 1] = 'gear.' .. mode .. ' must be the name of a gear set'
+        end
+    end
+
     return out
 end
 
@@ -1612,6 +1680,10 @@ function R.setProblems(set)
 
     if set.readonly ~= nil and type(set.readonly) ~= 'boolean' then
         out[#out + 1] = 'readonly must be true or false'
+    end
+
+    for _, problem in ipairs(R.gearProblems(set.gear)) do -- (2026-12-14, gear swaps)
+        out[#out + 1] = problem
     end
 
 

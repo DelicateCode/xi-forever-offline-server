@@ -8023,7 +8023,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-12-13) panelpage = !squad panel <slots> and the page| line; presets1 = !squad preset and the preset| lines
             -- (servermenu 1.75) paneldiff = !squad panel <slots | all> k<id> (servermenu 1.78; with every word this line is 108
             -- bytes of at most 150)
-            .. ',panelpage,presets1' .. (xi.squad.panelDiff ~= nil and ',paneldiff' or ''))
+            .. ',panelpage,presets1' .. (xi.squad.panelDiff ~= nil and ',paneldiff' or '')
+            -- (2026-12-14) gearsave1 = !squad gearsave and the gsv| / gsr| / gso| lines (servermenu 1.80: the Gear view's
+            -- Save; 118 bytes with every word)
+            .. (xi.squad.gearSave ~= nil and ',gearsave1' or '')
+            -- (2026-12-14, stage 4) gearsets1 = !squad gearset and the gst| / gsf| / gste| lines (servermenu 1.81: the Gear
+            -- sets tab); only with the map server that keeps the sets (128 bytes with every word)
+            .. ((xi.squad.gearSave ~= nil and rawget(_G, 'SquadGearSetEngine') ~= nil) and ',gearsets1' or ''))
         pcall(function()
             require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
         end)
@@ -9957,6 +9963,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         SetSquadEquip(mate.id, mate.mjob, slotIndex, 0)
         say(player, string.format('%s took off the %s item. Dismiss and call them again to apply.', mate.name, equipSlotNames[slotIndex]))
         return
+    elseif action == 'gearsave' then
+        -- (2026-12-14) the Gear view's Save: the whole outfit (or look) in one line, checked as it will be
+        -- (squad_gearsave.lua; servermenu 1.80, capability gearsave1)
+        require('modules/custom/lua/squad_gearsave').command(player, mate, arg2, xi.squad.gearSave)
+        return
+    elseif action == 'gearset' then
+        -- (2026-12-14, gear swaps stage 4) the Gear sets tab: the player's named gear sets of the mate's job
+        -- (squad_gearset_ui.lua; servermenu 1.81, capability gearsets1)
+        require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave)
+        return
     elseif action == 'gear' then
         local worn = mate.equip[mate.mjob] or {}
         say(player, string.format('%s - %s gear:', mate.name, jobNames[mate.mjob]))
@@ -10494,6 +10510,10 @@ xi.module.registerCommand('squad', commandObj)
 xi.squad.command = function(player, ...)
     return commandObj.onTrigger(player, ...)
 end
+
+-- (2026-12-14) !squad gearsave (squad_gearsave.lua): this file's own helpers, handed over as one table (no new local here)
+xi.squad.gearSave = { say = say, levelsFor = levelsFor, hasBit = hasBit, jobNames = jobNames, slotNames = equipSlotNames,
+    requireUnlock = REQUIRE_UNLOCK, mateBody = mateBody }
 
 -- (2026-12-13) !squad panel <slots>: -> the slots asked for that are yours ("3,1,12"; nil = no page: all of them), and those
 -- mates: { list = in squad order, has = { [slot] = true } }
@@ -11446,6 +11466,10 @@ local function applyRules(mob, rules, isSub)
 
                 if target ~= nil then
                     local id = addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
+                    -- (2026-12-14, gear swaps stage 3) gs = the gear set a squad mate's body wears for this rule's action
+                    if rule.gs ~= nil and id ~= nil and rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
+                        pcall(xi.v2.gearswap.rule, mob, id, rule.gs)
+                    end
                     if xi.squad.ruleNotes ~= nil and okRs then
                         xi.squad.ruleNotes.add(mob, rule, id, condOf, Rs.rowOf)
                     end
@@ -11606,6 +11630,12 @@ local function squadSpawn(mob)
             m:setLocalVar('SQUAD_ITEM_USED', 0)
         end
     end)
+    -- (2026-12-14, gear swaps stage 3) a squad mate's body: the gear sets its Rule Set names for Fighting, Idle and Resting
+    -- (set.gear; none for a Stock set), and its rules' own sets are counted afresh (modules/custom/v2/gearswap.lua)
+    if rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
+        pcall(xi.v2.gearswap.rules, mob, customSet ~= nil and customSet.gear or nil)
+    end
+
     if customSet ~= nil then
         profileLevel = mob:getMainLvl()
         applyRules(mob, customSet.rules, false)
