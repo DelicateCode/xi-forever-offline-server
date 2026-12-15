@@ -216,6 +216,57 @@ local function unGoo(player)
     end
 end
 
+-- (2026-12-14, Hurami: "my party members don't get gooed, can we make it so they do?") the bot players in your party
+-- (bots, recruits, New squad mates) are gooed up with you, so their hits count and they catch with you. Classic squad
+-- mates were never stopped: only player characters are checked.
+local function isBot(player)
+    if player:getCharVar('[Bot]Started') ~= 0 then
+        return true
+    end
+
+    return BotIsBot ~= nil and BotIsBot(player:getID()) and true or false
+end
+
+local function goo(p)
+    if p:hasStatusEffect(xi.effect.LEVEL_RESTRICTION) then
+        p:delStatusEffect(xi.effect.LEVEL_RESTRICTION)
+    end
+
+    p:addStatusEffect(xi.effect.LEVEL_RESTRICTION, { origin = p, power = 1, duration = GOO_SECONDS })
+    p:setCharVar('Horro_Goo', 1)
+end
+
+-- every bot player in this player's party, in the same area (fn(bot))
+local function partyBots(player, fn)
+    local ok, party = pcall(function() return player:getParty() end)
+    if not ok or type(party) ~= 'table' then
+        return
+    end
+
+    for _, member in ipairs(party) do
+        if member ~= nil and member:getID() ~= player:getID() and member:getObjType() == xi.objType.PC and
+            member:getZoneID() == player:getZoneID() and isBot(member) then
+            fn(member)
+        end
+    end
+end
+
+-- a gooed-up real player in this bot's party, or nil
+local function gooedLeaderOf(bot)
+    local found = nil
+    local ok, party = pcall(function() return bot:getParty() end)
+    if ok and type(party) == 'table' then
+        for _, member in ipairs(party) do
+            if found == nil and member ~= nil and member:getObjType() == xi.objType.PC and not isBot(member) and
+                member:getZoneID() == bot:getZoneID() and isGooed(member) then
+                found = member
+            end
+        end
+    end
+
+    return found
+end
+
 local function wearsFullSet(player)
     local head = player:getEquipID(xi.slot.HEAD)
     local sub  = player:getEquipID(xi.slot.SUB)
@@ -406,12 +457,21 @@ local function onCampSlime(player, npc)
             -- (2026-11-19) this server's addStatusEffect takes a table; the old positional call failed, so nobody was gooed
             p:addStatusEffect(xi.effect.LEVEL_RESTRICTION, { origin = p, power = 1, duration = GOO_SECONDS })
             p:setCharVar('Horro_Goo', 1)
+            local n = 0
+            partyBots(p, function(bot)
+                goo(bot)
+                n = n + 1
+            end)
             say(p, who, 'Splish! Now you can catch slimes. Come back to me when you want to go home.')
+            if n > 0 then
+                say(p, who, string.format('Splish, splish! Your %d party member%s too!', n, n == 1 and '' or 's'))
+            end
         end })
     end
 
     table.insert(options, { 'Take me back to town', function(p)
         unGoo(p)
+        partyBots(p, unGoo)
         local pos = city.back or city.pos
         p:setPos(pos[1], pos[2], pos[3], pos[4], camp.home)
     end })
@@ -545,7 +605,7 @@ local function onCaught(mob, rec)
 
     local kind = KIND[rec.kind]
     nearbyPlayers(mob, function(p)
-        if isGooed(p) then
+        if isGooed(p) and not isBot(p) then
             local n = kind.coins + (wearsFullSet(p) and 1 or 0)
             p:setCharVar('Horro_Coins', coins(p) + n)
             sys(p, string.format('You caught a %s! +%d slime coin%s (%d total).', kind.label, n, n == 1 and '' or 's', coins(p)))
@@ -639,6 +699,12 @@ spawnSlime = function(zoneId, kind, at)
     mob:addListener('TAKE_DAMAGE', 'HORRO_TAKE_DAMAGE', function(mb, amount, attacker, attackType, damageType)
         if rec.gone or not mb:isAlive() then
             return
+        end
+
+        -- (2026-12-14) a bot player of a gooed-up player's party that came later (or whose goo ran out) is gooed now
+        if attacker and attacker:getObjType() == xi.objType.PC and not isGooed(attacker) and isBot(attacker) and
+            gooedLeaderOf(attacker) ~= nil then
+            goo(attacker)
         end
 
         if attacker and attacker:getObjType() == xi.objType.PC and not isGooed(attacker) then
