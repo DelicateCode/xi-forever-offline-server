@@ -60,6 +60,17 @@ local VAR_RESETS  = '[HC]Resets'   -- Steel: how many times a job went back to 1
 local VAR_GIFTS   = '[HC]GiftsDue' -- cosmetics earned but not sent yet (the delivery box refused)
 local VAR_MS      = '[HC]MS'       -- .. job: the highest milestone paid on that job
 local VAR_PERMA   = '[HC]Perma'    -- (2026-11-25) Randomized with permadeath: falls like Silver (1); 0 = normal deaths
+local VAR_SAFE    = '[HC]Safe'     -- .. job: (2026-12-14) 1 = that job reached 75, so a knock-out on it costs nothing
+H.SAFE_LEVEL = 75
+
+-- (2026-12-14, Hurami: "for hardcore permadeath characters and for Steel, once they get a job to 75 that job is safe
+-- from the permadeath penalty even if they do other content or die; if they switch jobs, that job isn't safe till it
+-- hits 75 as well") a job is safe once it has reached 75: knocked out on it, Steel keeps its levels and Silver and
+-- Randomized permadeath characters live on. It is marked when it gets there, and a job that is 75 already counts too,
+-- so level sync or a capped area (lower level for the moment) never takes the safety away.
+H.jobSafe = function(player, job)
+    return player:getCharVar(VAR_SAFE .. job) == 1 or (player:getJobLevel(job) or 0) >= H.SAFE_LEVEL
+end
 
 local OUT_FILE    = 'modules/custom/lua/hardcore_out.txt'
 local IN_FILE     = 'modules/custom/lua/hardcore_in.txt'
@@ -2278,6 +2289,12 @@ m:addOverride('xi.player.onPlayerDeath', function(player)
     local level = player:getJobLevel(job)
     local label = mode == H.RANDOM and 'Randomized, permadeath' or 'Silver'
 
+    if (mode == H.STEEL or H.permadeath(player)) and H.jobSafe(player, job) then
+        tell(player, string.format('%s: your %s reached %d, so it is safe. This knock-out costs you nothing.',
+            mode == H.STEEL and 'Steel' or label, jobName(job), H.SAFE_LEVEL))
+        return
+    end
+
     if mode == H.STEEL then
         if level > 1 then
             player:setCharVar(VAR_RESET, 100 + job)
@@ -2318,6 +2335,13 @@ m:addOverride('xi.player.onPlayerLevelUp', function(player)
 
     local job = player:getMainJob()
     local level = player:getJobLevel(job)
+    if level >= H.SAFE_LEVEL and player:getCharVar(VAR_SAFE .. job) == 0 then
+        player:setCharVar(VAR_SAFE .. job, 1)
+        if mode == H.STEEL or H.permadeath(player) then
+            tell(player, string.format('Your %s reached %d: it is safe now. A knock-out on it no longer costs you anything. Your other jobs are safe once they reach %d too.',
+                jobName(job), H.SAFE_LEVEL, H.SAFE_LEVEL))
+        end
+    end
     local reached = math.min(H.MILESTONE_TOP, math.floor(level / H.MILESTONE_STEP) * H.MILESTONE_STEP)
     local paid = player:getCharVar(VAR_MS .. job)
     if reached < H.MILESTONE_STEP or reached <= paid then
