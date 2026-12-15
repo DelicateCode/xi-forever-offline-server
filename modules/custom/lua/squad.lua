@@ -18,7 +18,8 @@ if SQUAD_PRINT_RAW == nil then
             parts[i] = tostring((select(i, ...)))
         end
 
-        SQUAD_PRINT_RAW((table.concat(parts, '\t'):gsub('[{}]', '')))
+        -- (2026-12-13, Discord blitz) and a "%" is doubled: it was read as a placeholder ("early pull, ... (setting 50%)") and the line lost
+        SQUAD_PRINT_RAW((table.concat(parts, '\t'):gsub('[{}]', ''):gsub('%%', '%%%%')))
     end
 end
 -----------------------------------
@@ -169,6 +170,12 @@ commandObj.cmdprops =
 }
 
 local function say(player, msg)
+    -- (2026-12-13) while "!squad panel ... k<id>" is answered, its lines are taken by squad_panel_diff.lua
+    local take = xi ~= nil and xi.squad ~= nil and xi.squad.panelTake or nil
+    if type(take) == 'function' and take(player, msg) then
+        return
+    end
+
     player:printToPlayer(msg)
 end
 
@@ -392,7 +399,7 @@ local function usage(player)
     say(player, '!squad defend on | off   - mates fight any monster that attacks your party, also without your weapon drawn (also: !squad fighton)')
     say(player, '!squad attack   - your squad attacks the monster you have targeted, without you drawing your weapon (also while you rest)   |   !squad stop')
     say(player, '!squad sync <name> | off   - Level Sync to a player, bot or squad mate in your party (party menu works too)')
-    say(player, '!squad autoequip on | off   - mates wear the best gear you gave the squad (picked again at each call); with "Squad gets all gear" on, the best their jobs can wear')
+    say(player, '!squad autoequip on | off   - mates wear the best gear you gave the squad (picked again at each call); with Squad gear set to All gear, the best their jobs can wear')
     say(player, '!squad autoequip now [slot]   - put the best gear on once, right now, and keep choosing by hand')
     say(player, '!squad gearlock <slot> [<equip slot> | all] [on | off]   - slots auto-equip leaves alone (per job); a piece chosen by hand there keeps auto-equip on')
     say(player, '!squad weapon <slot> main <type> | sub <type>   - the kind of weapon auto-equip uses (per job): it picks the best of that kind')
@@ -2519,8 +2526,43 @@ end
 -- (2026-12-12, Discord Altair / blitz) the camp's work that does not depend on who pulls, in pieces: campTick (below, a Trust
 -- mate's tick) and the characters' side (xi.squad.campKeep / campNextPull / campPullEnd, for bots.lua) run the same code.
 
+-- (2026-12-13, Discord Jaymz: nobody pulled after the squad changed from New to Classic) the puller is one mate, whichever way
+-- it is out: a character (pullerBot) or a Trust (puller, its card). When it comes back the other way it is the puller still.
+function SQUAD_CAMPX.samePuller(player, c)
+    local card = c.puller or 0
+    if c.pullerBot and card == 0 then
+        local v2 = rawget(xi, 'v2')
+        local cardOf = type(v2) == 'table' and type(v2.member) == 'table' and v2.member.cardOf or nil
+        local ok, mateId, ownerId = pcall(cardOf or function() end, c.pullerBot)
+        if ok and mateId and ownerId == player:getID() then
+            c.pullerCard = { bot = c.pullerBot, mate = mateId }
+        end
+
+        -- (remembered: on Classic the character may be nobody's any more)
+        card = c.pullerCard and c.pullerCard.bot == c.pullerBot and c.pullerCard.mate or 0
+        if card ~= 0 and isSummoned(player, card) and mateBody(player, card) == nil then
+            c.puller, c.pullerBot = card, nil
+        else
+            return
+        end
+    elseif card ~= 0 and not isSummoned(player, card) then
+        local body = mateBody(player, card)
+        if body == nil then
+            return
+        end
+
+        c.puller, c.pullerBot = 0, body:getID()
+    else
+        return
+    end
+
+    c.state, c.targetEnt, c.nextPull = 'idle', nil, os.time() + 2
+    SQUAD_CAMPX.push(player, true)
+end
+
 -- once a second: tell the menu, lift the camp when you leave the area, move it with you to another floor. False: lifted.
 function SQUAD_CAMPX.keep(player, c, now)
+    SQUAD_CAMPX.samePuller(player, c)
     SQUAD_CAMPX.push(player) -- (F7) the menu's compact controls: what changed since the last tick
     if player:getZoneID() ~= c.zone then
         camps[player:getID()] = nil
@@ -3930,6 +3972,7 @@ end
 -- Classic squad mate takes, for one that is a character (squad_recruit_kit.lua K.wearing). live = { pick, synced, level, sub,
 -- subLevel }: pick = it was called, levelled or changed jobs, so Auto-equip chooses again (saved, as at a call); synced = it plays
 -- below its own level, so the pieces above that level are swapped for this time only. -> { [slot] = item id } to wear now.
+
 xi.squad.bodyGear = function(player, mate, live)
     if live.pick and player:getCharVar('SQUAD_AUTOEQUIP') == 1 then
         -- (at level 3 the starter gear is real and goes into a bag at its enlistment, not while it is out)
@@ -3944,7 +3987,10 @@ xi.squad.bodyGear = function(player, mate, live)
     end
 
     local saved = mate.equip[mate.mjob] or {}
-    if not live.synced then
+    -- (2026-12-15, the owner) the launcher's "Gear scaling under level sync" (map.DISABLE_GEAR_SCALING false): the game keeps
+    -- its gear on below its own level and scales it down, as for you (battleutils GetScaledItemModifier)
+    local map = xi.settings and xi.settings.map
+    if not live.synced or (type(map) == 'table' and map.DISABLE_GEAR_SCALING == false) then
         return saved
     end
 
@@ -4812,14 +4858,25 @@ function squadAutoEquip(player, mate, sync)
         rangeId = rangeInfo and rangeId or nil
     else
         -- (2026-11-27) locked arrows or bolts: only a bow or crossbow of the same kind (nothing that fits: Ranged stays as it is)
+        -- (2026-12-13, Discord Jaymz: Bibiki Seashell locked, a Kaman +1 put on) any locked ammunition: only what the game lets
+        -- you wear beside it (charutils.cpp EquipArmor: the same skill, and the same kind unless it is a bow). Beside stat
+        -- ammunition nothing that fits means an empty Ranged: the two would push each other off.
+        -- Only for a mate that comes as New: a Classic one is no character and wears both, so a Bard kept its instrument.
         local ammoLock = locked(3) and infoOf(saved[3]) or nil
         local ammoSkill = ammoLock and (ammoLock.skill or 0) or 0
-        if ammoSkill == 25 or ammoSkill == 26 then
+        if ammoLock and xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate) then
+            local ammoKind = ammoLock.subskill or 0
+            rangeId, rangeInfo = best(2, function(i)
+                return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or (i.subskill or 0) == ammoKind)
+            end)
+            pick[2] = rangeId or (ammoSkill ~= 25 and ammoSkill ~= 26 and 0 or nil)
+        elseif ammoSkill == 25 or ammoSkill == 26 then
             rangeId, rangeInfo = best(2, function(i) return (i.skill or 0) == ammoSkill end)
+            pick[2] = rangeId
         else
             rangeId, rangeInfo = best(2)
+            pick[2] = rangeId
         end
-        pick[2] = rangeId
     end
 
     if rangeId and not locked(3) then
@@ -5931,6 +5988,12 @@ function squadLearnScroll(owner, tell, itemId, takeOne)
     end
 
     UnlockSquadItem(owner:getID(), SQUAD_SPELL_KEY + sc.spell)
+    -- (2026-12-14) the mates out as characters learn it now
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.learnScrolls) == 'function' then
+        pcall(recruits.learnScrolls, owner)
+    end
+
     if sc.level < 18 then -- (2026-11-29, UnNamedKiller) some jobs had it already
         tell(string.format('Your squad learns %s. Jobs that get it below level 18 already had it; the rest can cast it from their next call once their level fits.', name))
         return true
@@ -7397,7 +7460,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-11, Squadmates V2) per player: the body switch (!recruit body), New = characters
         local chars = false
         if xi.recruits ~= nil and type(xi.recruits.newBodies) == 'function' then
-            chars = player:getCharVar('SQUAD_BODYMODE') == 2 or xi.recruits.convertedOn()
+            chars = xi.recruits.newBodies(player)
         elseif xi.recruits ~= nil and type(xi.recruits.convertedOn) == 'function' then
             chars = xi.recruits.convertedOn()
         end
@@ -7949,6 +8012,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- behindtank = !squad position <slot> tank; foodforget = !squad food forget and the Forget button (Food tab);
         -- perjob = Range / Attack / Position / Rest kept per job
         say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob'
+            -- (2026-12-14) skills1 = !squad sheet <slot> skills and the squadskills: lines (servermenu 1.80: the Profile's Skills view)
+            .. ',skills1'
             -- (2026-12-10, recruits stage 1) recruits = !recruit and the rec| / recend| lines (squad_recruits.lua; servermenu 1.69)
             .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil) and ',recruits' or '')
             -- (2026-12-10, recruits: merits) recmerits = !recruit merits | merit and the recm| / recmi| / recmend| lines
@@ -7960,8 +8025,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-12-11, Squadmates V2 piece 3) bodymode = the Classic / New switch: !recruit body and the body| line
             .. ((xi.recruits ~= nil and xi.recruits.bodyMode ~= nil) and ',bodymode' or '')
             -- (2026-12-13) panelpage = !squad panel <slots> and the page| line; presets1 = !squad preset and the preset| lines
-            -- (servermenu 1.75; with every word this line is 98 bytes of at most 150)
-            .. ',panelpage,presets1')
+            -- (servermenu 1.75) paneldiff = !squad panel <slots | all> k<id> (servermenu 1.78; with every word this line is 108
+            -- bytes of at most 150)
+            .. ',panelpage,presets1' .. (xi.squad.panelDiff ~= nil and ',paneldiff' or '')
+            -- (2026-12-14) gearsave1 = !squad gearsave and the gsv| / gsr| / gso| lines (servermenu 1.80: the Gear view's
+            -- Save; 118 bytes with every word)
+            .. (xi.squad.gearSave ~= nil and ',gearsave1' or '')
+            -- (2026-12-14, stage 4) gearsets1 = !squad gearset and the gst| / gsf| / gste| lines (servermenu 1.81: the Gear
+            -- sets tab); only with the map server that keeps the sets (128 bytes with every word)
+            .. ((xi.squad.gearSave ~= nil and rawget(_G, 'SquadGearSetEngine') ~= nil) and ',gearsets1' or ''))
         pcall(function()
             require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
         end)
@@ -8045,6 +8117,78 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
             say(player, string.format('squadexp:%d|%s|%d|%s|%d|%d|%d|%d', tonumber(mate.slot) or 0, jobNames[mate.mjob] or '???', main,
                 sub ~= 0 and jobNames[sub] or '-', subLevel, own, tonumber(info.exp) or 0, need))
+            return
+        end
+
+        -- (2026-12-14) `!squad sheet <slot> skills`: the mate's combat and magic skills, for the Profile's Skills view
+        -- (servermenu 1.80, cap3 skills1), in three lines instead of the whole sheet:
+        --   squadskills:<slot>|<called 1/0>|<main level>|<sub level>|<group c, d or m>|<skill id>.<value>.<cap>,...
+        --   squadskills:<slot>|end
+        -- cap = the job's skill cap at its level (the main job's, else the support job's: trustutils.cpp does the same);
+        -- value = the mate's own skill, gear included (getSkillLevel), while it is called. A mate that is not called
+        -- reports its cap (times ALTER_EGO_SKILL_MULTIPLIER, what a Classic mate gets when called); the menu shows only
+        -- the cap then, since a New mate (a character) has skills of its own that rise as it fights.
+        -- c = weapons and ranged, d = Guard, Evasion, Shield, Parrying, m = magic and instruments. Skills with no cap and
+        -- no value are left out.
+        if arg2 ~= nil and tostring(arg2):lower() == 'skills' then
+            local slot   = tonumber(mate.slot) or 0
+            local mult   = tonumber(xi.settings and xi.settings.map and xi.settings.map.ALTER_EGO_SKILL_MULTIPLIER) or 1
+            local sk     = xi.skill
+            local groups = {
+                { 'c', { sk.HAND_TO_HAND, sk.DAGGER, sk.SWORD, sk.GREAT_SWORD, sk.AXE, sk.GREAT_AXE, sk.SCYTHE, sk.POLEARM,
+                    sk.KATANA, sk.GREAT_KATANA, sk.CLUB, sk.STAFF, sk.ARCHERY, sk.MARKSMANSHIP, sk.THROWING } },
+                { 'd', { sk.GUARD, sk.EVASION, sk.SHIELD, sk.PARRY } },
+                { 'm', { sk.DIVINE_MAGIC, sk.HEALING_MAGIC, sk.ENHANCING_MAGIC, sk.ENFEEBLING_MAGIC, sk.ELEMENTAL_MAGIC,
+                    sk.DARK_MAGIC, sk.SUMMONING_MAGIC, sk.NINJUTSU, sk.SINGING, sk.STRING_INSTRUMENT, sk.WIND_INSTRUMENT,
+                    sk.BLUE_MAGIC, sk.GEOMANCY, sk.HANDBELL } },
+            }
+            local function maxSkill(level, job, skill)
+                if job == nil or job == 0 or level == nil or level < 1 then
+                    return 0
+                end
+
+                local okM, value = pcall(player.getMaxSkillLevel, player, level, job, skill)
+                return okM and (tonumber(value) or 0) or 0
+            end
+
+            local subJob = (sub ~= 0 and subLevel > 0) and sub or 0
+            for _, group in ipairs(groups) do
+                local parts = {}
+                for _, skill in ipairs(group[2]) do
+                    local mainCap = maxSkill(main, mate.mjob, skill)
+                    local cap     = mainCap ~= 0 and mainCap or maxSkill(subLevel, subJob, skill)
+                    local value
+                    if live ~= nil then
+                        local okS, v = pcall(live.getSkillLevel, live, skill)
+                        value = okS and (tonumber(v) or 0) or 0
+                    else
+                        value = math.floor(cap * mult)
+                    end
+
+                    if cap > 0 or value > 0 then
+                        parts[#parts + 1] = string.format('%d.%d.%d', skill, value, cap)
+                    end
+                end
+
+                -- (2026-12-14, wildthing's review) a chat line holds 150 bytes (GP_SERV_COMMAND_CHAT_STD Mes[150]) and
+                -- the rest is cut without a word: a group goes over as many lines as it needs (140 at most, as in
+                -- squad_meals.lua), and the menu adds each line's skills to its group
+                local head = string.format('squadskills:%d|%d|%d|%d|%s|', slot, live ~= nil and 1 or 0, main, subLevel, group[1])
+                local line = head
+                for _, part in ipairs(parts) do
+                    local longer = line == head and (head .. part) or (line .. ',' .. part)
+                    if #longer > 140 and line ~= head then
+                        say(player, line)
+                        longer = head .. part
+                    end
+                    line = longer
+                end
+                if line ~= head then
+                    say(player, line)
+                end
+            end
+
+            say(player, string.format('squadskills:%d|end', slot))
             return
         end
 
@@ -8139,6 +8283,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     say(player, string.format('squadsheet:note|Saved %s %s is not worn now (it plays at level %d).', equipSlotNames[slot],
                         clean(info.valid and info.name or want), live:getMainLvl()))
                 end
+            end
+
+            -- (2026-12-15) gear scaling on: what it wears above the level it plays at counts for less
+            local okL, own = pcall(live.getJobLevel, live, live:getMainJob())
+            local map = xi.settings and xi.settings.map
+            if type(map) == 'table' and map.DISABLE_GEAR_SCALING == false and okL and (tonumber(own) or 0) > live:getMainLvl() then
+                say(player, string.format('squadsheet:note|It plays at level %d: gear above that level is scaled down to it (its weapon skill and similar powers do not work).',
+                    live:getMainLvl()))
             end
         end
 
@@ -8240,10 +8392,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = 0, mjob = job, sjob = 0, template = 0 })
+        -- (2026-12-15, Discord Mechachu) a new mate is of its player's nation, not always San d'Oria (0)
+        local nation = tonumber(player:getNation()) or 0
+        local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = nation, mjob = job, sjob = 0, template = 0 })
         SetSquadJob(id, job, clampLevel(level), 0)
         if rawget(_G, 'SquadMateUid') ~= nil then pcall(SquadMateUid, id) end -- (2026-12-11, V2) its permanent id, now
-        chatNewMate(name, 1, jobNames[job], clampLevel(level), "San d'Oria")
+        chatNewMate(name, 1, jobNames[job], clampLevel(level), ({ [0] = "San d'Oria", [1] = 'Bastok', [2] = 'Windurst' })[nation] or "San d'Oria")
         say(player, string.format('Created %s in slot %d. Use !squad call %d to bring them out.', name, slot, slot))
         return
     end
@@ -9201,7 +9355,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local wanted = string.lower(arg1 or '')
         -- (2026-11-22) with "Squad gets all gear" on the choice is from everything their jobs can wear, and the lines say so
         local allGear = squadAllGear()
-        local fromWhat = allGear and 'the best gear their jobs and levels can wear ("Squad gets all gear" is on)' or 'the best gear you have given them'
+        local fromWhat = allGear and 'the best gear their jobs and levels can wear (Squad gear: All gear)' or 'the best gear you have given them'
         local noPool = allGear and type(GetSquadGearPool) ~= 'function'
             and ' This server build cannot list all gear yet (update or rebuild it), so only the gear you gave was looked at.' or ''
         if wanted == 'on' or wanted == '1' then
@@ -9823,6 +9977,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         SetSquadEquip(mate.id, mate.mjob, slotIndex, 0)
         say(player, string.format('%s took off the %s item. Dismiss and call them again to apply.', mate.name, equipSlotNames[slotIndex]))
         return
+    elseif action == 'gearsave' then
+        -- (2026-12-14) the Gear view's Save: the whole outfit (or look) in one line, checked as it will be
+        -- (squad_gearsave.lua; servermenu 1.80, capability gearsave1)
+        require('modules/custom/lua/squad_gearsave').command(player, mate, arg2, xi.squad.gearSave)
+        return
+    elseif action == 'gearset' then
+        -- (2026-12-14, gear swaps stage 4) the Gear sets tab: the player's named gear sets of the mate's job
+        -- (squad_gearset_ui.lua; servermenu 1.81, capability gearsets1)
+        require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave)
+        return
     elseif action == 'gear' then
         local worn = mate.equip[mate.mjob] or {}
         say(player, string.format('%s - %s gear:', mate.name, jobNames[mate.mjob]))
@@ -10323,12 +10487,47 @@ do
     end
 end
 
+-- (2026-12-13) what each rule of a member's Rule Set is doing now, for the Gambits editor (squad_rule_notes.lua)
+do
+    local okN, ruleNotes = pcall(require, 'modules/custom/lua/squad_rule_notes')
+    xi.squad.ruleNotes = okN and type(ruleNotes) == 'table' and ruleNotes or nil
+    if not xi.squad.ruleNotes then
+        print('[squad] could not load squad_rule_notes.lua - the Gambits editor shows no status on the rules: ' .. tostring(ruleNotes))
+    end
+end
+
+-- (2026-12-13) !squad panel <slots | all> k<id>: the menu says which answer it still holds and gets what changed since
+-- (squad_panel_diff.lua). Here, not in the command function: that one is at Lua's limit of outside names.
+do
+    local okD, panelDiff = pcall(require, 'modules/custom/lua/squad_panel_diff')
+    if okD and type(panelDiff) == 'table' then
+        xi.squad.panelDiff = panelDiff
+        local run = commandObj.onTrigger
+        commandObj.onTrigger = function(player, action, arg1, arg2, ...)
+            local holds = string.lower(tostring(action or '')) == 'panel' and panelDiff.holds(arg2) or nil
+            if holds == nil then
+                return run(player, action, arg1, arg2, ...)
+            end
+
+            panelDiff.answer(player, arg1, holds, function()
+                run(player, action, arg1)
+            end)
+        end
+    else
+        print('[squad] could not load squad_panel_diff.lua - the Squads menu gets the whole answer each time: ' .. tostring(panelDiff))
+    end
+end
+
 xi.module.registerCommand('squad', commandObj)
 
 -- (2026-12-13) !squad for another file: squad_presets.lua calls, dismisses and changes mates by the same rules as you do
 xi.squad.command = function(player, ...)
     return commandObj.onTrigger(player, ...)
 end
+
+-- (2026-12-14) !squad gearsave (squad_gearsave.lua): this file's own helpers, handed over as one table (no new local here)
+xi.squad.gearSave = { say = say, levelsFor = levelsFor, hasBit = hasBit, jobNames = jobNames, slotNames = equipSlotNames,
+    requireUnlock = REQUIRE_UNLOCK, mateBody = mateBody }
 
 -- (2026-12-13) !squad panel <slots>: -> the slots asked for that are yours ("3,1,12"; nil = no page: all of them), and those
 -- mates: { list = in squad order, has = { [slot] = true } }
@@ -10550,10 +10749,10 @@ local function addGambit(mob, target, condition, action, retry)
     end
     -- SQUAD_SEAM v2 end sr_gambit
     if retry ~= nil then
-        mob:addGambit(target, condition, action, retry)
-    else
-        mob:addGambit(target, condition, action)
+        return mob:addGambit(target, condition, action, retry)
     end
+
+    return mob:addGambit(target, condition, action)
 end
 
 -- Adds a job ability gambit if the mate's level for that job allows it
@@ -10929,6 +11128,18 @@ local function ruleCondition(spec, isSub)
         return { id, typeId }
     end
 
+    -- (2026-12-13) ENEMY_NAMED / NOT_ENEMY_NAMED / ENEMY_MOVE name a monster or its move: the engine wants the name's number
+    if spec[1] == 'ENEMY_NAMED' or spec[1] == 'NOT_ENEMY_NAMED' or spec[1] == 'ENEMY_MOVE' then
+        local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local hash = okR and type(R) == 'table' and R.hateNameReady and R.hateNameReady() and R.nameHash(spec[2]) or nil
+        if hash == nil then
+            print(string.format('[squad] %s needs a name and the updated map server - rule skipped', spec[1]))
+            return nil
+        end
+
+        return { id, hash }
+    end
+
     -- (2026-12-10, the owner) UNDER_TWO_HOUR names one 2-hour or ANY (none given = ANY): the engine wants its effect id, 0 = any
     if spec[1] == 'UNDER_TWO_HOUR' then
         local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
@@ -11191,17 +11402,24 @@ local function applyRules(mob, rules, isSub)
                 local list = (okRs and type(Rs) == 'table' and Rs.condList) and Rs.condList(rule) or { rule.cond, rule.cond2 }
                 local parts, broken = {}, (#list == 0)
                 local orGroup = nil -- (2026-12-01: and / or) the "or" group the conditions just built belong to
-                for _, spec in ipairs(list) do
+                local condOf = {}   -- (2026-12-13) which condition each part begins with (squad_rule_notes.lua)
+                for specIndex, spec in ipairs(list) do
                     local c = ruleCondition(spec, isSub)
                     if c == nil then
                         broken = true
                     else
-                        if type(spec) == 'table' and spec.of ~= nil and spec.of ~= 'TARGET' then
+                        -- (2026-12-14) a skillchain condition of a rule on the mate itself is about its enemy (R.subjectFor)
+                        local of = type(spec) == 'table' and spec.of or nil
+                        if okRs and type(Rs) == 'table' and Rs.subjectFor ~= nil then
+                            of = Rs.subjectFor(rule, spec)
+                        end
+
+                        if of ~= nil and of ~= 'TARGET' then
                             if not (okRs and Rs.subjectReady and Rs.subjectReady()) then
                                 print('[squad] a condition about SELF or ENEMY needs the updated map server - rule skipped')
                                 broken = true
                             else
-                                c = { Rs.subjectId(c[1], spec.of), c[2] }
+                                c = { Rs.subjectId(c[1], of), c[2] }
                             end
                         end
 
@@ -11222,6 +11440,7 @@ local function applyRules(mob, rules, isSub)
                         else
                             orGroup = nil
                             parts[#parts + 1] = c
+                            condOf[#parts] = specIndex
                         end
                     end
                 end
@@ -11266,7 +11485,15 @@ local function applyRules(mob, rules, isSub)
                 end
 
                 if target ~= nil then
-                    addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
+                    local id = addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
+                    -- (2026-12-14, gear swaps stage 3) gs = the gear set a squad mate's body wears for this rule's action
+                    if rule.gs ~= nil and id ~= nil and rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
+                        pcall(xi.v2.gearswap.rule, mob, id, rule.gs)
+                    end
+                    if xi.squad.ruleNotes ~= nil and okRs then
+                        xi.squad.ruleNotes.add(mob, rule, id, condOf, Rs.rowOf)
+                    end
+
                     -- (2026-11-30) the set has Blood Pact rules: they replace the Summoner section's fight rules and the
                     -- built-in Rage / Ward choice of this mate (squad_summoner.lua plan)
                     if condition ~= nil and type(rule.action) == 'table' and rule.action[1] == 'pact' and ai.r.PACT ~= nil
@@ -11373,6 +11600,10 @@ local function squadSpawn(mob)
     -- The built-in lists below run only when there is no Stock set either (squad_default_sets.lua or the module missing).
     local okRs, rulesets = pcall(require, 'modules/custom/lua/squad_rulesets')
     local customSet = okRs and type(rulesets) == 'table' and rulesets.forMob(mob) or nil
+    if xi.squad.ruleNotes ~= nil then
+        xi.squad.ruleNotes.start(mob, customSet) -- (2026-12-13) the status of each rule in the Gambits editor
+    end
+
     mob:setLocalVar('SQUAD_WAKE_RULES', 0) -- (F18) counted again by applyRules; the default job rules have none
     mob:setLocalVar('SQUAD_PACT_RULES', 0) -- (2026-11-30) Blood Pact rules of the set, counted by applyRules
     mob:setLocalVar('SQUAD_PET_RULES', 0)  -- (Gambits-only plan, phase 2c) pet commands of the set, counted by applyRules
@@ -11419,6 +11650,12 @@ local function squadSpawn(mob)
             m:setLocalVar('SQUAD_ITEM_USED', 0)
         end
     end)
+    -- (2026-12-14, gear swaps stage 3) a squad mate's body: the gear sets its Rule Set names for Fighting, Idle and Resting
+    -- (set.gear; none for a Stock set), and its rules' own sets are counted afresh (modules/custom/v2/gearswap.lua)
+    if rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
+        pcall(xi.v2.gearswap.rules, mob, customSet ~= nil and customSet.gear or nil)
+    end
+
     if customSet ~= nil then
         profileLevel = mob:getMainLvl()
         applyRules(mob, customSet.rules, false)
@@ -11681,15 +11918,16 @@ end)
 local warnedProxy = false
 
 -- Your character as the exp calculation sees it for a mate: everything is yours, except that the Dedication (ring) effect is
--- a copy whose cap never runs out and which is never removed.
-local function memberForMate(master, ringPower)
+-- a copy which is never used up or removed. (2026-12-13, Discord Leith Valkyrian) ringLeft: the bonus that was left in the
+-- ring before this kill. On the kill that ends it a mate gets no more from it than you could.
+local function memberForMate(master, ringPower, ringLeft)
     local fakeDedication = nil
     if ringPower ~= nil then
         local power = ringPower
         fakeDedication =
         {
             getPower    = function() return power end,
-            getSubPower = function() return 1000000000 end,
+            getSubPower = function() return ringLeft or 1000000000 end,
             setSubPower = function() end,
         }
     end
@@ -11727,7 +11965,7 @@ local function memberForMate(master, ringPower)
 end
 
 local function calcForMate(calc, master, mob, mateData)
-    local ok, result = pcall(calc, memberForMate(master, mateData.ringPower), mob, mateData)
+    local ok, result = pcall(calc, memberForMate(master, mateData.ringPower, mateData.ringLeft), mob, mateData)
     if ok then
         return result
     end
@@ -12192,6 +12430,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
     -- read before your own share uses the ring up, so the mates still get it on the kill that ends it
     local ring = member:getStatusEffect(xi.effect.DEDICATION)
     shared.ringPower = ring and ring:getPower() or nil
+    shared.ringLeft  = ring and ring:getSubPower() or nil
     for _, entry in ipairs(sharing) do
         local level = entry.mate:getMainLvl()
         if splitting and level > (shared.highestMemberLevel or 0) then
@@ -12355,14 +12594,23 @@ end
 -- (2026-12-12) a character on its way out to a monster nobody fights yet: must it give the pull up? Asked every second. 'far':
 -- it strayed past the pull range (a ledge, a wall, a long way round), that monster is left alone for two minutes. 'help': a
 -- monster came for the party at camp since it left (foesBase: the one of an early pull does not count). Both are campTick's
--- rules for a Trust puller. nil: carry on.
-xi.squad.campPullStop = function(player, puller, mob)
+-- rules for a Trust puller. nil: carry on. stuck (2026-12-13): it stands still on its way there (bots.lua pullStill): as 'far'.
+xi.squad.campPullStop = function(player, puller, mob, stuck)
     local c, now = camps[player:getID()], os.time()
     if c == nil or mob:isEngaged() then
         return nil
     end
 
     local away = campDistance(c, puller:getPos())
+    if stuck then
+        c.skip = c.skip or {}
+        c.skip[mob:getID()] = now + 120
+        c.state, c.targetEnt, c.nextPull = 'idle', nil, now + 3
+        campSay(player, puller, 'cant get to it, trying another one')
+        print(string.format('[squad] pull: %s still stands still, %.0f yalms from camp; %s is left alone for 2 minutes', puller:getName(), away, mob:getName()))
+        return 'stuck'
+    end
+
     if away > campRange(player) + 25 then
         c.skip = c.skip or {}
         c.skip[mob:getID()] = now + 120

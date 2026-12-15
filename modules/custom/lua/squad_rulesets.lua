@@ -93,7 +93,8 @@ R.SUBJECT_STEP = 0x1000
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
                   PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, ENEMY_ECOSYSTEM = true,
                   OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true, SC_PARTNER_READY = true,
-                  NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true }
+                  NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true,
+                  HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
 
 -- (Gambits-only plan, phase 2c / 2b) true when xi_map has the pet rows (squad.cpp registers SquadPetRuleEngine) / the weapon
 -- skill rows (SquadWsRuleEngine)
@@ -316,6 +317,7 @@ function R.expandRules(rules)
                     copy[k] = v
                 end
 
+                copy._row = rule -- (which row it is a part of, for the editor's status: squad_rule_notes.lua)
                 local conds = {}
                 for _, c in ipairs(R.condList(rule)) do
                     conds[#conds + 1] = c
@@ -328,6 +330,7 @@ function R.expandRules(rules)
                 copy.cond, copy.cond2, copy.conds, copy.action = nil, nil, conds, action
                 if action[1] == 'ja' then
                     copy.retry = nil -- (the rule's wait is the weapon skill's; the abilities have their recast)
+                    copy.gs = nil    -- (2026-12-14, gear swaps) the rule's gear set is the weapon skill's
                 end
 
                 out[#out + 1] = copy
@@ -426,6 +429,33 @@ function R.subjectId(id, of)
     return id + (R.SUBJECTS[of or 'TARGET'] or 0) * R.SUBJECT_STEP
 end
 
+-- (2026-12-14, Discord Jaymz: his "Self: TP >= 1000 + Skillchain open" never ran) a skillchain lies on the enemy, never on the mate:
+-- in a rule on the mate itself such a condition that names nobody is read on the mate's enemy. "No skillchain" was always true
+-- there; in a rule that also runs out of combat it stays so, as there is no enemy to ask. Returns the subject to use (nil = the
+-- rule's target). The saved rule is not changed.
+R.CHAIN_CONDS = { SC_AVAILABLE = true, NOT_SC_AVAILABLE = true, MB_AVAILABLE = true, LUNGE_MB_AVAILABLE = true }
+function R.subjectFor(rule, cond)
+    local of = type(cond) == 'table' and cond.of or nil
+    if (of ~= nil and of ~= 'TARGET') or type(cond) ~= 'table' or not R.CHAIN_CONDS[cond[1]] or not R.subjectReady()
+        or (rule.target ~= 'SELF' and rule.target ~= 'TRIGGER_SELF_ACTION_TARGET') then
+        return of
+    end
+
+    if cond[1] == 'NOT_SC_AVAILABLE' then
+        if rule.ooc == true then
+            return of
+        end
+
+        for _, c in ipairs(R.condList(rule)) do
+            if type(c) == 'table' and c[1] == 'OUT_OF_COMBAT' then
+                return of
+            end
+        end
+    end
+
+    return 'ENEMY'
+end
+
 -- The argument each condition takes, as gambits_container.cpp CheckTrigger reads it (condition_arg is a uint32, so a
 -- negative number would wrap around; the TP and HP checks cast it to int16):
 --   'none'                 the engine ignores the argument (it must be left out)
@@ -520,7 +550,45 @@ R.CONDITIONS =
     -- from its family's data; many families have none, then both are false. R.suggestReady
     -- (2026-12-10, the owner) which 2-hour: { 'UNDER_TWO_HOUR', 'CHAINSPELL' } or 'ANY' (R.TWO_HOUR_TYPES; none given = ANY)
     UNDER_TWO_HOUR = 'twohour', WEAK_TO = 'dmgtype', RESISTS_TO = 'dmgtype',
+    -- (2026-12-13) the mate's own hate on its enemy in percent of the highest there (100 = it has the most): "my hate is below
+    -- 80% -> Thunder III". The enemy's name / the move it is readying or using, written plainly (R.plainName): { 'ENEMY_NAMED',
+    -- 'MAAT' }, { 'ENEMY_MOVE', 'HUNDRED_FISTS' }. The enemy as for ENEMY_FAMILY, so a rule for yourself can ask. R.hateNameReady
+    HATE_LT = { 1, 100 }, HATE_GTE = { 1, 100 },
+    ENEMY_NAMED = 'name', NOT_ENEMY_NAMED = 'name', ENEMY_MOVE = 'name',
 }
+
+R.HATENAME_NAMES = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
+R.MAX_NAME = 40
+-- true when xi_map has them (squad.cpp registers SquadHateNameEngine)
+function R.hateNameReady()
+    return type(rawget(_G, 'SquadHateNameEngine')) == 'function'
+end
+
+-- "Selh'teus" -> "SELHTEUS", "Goblin Thug" -> "GOBLIN_THUG": capitals and digits, every run of other characters one "_",
+-- apostrophes left out
+function R.plainName(text)
+    local plain = string.upper(tostring(text or '')):gsub("'", ''):gsub('[^A-Z0-9]+', '_'):gsub('^_', ''):gsub('_$', '')
+    return plain
+end
+
+-- a name as Rule Sets keep it (already plain, with a letter in it: the wire reads digits alone as a number)
+function R.isPlainName(text)
+    return type(text) == 'string' and text ~= '' and #text <= R.MAX_NAME and string.match(text, '[A-Z]') ~= nil and R.plainName(text) == text
+end
+
+-- the engine's number for a name (squad_enemy_name.h HashName: change both or neither), or nil
+function R.nameHash(text)
+    if not R.isPlainName(text) then
+        return nil
+    end
+
+    local hash = 7
+    for i = 1, #text do
+        hash = (hash * 31 + string.byte(text, i)) % 2147483647
+    end
+
+    return hash
+end
 
 -- (2026-12-10) the 2-hours of UNDER_TWO_HOUR, as their effect ids (squad_weakness.h TwoHourEffects); ANY = 0 = any of them
 R.TWO_HOUR_TYPES = { ANY = 0, MIGHTY_STRIKES = 44, HUNDRED_FISTS = 46, MANAFONT = 47, CHAINSPELL = 48, PERFECT_DODGE = 49,
@@ -955,6 +1023,10 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, 2026-12-10)'
     end
 
+    if R.HATENAME_NAMES[name] and not R.hateNameReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-13)'
+    end
+
     if name == 'SC_PARTNER_READY' and not R.wsReady() then
         return name .. ' needs the updated map server (xi_map, Gambits-only plan: weapon skills)'
     end
@@ -1082,6 +1154,10 @@ local function conditionProblem(cond)
 
         if known('ecosystem', arg.ecosystem) == false then
             return 'unknown ecosystem ' .. arg.ecosystem
+        end
+    elseif spec == 'name' then
+        if not R.isPlainName(arg) then
+            return name .. ' needs a name like ' .. (name == 'ENEMY_MOVE' and 'HUNDRED_FISTS' or 'GOBLIN_THUG')
         end
     elseif spec == 'ja' then
         if not isName(arg) then
@@ -1532,6 +1608,73 @@ function R.ruleProblems(rule)
         out[#out + 1] = 'level must be a whole number, 0-75'
     end
 
+    -- (2026-12-14, gear swaps) gs: the name of the gear set a squad mate's body wears for this rule's action
+    if rule.gs ~= nil then
+        local kind = type(rule.action) == 'table' and rule.action[1] or nil
+        if not R.gearSetName(rule.gs) then
+            out[#out + 1] = 'gs must be the name of a gear set (letters, digits, spaces, at most 16)'
+        elseif not R.GEAR_SET_ACTIONS[kind or ''] then
+            out[#out + 1] = 'a gear set goes with a spell, a song, a weapon skill, a job ability or a ranged attack'
+        end
+    end
+
+    return out
+end
+
+-- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not Blood Pacts, pet commands or items: later)
+R.GEAR_SET_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
+    curefit = true, cleanse = true, erase = true, ws = true, sata = true, ja = true, ranged = true, shot = true }
+
+-- is this a gear set's name as squad_gearsets.lua keeps it?
+function R.gearSetName(name)
+    if type(name) ~= 'string' then
+        return false
+    end
+
+    local ok, G = pcall(require, 'modules/custom/lua/squad_gearsets')
+    if ok and type(G) == 'table' and type(G.cleanName) == 'function' then
+        return G.cleanName(name) == name
+    end
+
+    return name ~= '' and #name <= 16 and not name:find('[^%w %-%.]')
+end
+
+-- (2026-12-14, gear swaps) a gear set of this job (its id) got another name: the Rule Sets that name it follow
+-- (squad_rulesets_store.lua St.renameGearSet). -> how many places changed | nil, why
+function R.renameGearSet(_, jobId, old, new)
+    local job = nil
+    for name, id in pairs(R.JOB_IDS) do
+        if id == jobId then
+            job = name
+        end
+    end
+
+    local ok, St = pcall(require, 'modules/custom/lua/squad_rulesets_store')
+    if job == nil or not ok or type(St) ~= 'table' or type(St.renameGearSet) ~= 'function' then
+        return nil, 'the Rule Sets could not be reached'
+    end
+
+    return St.renameGearSet(job, old, new)
+end
+
+-- (2026-12-14, gear swaps) set.gear: the gear sets for the body's modes, { fight = NAME, idle = NAME, rest = NAME }, each optional
+R.GEAR_MODES = { fight = true, idle = true, rest = true }
+function R.gearProblems(gear)
+    local out = {}
+    if gear == nil then
+        return out
+    elseif type(gear) ~= 'table' then
+        return { 'gear must be { fight = NAME, idle = NAME, rest = NAME }' }
+    end
+
+    for mode, name in pairs(gear) do
+        if not R.GEAR_MODES[mode] then
+            out[#out + 1] = 'gear: unknown mode ' .. tostring(mode) .. ' (fight, idle or rest)'
+        elseif not R.gearSetName(name) then
+            out[#out + 1] = 'gear.' .. mode .. ' must be the name of a gear set'
+        end
+    end
+
     return out
 end
 
@@ -1564,6 +1707,10 @@ function R.setProblems(set)
 
     if set.readonly ~= nil and type(set.readonly) ~= 'boolean' then
         out[#out + 1] = 'readonly must be true or false'
+    end
+
+    for _, problem in ipairs(R.gearProblems(set.gear)) do -- (2026-12-14, gear swaps)
+        out[#out + 1] = problem
     end
 
 
@@ -1824,9 +1971,15 @@ function R.unusableReason(rule, m)
 end
 
 -- The rules of a set this mate can use now: usable, dropped ({ index, reason })
+-- (2026-12-13) R.rowOf[rule] = its row in the set (squad_rule_notes.lua: the rules left out are gone from the list after this)
+R.rowOf = setmetatable({}, { __mode = 'k' })
 function R.usableRules(set, m)
     local usable, dropped = {}, {}
     for i, rule in ipairs(set.rules) do
+        if type(rule) == 'table' then
+            R.rowOf[rule] = i
+        end
+
         local reason = R.unusableReason(rule, m)
         if reason == nil then
             usable[#usable + 1] = rule
@@ -2094,6 +2247,7 @@ function R.stockFor(m)
     end
 
     local usable, dropped = R.usableRules(stock, m)
+    stock.total = #stock.rules
     stock.rules = usable
     return stock, #dropped
 end
@@ -2170,6 +2324,7 @@ function R.forMob(mob)
         copy[k] = v
     end
 
+    copy.total = #set.rules
     copy.rules = usable
     return copy
 end

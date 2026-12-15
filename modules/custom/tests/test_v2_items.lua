@@ -41,6 +41,9 @@ local ITEMS = {
     [16535] = { 'bronze_sword', 0, WEAPON, 0 },
     [4609]  = { 'scroll_of_cure', CAN_USE + SCROLL, USABLE, 1 },
     [4112]  = { 'potion', CAN_USE, USABLE, 1 },
+    [5264]  = { 'bottle_of_yellow_liquid', CAN_USE + RARE, USABLE, 4 },  -- (2026-12-15) food effect, used on a Mammet
+    [4541]  = { 'bottle_of_goblin_drink', CAN_USE, USABLE, 1 },           -- a food without addMod (MP while resting)
+    [4153]  = { 'bottle_of_antacid', CAN_USE, USABLE, 1 },               -- takes food off
 }
 
 GetReadOnlyItem = function(id)
@@ -122,6 +125,9 @@ check(IT.why(4202) == nil, 'Daedalus Wing (Ex, gives TP): yes (it is no warp)')
 check(IT.why(4112) == nil, 'Potion: yes')
 check(IT.why(4181) == 'movesaway', 'Scroll of Instant Warp: no (it moves the user away)')
 check(IT.why(4495) == 'food', 'a food: no (the food menu)')
+check(IT.why(5264) ~= 'food', 'Bottle of Yellow Liquid (food effect, used on an enemy): no food (Discord Jaymz)')
+check(IT.why(4541) == 'food', 'Goblin Drink (no stats, MP while resting): a food')
+check(IT.why(4153) ~= 'food', 'Antacid (takes food off): no food')
 check(IT.why(16535) == 'gear', 'a sword: no (gear)')
 check(IT.why(4609) == 'scroll', 'a spell scroll: no (learned)')
 check(IT.why(99999) == 'unknown', 'no such item: no')
@@ -194,6 +200,24 @@ local stray = character(OTHER_BOT, 'Stray')
 stray.bag[4151] = 1
 xi.bots.onGift(stray, { from = OWNER, items = { { id = 4151, qty = 1 } } })
 check(stray.bag[4151] == 1 and not IT.unlocked(owner, 4151), 'a bot that is no squad mate: nothing unlocked, nothing taken')
+
+print('== the Supplies perk off: an item given to it stays in its bag')
+local supplies = false
+xi.v2.member.perk = function(_, name) return name == 'supplies' and supplies end
+IT.forget(owner, 4112)
+body.bag[4112] = 3
+local gift = { from = OWNER, items = { { id = 4112, qty = 3 } } }
+xi.bots.onGift(body, gift)
+check(body.bag[4112] == 3 and not IT.unlocked(owner, 4112), 'Potion: all 3 stay, nothing is used up for an unlock it could not use')
+check(#gifts > 0 and gifts[#gifts].info.items[1].qty == 3, 'and the bots module records all 3 as given')
+IT.forget(owner, 4202)
+check(SquadItemMayTradeEx(OWNER, BODY, 4202) == false, 'an Ex item is not handed over (there is no unlock to buy with it)')
+supplies = true
+check(SquadItemMayTradeEx(OWNER, BODY, 4202) == true, 'the perk on: it may be traded')
+xi.bots.onGift(body, { from = OWNER, items = { { id = 4112, qty = 3 } } })
+check(body.bag[4112] == 2 and IT.unlocked(owner, 4112), 'the perk on: the first unlocks and is used up, as before')
+IT.offer(owner, owner, 4202, function() return true end)
+xi.v2.member.perk = nil
 
 -- ---------------------------------------------------------------- the rule names (squad_item_rule.lua)
 print('== a Use item rule may name an unlocked kind of item')
@@ -501,6 +525,70 @@ do
     xi.bots.onGift(body, { from = 'Wild', items = { { id = SWORD, qty = 1 } } })
     check(body.bag[SWORD] == 1 and not unlocks[SWORD], '... and it stays there')
     check(SquadItemMayTradeEx(OWNER, BODY, EXGEAR) == false, '... Ex gear by the Bag window, as before')
+end
+
+-- ---------------------------------------------------------------- food and scrolls given to the body (Discord Zerikferil)
+print('== food and a spell scroll given to a squad mate\'s body: Classic\'s rules')
+do
+    local FOOD, SCROLL_ID = 4495, 4609
+    local level3, perks, teaches, asked = false, {}, true, 0
+    package.loaded['modules/custom/lua/squad_bags'] = { worldOn = function() return level3 end, mode = function() return level3 end }
+    xi.v2.member = {
+        cardOf = function(e)
+            if (type(e) == 'number' and e or e:getID()) == BODY then return 7, OWNER end
+        end,
+        perk = function(_, name) return perks[name] ~= false end,
+    }
+    squadLearnScroll = function(forWhom, tell, id, take)
+        asked = asked + 1
+        if not teaches then
+            tell('already knows')
+            return true
+        end
+
+        tell('Your squad learns it.')
+        return forWhom == owner and id == SCROLL_ID and take()
+    end
+    package.loaded['modules/custom/lua/squad_food'] = { foods = { { id = FOOD, name = 'Bubble Chocolate', price = 100, duration = 1800, mods = {} } } }
+    package.loaded['modules/custom/lua/squad_meals'] = nil
+    local meals = assert(loadfile(ROOT .. '/modules/custom/lua/squad_meals.lua'))()
+    package.loaded['modules/custom/lua/squad_meals'] = meals
+
+    local function give(id, qty, from)
+        owner.said, friend.said = {}, {}
+        body.bag[id] = qty
+        local info = { from = from or 'Wild', items = { { id = id, qty = qty } } }
+        xi.bots.onGift(body, info)
+        return info
+    end
+
+    owner:setCharVar(meals.unlockVar(FOOD), 0)
+    local info = give(FOOD, 3, 'Pal')
+    check(owner:getCharVar(meals.unlockVar(FOOD)) ~= 0, 'a food: on the squad\'s food menu')
+    check(body.bag[FOOD] == 2 and info.items[1].qty == 2, 'one is used up, the rest stay with the mate')
+    check(#friend.said > 0, 'the one who gave it is told: ' .. tostring(friend.said[1]))
+    give(FOOD, 1)
+    check(body.bag[FOOD] == 1, 'unlocked already: nothing is used up')
+    owner:setCharVar(meals.unlockVar(FOOD), 0)
+    perks.supplies = false
+    give(FOOD, 1)
+    check(body.bag[FOOD] == 1 and owner:getCharVar(meals.unlockVar(FOOD)) == 0, 'Supplies off: it stays in its bag, to eat')
+    perks.supplies, level3 = nil, true
+    give(FOOD, 1)
+    check(body.bag[FOOD] == 1 and owner:getCharVar(meals.unlockVar(FOOD)) == 0, 'world level 3: it stays in its own bag')
+    level3 = false
+
+    info = give(SCROLL_ID, 1, 'Pal')
+    check(body.bag[SCROLL_ID] == 0 and #info.items == 0 and friend.said[1] == 'Your squad learns it.', 'a spell scroll: the squad learns it, it is used up')
+    teaches = false
+    give(SCROLL_ID, 1)
+    check(body.bag[SCROLL_ID] == 1 and owner.said[1] == 'already knows', 'the squad knows it: told so, nothing used up')
+    perks.spells, asked = false, 0
+    give(SCROLL_ID, 1)
+    check(asked == 0 and body.bag[SCROLL_ID] == 1, 'its spells do not come from the squad: the scroll is its own')
+
+    check(SquadBodyOwnerId(BODY) == OWNER and SquadBodyOwnerId(OTHER_BOT) == 0 and SquadBodyOwnerId(FRIEND) == 0,
+        'whose squad mate a character is, for the Hardcore trade rule')
 end
 
 print(string.format('test_v2_items: %d passed, %d failed', passed, failed))

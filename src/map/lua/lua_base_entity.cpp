@@ -450,7 +450,55 @@ void CLuaBaseEntity::printToPlayer(const std::string& message, const sol::object
 
     if (auto* PChar = static_cast<CCharEntity*>(m_PBaseEntity))
     {
-        PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, messageType, message, name);
+        // XI: Forever Offline (2026-12-14, Hexblood's ticket: Pankration NPC lines cut off mid-word) one chat packet holds
+        // 150 bytes (GP_SERV_COMMAND_CHAT_STD Mes[150]) and the rest used to be cut without a word. A longer message now
+        // goes over several lines, broken at a space (or at the limit when a piece has none). Lines that fit are sent as
+        // before, so the hidden lines add-ons read (all well under the limit) are unchanged.
+        constexpr std::size_t maxLine = 148;
+        // (2026-12-15, Discord Jaymz: with the Profile open, part of a squad mate's stats showed in the chat every 5 s) a line
+        // that only an add-on reads ("squadown:v|...", "squadsheet:stat|...": a lower-case word and a colon at the start)
+        // is never broken: its second part has no prefix, so no add-on hides it. It goes in one packet, as before.
+        const auto addonLine = [&]() -> bool
+        {
+            std::size_t i = 0;
+            while (i < message.size() && ((message[i] >= 'a' && message[i] <= 'z') || (message[i] >= '0' && message[i] <= '9') || message[i] == '_'))
+            {
+                ++i;
+            }
+
+            return i > 0 && message[0] >= 'a' && message[0] <= 'z' && i + 1 < message.size() && message[i] == ':' && message[i + 1] != ' ';
+        };
+        if (message.size() <= maxLine || addonLine())
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, messageType, message, name);
+            return;
+        }
+
+        std::size_t start = 0;
+        while (start < message.size())
+        {
+            while (start < message.size() && message[start] == ' ')
+            {
+                ++start;
+            }
+            if (start >= message.size())
+            {
+                break;
+            }
+
+            std::size_t end = std::min(message.size(), start + maxLine);
+            if (end < message.size())
+            {
+                const std::size_t space = message.rfind(' ', end);
+                if (space != std::string::npos && space > start)
+                {
+                    end = space;
+                }
+            }
+
+            PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, messageType, message.substr(start, end - start), name);
+            start = end;
+        }
     }
 }
 
@@ -5822,7 +5870,41 @@ void CLuaBaseEntity::equipItem(const uint16 itemID, const sol::object& container
         return;
     }
 
-    const uint8 slotId = PChar->getStorage(containerID)->SearchItem(itemID);
+    uint8 slotId = PChar->getStorage(containerID)->SearchItem(itemID);
+    // XI: Forever Offline (2026-12-14, Discord Zerikferil: two Balance Rings, only one went on): the first copy may be worn in
+    // another slot already (ring, earring, the other weapon), and EquipItem refuses that one. A copy that is not worn goes on.
+    if (slotId != ERROR_SLOTID && equipSlot.is<uint8>())
+    {
+        const auto wornIn = [&](const CItem* PCopy) -> int
+        {
+            for (uint8 i = SLOT_MAIN; i <= SLOT_BACK; ++i)
+            {
+                if (PCopy != nullptr && PChar->getEquip(static_cast<SLOTTYPE>(i)) == PCopy)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        };
+
+        const uint8 wanted = equipSlot.as<uint8>();
+        const auto* PWorn  = wanted <= SLOT_BACK ? PChar->getEquip(static_cast<SLOTTYPE>(wanted)) : nullptr;
+        if (PWorn != nullptr && PWorn->getID() == itemID)
+        {
+            return; // (a copy is on in that slot)
+        }
+
+        for (const uint8 copy : PChar->getStorage(containerID)->SearchItems(itemID))
+        {
+            if (wornIn(PChar->getStorage(containerID)->GetItem(copy)) < 0)
+            {
+                slotId = copy;
+                break;
+            }
+        }
+    }
+
     if (slotId != ERROR_SLOTID)
     {
         if (const auto* PItem = dynamic_cast<CItemEquipment*>(PChar->getStorage(containerID)->GetItem(slotId)))
@@ -17062,6 +17144,54 @@ void CLuaBaseEntity::removeAllGambits()
 }
 
 /************************************************************************
+ *  Function: getGambitReports()
+ *  Purpose : XI: Forever Offline (2026-12-13): what each gambit did the last time the engine looked at it, in their order.
+ *            Empty for an entity no gambit engine runs.
+ *  Example : for _, r in ipairs(trust:getGambitReports()) do print(r.id, r.reason) end
+ *  Notes   : id = what addGambit returned; reason, detail = the numbers of gambits_rule_note.h; group = the condition group
+ *            that does not hold (0 = the first; nil = none); checked, used = seconds ago (nil = never); wait = seconds of
+ *            its retry left; target = whom it was last used on. Nothing is checked again by asking.
+ ************************************************************************/
+
+auto CLuaBaseEntity::getGambitReports() -> sol::table
+{
+    auto  table      = lua.create_table();
+    auto* PContainer = gambits::ContainerOf(m_PBaseEntity);
+    if (PContainer == nullptr)
+    {
+        return table;
+    }
+
+    for (const auto& report : PContainer->RuleReports())
+    {
+        auto row      = lua.create_table();
+        row["id"]     = report.identifier;
+        row["reason"] = static_cast<uint8>(report.reason);
+        row["detail"] = static_cast<uint8>(report.detail);
+        row["wait"]   = report.waitSeconds;
+        if (report.group.has_value())
+        {
+            row["group"] = report.group.value();
+        }
+
+        if (report.checkedSeconds.has_value())
+        {
+            row["checked"] = report.checkedSeconds.value();
+        }
+
+        if (report.usedSeconds.has_value())
+        {
+            row["used"]   = report.usedSeconds.value();
+            row["target"] = report.target;
+        }
+
+        table.add(row);
+    }
+
+    return table;
+}
+
+/************************************************************************
  *  Function: setTrustTPSkillSettings(trigger, select, value)
  *  Purpose :
  *  Example : mob:setTrustTPSkillSettings(ai.tp.CLOSER_UNTIL_TP, ai.s.HIGHEST, 1500)
@@ -22188,6 +22318,7 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("addGambit", CLuaBaseEntity::addGambit);
     SOL_REGISTER("removeGambit", CLuaBaseEntity::removeGambit);
     SOL_REGISTER("removeAllGambits", CLuaBaseEntity::removeAllGambits);
+    SOL_REGISTER("getGambitReports", CLuaBaseEntity::getGambitReports);
     SOL_REGISTER("setTrustTPSkillSettings", CLuaBaseEntity::setTrustTPSkillSettings);
     SOL_REGISTER("setGambitsEnabled", CLuaBaseEntity::setGambitsEnabled);
     SOL_REGISTER("getGambitsEnabled", CLuaBaseEntity::getGambitsEnabled);

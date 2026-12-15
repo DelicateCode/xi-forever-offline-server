@@ -752,6 +752,19 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
     else
     {
         b->path.clear(); // crowded corridor: wait, never fall back to an occupied slot
+
+        // (2026-12-13, Discord Jaymz: a puller stood still on its way to a monster) still far from it, the exact spot does not
+        // matter yet: towards the walkable ground nearest to it, by the same strict route. Closer than this, or already at the
+        // distance it fights from (a mage standing far), it waits, as above.
+        constexpr float ApproachFrom = 8.0f;
+        if (nav && distance(PChar->loc.p, target->loc.p) > std::max(ApproachFrom, maxRadius))
+        {
+            if (const auto ground = nav->findClosestValidPoint(target->loc.p))
+            {
+                b->path    = planPath(PChar, *ground);
+                b->pathIdx = 0;
+            }
+        }
     }
 }
 
@@ -863,8 +876,13 @@ void stepMovement(Bot* b, float dt)
         }
     }
 
+    // (2026-12-14, the owner: the puller is slow to start for home) its song has landed: only the animation is left, which moving
+    // cannot cancel (CMagicState::HasMoved is asked when the cast ends). Out on a camp pull (bots.lua holdForPull) it walks then.
+    const bool sungAndPulling = PChar->PAI && PChar->PAI->IsCurrentState<CMagicState>() && PChar->PAI->GetCurrentState()->IsCompleted() &&
+                                PChar->GetLocalVar("GAMBIT_PULLING") > static_cast<uint32>(std::time(nullptr));
+
     // moving cancels a spell, a shot and an item: a bot that is casting (a cure on you, say) stands still until it is done
-    if (PChar->PAI && (PChar->PAI->IsCurrentState<CMagicState>() || PChar->PAI->IsCurrentState<CRangeState>() || PChar->PAI->IsCurrentState<CItemState>()))
+    if (PChar->PAI && ((PChar->PAI->IsCurrentState<CMagicState>() && !sungAndPulling) || PChar->PAI->IsCurrentState<CRangeState>() || PChar->PAI->IsCurrentState<CItemState>()))
     {
         return;
     }
@@ -889,7 +907,7 @@ void stepMovement(Bot* b, float dt)
             if (timer::now() >= b->followRepath)
             {
                 reserveCombatPosition(b, PChar, static_cast<CBattleEntity*>(PTarget));
-                b->followRepath = timer::now() + std::chrono::milliseconds(b->combatReserved ? 1000 : 3000);
+                b->followRepath = timer::now() + std::chrono::milliseconds(b->combatReserved || !b->path.empty() ? 1000 : 3000);
             }
         }
         else if (enhanced && PTarget->objtype == TYPE_PC && !botOf(PTarget->id))

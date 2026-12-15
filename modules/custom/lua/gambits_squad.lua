@@ -30,6 +30,7 @@
 --                                       (check = G.check over every "kind:entry" in order: the addon rejects a catalog
 --                                       with a missing, repeated, reordered, cut or changed line)
 --   chk   <n> <slot> <num>           -> GSQ|n|chk|i|why ... GSQ|n|end|count   (the mate must be out)
+--   rst   <n> <slot>                 -> GSQ|n|rst|row:state:argument:used:target;... GSQ|n|end|count|set|rules|looked
 --   w     <token> <seq> <total> <data>  a save in 1..total parts (see below) -> GSQ|token|ack|seq|total, at the end
 --                                       GSQ|token|ok|num|rev|id  or  GSQ|token|err|code|text
 --   x     <token> <seq> <total> <chunk>  (version 2) the same save as one text stream cut into 1..total chunks at any
@@ -526,8 +527,9 @@ end
 -- "1,PARTY,HPP_LT,50,,,f,CURE,[,LEVEL[,ID]]" -> a M1.1 rule table, or nil + why
 function G.decodeRule(text, index)
     local f = splitPlain(text, ',')
-    if #f < 8 or (#f > 11 and #f ~= 16) then
-        return nil, 'rule ' .. index .. ' has ' .. #f .. ' fields (8 to 11, or 16, expected)'
+    -- (2026-12-14, gear swaps, cap gearset1) a 17th field: the name of the rule's gear set, "_" for a space ("MP_recovery")
+    if #f < 8 or (#f > 11 and #f ~= 16 and #f ~= 17) then
+        return nil, 'rule ' .. index .. ' has ' .. #f .. ' fields (8 to 11, 16 or 17 expected)'
     end
 
     for _, field in ipairs(f) do
@@ -635,7 +637,17 @@ function G.decodeRule(text, index)
 
     -- (version 12) the long form: subjects, conditions 3 and 4, flags. Back to the rule's shape: cond / cond2 when that
     -- still says it all (squad_rulesets.lua R.setConds), else conds.
-    if #f == 16 then
+    if #f == 17 then
+        local okG, Rg = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local name = string.gsub(f[17], '_', ' ')
+        if f[17] == '' or not okG or type(Rg) ~= 'table' or type(Rg.gearSetName) ~= 'function' or not Rg.gearSetName(name) then
+            return nil, 'rule ' .. index .. ': the gear set must be a set\'s name'
+        end
+
+        rule.gs = name
+    end
+
+    if #f == 16 or #f == 17 then
         local list, gap = {}, false
         for _, pair in ipairs({ { 3, 4 }, { 5, 6 }, { 12, 13 }, { 14, 15 } }) do
             local c = condOf(f[pair[1]], f[pair[2]])
@@ -694,7 +706,8 @@ end
 -- exactly (a table argument, a field this version does not know, a fraction, an odd value): the addon then shows the
 -- rule as "?" and keeps it read-only, so nothing is ever lost by an edit.
 local RULE_KEYS = { id = true, on = true, target = true, cond = true, cond2 = true, action = true, retry = true, level = true,
-                    include = true, exclude = true, conds = true, wake = true, ooc = true, early = true } -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
+                    include = true, exclude = true, conds = true, wake = true, ooc = true, early = true, -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
+                    gs = true } -- (2026-12-14, gear swaps: the rule's gear set, the 17th field)
 function G.encodeRule(rule, index)
     if type(rule) ~= 'table' or type(rule.action) ~= 'table' or (type(rule.cond) ~= 'table' and type(rule.conds) ~= 'table') then
         return nil
@@ -862,12 +875,24 @@ function G.encodeRule(rule, index)
 
     local fields = { rule.on == false and '0' or '1', G.joinTarget(rule.target, rule.include, rule.exclude), c1, a1,
                      c2, a2, kind, name or '', retry }
+    -- (2026-12-14, gear swaps) the rule's gear set: always the long form, with the name as a 17th field ("_" for a space)
+    local gearSet = nil
+    if rule.gs ~= nil then
+        if type(rule.gs) ~= 'string' or rule.gs == '' or string.find(rule.gs, '[^%w %-%.]') then
+            return nil
+        end
+
+        gearSet = string.gsub(rule.gs, ' ', '_')
+        long = true
+    end
+
     if long then
         -- (version 12) the long form, always all 16 fields
         fields[10], fields[11] = level, id
         fields[12], fields[13] = conds[3] and conds[3][1] or '', conds[3] and conds[3][2] or ''
         fields[14], fields[15] = conds[4] and conds[4][1] or '', conds[4] and conds[4][2] or ''
         fields[16] = (rule.wake == true and 'w' or '') .. (rule.ooc == true and 'o' or '') .. (rule.early == true and 'e' or '')
+        fields[17] = gearSet
         return table.concat(fields, ',')
     end
 
@@ -1193,6 +1218,12 @@ end
 -- (slot = the bot's character id), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
 local function squadOf(player)
     local list = (GetSquad and GetSquad(player:getID())) or {}
+    -- (2026-12-13, Discord blitz) in your call order, as the Squads menu lists them
+    if xi and xi.squad and type(xi.squad.orderedSquad) == 'function' then
+        local okO, ordered = pcall(xi.squad.orderedSquad, player, list)
+        list = okO and type(ordered) == 'table' and ordered or list
+    end
+
     -- (review #68 S6) members1: gambits_member.lua is loaded; the member list itself is only sent to an editor that asks
     if xi and xi.squad and type(xi.squad.extraMembers) == 'function' then
         local copy = {}
@@ -1240,6 +1271,7 @@ function G.clearChoicesOf(player, set)
 end
 
 local requests = {}
+G.requests = requests -- (2026-12-14: for the tests of single requests)
 
 requests.ping = function(player, w)
     G.reply(player, w[2], 'pong', w[3] or '-', G.now())
@@ -1438,6 +1470,12 @@ function G.capsMore()
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
+-- squad_rule_notes.lua as squad.lua loaded it (it holds what was put in at each call), nil without it or on an older map server
+function G.ruleNotes()
+    local notes = xi and xi.squad and rawget(xi.squad, 'ruleNotes') or nil
+    return type(notes) == 'table' and notes.ready() and notes or nil
+end
+
 -- (Squadmates V2, 2026-12-11) a second caps line: the first one (G.capsMore) is full (REPLY_MAX). The editor reads every
 -- caps line sent before the hello line (squad_editor.lua, 0.4.13).
 function G.capsMore2()
@@ -1473,6 +1511,24 @@ function G.capsMore2()
         words[#words + 1] = 'fallen1'
     end
 
+    -- (2026-12-13) rulestat1: request rst, what each rule of a member out is doing now (squad_rule_notes.lua)
+    if G.ruleNotes() ~= nil then
+        words[#words + 1] = 'rulestat1'
+    end
+
+    -- (2026-12-14, gear swaps for squads) gearset1: a rule line may have a 17th field, the name of its gear set; the requests
+    -- gsets (the player's gear sets of a job), gmode and gmodeset (a Rule Set's sets for Fighting, Idle and Resting). Only
+    -- with the map server that keeps the sets and tells the engine a rule's set (squad_gearsets.lua, custom/v2/gearswap.lua)
+    if G.gearSets() ~= nil then
+        words[#words + 1] = 'gearset1'
+    end
+
+    -- (2026-12-13) hatename1: the conditions HATE_LT / HATE_GTE, ENEMY_NAMED / NOT_ENEMY_NAMED and ENEMY_MOVE; offered in catm
+    -- "jmfsohgw" (w = a plain name, squad_rulesets.lua R.plainName)
+    if R ~= nil and type(R.hateNameReady) == 'function' and R.hateNameReady() then
+        words[#words + 1] = 'hatename1'
+    end
+
     -- (2026-12-11, Discord thecursedcometh / Jaymz) pact3: the pact names WEAK_PHYSICAL / WEAK_ELEMENT ("Weakness pact": the
     -- enemy's weakness decides, squad_summoner.lua S.rulePact)
     if R and type(R.pactReady) == 'function' and R.pactReady() then
@@ -1483,6 +1539,180 @@ function G.capsMore2()
     end
 
     return #words > 0 and table.concat(words, ',') or '-'
+end
+
+-- ---------------------------------------------------------------- (2026-12-14, capability "gearset1") gear sets
+-- squad_gearsets.lua when this map server keeps the sets and can tell the engine a rule's set, else nil
+function G.gearSets()
+    local ok, Gs = pcall(require, 'modules/custom/lua/squad_gearsets')
+    if not ok or type(Gs) ~= 'table' or type(Gs.engine) ~= 'function' or not Gs.engine() or rawget(_G, 'SetGambitGearSet') == nil then
+        return nil
+    end
+
+    return Gs
+end
+
+local function wireName(name)
+    return (string.gsub(tostring(name or ''), ' ', '_'))
+end
+
+local function plainName(word)
+    if word == nil or word == '' or word == '-' then
+        return nil
+    end
+
+    return (string.gsub(word, '_', ' '))
+end
+
+-- (2026-12-15, the owner's screenshot: the 0 TP warning stood on a Rule Set whose Idle set held the very staff the mate wears
+-- anyway) do the weapons a mate holds in a fight and out of one really differ? Asked of every squad mate of the player that
+-- has this Rule Set chosen for its job: its outfit for that job (the Squads menu's Gear view) with each mode's set laid over
+-- it, as modules/custom/v2/gearswap.lua does (overlay), Main, Sub and Ranged compared. A mate with Lock weapons never differs.
+--   -> 1, <mate name>   that mate begins every fight with 0 TP
+--      0, '-'           no mate that runs it changes weapon
+--      2, '-'           no mate runs it: it cannot be said
+function G.gearWeaponsDiffer(player, set, gear)
+    local R, Gs = rulesets(), G.gearSets()
+    local jobId = R and R.JOB_IDS and R.JOB_IDS[set.job] or nil
+    local v2 = rawget(xi, 'v2')
+    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+    if Gs == nil or jobId == nil or type(swap) ~= 'table' or type(swap.overlay) ~= 'function' or type(R.resolve) ~= 'function' then
+        return 2, '-'
+    end
+
+    local function weapons(name)
+        local found = name and Gs.find(player, jobId, name) or nil
+        local out = {}
+        for slot = 0, 2 do
+            out[slot] = found and found.items[slot] or nil
+        end
+
+        return out
+    end
+
+    local inFight, outOf = weapons(gear.fight), weapons(gear.idle)
+    local runs = 0
+    local store = R.load()
+    for _, mate in ipairs(squadOf(player)) do
+        local okR, chosen = false, nil
+        if mate.id and not mate.me and not mate.bot then
+            okR, chosen = pcall(R.resolve, player, mate.id, jobId, store, true)
+        end
+
+        if okR and type(chosen) == 'table' and chosen.num == set.num then
+            runs = runs + 1
+            if player:getCharVar((swap.LOCK_VAR or 'SQUAD_GSLOCK_') .. mate.id) ~= 1 then
+                local outfit = type(mate.equip) == 'table' and mate.equip[jobId] or {}
+                local function held(pieces)
+                    local base = {}
+                    for slot = 0, 2 do
+                        base[slot] = tonumber(outfit[slot]) ~= 0 and tonumber(outfit[slot]) or nil
+                    end
+
+                    local okO, worn = pcall(swap.overlay, base, pieces)
+                    return (okO and type(worn) == 'table') and worn or base
+                end
+
+                local a, b = held(inFight), held(outOf)
+                for slot = 0, 2 do
+                    if a[slot] ~= b[slot] then
+                        return 1, wireName(mate.name or '?')
+                    end
+                end
+            end
+        end
+    end
+
+    return runs > 0 and 0 or 2, '-'
+end
+
+local function modeReply(player, id, set, gear)
+    local differ, who = 2, '-'
+    local ok, d, name = pcall(G.gearWeaponsDiffer, player, set, gear)
+    if ok and d ~= nil then
+        differ, who = d, name
+    end
+
+    G.reply(player, id, 'gmode', gear.fight and wireName(gear.fight) or '-', gear.idle and wireName(gear.idle) or '-',
+        gear.rest and wireName(gear.rest) or '-', differ, who)
+    G.reply(player, id, 'end', 1) -- (the editor's read request ends with the count of lines)
+end
+
+-- !gsq <id> gsets <JOB>: the player's gear sets of that job -> gset|<no>|<name>|<1 = it holds a weapon>|<pieces> ..., end|<n>
+requests.gsets = function(player, w)
+    local Gs, R = G.gearSets(), rulesets()
+    local job = R and R.JOB_IDS and R.JOB_IDS[w[3] or ''] or nil
+    if Gs == nil or job == nil then
+        G.reply(player, w[2], 'err', 'badreq', Gs == nil and 'this server does not keep gear sets' or 'gsets needs a job')
+        return
+    end
+
+    local list = Gs.list(player, job)
+    if list == nil then
+        G.reply(player, w[2], 'err', 'server', 'your gear sets could not be read')
+        return
+    end
+
+    for _, set in ipairs(list) do
+        local n = 0
+        for _ in pairs(set.items) do
+            n = n + 1
+        end
+
+        G.reply(player, w[2], 'gset', set.no, wireName(set.name), Gs.hasWeapon(set) and 1 or 0, n)
+    end
+
+    G.reply(player, w[2], 'end', #list)
+end
+
+-- !gsq <id> gmode <num>: the gear sets a Rule Set names for its mate's modes -> gmode|<fight>|<idle>|<rest>|<differ>|<mate>
+-- ("-" = none; differ and mate: G.gearWeaponsDiffer; an editor before 0.4.44 reads the first three)
+requests.gmode = function(player, w)
+    local R = rulesets()
+    local set = R and R.load().byNum[tonumber(w[3] or '') or -1] or nil
+    if G.gearSets() == nil or set == nil or not visible(set, player:getID()) then
+        G.reply(player, w[2], 'err', set == nil and 'missing' or 'badreq', 'no usable Rule Set with that number')
+        return
+    end
+
+    modeReply(player, w[2], set, type(set.gear) == 'table' and set.gear or {})
+end
+
+-- !gsq <id> gmodeset <num> <fight|-> <idle|-> <rest|->: saved on the Rule Set (its rules are not touched)
+requests.gmodeset = function(player, w)
+    local R, St = rulesets(), store()
+    local num = tonumber(w[3] or '')
+    if G.gearSets() == nil or R == nil or St == nil or num == nil or type(St.setGear) ~= 'function' then
+        G.reply(player, w[2], 'err', 'badreq', 'gmodeset needs a Rule Set number')
+        return
+    end
+
+    local gear = { fight = plainName(w[4]), idle = plainName(w[5]), rest = plainName(w[6]) }
+    local problems = R.gearProblems(gear)
+    if #problems > 0 then
+        G.reply(player, w[2], 'err', 'invalid', problems[1])
+        return
+    end
+
+    local ok, code, why = St.setGear(num, gear, player:getID())
+    if not ok then
+        G.reply(player, w[2], 'err', code or 'server', why or 'the Rule Set could not be saved')
+        return
+    end
+
+    -- (2026-12-15, the owner: an Idle set chosen while the mate was out never went on) the mates that are out and run this
+    -- Rule Set are told now, not at their next call (modules/custom/v2/gearswap.lua S.changed)
+    local v2 = rawget(xi, 'v2')
+    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+    if type(swap) == 'table' and type(swap.changed) == 'function' and type(R.resolve) == 'function' then
+        pcall(swap.changed, player, gear, function(mateId, jobId)
+            local set = R.resolve(player, mateId, jobId)
+            return type(set) == 'table' and set.num == num
+        end)
+    end
+
+    local saved = R.load().byNum[num]
+    modeReply(player, w[2], type(saved) == 'table' and saved or { num = num, job = '' }, gear)
 end
 
 requests.hello = function(player, w)
@@ -1651,7 +1881,8 @@ end
 -- IMMUNE_TO / NOT_IMMUNE_TO (catm "jmfsoh"); offered with this map server (R.healerReady)
 -- (Gambits-only plan) withGo: the addon knows pet rows and weapon skill rows (catm "jmfsohg"): the pet conditions and
 -- SC_PARTNER_READY are offered, with this map server (R.petReady / R.wsReady)
-local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo)
+-- (2026-12-13) withName: the addon knows the hate conditions and the name argument (w) (catm "jmfsohgw"); R.hateNameReady
+local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo, withName)
     local engineOk = R.engineReady == nil or R.engineReady()
     local healerOk = withHealer and R.healerReady ~= nil and R.healerReady()
     local engine2Ok = R.engine2Ready == nil or R.engine2Ready()
@@ -1693,6 +1924,7 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             -- (2026-12-05) takes physical / magic damage: with the editor that knows the immunity conditions and this map server
             or (R.DMGTAKE_NAMES ~= nil and R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady ~= nil and R.dmgTakeReady()))
             or (R.PET_COND_NAMES ~= nil and R.PET_COND_NAMES[name] and not (withGo and R.petReady ~= nil and R.petReady()))
+            or (R.HATENAME_NAMES ~= nil and R.HATENAME_NAMES[name] and not (withName and R.hateNameReady ~= nil and R.hateNameReady()))
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
             or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady()))
             -- (2026-12-10) the 2-hour and weakness conditions: with an editor of the immunity conditions and this map server
@@ -1730,6 +1962,8 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             -- (2026-12-10) k = a name from a list the editor knows for that condition: a damage type (R.WEAKNESS_TYPES:
             -- SLASHING ... DARK) or a 2-hour (R.TWO_HOUR_TYPES: ANY, CHAINSPELL ...)
             lists.c[#lists.c + 1] = name .. ':k'
+        elseif spec == 'name' then
+            lists.c[#lists.c + 1] = name .. ':w' -- (2026-12-13) w = a monster's or a move's plain name
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
         end
@@ -2006,12 +2240,14 @@ requests.catm = function(player, w)
     -- (2026-12-03) "jmfsoh": as jmfso, and the addon knows the Healer role, the target HEALER and the immunity argument (i)
     -- (Gambits-only plan) "jmfsohg": as jmfsoh, and the addon knows pet rows and weapon skill rows
     local flags = w[4] or ''
-    local go = flags == 'jmfsohg'
+    -- (2026-12-13) "jmfsohgw": as jmfsohg, and the addon knows the hate conditions and the name argument (w)
+    local names = flags == 'jmfsohgw'
+    local go = flags == 'jmfsohg' or names
     local healer = flags == 'jmfsoh' or go
     local v12 = flags == 'jmfs' or flags == 'jmfso' or healer
     local v11 = flags == 'jmf' or v12
     local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or healer,
-        healer, go)
+        healer, go, names)
     lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel, (mate.bot or mate.me) and mate.entity or nil)
     replyCatalog(player, w[2], lists, CATM_KINDS)
@@ -2071,6 +2307,31 @@ local function mateInSlot(player, slotText)
     end
 
     return nil
+end
+
+-- (2026-12-13, cap rulestat1) what each rule of a member out is doing now; the editor asks every few seconds while the running
+-- set is shown. rst lines of "row:state:argument:used:target;..." (squad_rule_notes.lua), then the number of the set that
+-- runs (0 = the Stock set, '-' = not known), how many rules it has and the seconds since the engine looked at them ('-' = never)
+requests.rst = function(player, w)
+    local notes, mate = G.ruleNotes(), mateInSlot(player, w[3])
+    if notes == nil or mate == nil then
+        G.reply(player, w[2], 'err', 'badreq', 'rst needs the slot of a squad mate and the updated map server')
+        return
+    end
+
+    local mob = mateOut(player, mate.id)
+    local now = mob ~= nil and notes.read(mob) or nil
+    if now == nil then
+        G.reply(player, w[2], 'err', 'notout', 'no rules are known for this squad mate now')
+        return
+    end
+
+    local lines = notes.lines(now.rows, REPLY_MAX - #string.format('GSQ|%s|rst|', w[2]))
+    for _, line in ipairs(lines) do
+        G.reply(player, w[2], 'rst', line)
+    end
+
+    G.reply(player, w[2], 'end', #lines, mob:getLocalVar('SQUAD_RS_LIVE'), now.total, now.looked or '-')
 end
 
 -- (owner, 2026-12-07, the sweep) the Weapon Skills settings are gone (Control, Mode, TP, the chosen weapon skill; the file

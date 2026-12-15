@@ -8,12 +8,16 @@
 --   * Using it: a squad mate's body uses an unlocked item through its Gambits "Use item" rules, for real (the game's item
 --     use: its own check, target, distance, zone and recast). With the "Supplies" perk at world levels 1 and 2 it is free
 --     (squad_recruit_kit.lua K.supplyFor / K.supplies); a Rare one is filled up only out of combat (one per fight, as the
---     Promyvion Animas). Perk off: what it carries. Level 3: its own bags, nothing free.
+--     Promyvion Animas). Perk off: what it carries, so an item given to it stays in its bag and unlocks nothing
+--     (2026-12-13: it was used up for an unlock nobody could use). Level 3: its own bags, nothing free.
 --   * Gear (2026-12-12, Discord MisterProfane): given to a squad mate's body it is unlocked for the squad by Classic's rules
 --     (squad.lua gearOffer): you keep one-of-a-kind pieces, and every piece with the launcher's "you keep the item" switch
 --     on; otherwise one is used up. What you keep never leaves your bag: xi.bots.onTradeOffer takes it out of the trade
 --     when you press OK (bots.cpp). World level 3: gear goes into that mate's own bag, as any trade.
---   * Not unlockable here: gear (above), spell scrolls (learned: squad.lua), food (the food menu: squad_meals.lua),
+--   * Food and spell scrolls (2026-12-14, Discord Zerikferil): given to a squad mate's body they do what they do given to a
+--     Classic mate: the food goes on the squad's food menu (squad_meals.lua), the squad learns the spell (squad.lua). One is
+--     used up; what cannot be unlocked stays in its bag. IT.why still names them, they are no "Use item" items.
+--   * Not unlockable here: gear (above), spell scrolls and food (above, by their own rules),
 --     and anything that moves the user away (warp, teleport, escape: the body would leave your party's area).
 --   * Classic squad mates keep their own item lists (V1 closed); an unlock does not change them.
 -- A library: modules/init.txt loads it; it registers SquadItemMayTradeEx and xi.bots.onTradeOffer, and wraps xi.bots.onGift.
@@ -98,7 +102,9 @@ function IT.why(id)
         return 'noscript'
     end
 
-    if text:find('xi.effect.FOOD', 1, true) then
+    -- (2026-12-15, Discord Jaymz) a food puts the food effect on whoever uses it: Bottle of Yellow Liquid also does, but
+    -- is used on an enemy (a Mammet), and Antacid only takes food off. Neither is a food.
+    if text:find('addStatusEffect(xi.effect.FOOD', 1, true) and IT.targets(id, 'self') then
         return 'food'
     end
 
@@ -332,6 +338,22 @@ end
 
 IT.bodyOwner = bodyOwner
 
+-- (C++, hardcore.cpp, 2026-12-14) the player this character is a squad mate of, 0 = nobody's (a free bot, a player)
+function SquadBodyOwnerId(charId)
+    local member = rawget(xi.v2, 'member')
+    local ok, _, ownerId = pcall(function()
+        return member.cardOf(charId)
+    end)
+
+    return ok and tonumber(ownerId) or 0
+end
+
+-- are unlocked items free for this body (the "Supplies" perk)? Off: it uses what it carries, an unlock would do nothing
+local function suppliesOn(botId)
+    local member = rawget(xi.v2, 'member')
+    return type(member) ~= 'table' or type(member.perk) ~= 'function' or member.perk(botId, 'supplies') == true
+end
+
 -- (C++, bots.cpp) may this Ex item be given to this bot? Only to a squad mate's body, only an item that can be unlocked
 -- and is not yet; gear the same (2026-12-12: Classic takes Ex gear too)
 function SquadItemMayTradeEx(fromId, toId, itemId)
@@ -345,7 +367,7 @@ function SquadItemMayTradeEx(fromId, toId, itemId)
             return GetSquadItemInfo(itemId).valid == true and not GetSquadUnlocks(owner:getID())[itemId]
         end
 
-        return IT.why(itemId) == nil and not IT.unlocked(owner, itemId)
+        return IT.why(itemId) == nil and suppliesOn(toId) and not IT.unlocked(owner, itemId)
     end)
 
     return ok and yes == true
@@ -444,8 +466,42 @@ function IT.oldGear(bot, owner)
     return #names
 end
 
+-- (2026-12-14) a food or a spell scroll given to a squad mate's body, by Classic's own rules. take() takes one out of its bag.
+-- -> true when one was used up
+local function foodOrScroll(bot, giver, owner, id, why)
+    local taken = false
+    local function take()
+        taken = takeOne(bot, id)
+        return taken
+    end
+
+    if why == 'scroll' then
+        local member, learn = rawget(xi.v2, 'member'), rawget(_G, 'squadLearnScroll')
+        local knows = type(member) ~= 'table' or type(member.perk) ~= 'function' or member.perk(bot, 'spells') == true
+        if knows and type(learn) == 'function' then
+            learn(owner, function(text)
+                giver:printToPlayer(text, xi.msg.channel.SYSTEM_3)
+            end, id, take)
+        end
+    elseif why == 'food' and not IT.levelThree() and suppliesOn(bot:getID()) then
+        local food = require('modules/custom/lua/squad_food')
+        local meals = food.meals or require('modules/custom/lua/squad_meals')
+        -- (squad_meals.lua takes the food from the player who trades: here it lies in the body's bag already)
+        meals.giveFood({
+            delItemAt = function()
+                return take()
+            end,
+            printToPlayer = function(_, text, channel)
+                giver:printToPlayer(text, channel)
+            end,
+        }, owner, { itemId = id, slot = 0 }, food, function() end)
+    end
+
+    return taken
+end
+
 -- items given to a squad mate's body (bots.cpp gift trade, after it closed): the first of an item that can be unlocked
--- unlocks it for the squad and is used up; the rest stay in its bag
+-- unlocks it for the squad and is used up; the rest stay in its bag. The Supplies perk off: all of them stay in its bag
 function IT.onBodyGift(bot, info)
     local owner = bodyOwner(bot:getID())
     if owner == nil or type(info) ~= 'table' or type(info.items) ~= 'table' then
@@ -456,7 +512,7 @@ function IT.onBodyGift(bot, info)
     local party = rawget(xi.v2, 'party')
     for _, row in ipairs(info.items) do
         local id = tonumber(row.id)
-        if id and IT.why(id) == nil and not IT.unlocked(owner, id) then
+        if id and IT.why(id) == nil and suppliesOn(bot:getID()) and not IT.unlocked(owner, id) then
             IT.offer(giver, owner, id, function()
                 return takeOne(bot, id)
             end)
@@ -467,6 +523,13 @@ function IT.onBodyGift(bot, info)
             if takeOne(bot, id) then
                 row.qty = (tonumber(row.qty) or 1) - 1
                 party.gearTaken(giver, owner, bot:getName(), id)
+            end
+        elseif id and (IT.why(id) == 'food' or IT.why(id) == 'scroll') then
+            local okF, used = pcall(foodOrScroll, bot, giver, owner, id, IT.why(id))
+            if not okF then
+                print('[v2] food or scroll given to a squad mate: ' .. tostring(used))
+            elseif used then
+                row.qty = (tonumber(row.qty) or 1) - 1
             end
         end
     end
@@ -540,7 +603,9 @@ end
 local function say(bot, text)
     if type(BotChat) == 'function' then
         bot:timer(math.random(600, 1200), function(b)
-            BotChat(b:getID(), 4, text)
+            -- (2026-12-13) an answer to your item request: said with "No squad or bot chatter" on too (bots.lua xi.bots.answer)
+            local answer = type(xi.bots) == 'table' and xi.bots.answer or BotChat
+            answer(b:getID(), 4, text)
         end)
     end
 end
