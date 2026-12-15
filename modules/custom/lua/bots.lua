@@ -1552,7 +1552,9 @@ local function noticeChanges(bot, st)
         st.lastFoe = foeNow:getID()
     end
 
-    if bot:isDead() and not st.diedNoted then
+    -- a bot brought over from another area reads as dead while it changes areas (isDead is true for a character that is
+    -- not in an area yet): that is not a death, so no death line, no diary entry, no avoided hunting ground
+    if bot:isDead() and bot:getHP() <= 0 and not st.diedNoted then
         st.diedNoted = true
         xi.bots.deathLine(bot, st)
         if botExtras then

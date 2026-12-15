@@ -565,7 +565,9 @@ local function noteFall(bot, owner, e, r)
         return
     end
 
-    local dead = bot:isDead()
+    -- at 0 HP only: isDead() is also true while it changes areas (status Disappear), and a change of area taken for a
+    -- fall kept a recruit in the other area for as long as its owner fought
+    local dead = bot:isDead() and bot:getHP() == 0
     if dead and not r.fell then
         local pos = bot:getPos()
         r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
@@ -1081,13 +1083,26 @@ local function applyJobs(bot, mate, all)
     if bot:getSubJob() ~= sub then
         if sub ~= 0 then
             bot:unlockJob(0) -- (job 0: the support job itself)
+            bot:unlockJob(sub) -- (a job the row has no level in is level 1 on the character, as a squad mate's is)
         end
 
         bot:changesJob(sub)
+        -- changesJob sets the support job but not its level (lua_base_entity.cpp CLuaBaseEntity::changesJob has no
+        -- SetSLevel): a body came out PLD75/WAR0 without Provoke until it logged in again (charutils LoadChar sets it).
+        -- changeJob of its main job sets it by the game's rule (SetSLevel: half the main level, never above the support
+        -- job's own level) and builds its abilities and traits again, as bot_job_request.lua does. A level limit it had
+        -- (Level Sync) is laid over again, as in putJob.
+        local cap = tonumber(bot:levelRestriction()) or 0
+        bot:changeJob(main)
+        if cap > 0 then
+            bot:levelRestriction(cap)
+        end
     end
 
     return #todo > 0 or mainTodo
 end
+
+R.applyJobs = applyJobs -- (test_v2_body_subjob.lua: the build, as applyRecord does it)
 
 -- combat and magic skills at the cap of its jobs and levels (decided: a converted mate starts capped, then skills up)
 local function capSkills(bot, mate)
