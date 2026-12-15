@@ -609,6 +609,13 @@ end
 
 R.heldAfterFall = heldAfterFall
 
+-- (2026-12-15, Discord Jaymz) the wait's line, without "A Raise brings them back now" when there is no body to raise
+-- beside you (dismissed: logged out, or in another area)
+R.waitLine = function(line, bot, owner)
+    local here = bot ~= nil and owner ~= nil and bot:getZoneID() == owner:getZoneID()
+    return here and line or (tostring(line):gsub(' A Raise brings them back now%.', ''))
+end
+
 -- (2026-12-11, Discord bug report) a fallen mate called when it may be called (its wait is over, or the comfort "Call fallen
 -- mates anytime" is on: xi.squad.fallenWait says nothing) comes back up, as a Classic mate is called back fresh: its body
 -- goes to its Home Point now (the game's own way up, as for any character) and the call brings it to its owner. While the
@@ -2173,6 +2180,22 @@ local function step(id, e, list, t, cache)
         e.seen, e.on, noted = t, plainName(owner:getName()), true
     end
 
+    -- (2026-12-15, Discord Jaymz) dismissed while it lay dead, it logged out dead, and a call after the wait logged it in
+    -- dead: that counted as a new fall and started the wait again. Called back now, it rises as R.riseOnCall raises one
+    -- that stayed: its Home Point, then the call brings it.
+    -- (Only at its first look after the call: one that falls later in the fight is a fall, noted below.)
+    if bot and not r.looked then
+        r.looked = true
+        if r.calledAt and not r.rose and not r.fell and bot:isDead() then
+            local okR, rose = pcall(R.riseOnCall, bot, owner, e)
+            if okR and rose then
+                r.rose = true
+                busy = true
+                return false
+            end
+        end
+    end
+
     if bot then
         pcall(noteFall, bot, owner, e, r) -- (2026-12-11: a fall waits as a squad mate's)
     end
@@ -2664,14 +2687,14 @@ R.call = function(player, word)
         -- (2026-12-11) a mate that fell waits, as a Trust mate does
         local wait = fallWait(player, e)
         if wait then
-            tell(player, wait)
+            tell(player, R.waitLine(wait, bot, player))
             return false
         end
 
         e.out = 1
         run[id] = { tries = 0, applied = run[id] and run[id].applied or nil,
             meritsOf = run[id] and run[id].meritsOf or nil, lvlCap = run[id] and run[id].lvlCap or nil,
-            calledAt = os.time() } -- (step 5b: its call is timed, R.callTimes)
+            calledAt = os.time(), rose = rose or nil } -- (step 5b: its call is timed, R.callTimes)
         tell(player, string.format('%s is on the way.', e.name))
         return true
     end)
@@ -2878,7 +2901,7 @@ R.callMate = function(player, mate)
     if wait then
         local bot = GetPlayerByID(id)
         if not (bot and inParty(bot, player)) then
-            tell(player, wait)
+            tell(player, R.waitLine(wait, bot, player))
             return true
         end
     end

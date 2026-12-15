@@ -41,6 +41,9 @@ local ITEMS = {
     [16535] = { 'bronze_sword', 0, WEAPON, 0 },
     [4609]  = { 'scroll_of_cure', CAN_USE + SCROLL, USABLE, 1 },
     [4112]  = { 'potion', CAN_USE, USABLE, 1 },
+    [5264]  = { 'bottle_of_yellow_liquid', CAN_USE + RARE, USABLE, 4 },  -- (2026-12-15) food effect, used on a Mammet
+    [4541]  = { 'bottle_of_goblin_drink', CAN_USE, USABLE, 1 },           -- a food without addMod (MP while resting)
+    [4153]  = { 'bottle_of_antacid', CAN_USE, USABLE, 1 },               -- takes food off
 }
 
 GetReadOnlyItem = function(id)
@@ -122,6 +125,9 @@ check(IT.why(4202) == nil, 'Daedalus Wing (Ex, gives TP): yes (it is no warp)')
 check(IT.why(4112) == nil, 'Potion: yes')
 check(IT.why(4181) == 'movesaway', 'Scroll of Instant Warp: no (it moves the user away)')
 check(IT.why(4495) == 'food', 'a food: no (the food menu)')
+check(IT.why(5264) ~= 'food', 'Bottle of Yellow Liquid (food effect, used on an enemy): no food (Discord Jaymz)')
+check(IT.why(4541) == 'food', 'Goblin Drink (no stats, MP while resting): a food')
+check(IT.why(4153) ~= 'food', 'Antacid (takes food off): no food')
 check(IT.why(16535) == 'gear', 'a sword: no (gear)')
 check(IT.why(4609) == 'scroll', 'a spell scroll: no (learned)')
 check(IT.why(99999) == 'unknown', 'no such item: no')
