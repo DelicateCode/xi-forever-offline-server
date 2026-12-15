@@ -116,7 +116,7 @@ constexpr int32  MaxEpochPart    = 2147483646; // each of the two world-epoch nu
 
 const std::string GenVar = "[WH]gen";
 
-// Hardcore characters (late/hardcore.lua: [HC]Mode 1 Iron, 2 Steel, 3 Silver, 4 Randomized) do not share the account's
+// Hardcore characters (late/hardcore.lua: [HC]Mode 1 Iron, 2 Steel, 3 Silver, 4 Randomized, 6 Era) do not share the account's
 // trove: "no trades or deliveries from other characters". Each one has its own trove instead: the warehouse_item rows
 // whose `owner` is that character ("<charid>:<creation time as a unix time>", so a later character that gets the same
 // id does not inherit them). '' = the account's shared trove. Everything else - the account row, its lock, revision,
@@ -126,7 +126,7 @@ const std::string HardcoreVar = "[HC]Mode";
 // (a macro: the database layer checks its queries at compile time, so they must stay string literals)
 #define XITROVE_OWNER_OF_W                                                                                                 \
     "COALESCE((SELECT CONCAT(c.charid, ':', CAST(UNIX_TIMESTAMP(c.timecreated) AS UNSIGNED)) FROM chars c "                \
-    "JOIN char_vars hv ON hv.charid = c.charid AND hv.varname = '[HC]Mode' AND hv.value BETWEEN 1 AND 4 "                  \
+    "JOIN char_vars hv ON hv.charid = c.charid AND hv.varname = '[HC]Mode' AND hv.value IN (1, 2, 3, 4, 6) "               \
     "WHERE c.charid = w.owner_charid), '')"
 
 // The world epoch: two numbers in server_variables. Made by this module when missing (ensureEpoch), replaced only by
@@ -728,7 +728,7 @@ void persistLock(uint32 accid, const std::string& state, const std::string& deta
 auto isHardcore(CCharEntity* PChar) -> bool
 {
     const auto mode = PChar->getCharVar(HardcoreVar);
-    return mode >= 1 && mode <= 4;
+    return (mode >= 1 && mode <= 4) || mode == 6; // 6 = Era (2026-12-14, src/map/utils/hardcoreutils.h EraMode)
 }
 
 // '' for a normal character; a hardcore character's own owner text (the same text XITROVE_OWNER_OF_W makes); nullopt: unreadable

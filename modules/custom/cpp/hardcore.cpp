@@ -23,6 +23,10 @@
 //
 //   Randomized characters (mode 4) are not hardcore: none of the blocks below apply to them, and they party with anyone.
 //
+//   Era characters (mode 6, 2026-12-14, "Era rules (self-reported)") are not hardcore either and party with anyone,
+//   but the auction house, bazaar, trade and delivery box blocks apply to them (hardcoreutils::noTrading).
+//   NOT TESTED IN THE GAME YET.
+//
 //   GMs are held to the same rules (step the character down to test without them).
 //
 
@@ -76,6 +80,8 @@ namespace
                 return "Silver";
             case 4:
                 return "Randomized";
+            case hardcoreutils::EraMode:
+                return "Era";
             default:
                 return "normal";
         }
@@ -132,6 +138,17 @@ namespace
 
         auto result = fn.as<sol::protected_function>()(charId);
         return result.valid() && result.get_type() == sol::type::number ? result.get<uint32>() : 0;
+    }
+
+    // the mode as a message names it: "Iron hardcore", "Era"
+    auto modeLabel(int32 mode) -> std::string
+    {
+        if (hardcoreutils::isHardcore(mode))
+        {
+            return fmt::format("{} hardcore", modeName(mode));
+        }
+
+        return modeName(mode);
     }
 
     auto exempt(const CCharEntity* PChar) -> bool
@@ -503,7 +520,7 @@ class HardcoreModule : public CPPModule
         const int32  mine = hardcoreutils::mode(PChar);
 
         // auction house
-        if (type == 0x04E && hardcoreutils::isHardcore(mine))
+        if (type == 0x04E && hardcoreutils::noTrading(mine))
         {
             const auto* auc = packet.as<GP_CLI_COMMAND_AUC>();
             if (auc->Command == GP_CLI_COMMAND_AUC_COMMAND::AskCommit || auc->Command == GP_CLI_COMMAND_AUC_COMMAND::LotIn ||
@@ -517,7 +534,7 @@ class HardcoreModule : public CPPModule
         }
 
         // buying from a bazaar
-        if (type == 0x106 && hardcoreutils::isHardcore(mine))
+        if (type == 0x106 && hardcoreutils::noTrading(mine))
         {
             tell(PChar, fmt::format("{} characters can't buy from bazaars.", modeName(mine)));
             return true;
@@ -537,24 +554,29 @@ class HardcoreModule : public CPPModule
                     return false;
                 }
 
-                if (const int32 owners = modeById(ownerId); hardcoreutils::isHardcore(owners))
+                if (const int32 owners = modeById(ownerId); hardcoreutils::noTrading(owners))
                 {
-                    tell(PChar, fmt::format("That squad mate belongs to a {} hardcore character and can't trade with anyone else.", modeName(owners)));
+                    tell(PChar, fmt::format("That squad mate belongs to a {} character and can't trade with anyone else.", modeLabel(owners)));
                     return true;
                 }
             }
 
-            if (hardcoreutils::isHardcore(mine) || hardcoreutils::isHardcore(theirs))
+            if (hardcoreutils::noTrading(mine))
             {
-                tell(PChar, hardcoreutils::isHardcore(mine) ? fmt::format("{} characters can't trade with other characters.", modeName(mine))
-                                     : fmt::format("That character is {} hardcore and can't trade with anyone.", modeName(theirs)));
+                tell(PChar, fmt::format("{} characters can't trade with other characters.", modeName(mine)));
+                return true;
+            }
+
+            if (hardcoreutils::noTrading(theirs))
+            {
+                tell(PChar, fmt::format("That character is {} and can't trade with anyone.", modeLabel(theirs)));
                 return true;
             }
 
             return false;
         }
 
-        if (type == 0x033 && hardcoreutils::isHardcore(mine))
+        if (type == 0x033 && hardcoreutils::noTrading(mine))
         {
             const auto* res  = packet.as<GP_CLI_COMMAND_TRADE_RES>();
             const auto  kind = static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(res->Kind);
@@ -588,16 +610,16 @@ class HardcoreModule : public CPPModule
                 return false;
             }
 
-            if (hardcoreutils::isHardcore(mine))
+            if (hardcoreutils::noTrading(mine))
             {
                 tell(PChar, fmt::format("{} characters can't send items through the delivery box.", modeName(mine)));
                 return true;
             }
 
             std::string target(reinterpret_cast<const char*>(pbx->TargetName), strnlen(reinterpret_cast<const char*>(pbx->TargetName), sizeof(pbx->TargetName)));
-            if (const int32 theirs = modeByName(target); hardcoreutils::isHardcore(theirs))
+            if (const int32 theirs = modeByName(target); hardcoreutils::noTrading(theirs))
             {
-                tell(PChar, fmt::format("{} is a {} hardcore character and can't receive items from other characters.", target, modeName(theirs)));
+                tell(PChar, fmt::format("{} is a {} character and can't receive items from other characters.", target, modeLabel(theirs)));
                 return true;
             }
 

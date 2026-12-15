@@ -1756,6 +1756,12 @@ R.handOver = function(id, bot, owner, r, gilSeen)
         return false
     end
 
+    -- (2026-12-14, Era mode step P1) bot players hand an Era character nothing: its squad mate keeps its share of the
+    -- gil and takes part in the loot as any bot player, as with "Gil and drops" off. Not tested in the game.
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(owner) == xi.hardcore.ERA then
+        return false
+    end
+
     pcall(passLoot, id, bot, owner)
     r.gil = gilSeen
     local ok, gave = pcall(handGil, bot, owner, r)
@@ -1773,6 +1779,11 @@ R.lootOwner = function(bot)
 
     local owner = GetPlayerByID(ownerId)
     if owner == nil or owner:getZoneID() ~= bot:getZoneID() or not inParty(bot, owner) then
+        return nil
+    end
+
+    -- (2026-12-14, Era mode step P1) what it steals is its own when its owner is an Era character
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(owner) == xi.hardcore.ERA then
         return nil
     end
 
