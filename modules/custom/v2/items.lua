@@ -102,7 +102,9 @@ function IT.why(id)
         return 'noscript'
     end
 
-    if text:find('xi.effect.FOOD', 1, true) then
+    -- (2026-12-15, Discord Jaymz) a food puts the food effect on whoever uses it: Bottle of Yellow Liquid also does, but
+    -- is used on an enemy (a Mammet), and Antacid only takes food off. Neither is a food.
+    if text:find('addStatusEffect(xi.effect.FOOD', 1, true) and IT.targets(id, 'self') then
         return 'food'
     end
 

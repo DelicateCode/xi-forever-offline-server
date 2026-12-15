@@ -230,6 +230,41 @@ local function spellNames(jobs)
     return table.concat(out, ' and ')
 end
 
+-- (2026-12-15, Discord tealeah) "food", "eat", "feed us": as a Classic squad mate, each body asked eats now, in or out of a
+-- fight, once it is free (bots_party.lua P.eat: its own food rules). One answers when nobody could. -> true
+function Q.food(player, read, bots, E)
+    local okP, BP = pcall(require, 'modules/custom/lua/bots_party')
+    if not okP or type(BP) ~= 'table' or type(BP.eat) ~= 'function' then
+        return false
+    end
+
+    local who = read.asked and { read.asked } or bots
+    local hungry, fed = {}, 0
+    for _, bot in ipairs(who) do
+        if bot:hasStatusEffect(xi.effect.FOOD) then
+            fed = fed + 1
+        elseif BP.mealFor(bot) ~= nil then
+            hungry[#hungry + 1] = bot
+        end
+    end
+
+    for _, bot in ipairs(hungry) do
+        Q.whenFree(bot, function(b)
+            if b:hasStatusEffect(xi.effect.FOOD) or BP.mealFor(b) == nil then
+                return 'stop'
+            end
+
+            return BP.eat(b)
+        end, function() end, E.busy)
+    end
+
+    if #hungry == 0 and not read.answered then
+        answer(who[1], E, fed == #who and (#who == 1 and 'i ate already' or 'we ate already') or 'no food to eat on me')
+    end
+
+    return true
+end
+
 -- a line in party chat. -> true: a request (done or answered); false: not one; a spell name: ask for that one by its name
 -- E = { canCast(bot, id) -> ok, why; busy(bot); say(bot, text); start(run, player): the runner of bots.lua }
 function Q.spells(player, text, bots, E)
@@ -241,6 +276,8 @@ function Q.spells(player, text, bots, E)
     local read = P.requestRead(player, text, bots)
     if read == nil then
         return false
+    elseif read.food then
+        return Q.food(player, read, bots, E)
     elseif read.spell ~= nil then
         return (read.asked and read.asked:getName() .. ' ' or '') .. read.spell:gsub('_', ' ')
     end

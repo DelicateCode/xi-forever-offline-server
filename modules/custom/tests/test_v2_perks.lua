@@ -651,6 +651,34 @@ e.out = 1
 BotList = realBotList
 players[16000020] = nil
 
+-- ------------------------------------------------------------ 15. (2026-12-15, Discord Jaymz) dismissed while it lay dead
+check(R.waitLine('Zelda fell in this fight. A Raise brings them back now.', nil, owner) == 'Zelda fell in this fight.',
+    'logged out: the wait says nothing of a Raise')
+check(R.waitLine('Zelda fell. A Raise brings them back now.', body, owner) == 'Zelda fell. A Raise brings them back now.',
+    'beside you: a Raise still brings it back')
+do
+    local homes, online = {}, false
+    BotHomepoint = function(id) homes[#homes + 1] = id end
+    BotList = function() return { [16000020] = { online = online } } end
+    xi.squad.fallenWait = function() return nil end
+    serverVars[M.PERK_VAR .. 'callBack'] = 1
+    e.out = 0
+    R.call(owner, tostring(16000020))
+    online, players[16000020], body.dead = true, body, true
+    owner.vars['SQUAD_FELL_' .. e.mate] = 0
+    clock = clock + 100
+    R.tick(clock)
+    check(homes[1] == 16000020, 'called after its wait, it logged in dead: it rises at its Home Point')
+    check((owner.vars['SQUAD_FELL_' .. e.mate] or 0) == 0, '... and that is no new fall: no second wait')
+    homes = {}
+    clock = clock + 100
+    R.tick(clock)
+    check(#homes == 0 and (owner.vars['SQUAD_FELL_' .. e.mate] or 0) > 0, 'still down at the next look: a fall, as before')
+    body.dead, e.out = false, 1
+    BotList, players[16000020], BotHomepoint, xi.squad.fallenWait = realBotList, nil, nil, nil
+    serverVars[M.PERK_VAR .. 'callBack'] = 0
+end
+
 preset(nil)
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end
 io.write(string.format('test_v2_perks: %d passed, %d failed\n', passed, failed))

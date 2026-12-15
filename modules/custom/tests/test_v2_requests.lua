@@ -466,6 +466,26 @@ thief(2) you.target = nil say('steal') run(3)
 check(#lina.used == 0 and #said == 1 and heard('no enemy targeted'), 'nothing to steal from: says so')
 BotFollow, BotStop = plainFollow, plainStop
 
+-- (2026-12-15, Discord tealeah) "food": as with a Classic squad mate, they eat now, in or out of a fight, once they are free
+EFF.FOOD = 251
+local ate = {}
+package.loaded['modules/custom/lua/bots_party'] = {
+    mealFor = function(b) return (b.meal and not b.effects[251]) and { slot = 1 } or nil end,
+    eat = function(b) if b.casting or not b.meal or b.effects[251] then return false end b.effects[251] = true ate[#ate + 1] = b.name return true end,
+}
+local function fed(...) local want = { ... } table.sort(ate) return table.concat(ate, ',') == table.concat(want, ',') end
+world() ate = {} mira.meal, lina.meal = true, true say('food') run(3)
+check(fed('Lina', 'Mira') and #casts == 0, '"food": each one with food eats, out of a fight too')
+world() ate = {} mira.meal, lina.meal = true, true say('Lina eat') run(3)
+check(fed('Lina'), '"Lina eat": only the one named')
+world() ate = {} mira.meal = true mira.casting = { id = 1, target = mira, done = now + 2 } say('food') run(4)
+check(fed('Mira'), 'one casting: eats once the cast is over')
+world() ate = {} say('food') run(3)
+check(#ate == 0 and heard('no food to eat on me'), 'no food at all: says so')
+world() ate = {} for _, b in ipairs({ mira, lina, sten }) do b.effects[251] = true end say('food') run(3)
+check(#ate == 0 and heard('we ate already'), 'all fed already: says so')
+package.loaded['modules/custom/lua/bots_party'] = nil
+
 for _, line in ipairs(xi.v2.words.LIST) do check(#line <= 170, 'a line of !squad words is not too long: ' .. line) end
 
 print = realPrint
