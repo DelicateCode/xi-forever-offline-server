@@ -106,7 +106,7 @@ local RECOLLECTIONS = {}
 
 -- (2026-12-14) Forever Folk is built on Harvest Moon GB and its redistribution isn't cleared, so its ROM does not ship
 -- with the kit (crystalboy-games\CREDITS.md). Its part, gift and reward stay closed until this is true.
-local FOLK_OPEN = false
+local FOLK_OPEN = true -- (2026-12-14, Hurami: its author and Marvelous allow it to ship)
 
 -- The Legend of Jueno memories (key items 1634, 2605, 2841, 2716) that characters earned before 2026-12-14 keep their +1%.
 local MEMORY_KEY_ITEMS = { 1634, 2605, 2841, 2716 }

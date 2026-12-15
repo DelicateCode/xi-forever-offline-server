@@ -19,7 +19,7 @@ require('modules/module_utils')
 -----------------------------------
 local m = Module:new('duel_recollection_gift')
 
-local FOLK_OPEN = false -- (keep in step with crystalboy_quests.lua)
+local FOLK_OPEN = true -- (keep in step with crystalboy_quests.lua)
 
 local GIFTS =
 {
