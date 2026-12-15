@@ -408,6 +408,11 @@ struct Gambit_t
     // high byte (squad Rule Sets: target | include << 8 | exclude << 12).
     uint8                         role_include{ 0 };
     uint8                         role_exclude{ 0 };
+    // XI: Forever Offline (2026-12-14, gear swaps for squads): the number of the gear set a squad mate's body wears for
+    // this rule's action (modules/custom/v2/gearswap.lua gives the numbers; CGambitsContainer::SetGearSet). 0 = none.
+    // While the rule's actions run the engine keeps it in the owner's local var GAMBIT_GEAR_SET, which the character host
+    // hands to Lua right before the action (gambit_char_controller.cpp).
+    uint16                        gear_set{ 0 };
     // XI: Forever Offline (2026-12-13, gambits_rule_note.h): what happened when the engine last looked at this rule, when it
     // last acted and on whom (RuleReports). Nothing in the engine reads them.
     note::Reason      note_reason{ note::Reason::NotLooked };
@@ -509,6 +514,8 @@ public:
     auto NewGambitIdentifier(const Gambit_t& gambit) const -> std::string;
     auto AddGambit(const Gambit_t& gambit) -> std::string;
     void RemoveGambit(const std::string& id);
+    // XI: Forever Offline (2026-12-14, gear swaps): the gear set number of the rule with this identifier (Gambit_t::gear_set)
+    auto SetGearSet(const std::string& id, uint16 gearSet) -> bool;
     void RemoveAllGambits();
     // XI: Forever Offline (2026-12-13): every rule's state now, in their order (the editor asks every few seconds)
     auto RuleReports() -> std::vector<RuleReport_t>;

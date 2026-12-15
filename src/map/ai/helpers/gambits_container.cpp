@@ -534,6 +534,55 @@ auto CGambitsContainer::AddGambit(const Gambit_t& gambit) -> std::string
     return gambits.back().identifier;
 }
 
+// XI: Forever Offline (2026-12-14, gear swaps for squads): see Gambit_t::gear_set
+auto CGambitsContainer::SetGearSet(const std::string& id, const uint16 gearSet) -> bool
+{
+    for (auto& gambit : gambits)
+    {
+        if (gambit.identifier == id)
+        {
+            gambit.gear_set = gearSet;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+namespace
+{
+
+// XI: Forever Offline (2026-12-14, gear swaps): while a rule that names a gear set runs its actions, the set's number is in
+// the owner's local var GAMBIT_GEAR_SET; it is cleared however the scope is left, so no later action reads a stale number.
+struct GearSetScope
+{
+    CBattleEntity* PEntity;
+    bool           on;
+
+    GearSetScope(CBattleEntity* PEntityIn, const uint16 gearSet)
+    : PEntity(PEntityIn)
+    , on(gearSet != 0 && PEntityIn != nullptr)
+    {
+        if (on)
+        {
+            PEntity->SetLocalVar("GAMBIT_GEAR_SET", gearSet);
+        }
+    }
+
+    ~GearSetScope()
+    {
+        if (on)
+        {
+            PEntity->SetLocalVar("GAMBIT_GEAR_SET", 0);
+        }
+    }
+
+    GearSetScope(const GearSetScope&)                    = delete;
+    auto operator=(const GearSetScope&) -> GearSetScope& = delete;
+};
+
+} // namespace
+
 void CGambitsContainer::RemoveGambit(const std::string& id)
 {
     std::erase_if(gambits,
@@ -1467,6 +1516,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // XI: Forever Offline: an action counts as executed only when the controller started it (Cast/Ability/MobSkill
         // returned true; RangedAttack: its own delay passed). A refused action no longer starts the rule's retry timer.
         bool executedAnyAction = false;
+        // XI: Forever Offline (2026-12-14, gear swaps for squads): this rule's gear set, for as long as its actions are run
+        // (until the end of this pass over the rule, however it is left)
+        const GearSetScope gearSetScope(static_cast<CBattleEntity*>(POwner), gambit.gear_set);
         // (2026-11-30) a rule of Blood Pacts only: the avatar acts, the mate's turn stays free (squad_pact_rule.h)
         bool pactOnly = std::ranges::all_of(gambit.actions, [](const Action_t& a)
                                             {
@@ -4124,6 +4176,7 @@ auto CGambitsContainer::RuleWeaponSkillNow(const bool fire) -> bool
             continue;
         }
 
+        const GearSetScope gearSetScope(fire ? static_cast<CBattleEntity*>(POwner) : nullptr, gambit.gear_set); // (gear swaps: this rule's set)
         if (TryRuleWeaponSkill(gambit.actions.front(), !fire, true))
         {
             if (fire)
