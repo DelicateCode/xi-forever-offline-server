@@ -3972,6 +3972,7 @@ end
 -- Classic squad mate takes, for one that is a character (squad_recruit_kit.lua K.wearing). live = { pick, synced, level, sub,
 -- subLevel }: pick = it was called, levelled or changed jobs, so Auto-equip chooses again (saved, as at a call); synced = it plays
 -- below its own level, so the pieces above that level are swapped for this time only. -> { [slot] = item id } to wear now.
+
 xi.squad.bodyGear = function(player, mate, live)
     if live.pick and player:getCharVar('SQUAD_AUTOEQUIP') == 1 then
         -- (at level 3 the starter gear is real and goes into a bag at its enlistment, not while it is out)
@@ -3986,7 +3987,10 @@ xi.squad.bodyGear = function(player, mate, live)
     end
 
     local saved = mate.equip[mate.mjob] or {}
-    if not live.synced then
+    -- (2026-12-15, the owner) the launcher's "Gear scaling under level sync" (map.DISABLE_GEAR_SCALING false): the game keeps
+    -- its gear on below its own level and scales it down, as for you (battleutils GetScaledItemModifier)
+    local map = xi.settings and xi.settings.map
+    if not live.synced or (type(map) == 'table' and map.DISABLE_GEAR_SCALING == false) then
         return saved
     end
 
@@ -8273,6 +8277,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     say(player, string.format('squadsheet:note|Saved %s %s is not worn now (it plays at level %d).', equipSlotNames[slot],
                         clean(info.valid and info.name or want), live:getMainLvl()))
                 end
+            end
+
+            -- (2026-12-15) gear scaling on: what it wears above the level it plays at counts for less
+            local okL, own = pcall(live.getJobLevel, live, live:getMainJob())
+            local map = xi.settings and xi.settings.map
+            if type(map) == 'table' and map.DISABLE_GEAR_SCALING == false and okL and (tonumber(own) or 0) > live:getMainLvl() then
+                say(player, string.format('squadsheet:note|It plays at level %d: gear above that level is scaled down to it (its weapon skill and similar powers do not work).',
+                    live:getMainLvl()))
             end
         end
 

@@ -87,13 +87,13 @@ local function character(id, level)
     end
     function c:findItems(i) return self.bag[i] and { { getLocationID = function() return 0 end, state = function() return 0 end } } or {} end
     function c:getEquipID(slot) return self.worn[slot] or 0 end
-    function c:equipItem(i, _, slot) if self.bag[i] and ITEMS[i].level <= self.level then self.worn[slot] = i end end
+    function c:equipItem(i, _, slot) if self.bag[i] and ITEMS[i].level <= (((xi.settings.map ~= nil and xi.settings.map.DISABLE_GEAR_SCALING == false)) and self.own or self.level) then self.worn[slot] = i end end
     function c:unequipItem(slot) self.worn[slot] = nil end
     -- the server: the level changes, what is above it comes off (charutils CheckValidEquipment)
     function c:play(level)
         self.level = level
         for slot, i in pairs(self.worn) do
-            if ITEMS[i].level > level then self.worn[slot] = nil end
+            if ITEMS[i].level > (((xi.settings.map ~= nil and xi.settings.map.DISABLE_GEAR_SCALING == false)) and self.own or level) then self.worn[slot] = nil end
         end
     end
     return c
@@ -223,6 +223,20 @@ look('apply')
 body:play(20)
 K.now(body)
 check(wears(nil, 210, nil) and not body.bag[130], 'nothing to replace the weapon: left out, not tried for ever')
+
+print('== Level Sync with gear scaling on (2026-12-15, the owner: as for you)')
+world(30, false, { [0] = 130, [5] = 230, [4] = 310 })
+look('apply')
+xi.settings.map = { DISABLE_GEAR_SCALING = false }
+picks = PICKS
+body:play(20)
+K.now(body)
+check(wears(130, 230, 310) and PICKS == picks and next(mate.saved) == nil, 'synced to 20: its own gear, nothing chosen or saved')
+xi.settings.map = { DISABLE_GEAR_SCALING = true }
+body:play(10)
+K.now(body)
+check(wears(110, 210, 310), 'scaling off again: the best for the level, as before')
+xi.settings.map = nil
 
 print('== in a fight')
 world(30, false, { [0] = 130, [5] = 230 })
