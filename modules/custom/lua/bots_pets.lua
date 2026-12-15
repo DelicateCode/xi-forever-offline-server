@@ -499,6 +499,7 @@ local function nextManeuver(bot, puppet, element)
 
     return nil
 end
+Pets.nextManeuver = nextManeuver -- (player_pets.lua: your own character's Maneuver rules)
 
 Pets.REWARD_LEVEL = 12
 
