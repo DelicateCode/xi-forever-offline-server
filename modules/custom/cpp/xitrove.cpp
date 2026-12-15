@@ -3020,6 +3020,13 @@ auto apiList(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
         return refuse(code);
     }
 
+    // (2026-12-14, Discord Zerikferil: "HC players can post things on the AH straight from the trove") Iron, Steel and
+    // Silver have no auction house: not from the trove either. Randomized (4) is not hardcore and keeps it.
+    if (const auto mode = PChar->getCharVar(HardcoreVar); mode >= 1 && mode <= 3)
+    {
+        return refuse("hardcore");
+    }
+
     const auto scope       = toText(scopeArg);
     const auto reqid       = toText(reqidArg);
     const auto rowId       = toUInt(rowIdArg, 1, 0xFFFFFFFF);
