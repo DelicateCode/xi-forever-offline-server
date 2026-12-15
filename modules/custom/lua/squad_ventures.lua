@@ -6,7 +6,7 @@
 --   away.txt   char|slot|end|camp            mates out now: they can't be called, and one that is out gets sent home
 --   in.txt     id|char|gil|camp|slot:exp,...   a venture that is over: each mate gets its exp, the character the gil
 --   out.txt    id|ok                           written here once that is done (the launcher then delivers the items)
--- Exp goes straight to the mate's main job (AddSquadExp, capped at 75), the same as exp from a fight.
+-- Exp goes straight to the mate's main job (AddSquadExp, capped at 75 and at your limit-break level cap), the same as exp from a fight.
 -- (2026-12-03) in.txt may carry a sixth field, the seconds the venture lasted, and V.homeHooks lets other files hand
 -- over something more when a venture comes home (a function per name: hook(player, venture, say)).
 -----------------------------------
@@ -153,9 +153,19 @@ V.look = function(player, squad, dismiss, say)
                     best = math.max(best, gain)
                     if gain > 0 and type(AddSquadExp) == 'function' then
                         local job = tonumber(wentJob) or 0
-                        local ok, outcome = pcall(AddSquadExp, mate.id, job > 0 and job or mate.mjob, gain, MAX_LEVEL)
+                        -- (2026-12-14, Yurial) the mates follow your limit breaks here too, as for exp from a fight
+                        -- (squad.lua): no level above your level cap
+                        local cap = MAX_LEVEL
+                        local okCap, genkai = pcall(function() return player:getLevelCap() end)
+                        if okCap and tonumber(genkai) and tonumber(genkai) > 0 then
+                            cap = math.min(MAX_LEVEL, tonumber(genkai))
+                        end
+                        local ok, outcome = pcall(AddSquadExp, mate.id, job > 0 and job or mate.mjob, gain, cap)
                         if ok and type(outcome) == 'table' and (outcome.gained or 0) > 0 then
                             news[#news + 1] = string.format('%s reaches level %d!', mate.name, outcome.level)
+                        elseif ok and type(outcome) == 'table' and cap < MAX_LEVEL and (outcome.level or 0) >= cap then
+                            news[#news + 1] = string.format('%s is held at level %d by your level cap: complete the next limit break quest to let your squad grow too.',
+                                mate.name, cap)
                         end
                     end
                     news[#news + 1] = string.format('%s gains %s exp.', mate.name, commas(gain))
