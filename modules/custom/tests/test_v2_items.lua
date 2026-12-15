@@ -142,6 +142,17 @@ check(IT.targets(4202, 'party') and IT.targets(4202, 'self'), 'Daedalus Wing: it
 print('== rule names (xi.item)')
 check(IT.idOf('BOTTLE_OF_PSYCHOANIMA') == 5261 and IT.ruleName(5261) == 'BOTTLE_OF_PSYCHOANIMA', 'name and id, both ways')
 check(IT.idOf('NO_SUCH_THING') == nil, 'an unknown name: nil')
+-- (2026-12-15, Discord Jaymz) an item xi.item leaves out gets a name made from its own
+check(IT.ruleName(5264) == 'BOTTLE_OF_YELLOW_LIQUID', 'Yellow Liquid (not in xi.item): a made name: ' .. tostring(IT.ruleName(5264)))
+check(IT.idOf('BOTTLE_OF_YELLOW_LIQUID') == 5264, '... and back to its id')
+check(IT.ruleName(5261) == 'BOTTLE_OF_PSYCHOANIMA' and IT.ruleName(99999) == nil, 'an xi.item name stays; no item, no name')
+ITEMS[5999] = { "copy_of_rem's_tale,_chapter_9", CAN_USE, USABLE, 1 }
+check(IT.ruleName(5999) == 'COPY_OF_REMS_TALE_CHAPTER_9', 'shaped as xi.item keys (apostrophe dropped, comma and spaces to _)')
+ITEMS[5998] = { 'mistmelt_two', CAN_USE, USABLE, 1 }
+GetItemIDByName = function(name) return name == 'mistmelt_two' and 5998 or 0 end
+check(IT.idOf('MISTMELT_TWO') == 5998, 'a made name asked first (a rule saved before a restart): found by the item\'s name')
+check(IT.idOf('NO_SUCH_THING_EITHER') == nil, 'an unknown made-looking name: nil')
+GetItemIDByName, ITEMS[5998], ITEMS[5999] = nil, nil, nil
 
 -- ---------------------------------------------------------------- unlock by trade to a Classic squad mate
 print('== a trade to a Classic squad mate: the first one unlocks for the whole squad and is used up')
@@ -573,10 +584,45 @@ do
     perks.supplies = false
     give(FOOD, 1)
     check(body.bag[FOOD] == 1 and owner:getCharVar(meals.unlockVar(FOOD)) == 0, 'Supplies off: it stays in its bag, to eat')
+    -- (2026-12-15, Discord idontwannaknow) and the giver is told why, in one line
+    check(#owner.said == 1 and owner.said[1]:find('Supplies', 1, true) ~= nil and owner.said[1]:find('!squad unlock', 1, true) ~= nil,
+        'Supplies off: told why and how: ' .. tostring(owner.said[1]))
     perks.supplies, level3 = nil, true
     give(FOOD, 1)
     check(body.bag[FOOD] == 1 and owner:getCharVar(meals.unlockVar(FOOD)) == 0, 'world level 3: it stays in its own bag')
+    check(#owner.said == 1 and owner.said[1]:find('world level', 1, true) ~= nil, 'world level 3: told why: ' .. tostring(owner.said[1]))
+
+    -- (2026-12-15, Discord idontwannaknow) "!squad unlock <food>": one from your bag goes on the food menu
+    print('== !squad unlock <food>: from your own bag onto the food menu')
+    function owner:delItemAt(id, n, _, slot)
+        if (self.bag[id] or 0) < n or slot ~= id % 80 then
+            return false
+        end
+
+        self.bag[id] = self.bag[id] - n
+        return true
+    end
+
+    owner.bag, owner.said = { [FOOD] = 1 }, {}
+    IT.command(owner, { 'bubble', 'chocolate' })
+    check(owner.bag[FOOD] == 1 and owner:getCharVar(meals.unlockVar(FOOD)) == 0 and owner.said[1]:find('world level', 1, true) == nil
+        and owner.said[1]:find('At this level', 1, true) ~= nil, 'world level 3: refused with the reason, nothing taken: ' .. tostring(owner.said[1]))
     level3 = false
+    owner.said = {}
+    IT.command(owner, { 'bubble', 'chocolate' })
+    check(owner.bag[FOOD] == 0 and owner:getCharVar(meals.unlockVar(FOOD)) ~= 0, 'one taken from your bag, on the food menu')
+    check(owner.said[#owner.said] and owner.said[#owner.said]:find('!squad food', 1, true) ~= nil, 'told how to choose it: ' .. tostring(owner.said[#owner.said]))
+    owner.bag[FOOD], owner.said = 1, {}
+    IT.command(owner, { 'bubble', 'chocolate' })
+    check(owner.bag[FOOD] == 1 and owner.said[1]:find('already', 1, true) ~= nil, 'on the menu already: said so, nothing taken')
+    owner:setCharVar(meals.unlockVar(FOOD), 0)
+    owner.bag[FOOD], owner.said = 0, {}
+    IT.command(owner, { tostring(FOOD) })
+    check(owner:getCharVar(meals.unlockVar(FOOD)) == 0 and owner.said[1]:find('Trade one to a squad mate, or carry one', 1, true) ~= nil,
+        'none carried: how to add it: ' .. tostring(owner.said[1]))
+    owner.said = {}
+    IT.command(owner, { 'sole', 'sushi' })
+    check(owner.said[1]:find('a food too', 1, true) ~= nil, 'a name you do not carry: says to carry one: ' .. tostring(owner.said[1]))
 
     info = give(SCROLL_ID, 1, 'Pal')
     check(body.bag[SCROLL_ID] == 0 and #info.items == 0 and friend.said[1] == 'Your squad learns it.', 'a spell scroll: the squad learns it, it is used up')

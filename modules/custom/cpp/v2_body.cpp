@@ -30,6 +30,12 @@
 //         monsters never aggro this character while on (mob_controller.h, unseen): kept by id, so a change of area keeps
 //         it. squad_recruits.lua sets it for a called body with the perk and clears it otherwise. -> true
 //
+// (2026-12-15, Discord Syfin: a New mate's body won drops nobody lotted while it had not passed yet) "Gil and drops"
+//     V2BodyNoShare(charid, on) -> bool
+//         this character never gets a treasure pool drop while on (treasure_pool.h, noshare): its lots count as passes,
+//         the draw skips it and the pool does not wait for it. Kept by id, so a change of area keeps it.
+//         squad_recruits.lua sets it for a called body with the perk and clears it otherwise. -> true
+//
 
 #include "map/utils/moduleutils.h"
 
@@ -38,6 +44,7 @@
 #include "map/entities/char_entity.h"
 #include "map/job_points.h"
 #include "map/merit.h"
+#include "map/treasure_pool.h"
 #include "map/utils/charutils.h"
 #include "map/utils/zoneutils.h"
 
@@ -147,6 +154,11 @@ class V2BodyModule : public CPPModule
         ::lua.set_function("V2BodyUnseen", [](const uint32 charId, const bool on) -> bool
                            {
                                unseen::Set(charId, on);
+                               return true;
+                           });
+        ::lua.set_function("V2BodyNoShare", [](const uint32 charId, const bool on) -> bool
+                           {
+                               noshare::Set(charId, on);
                                return true;
                            });
         ::lua.set_function("V2BodyEngine", []() -> int32 { return 1; });
