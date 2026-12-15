@@ -65,4 +65,12 @@ check(looker.msgs[#looker.msgs] == '[HC-ICONS] !', 'the hcicons add-on is told o
 era.msgs = {}
 xi.module.commands.hardcore.onTrigger(era, '', nil)
 check(era.msgs[1]:find('Era rules (self-reported) for', 1, true) ~= nil, '!hardcore names the mode by its label')
+-- (2026-12-15) the character editor takes Era away
+local edited = newPlayer(7, 'Edited')
+edited.vars['[HC]Mode'] = 6
+edited.vars['[HC]Edited'] = 1
+xi.player.onGameIn(edited, false, false)
+runTimers()
+check(H.mode(edited) == 0 and table.concat(edited.msgs, '\n'):find('no longer plays by Era rules (self-reported)', 1, true) ~= nil,
+    'an Era character changed with the character editor is a regular character now, and is told so')
 print('ERA PASSED')

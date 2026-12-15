@@ -690,13 +690,18 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     -- character editor marks a hardcore character it changed with [HC]Edited (the launcher also finds the editor's
     -- backups at PLAY). Iron, Steel and Silver then become a regular character: shield and title off, regular rules.
     -- The launcher's next PLAY moves its own XITrove items into the account's trove. A fallen Silver stays fallen;
-    -- Randomized is not a hardcore mode and is left alone.
-    if mode >= 1 and mode <= 3 and player:getCharVar('[HC]Edited') > 0
+    -- Randomized is not a hardcore mode and is left alone. (2026-12-15) An edited Era character becomes a regular one too:
+    -- "Era rules" is only a claim, and an edited character can't make it. Not tested in the game.
+    if ((mode >= 1 and mode <= 3) or mode == H.ERA) and player:getCharVar('[HC]Edited') > 0
         and not (mode == 3 and player:getCharVar(VAR_DEAD) > 0) then
         player:setCharVar(VAR_MODE, 0)
         player:setCharVar(VAR_RESET, 0)
         print(string.format('[hardcore] %s was changed with the character editor: no longer %s', player:getName(), H.modeName(mode)))
-        tell(player, 'This character was changed with the character editor, so it is a regular character now (no hardcore shield).')
+        if mode == H.ERA then
+            tell(player, string.format('This character was changed with the character editor, so it no longer plays by %s.', H.ERA_LABEL))
+        else
+            tell(player, 'This character was changed with the character editor, so it is a regular character now (no hardcore shield).')
+        end
         mode = 0
     end
     -- (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
