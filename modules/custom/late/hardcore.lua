@@ -47,13 +47,14 @@ H.NAMES = { [1] = 'Iron', [2] = 'Steel', [3] = 'Silver', [4] = 'Randomized', [6]
 H.GIFTS = { [1] = 1, [2] = 2, [3] = 3, [4] = 3 } -- cosmetics per milestone (Randomized: 3, the user, 2026-11-24)
 -- each mode's own title, always worn (the C++ side keeps it on: charutils::setTitle, hardcoreutils::modeTitle). The
 -- client's title list has empty slots 1078 - 1115; the launcher writes these names into the game's title file.
-H.TITLES = { [1] = 1078, [2] = 1079, [3] = 1080, [4] = 1081 }
+H.TITLES = { [1] = 1078, [2] = 1079, [3] = 1080, [4] = 1081, [6] = 1082 }
 H.TITLE_NAMES =
 {
     [1] = 'Forged in Solitude',
     [2] = 'Tempered by Ruin',
     [3] = 'Bearer of a Single Flame',
     [4] = "Altana's Wild Card",
+    [6] = 'Keeper of the Bygone Age', -- (2026-12-15) Era
 }
 H.MILESTONE_STEP = 10
 H.MILESTONE_TOP = 70
@@ -676,7 +677,7 @@ H.wearTitle = function(player, mode)
         if now ~= want then
             player:setTitle(want)
         end
-    elseif now >= H.TITLES[1] and now <= H.TITLES[4] then
+    elseif now >= H.TITLES[1] and now <= H.TITLES[H.ERA] then
         player:setTitle(0)
     end
 end
@@ -852,6 +853,10 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         if not zoning then
             tell(player, string.format('%s. Deaths: %d. Era for %s.', H.ERA_LABEL, player:getCharVar(VAR_DEATHS), H.survivalText(survived(player))))
         end
+
+        player:timer(4000, function(entity)
+            pcall(H.tellIcons, entity)
+        end)
 
         return result
     end
@@ -2650,7 +2655,7 @@ iconsCommand.onTrigger = function(player)
     local parts = {}
     for _, other in pairs(zonePlayers(player)) do
         local mode = H.mode(other)
-        if mode > 0 and mode ~= H.ERA and other:getCharVar(VAR_DEAD) == 0 and other:getCharVar('[HC]Modded') == 0 then
+        if mode > 0 and other:getCharVar(VAR_DEAD) == 0 and other:getCharVar('[HC]Modded') == 0 then
             parts[#parts + 1] = other:getName() .. '=' .. mode
         end
     end
@@ -2662,8 +2667,8 @@ xi.module.registerCommand('hcicons', iconsCommand)
 
 H.tellIcons = function(player)
     local mode = H.mode(player)
-    -- (2026-12-14) played with mods on: no badge either; Era has no badge yet
-    if mode == 0 or mode == H.ERA or player:getCharVar('[HC]Modded') > 0 then
+    -- (2026-12-14) played with mods on: no badge either. (2026-12-15) Era has its shield in the add-on (6)
+    if mode == 0 or player:getCharVar('[HC]Modded') > 0 then
         return
     end
 

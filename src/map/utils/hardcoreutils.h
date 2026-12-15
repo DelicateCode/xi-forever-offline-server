@@ -204,6 +204,8 @@ namespace hardcoreutils
                 return 1080; // Silver: Bearer of a Single Flame
             case 4:
                 return 1081; // Randomized: Altana's Wild Card
+            case EraMode:
+                return 1082; // (2026-12-15) Era: Keeper of the Bygone Age
             default:
                 return 0;
         }
@@ -251,7 +253,7 @@ namespace hardcoreutils
 
     inline auto isModeTitle(uint16 title) -> bool
     {
-        return title >= 1078 && title <= 1081;
+        return title >= 1078 && title <= 1082;
     }
 
     // The search server shows a Randomized character its own auction house (common/hardcore_market.h), but it only
