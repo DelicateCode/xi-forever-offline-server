@@ -80,14 +80,9 @@ local ITEM =
 -- Horro brought his games along. The first part comes free with the Crystal Boy, the rest are prizes.
 local CRYSTAL_BOY = itemId('CRYSTAL_BOY', 8100)
 
-local DRAGONLAND =
-{
-    { id = 8105, name = 'Dragonland I'   },
-    { id = 8106, name = 'Dragonland II'  },
-    { id = 8107, name = 'Dragonland III' },
-    { id = 8108, name = 'Dragonland IV'  },
-    { id = 8109, name = 'Dragonland V'   },
-}
+-- (2026-12-14, Hurami: "keep Forever XI Duel, take out the rest") Dragonland no longer ships with the Crystal Boy:
+-- no Dragonland part as a gift or a prize any more (the welcome gift is the Crystal Boy alone).
+local DRAGONLAND = {}
 
 -- Retail 2026 tiers: earring 5, shield 10, cap 15, she/metal earrings 15. The she/metal hats and shields (20/30)
 -- are our split of retail's unnamed 20 and 30 coin tiers.
@@ -346,15 +341,19 @@ local function welcomeGift(player, who)
         return
     end
 
-    if player:getFreeSlotsCount() < 2 then
-        say(player, who, 'Splish! I have a present for you, but your bags are full. Make room for two things and ask me again.')
+    if player:hasItem(CRYSTAL_BOY) then
+        player:setCharVar('Horro_CB', 1) -- (a Crystal Boy already: nothing to give, it is Rare)
         return
     end
 
-    if npcUtil.giveItem(player, { CRYSTAL_BOY, DRAGONLAND[1].id }) then
+    if player:getFreeSlotsCount() < 1 then
+        say(player, who, 'Splish! I have a present for you, but your bags are full. Make room and ask me again.')
+        return
+    end
+
+    if npcUtil.giveItem(player, CRYSTAL_BOY) then
         player:setCharVar('Horro_CB', 1)
-        say(player, who, 'Splish! Take these: a Crystal Boy, and a Recollection that came all the way from Dragonland.')
-        sys(player, 'The other four parts of Dragonland are prizes: 15 slime coins each, from this slime.')
+        say(player, who, 'Splish! Take this: a Crystal Boy! Bluffnix in Lower Jeuno mends the Recollections that play in it.')
     end
 end
 
