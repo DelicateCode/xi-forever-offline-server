@@ -755,6 +755,18 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                     pcall(H.randomSquadSwitch, entity, true)
                 end
             end)
+        elseif not zoning and H.randomSquadOn(player) and player:getCharVar('[HC]RSFilled') == 1 then
+            -- (2026-12-14, Hurami: "when you log into a randomized character, if it doesn't have all squad mates it will
+            -- spawn them in, one time") a character filled before (or made before the random squad filled itself) gets
+            -- its empty random-squad slots filled once more, at its next log in. Filled marks 2 afterwards: a mate let go
+            -- later is not made again.
+            player:timer(3000, function(entity)
+                local ok, made = pcall(H.fillRandomSquad, entity)
+                if ok and made > 0 and H.randomSquadSwitch then
+                    tell(entity, string.format('Fate gathered %d new squad mate%s to fill your squad (once). Call them to meet them.', made, made == 1 and '' or 's'))
+                    pcall(H.randomSquadSwitch, entity, true) -- (lists every mate's jobs and readies the new ones)
+                end
+            end)
         end
 
         pcall(H.watchFate, player)              -- Fated monsters (round 4)
@@ -1522,7 +1534,8 @@ H.fillRandomSquad = function(player)
         end
     end
 
-    player:setCharVar('[HC]RSFilled', 1) -- (filled once: mates you let go later are not made again at log in)
+    player:setCharVar('[HC]RSFilled', 2) -- (filled: mates you let go later are not made again at log in. 2 = after the
+                                         -- one-time top-up of 2026-12-14; 1 = filled before it, so the next log in tops up once)
     return made
 end
 

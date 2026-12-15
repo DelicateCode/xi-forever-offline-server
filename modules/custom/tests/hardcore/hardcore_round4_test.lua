@@ -327,18 +327,32 @@ do
         firsts[f] = true
     end
     check(differ, 'every mate in the filled squad starts on a different job')
-    check((fp.vars['[HC]RSFilled'] or 0) == 1, 'the squad is marked filled (it is not made again at log in)')
+    check((fp.vars['[HC]RSFilled'] or 0) == 2, 'the squad is marked filled (it is not made again at log in)')
     -- a new Randomized character that chose the random squad, with no mates yet: its first log in fills the squad
     roster = {}
     GetSquad = function() return roster end
     local lp = newPlayer(151, 'Freshling'); lp.vars['[HC]Mode'] = 4; lp.vars['[HC]RSquad'] = 1
     xi.player.onGameIn(lp, true, false)
     runTimers()
-    check(#roster == 9 and (lp.vars['[HC]RSFilled'] or 0) == 1, 'first log in with the random squad on: 9 new mates')
+    check(#roster == 9 and (lp.vars['[HC]RSFilled'] or 0) == 2, 'first log in with the random squad on: 9 new mates')
     local again = #roster
     roster = {}
     xi.player.onGameIn(lp, false, false); runTimers()
     check(#roster == 0, 'later log ins do not make mates again')
+    -- (2026-12-14, Hurami) a character filled before the top-up (Filled 1) with free slots: its next log in fills them, once
+    roster = {}
+    for i = 1, 3 do roster[i] = { id = 700 + i, slot = i, name = 'Old' .. i, race = 1, face = 0, mjob = 1, sjob = 0 } end
+    local op = newPlayer(152, 'Oldtimer'); op.vars['[HC]Mode'] = 4; op.vars['[HC]RSFilled'] = 1
+    xi.player.onGameIn(op, false, false); runTimers()
+    check(#roster == 9 and (op.vars['[HC]RSFilled'] or 0) == 2, 'one-time top-up: 3 mates become 9 at the next log in')
+    check(roster[1].name == 'Old1' and roster[3].name == 'Old3', 'the mates it had are kept')
+    table.remove(roster, 9)
+    xi.player.onGameIn(op, false, false); runTimers()
+    check(#roster == 8, 'the top-up happens once: a mate let go later is not made again')
+    local zp = newPlayer(153, 'Zoner'); zp.vars['[HC]Mode'] = 4; zp.vars['[HC]RSFilled'] = 1
+    roster = {}
+    xi.player.onGameIn(zp, false, true); runTimers()
+    check(#roster == 0 and (zp.vars['[HC]RSFilled'] or 0) == 1, 'not when changing areas')
     roster = {}
     SetSquadJob = nil
 end
@@ -376,7 +390,7 @@ do
     SetSquadJob = function() end
     local function mateById(id) for _, mm in ipairs(GetSquad()) do if mm.id == id then return mm end end end
 
-    local kp = newPlayer(160, 'Keeper'); kp.vars['[HC]Mode'] = 4; kp.vars['[HC]RSFilled'] = 1
+    local kp = newPlayer(160, 'Keeper'); kp.vars['[HC]Mode'] = 4; kp.vars['[HC]RSFilled'] = 2
     put(951, 1, 'Dhima', 1, 0); kp.vars['[HC]RSLook951'] = 7 * 1000 + 14 * 10 + 1; kp.vars['[HC]RSJobs951'] = 2
     put(952, 2, 'Newcomer', 1, 0)                                                    -- not rolled yet
     put(953, 3, 'Faurel', 3, 5); kp.vars['[HC]RSLook953'] = 3 * 1000 + 5 * 10 + 2    -- its row is right already
