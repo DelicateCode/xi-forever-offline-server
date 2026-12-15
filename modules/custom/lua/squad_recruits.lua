@@ -1144,7 +1144,58 @@ local function learnSpells(bot, owner)
             end
         end
     end)
+
+    -- (2026-12-15, Discord Zerikferil: on Hardcore a mate still cast Kurayami: Ichi and Gravity it had no scroll for, while
+    -- its spell list said the scroll was needed) a mate whose player learns from scrolls had been taught every spell of its
+    -- level before v0.4.27 (P.learn then went by the world's switch). Once per character, what it should not know goes:
+    -- a spell on a scroll, of level 18 or more for its jobs, that the squad has not learned.
+    pcall(function()
+        if bot:getCharVar(R.PRUNE_VAR) >= 1 then
+            return
+        end
+
+        local P = require('modules/custom/lua/bots_party')
+        if type(P) ~= 'table' or type(P.scrollsOn) ~= 'function' or type(GetSpell) ~= 'function' or
+            type(SquadScrollSpell) ~= 'function' then
+            return
+        end
+
+        if not P.scrollsOn(bot) then
+            bot:setCharVar(R.PRUNE_VAR, 1) -- (its player's rule gives every spell of its level: nothing to take away)
+            return
+        end
+
+        local key = tonumber(rawget(_G, 'SQUAD_SPELL_KEY')) or 60000
+        local unlocks = (type(GetSquadUnlocks) == 'function' and perkOn(bot, 'spells')) and (GetSquadUnlocks(owner:getID()) or {}) or {}
+        local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
+        local function at(sp, job)
+            local l = job ~= 0 and tonumber(sp:getLevel(job)) or 0
+            return (l and l > 0 and l < 255) and l or nil
+        end
+
+        local gone = 0
+        for id = 1, 511 do
+            if (id < 288 or id > 310) and bot:hasSpell(id) and not unlocks[key + id] then
+                local sp = GetSpell(id)
+                local okS, scroll = pcall(SquadScrollSpell, 4608 + id)
+                if sp and okS and scroll ~= nil then
+                    local a, b = at(sp, main), at(sp, sub)
+                    if not ((a and a <= mlvl and a < R.SCROLL_LEVEL) or (b and b <= slvl and b < R.SCROLL_LEVEL)) then
+                        bot:delSpell(id)
+                        gone = gone + 1
+                    end
+                end
+            end
+        end
+
+        bot:setCharVar(R.PRUNE_VAR, 1)
+        if gone > 0 then
+            print(string.format('[v2] %s: %d spell(s) it had no scroll for were taken away (Hardcore scroll rule)', bot:getName(), gone))
+        end
+    end)
 end
+R.PRUNE_VAR = '[V2]SpellPrune'
+R.SCROLL_LEVEL = 18 -- (bots_party.lua SCROLL_LEVEL)
 
 -- [bot id] = true while it is in the world (kept for the places that forget a stay: retire, the strip pass)
 local seenJobs = {}
@@ -1248,6 +1299,15 @@ end
 -- The row and the character, brought together (at its log in, and when the row's jobs changed while it is out).
 -- First time: the build, checked before `built` is set. True when the saved entry changed.
 local function applyRecord(bot, owner, e, mate)
+    -- (2026-12-15, Discord Mechachu: every New mate was a citizen of San d'Oria) a squad mate is of its player's nation: no
+    -- squad row ever chose one, and the 0 they all carry is San d'Oria
+    pcall(function()
+        local nation = owner and tonumber(owner:getNation())
+        if nation and tonumber(bot:getNation()) ~= nation then
+            bot:setNation(nation)
+        end
+    end)
+
     if e.built ~= 1 then
         applyJobs(bot, mate, true)
         if perkOn(bot, 'maxSkills') then

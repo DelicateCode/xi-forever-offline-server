@@ -891,18 +891,28 @@ auto transferBlock(CCharEntity* PChar) -> std::string
 {
     // Combat: the player's own engagement, or monsters that hold enmity on the player (its notoriety list). A squad
     // mate's or trust's fight is not the player's.
-    if (PChar->PAI->IsEngaged() || PChar->PNotorietyContainer->hasEnmity())
+    // (2026-12-15, Discord Jaymz: the trove refused while the party fought) a monster's hate list holds a party member who
+    // only stood near a fight; it is combat for the player when one of them is going for the player now.
+    if (PChar->PAI->IsEngaged())
     {
         return "combat";
     }
 
-    // The native packet guards: jailed, dead, crafting, healing/logging out, fishing, sitting, mounted, charmed,
+    for (auto* PEnemy : *PChar->PNotorietyContainer)
+    {
+        if (PEnemy != nullptr && PEnemy->isAlive() && PEnemy->GetBattleTarget() == PChar)
+        {
+            return "combat";
+        }
+    }
+
+    // The native packet guards: jailed, dead, crafting, fishing, sitting, mounted, charmed,
     // prevented from acting, in an event, engaged, any non-normal status (zoning, shutdown...), Monstrosity.
     PacketValidator      validator(PChar);
     PacketValidationResult result = validator.blockedBy({ BlockedState::Jailed,
                                                           BlockedState::Dead,
                                                           BlockedState::Crafting,
-                                                          BlockedState::Healing,
+                                                          // (2026-12-15, Discord Jaymz) resting (/heal) does not stop a transfer
                                                           BlockedState::Fishing,
                                                           BlockedState::Sitting,
                                                           BlockedState::Mounted,

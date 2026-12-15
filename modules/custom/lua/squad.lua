@@ -8392,10 +8392,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = 0, mjob = job, sjob = 0, template = 0 })
+        -- (2026-12-15, Discord Mechachu) a new mate is of its player's nation, not always San d'Oria (0)
+        local nation = tonumber(player:getNation()) or 0
+        local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = nation, mjob = job, sjob = 0, template = 0 })
         SetSquadJob(id, job, clampLevel(level), 0)
         if rawget(_G, 'SquadMateUid') ~= nil then pcall(SquadMateUid, id) end -- (2026-12-11, V2) its permanent id, now
-        chatNewMate(name, 1, jobNames[job], clampLevel(level), "San d'Oria")
+        chatNewMate(name, 1, jobNames[job], clampLevel(level), ({ [0] = "San d'Oria", [1] = 'Bastok', [2] = 'Windurst' })[nation] or "San d'Oria")
         say(player, string.format('Created %s in slot %d. Use !squad call %d to bring them out.', name, slot, slot))
         return
     end
