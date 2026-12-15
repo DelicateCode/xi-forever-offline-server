@@ -755,11 +755,11 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                     pcall(H.randomSquadSwitch, entity, true)
                 end
             end)
-        elseif not zoning and H.randomSquadOn(player) and player:getCharVar('[HC]RSFilled') == 1 then
+        elseif not zoning and H.randomSquadOn(player) and player:getCharVar('[HC]RSFilled') < 3 then
             -- (2026-12-14, Hurami: "when you log into a randomized character, if it doesn't have all squad mates it will
             -- spawn them in, one time") a character filled before (or made before the random squad filled itself) gets
-            -- its empty random-squad slots filled once more, at its next log in. Filled marks 2 afterwards: a mate let go
-            -- later is not made again.
+            -- its empty random-squad slots filled once more, at its next log in. Filled marks 3 afterwards: a mate let go
+            -- later is not made again. (Same day, Hurami: "fill all 18 slots": every slot, not only the first 9.)
             player:timer(3000, function(entity)
                 local ok, made = pcall(H.fillRandomSquad, entity)
                 if ok and made > 0 and H.randomSquadSwitch then
@@ -1449,7 +1449,7 @@ H.randomSquadPrepare = function(player, mate)
 end
 
 -- (2026-11-29, the user: "when you choose random ... make all the available squaddies and random roll them") turning
--- the random squad on fills every free squad slot (squad.lua MAX_SLOTS, 9) with a new level 1 mate under a made-up
+-- the random squad on fills every free squad slot (squad.lua MAX_SLOTS, 18 since 2026-12-14) with a new level 1 mate under a made-up
 -- name; each rolls its own looks and jobs below like the others. Mates you already have are kept as they are.
 local MATE_SYL1 = { 'Al', 'Bra', 'Cel', 'Dar', 'El', 'Fa', 'Gi', 'Ha', 'Is', 'Jo', 'Ka', 'Le', 'Ma', 'Ne', 'Or', 'Pa', 'Ri', 'Sa', 'Te', 'Va', 'Yo', 'Zu' }
 local MATE_SYL2 = { 'ran', 'lia', 'dor', 'mir', 'ten', 'sha', 'rik', 'nel', 'vos', 'ria', 'ton', 'na', 'bel', 'kas', 'dri', 'mo' }
@@ -1510,8 +1510,9 @@ H.fillRandomSquad = function(player)
     used[string.lower(player:getName())] = true
 
     local made = 0
-    -- (2026-12-11) squads hold 18 now (room for recruits); the random squad still fills the first 9, as before
-    for slot = 1, math.min(9, (xi.squad and xi.squad.MAX_SLOTS) or 9) do
+    -- (2026-12-11) squads hold 18 now; (2026-12-14, Hurami: "fill all 18 slots") the random squad fills every one of
+    -- them. A recruit needs a free slot for its card: release a mate to make room.
+    for slot = 1, (xi.squad and xi.squad.MAX_SLOTS) or 18 do
         if not taken[slot] then
             local model = H.rollMateRace(player, { id = -1 })
             local name = newMateName(used, model)
@@ -1534,8 +1535,8 @@ H.fillRandomSquad = function(player)
         end
     end
 
-    player:setCharVar('[HC]RSFilled', 2) -- (filled: mates you let go later are not made again at log in. 2 = after the
-                                         -- one-time top-up of 2026-12-14; 1 = filled before it, so the next log in tops up once)
+    player:setCharVar('[HC]RSFilled', 3) -- (filled: mates you let go later are not made again at log in. 3 = all 18 slots,
+                                         -- 2026-12-14; 1 or 2 = filled before that, so the next log in tops up once)
     return made
 end
 
