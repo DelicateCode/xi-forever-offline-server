@@ -5017,8 +5017,12 @@ void DelExperiencePoints(CCharEntity* PChar, float retainPercent, uint16 forcedX
             PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] = std::max(0, lowerLevelMaxExp - exploss);
             PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] -= 1;
 
+            // XI: Forever Offline (2026-12-15): a scaled piece's stats depend on the level, so a piece is taken off at the level it
+            // was put on at: the one before only when the level really went down (under a Level Sync it often stays)
+            bool levelDropped = false;
             if (PChar->m_LevelRestriction == 0 || PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] < PChar->m_LevelRestriction)
             {
+                levelDropped = PChar->GetMLevel() != PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())];
                 PChar->SetMLevel(PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]);
                 PChar->SetSLevel(PChar->jobs.job[static_cast<uint8>(PChar->GetSJob())]);
             }
@@ -5026,7 +5030,7 @@ void DelExperiencePoints(CCharEntity* PChar, float retainPercent, uint16 forcedX
             jobpointutils::RefreshGiftMods(PChar);
             BuildingCharSkillsTable(PChar);
             CalculateStats(PChar);
-            CheckValidEquipment(PChar, true);
+            CheckValidEquipment(PChar, levelDropped);
 
             BuildingCharAbilityTable(PChar);
             BuildingCharTraitsTable(PChar);

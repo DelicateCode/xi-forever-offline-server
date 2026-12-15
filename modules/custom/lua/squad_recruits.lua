@@ -1295,6 +1295,12 @@ local function applyRecord(bot, owner, e, mate)
         if perkOn(bot, 'maxSkills') then
             pcall(R.maxSkills, bot) -- (the caps of its new level, laid over in memory: R.maxSkills)
         end
+
+        -- (2026-12-15, the owner: Level Sync, player and New mates) a party synced to it follows its new level, as it follows a
+        -- player who levels (party.cpp SquadMateLevelled; nothing happens when the party is synced to someone else)
+        if type(SquadSyncLevelled) == 'function' then
+            pcall(SquadSyncLevelled, bot, bot:getName(), tonumber(bot:getJobLevel(bot:getMainJob())) or 0)
+        end
     end
 
     return remember(bot, e)
