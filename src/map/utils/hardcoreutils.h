@@ -214,7 +214,7 @@ namespace hardcoreutils
     // The mode's mark beside the name (2026-11-23). The game only draws its own fixed marks there, so four that the
     // era never uses carry the four shields (the launcher draws them into the game's icon sheet, launcher_client.py):
     //   Iron = trial account mark (the leaf), Steel = PlayOnline mark (the blue orb), Silver = mentor mark (the globe),
-    //   Randomized = "accepting party requests" (the goblet)
+    //   Randomized = "accepting party requests" (the goblet), Era = the link-dead mark (the red circle with a bar)
     // Nobody else ever shows these four (a client's own mentor / recruit switch is ignored), and a character with a
     // mode doesn't show the new-player mark (it would hide the shield).
     struct ModeMarks
@@ -225,6 +225,7 @@ namespace hardcoreutils
         bool  mentor  = false;
         bool  recruit = false;
         bool  away    = false; // (2026-12-01) Randomized with permadeath: the away mark (see modeMarks)
+        bool  linkDead = false; // (2026-12-15) Era: the link-dead mark (see modeMarks)
     };
 
     inline auto modeMarks(const CCharEntity* PChar) -> ModeMarks
@@ -241,12 +242,16 @@ namespace hardcoreutils
         const bool perma = marks.mode == 4 && PChar->getCharVar(PermaVar) == 1;
         marks.recruit    = marks.mode == 4 && !perma;
         marks.away       = perma;
+        // (2026-12-15, Era mode) an Era character's shield is the link-dead mark, which the launcher draws as the Era
+        // hourglass (launcher_client.py, mode_marks.json). Nobody else shows the link-dead mark any more: a player
+        // whose connection dropped is shown without it (char_update.cpp, char_status.cpp).
+        marks.linkDead   = isEra(marks.mode);
         // (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
         // character that was played with a launcher mod on (launcher_mods.py, hardcore.lua) keeps its mode and rules,
         // but shows none of the four shields (nor the permadeath one) from then on
         if (marks.mode != 0 && PChar->getCharVar(ModdedVar) > 0)
         {
-            marks.pol = marks.trial = marks.mentor = marks.recruit = marks.away = false;
+            marks.pol = marks.trial = marks.mentor = marks.recruit = marks.away = marks.linkDead = false;
         }
         return marks;
     }

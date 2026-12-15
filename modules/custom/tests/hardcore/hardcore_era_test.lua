@@ -1,5 +1,5 @@
 -- (2026-12-14, Era mode step P1) an Era character ([HC]Mode 6, "Era rules (self-reported)"): 1x rates in every world,
--- level cap 75, no Trust magic, no milestone rewards, no shield for the hcicons add-on. Stand-ins only: nothing here
+-- level cap 75, no Trust magic, no milestone rewards, its shield for the hcicons add-on. Stand-ins only: nothing here
 -- was run in the game. Run from a folder holding hardcore.lua and the harness (see run.sh):  luajit hardcore_era_test.lua
 dofile('hardcore_harness.lua')
 bit = bit or require('bit')
