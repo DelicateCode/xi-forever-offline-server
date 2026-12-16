@@ -121,19 +121,23 @@ end
 
 check(#unsafe == 0, '2c. no spot beside 3+ always-aggressive monsters 5+ levels over its own', table.concat(unsafe, '; '))
 
--- 3. left out on purpose: zones that need Chains of Promathia (Lufaise 24, Misareaux 25, Attohwa 7, Oldton 11)
+-- 3. left out on purpose: zones that need missions or key items (Chains of Promathia: Lufaise 24, Misareaux 25,
+-- Attohwa 7, Oldton 11, Newton 12, Uleguerand 5, Pso'Xja 9; Toraimarai 169, Den of Rancor 160, Ro'Maeve 122, Dragon's
+-- Aery 154)
 local cop = 0
+local MISSION = { [24] = true, [25] = true, [7] = true, [11] = true, [12] = true, [5] = true, [9] = true, [169] = true,
+                  [160] = true, [122] = true, [154] = true }
 for _, c in ipairs(camps) do
-    if c.zone == 24 or c.zone == 25 or c.zone == 7 or c.zone == 11 then
+    if MISSION[c.zone] then
         cop = cop + 1
     end
 end
 
-check(cop == 0, '3. no camp in a zone that needs Chains of Promathia', cop)
+check(cop == 0, '3. no camp in a zone that needs a mission or a key item', cop)
 
--- 4. every party level from 10 to 30 has camps: monsters from its own level to 5 over it
+-- 4. every party level from 10 to 75 has camps: monsters from its own level to 5 over it (Lv31-75: camp step 6)
 local gaps = {}
-for lvl = 10, 30 do
+for lvl = 10, 75 do
     local n = 0
     for _, c in ipairs(camps) do
         if c.lv[1] <= lvl + 5 and c.lv[2] >= lvl then

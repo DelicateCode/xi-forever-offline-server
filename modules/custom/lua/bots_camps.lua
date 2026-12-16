@@ -19,7 +19,7 @@
 --  * drawn: Standard camps (the classic ones) weigh STANDARD_W, Alternate ones 1, twice as much when the spot has monsters
 --    at or over the party's highest level (better exp).
 -- The camp itself is then placed by the old finder (H.findCamp with `only` = the spot's monsters): walkable ground, away
--- from strong roamers, spaced from the other camps. No table spot (above Lv31, all taken, none safe): the old finder,
+-- from strong roamers, spaced from the other camps. No table spot (all taken, none safe; the table holds Lv10-75 since 2026-12-16): the old finder,
 -- zone list and all, as before. Solo bots: as before.
 -----------------------------------
 local C = {}
@@ -29,6 +29,10 @@ C.PLAYER_NEAR = 80 -- yalms: a real player this close keeps the spot (CAMP_SPACE
 C.SAFE_OVER = 6    -- an aggressive monster this many levels over the guard near the spot: not this spot
 C.EXP_UNDER = 2    -- the spot's highest monster at least the party's highest level - this (about "decent challenge")
 C.AGGRO_SPOT = 3   -- a spot with this many aggressive monsters of its own: only when its highest is under the guard + 2
+-- (2026-12-16, the Lv30-75 camps: most of their spots from Lv50 are aggressive monsters - Robber Crabs, raptors, Puks,
+-- erucas, weapons - the era's usual camps from the 30s on: the puller brings one at a time and the camp itself stands
+-- clear of their range, H.findCamp) the rule above holds for a party whose lowest member is under AGGRO_FROM
+C.AGGRO_FROM = 30
                    -- and at most the lowest member + 1
 C.MIN_FIT = 3      -- monsters of the spot up now that the party would pull, at least
 C.BLOCK_DEATHS, C.BLOCK_WINDOW, C.BLOCK_FOR = 4, 600, 1800
@@ -82,7 +86,7 @@ function C.spotWeight(camp, spot, win, others, players, time)
         return nil
     end
 
-    if (spot.aggro or 0) >= C.AGGRO_SPOT and (spot.hi >= guard + 2 or spot.hi > low + 1) then
+    if (spot.aggro or 0) >= C.AGGRO_SPOT and low < C.AGGRO_FROM and (spot.hi >= guard + 2 or spot.hi > low + 1) then
         return nil -- (its own monsters come at the party in a pack)
     end
 
