@@ -281,6 +281,48 @@ xi.recruits.kit.now = nil
 PLAYERS[bot.id] = nil
 S.tick(bot)
 GetSquadItemInfo, squadSubConflict = nil, nil
+print('== a Level Sync (2026-12-16, Discord blitz): a level 75 mate at 30 with level 75 pieces in its sets')
+local LV = { [15200] = 75, [15201] = 75, [17001] = 75, [15202] = 10 }
+function GetSquadItemInfo(id)
+    return { valid = true, level = LV[id] or 1, rslot = id == 15201 and 2 ^ 4 or 0, skill = id == 17001 and 12 or 3, shield = id == 12300 and 1 or 0 }
+end
+function squadSubConflict(main, sub)
+    return (main and main.skill == 12 and sub and (sub.shield or 0) ~= 0) and 'a two-handed weapon takes both hands' or nil
+end
+TWO_HANDED[17001] = true
+for _, id in ipairs({ 15200, 15201, 17001, 15202 }) do bot:add(id) end
+local hadCan = bot.canEquipItem
+bot.level, bot.own = 30, 75
+function bot:getJobLevel() return self.own end
+function bot:canEquipItem(item, chk) return not self.cannot[item] and (not chk or (LV[item] or 1) <= self.level) end
+SETS['3:high'] = { [0] = 17001, [4] = 15200, [15] = 15202 } -- staff and hat for 75, a cape for 10
+SETS['3:cloak'] = { [5] = 15201 }
+local function lay(scaling)
+    xi.settings = { map = { DISABLE_GEAR_SCALING = not scaling } }
+    S.forget(bot.id); S.rules(bot, nil); S.rule(bot, '9_3_1', 'High')
+end
+lay(true)
+S.before(bot, 'ma', 3, 1)
+check('scaling on: the level 75 set goes on at 30', bot.worn[0] == 17001 and bot.worn[1] == nil and bot.worn[4] == 15200 and bot.worn[15] == 15202)
+S.after(bot)
+check('and the outfit is back', wears(OUTFIT))
+bot.own = 60
+S.before(bot, 'ma', 3, 1)
+check('scaling on, but above its OWN level: left out, the shield and the hat stay', bot.worn[0] == 16500 and bot.worn[1] == 12300 and bot.worn[4] == 12432 and bot.worn[15] == 15202)
+S.after(bot); bot.own = 75
+lay(false)
+S.before(bot, 'ma', 3, 1)
+check('scaling off: only the piece for 30 goes on, the shield and the hat stay', bot.worn[0] == 16500 and bot.worn[1] == 12300 and bot.worn[4] == 12432 and bot.worn[15] == 15202)
+S.after(bot)
+xi.settings = nil
+S.rules(bot, { idle = 'Cloak' }); S.tick(bot)
+check('no setting to read: as off. The cloak is left out and the hat stays on', bot.worn[4] == 12432 and bot.worn[5] == nil)
+bot.level = 75
+S.rules(bot, { idle = 'Cloak' }); S.tick(bot)
+check('at its own level the cloak goes on and the hat comes off', bot.worn[5] == 15201 and bot.worn[4] == nil)
+S.rules(bot, nil); S.tick(bot)
+bot.canEquipItem, bot.getJobLevel = hadCan, nil
+GetSquadItemInfo, squadSubConflict = nil, nil
 print('== a set for the start of a cast only (2026-12-15, the owner: Fast Cast > switch > Cure Potency)')
 local LISTEN = {}
 function bot:addListener(event, id, fn) LISTEN[event] = { id = id, fn = fn } end
