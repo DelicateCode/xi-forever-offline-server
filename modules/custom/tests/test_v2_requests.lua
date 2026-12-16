@@ -422,6 +422,23 @@ check(#asked() == 2 and asked()[1].who ~= asked()[2].who and asked()[1].target =
 fight() say('all dispel crab') run(6)
 check(#asked() == 2 and asked()[2].target == 'Tiny_Crab', '"all dispel crab"')
 
+-- (2026-12-16, Discord blitz) everyone, everybody, every1, party, us: the same as "all"
+for _, line in ipairs({ 'everyone stone', 'Everybody stone', 'every1 stone', 'party stone', 'us stone', 'can everyone stone please' }) do
+    fight() say(line) run(6)
+    check(#asked() == 2 and asked()[1].who ~= asked()[2].who and asked()[1].target == 'Ouryu' and #said == 1, '"' .. line .. '": both mages, one voice')
+end
+fight() say('everyone dispel crab') run(6)
+check(#asked() == 2 and asked()[2].target == 'Tiny_Crab', '"everyone dispel crab"')
+world() say('everyone 2hr') run(3)
+check(#mira.used == 1 and #sten.used == 1, '"everyone 2hr": everyone who can')
+fight() say('everybody stop') run(3)
+check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() + 20, '"everybody stop": the order "stop", as "all stop"')
+for _, line in ipairs({ 'everyone ready?', 'everyone ready now', 'everybody focus', 'party time', 'us too', 'everyone hello', 'everyone stone is fun',
+    'Mira everyone stone', 'everyone Mira stone' }) do
+    fight() say(line) run(6)
+    check(#casts == 0 and #sten.used == 0 and #attacks == 0 and #said == 0 and talked == 1, '"' .. line .. '": talk')
+end
+
 -- abilities on a target
 for line, on in pairs({ ['provoke'] = 'Ouryu', ['provoke it'] = 'Ouryu', ['provoke Ouryu'] = 'Ouryu', ['Sten provoke crab please'] = 'Tiny_Crab' }) do
     fight() say(line) run(4)
