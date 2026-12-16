@@ -163,6 +163,7 @@ struct TestHooks
     std::string placeSalt;                 // stands for "the same database running somewhere else" in the scope
     std::vector<int32> nextTokens;         // generation tokens to hand out next, in order (to stage a collision)
     std::vector<std::string> events;
+    bool        rankCapacity = false;      // (2026-12-16) sizes by nation rank: off after reset() so the older tests keep 1000 / 150
 };
 
 TestHooks testHooks;
@@ -616,6 +617,7 @@ struct AccountView
     std::string lockState;
     std::string lockDetail;
     std::string owner; // '' = the account's shared trove; a hardcore character's own trove otherwise (see HardcoreVar)
+    uint32      rank = 0; // (2026-12-16) the nation rank the sizes follow (rankReached); 0 = not read
 };
 
 auto configuredCapacity() -> uint32
@@ -626,6 +628,47 @@ auto configuredCapacity() -> uint32
         return DefaultCapacity;
     }
     return value;
+}
+
+// (2026-12-16, owner: "more room in the trove and the squad bags, unlocked by rank ups in the city missions")
+// With main.XITROVE_RANK_CAPACITY the sizes grow with nation rank: the trove 1000 + 200 per rank (1200 at rank 1, 3000
+// at rank 10), a squad mate's bag 100 + 40 per rank (500 at rank 10). Never below the configured sizes, so nobody gets
+// less room than before. The rank is the highest the ACCOUNT ever reached in any nation (rankReached): changing
+// nation or starting a character over keeps the room. Stacks above a smaller size stay; only new ones wait.
+constexpr uint32 RankTroveBase = 1000;
+constexpr uint32 RankTroveStep = 200;
+constexpr uint32 RankBagBase   = 100;
+constexpr uint32 RankBagStep   = 40;
+constexpr uint32 RankMax       = 10;
+
+auto rankCapacityOn() -> bool
+{
+#ifdef XITROVE_TEST_HOOKS
+    return testHooks.rankCapacity; // (the test binary: XiTroveTest.setRankCapacity)
+#else
+    return settings::get<bool>("main.XITROVE_RANK_CAPACITY");
+#endif
+}
+
+auto byRank(uint32 configured, uint32 base, uint32 step, uint32 rank) -> uint32
+{
+    if (!rankCapacityOn())
+    {
+        return configured;
+    }
+    const uint32 r = std::clamp<uint32>(rank, 1, RankMax);
+    return std::min(MaxCapacity, std::max(configured, base + step * r));
+}
+
+auto troveCapacityFor(uint32 rank) -> uint32
+{
+    return byRank(configuredCapacity(), RankTroveBase, RankTroveStep, rank);
+}
+
+// the character's own highest rank as it plays now (all three nations: a nation change keeps the old rank)
+auto liveRank(CCharEntity* PChar) -> uint32
+{
+    return std::max({ static_cast<uint32>(PChar->profile.rank[0]), static_cast<uint32>(PChar->profile.rank[1]), static_cast<uint32>(PChar->profile.rank[2]) });
 }
 
 // Who may use XITrove at all. Runs first, before any XITrove row is read, made or changed. "" = eligible.
@@ -764,6 +807,47 @@ auto ensureOwnerColumn(std::string& problem) -> bool
     return true;
 }
 
+// warehouse_account.rank_reached (2026-12-16): the highest nation rank the account ever reached, kept so that a nation
+// change or a character started over (its profile is new) never takes room away. Added like the owner column.
+auto ensureRankColumn(std::string& problem) -> bool
+{
+    db::preparedStmt("ALTER TABLE warehouse_account ADD COLUMN IF NOT EXISTS `rank_reached` tinyint(3) unsigned NOT NULL DEFAULT 0 AFTER `capacity`");
+    const auto rset = db::preparedStmt("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
+                                       "AND TABLE_NAME = 'warehouse_account' AND COLUMN_NAME = 'rank_reached'");
+    if (!rset || !rset->next() || rset->get<uint32>("n") != 1)
+    {
+        problem = "warehouse_account has no rank_reached column and it could not be added (sizes by nation rank)";
+        return false;
+    }
+    return true;
+}
+
+// The rank the sizes follow. A hardcore character's own trove: that character's own rank only. The account's trove:
+// the highest of what the account reached before, this character now, and the account's other characters (a rank-up
+// made while XITrove was off counts too); a higher one is written back, never a lower one.
+auto rankReached(CCharEntity* PChar, uint32 accid, const std::string& owner, uint32 stored) -> uint32
+{
+    const uint32 live = liveRank(PChar);
+    if (!owner.empty())
+    {
+        return live;
+    }
+    uint32     reached = std::max(stored, live);
+    const auto others  = db::preparedStmt("SELECT COALESCE(MAX(GREATEST(p.rank_sandoria, p.rank_bastok, p.rank_windurst)), 0) AS r "
+                                          "FROM chars c JOIN char_profile p ON p.charid = c.charid WHERE c.accid = ?",
+                                          accid);
+    if (others && others->next())
+    {
+        reached = std::max(reached, others->get<uint32>("r"));
+    }
+    reached = std::min(reached, RankMax);
+    if (reached > stored)
+    {
+        db::preparedStmt("UPDATE warehouse_account SET rank_reached = GREATEST(rank_reached, ?) WHERE accid = ?", reached, accid);
+    }
+    return reached;
+}
+
 // Reads (and on first use makes) the account's row, and checks that the row belongs to this account and not to an
 // earlier account that had the same id (account ids are handed out as MAX(id) + 1, and co-op visitor accounts are
 // deleted). Call only after eligibility(). Returns "" or a refusal code.
@@ -782,7 +866,7 @@ auto loadAccount(CCharEntity* PChar, AccountView& view) -> std::string
 
     for (int attempt = 0; attempt < 2; ++attempt)
     {
-        const auto rset = db::preparedStmt("SELECT wa.capacity, wa.rev, wa.lock_state, wa.lock_detail, "
+        const auto rset = db::preparedStmt("SELECT wa.capacity, wa.rank_reached, wa.rev, wa.lock_state, wa.lock_detail, "
                                            "(a.id IS NOT NULL AND wa.owner_login = a.login AND wa.owner_created <=> a.timecreate) AS bound "
                                            "FROM warehouse_account wa LEFT JOIN accounts a ON a.id = wa.accid WHERE wa.accid = ?",
                                            view.accid);
@@ -794,7 +878,8 @@ auto loadAccount(CCharEntity* PChar, AccountView& view) -> std::string
         if (rset->next())
         {
             const auto capacity = rset->get<uint32>("capacity");
-            view.capacity       = capacity == 0 ? configuredCapacity() : capacity;
+            view.rank           = rankReached(PChar, view.accid, view.owner, rset->get<uint32>("rank_reached"));
+            view.capacity       = capacity == 0 ? troveCapacityFor(view.rank) : capacity; // (an account's own size still wins)
             view.rev            = rset->get<uint64>("rev");
             view.lockState      = rset->get<std::string>("lock_state");
             view.lockDetail     = rset->get<std::string>("lock_detail");
@@ -1494,6 +1579,11 @@ auto configuredBagCapacity() -> uint32
     return value;
 }
 
+auto bagCapacityFor(uint32 rank) -> uint32
+{
+    return byRank(configuredBagCapacity(), RankBagBase, RankBagStep, rank);
+}
+
 // What mates carry is asked for every few seconds while they fight (medicines, drinks, food). It is kept here per
 // mate until something changes that bag: every change goes through this file and calls forgetStock.
 struct StockEntry
@@ -1512,7 +1602,7 @@ void forgetStock(uint32 mate)
 }
 
 // The bag of one of this character's own squad mates. "" = fine.
-auto bagStore(CCharEntity* PChar, uint32 mate, Store& store) -> std::string
+auto bagStore(CCharEntity* PChar, const AccountView& view, uint32 mate, Store& store) -> std::string
 {
     if (!bagsAvailable)
     {
@@ -1529,7 +1619,7 @@ auto bagStore(CCharEntity* PChar, uint32 mate, Store& store) -> std::string
     }
     store.mate     = mate;
     store.owner    = PChar->id;
-    store.capacity = configuredBagCapacity();
+    store.capacity = bagCapacityFor(view.rank);
     return "";
 }
 
@@ -1551,7 +1641,7 @@ auto resolveStore(CCharEntity* PChar, const AccountView& view, const sol::object
     {
         return "";
     }
-    return bagStore(PChar, *mate, store);
+    return bagStore(PChar, view, *mate, store);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -3767,14 +3857,14 @@ auto apiBagMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidA
     from.capacity = to.capacity = view.capacity;
     if (*fromId != 0)
     {
-        if (const auto code = bagStore(PChar, *fromId, from); !code.empty())
+        if (const auto code = bagStore(PChar, view, *fromId, from); !code.empty())
         {
             return refuse(code);
         }
     }
     if (*toId != 0)
     {
-        if (const auto code = bagStore(PChar, *toId, to); !code.empty())
+        if (const auto code = bagStore(PChar, view, *toId, to); !code.empty())
         {
             return refuse(code);
         }
@@ -4062,7 +4152,7 @@ auto apiBagUse(CLuaBaseEntity* player, sol::object mateArg, sol::object itemIdAr
         return refuse(view.lockState);
     }
     Store store;
-    if (const auto code = bagStore(PChar, *mate, store); !code.empty())
+    if (const auto code = bagStore(PChar, view, *mate, store); !code.empty())
     {
         return refuse(code);
     }
@@ -4227,7 +4317,7 @@ auto apiBagAdd(CLuaBaseEntity* player, sol::object mateArg, sol::object itemIdAr
         return refuse(view.lockState);
     }
     Store store;
-    if (const auto code = bagStore(PChar, *mate, store); !code.empty())
+    if (const auto code = bagStore(PChar, view, *mate, store); !code.empty())
     {
         return refuse(code);
     }
@@ -4391,7 +4481,7 @@ auto apiBagInfo(CLuaBaseEntity* player, sol::object mateArg) -> sol::table
         return refuse(code);
     }
     Store store;
-    if (const auto code = bagStore(PChar, *mate, store); !code.empty())
+    if (const auto code = bagStore(PChar, view, *mate, store); !code.empty())
     {
         return refuse(code);
     }
@@ -5737,7 +5827,7 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     store.capacity = view.capacity;
     if (*mateId != 0)
     {
-        if (const auto code = bagStore(PChar, *mateId, store); !code.empty())
+        if (const auto code = bagStore(PChar, view, *mateId, store); !code.empty())
         {
             return refuse(code);
         }
@@ -6097,7 +6187,7 @@ auto apiRecruitFill(CLuaBaseEntity* player, sol::object botArg, sol::object mate
         return refuse(view.lockState);
     }
     Store store;
-    if (const auto code = bagStore(PChar, *mateId, store); !code.empty())
+    if (const auto code = bagStore(PChar, view, *mateId, store); !code.empty())
     {
         return refuse(code);
     }
@@ -6283,7 +6373,7 @@ auto apiRecruitEmpty(CLuaBaseEntity* player, sol::object botArg, sol::object mat
     Store store;
     if (*mateId != 0)
     {
-        if (const auto code = bagStore(PChar, *mateId, store); !code.empty())
+        if (const auto code = bagStore(PChar, view, *mateId, store); !code.empty())
         {
             return refuse(code);
         }
@@ -6345,7 +6435,7 @@ auto apiRecruitEmpty(CLuaBaseEntity* player, sol::object botArg, sol::object mat
                 };
                 uint32 bagUsed   = store.mate != 0 ? countOf(true) : 0;
                 uint32 troveUsed = countOf(false);
-                const uint32 bagRoom   = store.mate != 0 ? configuredBagCapacity() : 0;
+                const uint32 bagRoom   = store.mate != 0 ? store.capacity : 0;
                 const uint32 troveRoom = view.capacity;
 
                 XITROVE_FAULT(3, "moves");
@@ -6601,6 +6691,15 @@ void registerTestApi()
         out["lastResolution"] = testHooks.lastResolution;
         return out;
     };
+    t["setRankCapacity"] = [](bool on)
+    {
+        testHooks.rankCapacity = on;
+    };
+    t["rankReached"] = [](uint32 accid) -> uint32
+    {
+        const auto rset = db::preparedStmt("SELECT rank_reached FROM warehouse_account WHERE accid = ?", accid);
+        return rset && rset->next() ? rset->get<uint32>("rank_reached") : 0;
+    };
     t["allowTestAccounts"] = [](bool allow)
     {
         testHooks.allowTestAccounts = allow;
@@ -6609,7 +6708,7 @@ void registerTestApi()
     {
         // as OnInit does when the setting is on: a world that is switched on has an epoch
         std::string problem;
-        moduleEnabled = enabled && ensureEpoch() && ensureOwnerColumn(problem);
+        moduleEnabled = enabled && ensureEpoch() && ensureOwnerColumn(problem) && ensureRankColumn(problem);
         mergeAvailable = moduleEnabled && checkEngines({ "warehouse_merge" }, problem);
         bagsAvailable  = moduleEnabled && checkEngines({ "warehouse_squad_item" }, problem);
         recruitsAvailable = bagsAvailable && checkEngines(RecruitTables, problem);
@@ -7475,8 +7574,12 @@ class XiTroveModule : public CPPModule
             }
             if (problem.empty())
             {
+                ensureRankColumn(problem);
+            }
+            if (problem.empty())
+            {
                 moduleEnabled = true;
-                ShowInfoFmt("[XITrove] on: {} stacks per account by default", configuredCapacity());
+                ShowInfoFmt("[XITrove] on: {} stacks per account by default{}", configuredCapacity(), rankCapacityOn() ? fmt::format(" ({} to {} by nation rank; squad bags {} to {})", troveCapacityFor(1), troveCapacityFor(RankMax), bagCapacityFor(1), bagCapacityFor(RankMax)) : "");
                 // Merge Stacks needs its own table. Without it (a database from before it, the SQL not imported yet)
                 // XITrove works as before and a merge is refused: it never runs without its record.
                 std::string mergeProblem;

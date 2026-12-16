@@ -388,6 +388,7 @@ xi.settings.main =
     XITROVE_CAPACITY             = 1000,  -- Stored stacks per account (1-65535). An account's own warehouse_account.capacity (not 0) wins.
     XITROVE_SQUAD_BAGS           = false, -- true/false. Level 3 of the launcher's choice: every squad mate uses only what is in its own bag (nothing free). Counts only with XITROVE_ENABLED; written by the launcher. modules/custom/lua/squad_bags.lua
     XITROVE_SQUAD_BAG_CAPACITY   = 150,   -- Stacks in ONE squad mate's bag (1-65535).
+    XITROVE_RANK_CAPACITY        = true,  -- true/false. The two sizes above grow with the highest nation rank the account ever reached (any nation; kept through a nation change or a character started over): the trove 1200 at rank 1 to 3000 at rank 10, a bag 100 + 40 per rank (500 at 10). Never below the sizes above.
 
     -- SYSTEM
     DISABLE_INACTIVITY_WATCHDOG = false, -- true/false. If this is enabled, the watchdog which detects if the main loop isn't being ticked will no longer be able to kill the process.

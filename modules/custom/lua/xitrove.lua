@@ -40,6 +40,8 @@
 --   after "srcs" was answered; a server from before it answers err|badreq to "srcs" (and to a put with the word), so
 --   such an addon offers the inventory only.
 --   srcs                                srcs|<container>|<container>|...   the open bags a deposit may come from
+--   chan                                chan|1 or 0   (2026-12-16) 1: requests may come as the add-on channel packet (ops.chan)
+--   putm / takem / statm / voidm         (2026-12-16, 0.6.2) several stacks in one request: see "several stacks" below
 --   <scope> is the scope of the last "info" answer. The C++ module compares it with the value it computes itself and
 --   refuses the request with err|epoch when they differ (another world timeline, another place, another character):
 --   the addon then asks "info" again and repeats nothing by itself.
@@ -451,6 +453,22 @@ ops.srcs = function(player, w, answer)
     end
 end
 
+-- (2026-12-16, XITrove 0.5.9) chan: may the addon send its requests as the add-on channel packet (0x1F0,
+-- src/map/packets/c2s/0x1f0_addon_channel.h) instead of chat lines?   chan|<version>  (1 yes, 0 no)
+-- The engine runs a packet's text through the same command handler as a "!" chat line (same permission, same jail
+-- rule), so every request is decided here exactly as before; only the way the line arrives changes. A build without
+-- the packet has no xi.addonChannel and answers chan|0. Nothing is read or changed; any character may ask.
+-- An addon from before this never asks; an older server answers err|badreq, and the addon keeps typing.
+ops.chan = function(player, w, answer)
+    if #w ~= 3 then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local channel = type(xi) == 'table' and xi.addonChannel or nil -- (as squad.lua reads it)
+    local version = type(channel) == 'table' and tonumber(channel.version) or nil
+    answer.add('chan', version == 1 and 1 or 0)
+end
+
 local function transferred(answer, op, id, r)
     answer.add('ok', op, id, r.row or 0, r.slot or 0, r.qty or 0, r.left or 0, r.rev or 0, bit01(r.replay))
 end
@@ -478,6 +496,229 @@ ops.take = function(player, w, answer)
     local r = call(answer, 'XiTroveTake', player, scope, id, row, itemId, qty)
     if r then
         transferred(answer, 'take', id, r)
+    end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- (2026-12-16, owner: "maxa snabbheten", XITrove 0.6.2) several stacks in ONE request, for Store all / Store
+-- everything / Withdraw all. The add-on channel packet carries one request per 200 ms (rate_limiter.cpp), and every
+-- answer comes with the next server tick; one deposit per request made 72 stacks take 30 s.
+--   putm  <scope> <base> <src> <word> ...   word = <slot>x<itemId>x<qty>      (a deposit from that slot of bag <src>)
+--   takem <scope> <base> <itemId> <word> ...   word = <rowId>x<qty>           (a withdrawal of that trove row)
+-- 1 to MAX_MULTI words. Stack i is its own transfer, request id <base>-<i>, carried out by the very C++ function a
+-- single put / take calls (XiTrovePut / XiTroveTake: its own transaction, its own entry in the request log, the same
+-- checks) - in order, and the first refusal stops the rest:
+--   ok|put or take|<base>-<i>|row|slot|qty|left|rev|replay     for each stack carried out (or carried out before: replay)
+--   mstop|<i>|<code>|<detail or ->                             the stack that was refused (none when all went)
+--   mdone|<carried out>|<words>
+-- A deposit's fingerprint is made here for a plain stack (no signature, no data of its own: what the add-on sends this
+-- way); the C++ module compares it with the stack in the slot exactly as for a single put, so anything else is "stale".
+-- The same request sent again names the same ids: what was carried out is answered from the log, the rest is tried.
+--   statm <scope> <base> <n>   n "stat" lines, for <base>-1 .. <base>-n       (read only)
+--   voidm <scope> <base> <n>   n "void" lines (each id cancelled unless it was carried out, as "void")
+-- Only the trove: a squad bag keeps one stack per request. A server from before this answers err|badreq, and the
+-- add-on goes on one stack at a time.
+X.MAX_MULTI = 12
+
+local function baseId(word)
+    local id = reqid(word)
+    return (id ~= nil and #id <= 29) and id or nil -- (room for "-12": an id is at most 32 characters)
+end
+
+-- the fingerprint of a plain stack (xitrove.cpp fingerprint: 64-bit FNV-1a with the module's own starting value over
+-- the item id (2 bytes), the quantity (4 bytes), the signature (none), a zero byte and 24 zero bytes of item data),
+-- as 16 hex characters. Worked on four 16-bit parts with ordinary numbers, as the add-on does (protocol.lua).
+local function xor8(a, b)
+    local out, place = 0, 1
+    for _ = 1, 8 do
+        local x, y = a % 2, b % 2
+        if x ~= y then
+            out = out + place
+        end
+
+        a, b, place = (a - x) / 2, (b - y) / 2, place * 2
+    end
+
+    return out
+end
+
+local function plainFingerprint(itemId, qty)
+    local h = { 0x0383, 0x739D, 0x0FB0, 0x1465 }
+    local function mix(byte)
+        local low = h[1] % 256
+        h[1] = h[1] - low + xor8(low, byte)
+        local m3 = h[3] * 435 + (h[1] % 256) * 256
+        local m4 = h[4] * 435 + (h[1] - h[1] % 256) / 256 + (h[2] % 256) * 256
+        local v = h[1] * 435
+        h[1] = v % 65536
+        v = h[2] * 435 + (v - h[1]) / 65536
+        h[2] = v % 65536
+        v = m3 + (v - h[2]) / 65536
+        h[3] = v % 65536
+        v = m4 + (v - h[3]) / 65536
+        h[4] = v % 65536
+    end
+
+    mix(itemId % 256)
+    mix((itemId - itemId % 256) / 256)
+    local q = qty
+    for _ = 1, 4 do
+        mix(q % 256)
+        q = (q - q % 256) / 256
+    end
+
+    for _ = 1, 25 do
+        mix(0)
+    end
+
+    return string.format('%04x%04x%04x%04x', h[4], h[3], h[2], h[1])
+end
+X.plainFingerprint = plainFingerprint
+
+-- one stack of a multi request: the C++ function's answer, or the refusal (code, detail) without an err line
+local function callOne(name, ...)
+    local fn = backend(name)
+    if fn == nil then
+        return nil, 'disabled', '-'
+    end
+
+    local r = fn(...)
+    if type(r) ~= 'table' then
+        return nil, 'server', '-'
+    end
+
+    if r.ok ~= true then
+        local detail = type(r.detail) == 'string' and string.match(r.detail, '^[a-z]+$') and r.detail or '-'
+        return nil, type(r.code) == 'string' and r.code or 'server', detail
+    end
+
+    return r
+end
+
+-- runs the stacks in order: fn(i) -> the C++ answer or nil, code, detail
+local function runMulti(answer, op, base, count, fn)
+    local carried = 0
+    for i = 1, count do
+        local r, code, detail = fn(i)
+        if r == nil then
+            answer.add('mstop', i, code, detail)
+            break
+        end
+
+        transferred(answer, op, base .. '-' .. i, r)
+        carried = carried + 1
+    end
+
+    answer.add('mdone', carried, count)
+end
+
+ops.putm = function(player, w, answer)
+    local scope, base, source = scopeWord(w[4]), baseId(w[5]), sourceWord(w, 6)
+    local count = #w - 6
+    if #w < 7 or count > X.MAX_MULTI or scope == nil or base == nil or source == false or w[6] == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local stacks = {}
+    for i = 1, count do
+        local s, item, q = string.match(w[6 + i], '^(%d+)x(%d+)x(%d+)$')
+        local slot, itemId, qty = number(s, 1, 80), number(item, 1, 65534), number(q, 1, 4294967295)
+        if slot == nil or itemId == nil or qty == nil then
+            return answer.add('err', 'badreq', '-')
+        end
+
+        stacks[i] = { slot = slot, itemId = itemId, qty = qty }
+    end
+
+    runMulti(answer, 'put', base, count, function(i)
+        local s = stacks[i]
+        return callOne('XiTrovePut', player, scope, base .. '-' .. i, s.slot, s.itemId, s.qty, plainFingerprint(s.itemId, s.qty), source)
+    end)
+end
+
+ops.takem = function(player, w, answer)
+    local scope, base, itemId = scopeWord(w[4]), baseId(w[5]), number(w[6], 1, 65534)
+    local count = #w - 6
+    if #w < 7 or count > X.MAX_MULTI or scope == nil or base == nil or itemId == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local rows = {}
+    for i = 1, count do
+        local r, q = string.match(w[6 + i], '^(%d+)x(%d+)$')
+        local row, qty = number(r, 1, 4294967295), number(q, 1, 4294967295)
+        if row == nil or qty == nil then
+            return answer.add('err', 'badreq', '-')
+        end
+
+        rows[i] = { row = row, qty = qty }
+    end
+
+    runMulti(answer, 'take', base, count, function(i)
+        return callOne('XiTroveTake', player, scope, base .. '-' .. i, rows[i].row, itemId, rows[i].qty)
+    end)
+end
+
+local function multiCount(w)
+    local scope, base, count = scopeWord(w[4]), baseId(w[5]), number(w[6], 1, X.MAX_MULTI)
+    if #w ~= 6 or scope == nil or base == nil or count == nil then
+        return nil
+    end
+
+    return scope, base, count
+end
+
+ops.statm = function(player, w, answer)
+    local scope, base, count = multiCount(w)
+    if scope == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local lines = {}
+    for i = 1, count do
+        local id = base .. '-' .. i
+        local r = call(answer, 'XiTroveStatus', player, scope, id)
+        if r == nil then
+            return -- (the err line call() added is the whole answer: the scope or the account was refused)
+        end
+
+        if r.found == true then
+            lines[i] = { 'stat', id, 1, orDash(r.op), r.row or 0, r.slot or 0, r.qty or 0, r.left or 0, r.rev or 0 }
+        else
+            lines[i] = { 'stat', id, 0, '-', 0, 0, 0, 0, 0 }
+        end
+    end
+
+    for _, l in ipairs(lines) do
+        answer.add((table.unpack or unpack)(l))
+    end
+end
+
+ops.voidm = function(player, w, answer)
+    local scope, base, count = multiCount(w)
+    if scope == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local lines = {}
+    for i = 1, count do
+        local id = base .. '-' .. i
+        local r = call(answer, 'XiTroveVoid', player, scope, id)
+        if r == nil then
+            if #lines == 0 then
+                return
+            end
+
+            -- (some were cancelled already: those are said, the rest is unknown - the add-on asks "statm")
+            answer.lines = {}
+            return answer.add('err', 'server', '-')
+        end
+
+        lines[i] = { 'void', id, bit01(r.voided) }
+    end
+
+    for _, l in ipairs(lines) do
+        answer.add((table.unpack or unpack)(l))
     end
 end
 
