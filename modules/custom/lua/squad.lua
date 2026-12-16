@@ -2314,8 +2314,15 @@ local function campPick(player, c)
     local skippedLinks = 0
     c.avoidedLinks = 0
     local dg = { alive = 0, kind = 0, range = 0, others = 0 }
+    -- (2026-12-16, Discord blitz, Takabe) pull priority and the Valor page: a bonus in yalms off the score, both off by
+    -- default (then nil, and the pick is as before). squad_camp_prio.lua
+    local okB, bonusOf = pcall(function() return require('modules/custom/lua/squad_camp_prio').bonusFor(player, c, #wants) end)
+    if not okB then
+        bonusOf = nil
+    end
+
     for _, mob in ipairs(zone:getMobs() or {}) do
-        local ok, usable = pcall(function()
+        local ok, usable, rank = pcall(function()
             if not mob:isAlive() or mob:isNM() or mob:isEngaged() then
                 return false
             end
@@ -2332,9 +2339,9 @@ local function campPick(player, c)
                 end
 
                 local name = mob:getName()
-                for _, wanted in ipairs(wants) do
+                for i, wanted in ipairs(wants) do
                     if campNameMatches(name, wanted) then
-                        return true
+                        return true, i -- (2026-12-16) its place on the list, for pull priority
                     end
                 end
 
@@ -2373,6 +2380,13 @@ local function campPick(player, c)
                 -- 2026-11-19: the puller goes for the CLOSEST monster. One that would link counts as farther away by SQUAD_LINK.penalty yalms
                 -- (25), so a clean one is taken only when it is not much farther than the closest; a linked one is never a hard "no".
                 local score = d
+                if bonusOf ~= nil then
+                    local okS, bonus = pcall(bonusOf, mob, rank)
+                    if okS and type(bonus) == 'number' then
+                        score = score - bonus
+                    end
+                end
+
                 -- (2026-12-03) Avoid links on: no monster with another one within that many yalms
                 if free and avoid > 0 then
                     local okN, near = pcall(SQUAD_CAMPX.neighbours, linkPool, mob, pos, avoid)
@@ -8201,6 +8215,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (servermenu 1.8) what the puller goes for, and the kinds of monster around the camp
         if c then
             say(player, 'squadpanel:campwant|' .. (c.want or '-'))
+            -- (2026-12-16, servermenu: pull priority) campprio|<priority 1/0>|<page 1/0>; the picks' order is campwant's
+            pcall(function() say(player, require('modules/custom/lua/squad_camp_prio').panelLine(player)) end)
             for _, k in ipairs(campKinds(player, c)) do
                 say(player, string.format('squadpanel:campmob|%s|%d|%d|%d|%d', k.name, k.lo, k.hi, k.count, k.fits and 1 or 0))
             end
@@ -8582,6 +8598,20 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
 
             raw = raw:match('^%s*(.-)%s*$')
+            -- (2026-12-16, Discord blitz) !squad camp want order <Monster_Name> <place>: the list's order, for pull priority
+            if string.lower(raw) == 'order' then
+                local list, why = require('modules/custom/lua/squad_camp_prio').reorder(campWants(c), arg3 or '', arg4, campNameMatches)
+                if list == nil then
+                    say(player, why == 'not picked' and 'That kind is not picked. Pick it first (!squad camp want <Monster_Name>).' or
+                        'Use !squad camp want order <Monster_Name> <place>, place 1 = first.')
+                else
+                    c.want = table.concat(list, ',')
+                    say(player, string.sub(string.format('Pull order: %s.', campWantLabel(c)), 1, 150))
+                end
+
+                return
+            end
+
             local marker, name = raw:sub(1, 1), raw
             if marker ~= '+' and marker ~= '-' then
                 marker = ''
@@ -8622,6 +8652,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 say(player, string.format('Your puller goes for %s now (up to level %d, counted from %s).', campWantLabel(c), baseLvl + CAMP_WANT_ABOVE,
                     SQUAD_CAMPX.fromText(player)))
             end
+        elseif what == 'priority' or what == 'page' then
+            -- (2026-12-16, Discord blitz, Takabe) !squad camp priority on|off, !squad camp page on|off (squad_camp_prio.lua)
+            require('modules/custom/lua/squad_camp_prio').command(player, what, arg2, say)
         elseif what == 'range' then
             local n = tonumber(arg2 or '')
             if n and n >= CAMP_RANGE_LIMITS[1] and n <= CAMP_RANGE_LIMITS[2] then
@@ -12974,6 +13007,7 @@ if rawget(_G, '__SQUAD_TEST') ~= nil then
         chatActiveNames = chatActiveNames, -- (2026-12-10, recruits: a mate out as a recruit is named)
         ruleCondition = ruleCondition, -- (Gambits WAR/PLD/RDM/WS batch tests)
         campTick = campTick, camps = camps, -- (community feedback milestone tests: B1, F5-F7)
+        campPick = campPick, -- (2026-12-16, pull priority tests)
     }
 end
 
