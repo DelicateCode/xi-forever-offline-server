@@ -210,6 +210,11 @@ do
     byId[55] = tank
     check(xi.bots.killerOf(bot, 55) == tank, 'nobody on it any more: its last target nearby')
     check(xi.bots.killerOf(bot, nil) == tank, 'no last target: the nearest monster in a fight')
+    local idle = mob('Goblin_Ambusher', 20, 4, 0, { engaged = false })
+    mobs = { idle }
+    check(xi.bots.killerOf(bot, nil) == idle, 'it let go of its target as the bot fell: the nearest monster within 10 yalms')
+    idle.x = 15
+    check(xi.bots.killerOf(bot, nil) == nil, '... not one 15 yalms off that is not fighting')
     mobs = {}
     check(xi.bots.killerOf(bot, nil) == nil, 'none around: unknown')
 end
