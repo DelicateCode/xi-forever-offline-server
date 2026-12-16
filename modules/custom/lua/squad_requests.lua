@@ -950,7 +950,9 @@ local function noNeed(d, fam, target)
 
         -- (B3a, 2026-11-25, "/p cure Momo" while Momo slept after the fight: "there is nothing to cure") a sleeping member is not
         -- turned down for having full HP: the Cure is what wakes them. Who gets an untargeted "cure" is unchanged (you).
-        if ok and hpp ~= nil and hpp >= d.NEED_HP and not asleep(target) then
+        -- (2026-12-16, Discord blitz) the camp's top-up for the bodies' healers (squad.lua SQUAD_CAMPX.topUp, R.campTopUp set only
+        -- around that one reading) cures up to the camp's Ready HP: one over 90 could never be reached by a cure
+        if ok and hpp ~= nil and hpp >= (R.campTopUp or d.NEED_HP) and not asleep(target) then
             return 'noneed'
         end
     elseif fam.need == 'status' then
@@ -1389,7 +1391,8 @@ function R.read(player, text, bots)
     end
 
     -- (answered: a Classic squad mate in the party has read the line too, and said why not)
-    local answered = false
+    -- (2026-12-16) the camp's top-up (R.campTopUp) is quiet too: a healer that takes it says so, nobody says why not
+    local answered = R.campTopUp ~= nil
     for _, member in ipairs(party(player)) do
         answered = answered or member:getObjType() == xi.objType.TRUST
     end
@@ -1410,7 +1413,8 @@ function R.read(player, text, bots)
         local fam = d.FAMILIES[key]
         local tiers = tierList(fam, intent.tiers[key])
         if fam.kind == 'food' then
-            return nil
+            -- (2026-12-15, Discord tealeah) "food": a squad mate's body eats now (v2/requests.lua Q.food)
+            return { food = true, asked = intent.asked, answered = answered }
         elseif fam.kind == 'party' then
             out.spell = fam.spells[1]
             return out

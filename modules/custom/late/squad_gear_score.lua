@@ -25,7 +25,11 @@ G.kinds =
 {
     -- everyone: staying alive counts a little
     -- (the DMG lines are "damage taken", in hundredths of a percent: -500 = 5% less, so less is better)
-    all    = { DEF = 0.12, HP = 0.04, VIT = 0.10, EVA = 0.10, MDEF = 0.5, MEVA = 0.03, REGEN = 3, DMG = -0.005, DMGPHYS = -0.003,
+    -- (2026-12-16, Discord blitz; the owner: lower it) REGEN 3 -> 1: at 3 a Sol Cap (level 10: DEF 3, Regen 1, HP/MP heal)
+    -- rated 3.7 for a Warrior and beat a Bascinet (DEF 23, 3.1), an Emperor Hairpin (DEX 3 AGI 3 EVA 10, 3.4) and a
+    -- Centurion's Visor (DEF 12 DEX 1, 2.3) at any level. At 1 it rates 1.7: still above plain low hats (Leather Bandana
+    -- 0.4, Brass Cap 0.7, Iron Mask 1.4), below those three. Regen 1 is now worth about one STR to a Warrior.
+    all    = { DEF = 0.12, HP = 0.04, VIT = 0.10, EVA = 0.10, MDEF = 0.5, MEVA = 0.03, REGEN = 1, DMG = -0.005, DMGPHYS = -0.003,
                DMGMAGIC = -0.003, DMGBREATH = -0.001, DMGRANGE = -0.001, HPHEAL = 0.3, weapon = 2, ranged = 0.5, ammo = 0.05 },
     melee  = { STR = 1.0, DEX = 0.75, AGI = 0.2, ATT = 0.5, ACC = 0.8, HASTE_GEAR = 0.03, DOUBLE_ATTACK = 3, TRIPLE_ATTACK = 5,
                CRITHITRATE = 2, STORETP = 1, SUBTLE_BLOW = 0.2, ENMITY = -0.2, weapon = 12 },
@@ -35,7 +39,8 @@ G.kinds =
                CURE_POTENCY = 3, FASTCAST = 2, CONSERVE_MP = 0.5, REFRESH = 12, MPHEAL = 0.5, MACC = 0.3, ENMITY = -0.8,
                SPELLINTERRUPT = 0.2 },
     nuker  = { INT = 1.0, MP = 0.15, MND = 0.2, MATT = 2.5, MACC = 1.5, ELEM = 0.6, DARK = 0.3, ENFEEBLE = 0.2, FASTCAST = 2,
-               CONSERVE_MP = 0.5, REFRESH = 12, MPHEAL = 0.5, ENMITY = -0.5, SPELLINTERRUPT = 0.2 },
+               CONSERVE_MP = 0.5, REFRESH = 12, MPHEAL = 0.5, ENMITY = -0.2, SPELLINTERRUPT = 0.2 },
+               -- (2026-12-15, Discord Jaymz) a nuker's enmity counts less than its INT: Baron's Chapeau (+2 INT, +2 enmity) beats a Silver Hairpin at 20
     ranged = { AGI = 1.0, STR = 0.6, DEX = 0.2, RACC = 0.8, RATT = 0.5, ACC = 0.2, ATT = 0.1, STORETP = 1, ENMITY = -0.3,
                RAPID_SHOT = 1, weapon = 4, ranged = 12, ammo = 0.6 },
     singer = { CHR = 1.0, SINGING = 0.8, STRING = 0.8, WIND = 0.8, MACC = 0.8, ALL_SONGS_EFFECT = 8, MP = 0.02, DEX = 0.2,

@@ -22,6 +22,7 @@ Q.HOLD         = 12  -- seconds its own rules wait, renewed while it works on th
 Q.REACH        = 50  -- yalms: one further away than this is not asked
 Q.TRY_SECS     = 8   -- seconds an ability, an item or a shot is tried once the bot is free
 Q.MOST_SECS    = 60  -- and at most this long in all
+Q.WALK_SECS    = 20  -- seconds it may walk to the enemy of an ability you asked for
 Q.waiting      = Q.waiting or {} -- [bot id] = how many of those wait
 Q.pending      = Q.pending or {} -- [player id] = { ['family:target id'] = until }: the same line typed again is not a second cast
 
@@ -32,6 +33,9 @@ Q.open = Q.open or {} -- [bot id] = { [done] = true }: the spells it has taken
 function Q.drop(id)
     local open = Q.open[id]
     Q.waiting[id], Q.open[id] = nil, nil
+    if Q.WS_ASKED ~= nil then
+        Q.WS_ASKED[id] = nil -- (a weapon skill it was asked for)
+    end
     for done in pairs(open or {}) do
         done()
     end
@@ -229,6 +233,165 @@ local function spellNames(jobs)
     return table.concat(out, ' and ')
 end
 
+-- (2026-12-15, Discord tealeah) "food", "eat", "feed us": as a Classic squad mate, each body asked eats now, in or out of a
+-- fight, once it is free (bots_party.lua P.eat: its own food rules). One answers when nobody could. -> true
+function Q.food(player, read, bots, E)
+    local okP, BP = pcall(require, 'modules/custom/lua/bots_party')
+    if not okP or type(BP) ~= 'table' or type(BP.eat) ~= 'function' then
+        return false
+    end
+
+    local who = read.asked and { read.asked } or bots
+    local hungry, fed = {}, 0
+    for _, bot in ipairs(who) do
+        if bot:hasStatusEffect(xi.effect.FOOD) then
+            fed = fed + 1
+        elseif BP.mealFor(bot) ~= nil then
+            hungry[#hungry + 1] = bot
+        end
+    end
+
+    for _, bot in ipairs(hungry) do
+        Q.whenFree(bot, function(b)
+            if b:hasStatusEffect(xi.effect.FOOD) or BP.mealFor(b) == nil then
+                return 'stop'
+            end
+
+            return BP.eat(b)
+        end, function() end, E.busy)
+    end
+
+    if #hungry == 0 and not read.answered then
+        answer(who[1], E, fed == #who and (#who == 1 and 'i ate already' or 'we ate already') or 'no food to eat on me')
+    end
+
+    return true
+end
+
+-- (2026-12-16, Discord mark devlin: "I really wish I could see the cool down timers") "recast", "Fox recast", "cooldowns?",
+-- "Fox cd", "timers": each body asked says which of its job abilities are on cooldown and for how long (V2BodyRecasts), or
+-- that all are ready. Several abilities on one recast (rolls, Quick Draw, steps, stratagems, the 2-hour) go by one name.
+Q.RECAST_WORDS = { recast = true, recasts = true, cooldown = true, cooldowns = true, cd = true, cds = true, timers = true,
+    timer = true }
+Q.RECAST_GROUPS = { [0] = '2-hour', [193] = 'Phantom Roll', [195] = 'Quick Draw', [210] = 'Maneuvers', [216] = 'Sambas',
+    [217] = 'Waltzes', [218] = 'Jigs', [220] = 'Steps', [221] = 'Flourishes I', [222] = 'Flourishes II', [226] = 'Flourishes III',
+    [231] = 'Stratagems', [254] = 'SP ability (Brazen Rush ...)', [10] = 'Runes' }
+Q.MAX_RECAST_LINE = 110 -- (one party chat line; the rest is "and N more")
+Q.MAX_RECAST_BOTS = 5 -- (one party's worth of answers: more than that and a name is needed)
+
+local recastNames = nil
+-- recast id -> a name to say: the group's name, else the ability with the lowest id on that recast ("Sneak Attack")
+function Q.recastName(recastId)
+    if recastNames == nil then
+        recastNames = {}
+        for id = 1, 511 do
+            local okA, ability = pcall(GetAbility, id)
+            if okA and ability ~= nil then
+                local okR, rid = pcall(function() return ability:getRecastID() end)
+                local okN, name = pcall(function() return ability:getName() end)
+                if okR and okN and rid ~= nil and recastNames[rid] == nil and type(name) == 'string' and name ~= '' then
+                    recastNames[rid] = name:gsub('_', ' '):gsub('(%a)([%w\']*)', function(a, b) return a:upper() .. b end)
+                end
+            end
+        end
+    end
+
+    return Q.RECAST_GROUPS[recastId] or recastNames[recastId] or ('recast ' .. tostring(recastId))
+end
+
+-- what one body says: "Sneak Attack 34s, Trick Attack 12s" (soonest first) or "all my abilities are ready"
+function Q.recastLine(bot)
+    local okR, list = pcall(V2BodyRecasts, bot:getID())
+    local rows = {}
+    for rid, seconds in pairs((okR and type(list) == 'table') and list or {}) do
+        rows[#rows + 1] = { name = Q.recastName(tonumber(rid)), s = tonumber(seconds) or 0 }
+    end
+
+    if #rows == 0 then
+        return 'all my abilities are ready'
+    end
+
+    table.sort(rows, function(a, b)
+        return a.s < b.s or (a.s == b.s and a.name < b.name)
+    end)
+
+    local parts, used = {}, 0
+    for i, row in ipairs(rows) do
+        local part = row.s >= 60 and string.format('%s %d:%02d', row.name, math.floor(row.s / 60), row.s % 60) or
+            string.format('%s %ds', row.name, row.s)
+        if used + #part > Q.MAX_RECAST_LINE and #parts > 0 then
+            parts[#parts + 1] = string.format('and %d more', #rows - i + 1)
+            break
+        end
+
+        parts[#parts + 1] = part
+        used = used + #part + 2
+    end
+
+    return 'on cooldown: ' .. table.concat(parts, ', ')
+end
+
+-- the line, if it asks for recasts: { bots asked } (one named, or "all"/none = each one), else nil
+function Q.recastAsked(text, bots)
+    local toks = {}
+    for word in tostring(text or ''):lower():gsub('[%?%.!,]', ' '):gmatch('%S+') do
+        toks[#toks + 1] = word
+    end
+
+    if #toks == 0 or #toks > 3 or not Q.RECAST_WORDS[toks[#toks]] then
+        return nil
+    end
+
+    local who = {}
+    for i = 1, #toks - 1 do
+        local word = toks[i]
+        if word ~= 'all' and word ~= 'your' and word ~= 'ur' then
+            local found = nil
+            for _, bot in ipairs(bots) do
+                if bot:getName():lower() == word then
+                    found = bot
+                end
+            end
+
+            if found == nil then
+                return nil -- ("check recast", "long recast": talk)
+            end
+
+            who[#who + 1] = found
+        end
+    end
+
+    return #who > 0 and who or bots
+end
+
+-- -> true when the line asked for recasts (answered)
+function Q.recasts(player, text, bots, E)
+    if type(V2BodyRecasts) ~= 'function' then
+        return false
+    end
+
+    local who = Q.recastAsked(text, bots)
+    if who == nil then
+        return false
+    end
+
+    if #who > Q.MAX_RECAST_BOTS then
+        who[1]:timer(300, function(b)
+            E.say(b, string.format('that is %d of us: say whose, "%s recast"', #who, b:getName()))
+        end)
+
+        return true
+    end
+
+    for i, bot in ipairs(who) do
+        bot:timer(300 + 500 * i, function(b)
+            E.say(b, Q.recastLine(b))
+        end)
+    end
+
+    return true
+end
+
 -- a line in party chat. -> true: a request (done or answered); false: not one; a spell name: ask for that one by its name
 -- E = { canCast(bot, id) -> ok, why; busy(bot); say(bot, text); start(run, player): the runner of bots.lua }
 function Q.spells(player, text, bots, E)
@@ -237,9 +400,15 @@ function Q.spells(player, text, bots, E)
         return false
     end
 
+    if Q.recasts(player, text, bots, E) then
+        return true
+    end
+
     local read = P.requestRead(player, text, bots)
     if read == nil then
         return false
+    elseif read.food then
+        return Q.food(player, read, bots, E)
     elseif read.spell ~= nil then
         return (read.asked and read.asked:getName() .. ' ' or '') .. read.spell:gsub('_', ' ')
     end
@@ -333,7 +502,7 @@ end
 -- act may answer 'look': it was sent, and confirm(bot) tells Q.LOOK_MS later whether it really started (else it is tried again)
 Q.LOOK_MS = 700 -- (longer than one server tick, shorter than an ability's animation)
 function Q.whenFree(bot, act, failed, busy, confirm)
-    local id, started, untilT = bot:getID(), os.time(), nil
+    local id, started, untilT, walkFrom = bot:getID(), os.time(), nil, nil
     Q.waiting[id] = (Q.waiting[id] or 0) + 1
 
     local function finish(b)
@@ -379,6 +548,12 @@ function Q.whenFree(bot, act, failed, busy, confirm)
             end
 
             why = reason
+            if why == 'far' then -- (on its way there: the time to try starts when it has arrived)
+                walkFrom = walkFrom or os.time()
+                untilT = walkFrom + Q.WALK_SECS
+            elseif walkFrom ~= nil then
+                walkFrom, untilT = nil, os.time() + Q.TRY_SECS
+            end
         else
             untilT = nil -- (a cast, an item, a shot: waited out, then it has its full time)
         end
@@ -412,8 +587,90 @@ function Q.ability(bot, id, recastId, E, failed)
     -- (the ability state begins before the server looks at reach, sight, Amnesia and the ability's own rules: one it refuses has
     -- left that state a tick later, without a recast)
     return Q.whenFree(bot, function(b)
-        return E.use(b:getID(), id, b) and started(b) and 'look'
+        local sent, reason = E.use(b:getID(), id, b)
+        return sent and started(b) and 'look', reason
     end, failed, E.busy, started)
+end
+
+-- (2026-12-15, Discord "WS commands in party chat"; the owner: "Ja, bygg det") a weapon skill you asked for. It waits for 1000
+-- TP, at most Q.WS_WAIT seconds, and its own weapon skills wait with it (SQUAD_WS_ASKED_UNTIL: gambit_char_controller.cpp
+-- ScriptHolds); its other rules go on. With 1000 TP and free it is tried until the TP is spent, at most Q.TRY_SECS.
+--   fire(bot) -> sent, why: BotWeaponSkill on the enemy; nil when the enemy is gone (then it stops without a word)
+--   failed(bot, why): it never used it ('tp': no 1000 TP in time). -> true when it waits for TP first
+Q.WS_WAIT   = 90
+Q.WS_HOLD   = 3   -- seconds each renewal of SQUAD_WS_ASKED_UNTIL lasts
+Q.WS_ASKED  = Q.WS_ASKED or {} -- [bot id] = the request under way (a new one takes its place)
+function Q.weaponSkill(bot, fire, failed, busy)
+    local id, started = bot:getID(), os.time()
+    local mine = {}
+    Q.WS_ASKED[id] = mine
+    local readyAt = nil
+
+    local function finish(b)
+        if Q.WS_ASKED[id] == mine then
+            Q.WS_ASKED[id] = nil
+            if b ~= nil then
+                b:setLocalVar('SQUAD_WS_ASKED_UNTIL', 0)
+            end
+        end
+    end
+
+    local try = nil
+    try = function(b)
+        if Q.WS_ASKED[id] ~= mine then
+            return -- (asked again: the newer request goes on)
+        elseif not b:isAlive() then
+            finish(b)
+            return
+        end
+
+        b:setLocalVar('SQUAD_WS_ASKED_UNTIL', os.time() + Q.WS_HOLD)
+        if b:getTP() < 1000 then
+            readyAt = nil
+            if os.time() - started >= Q.WS_WAIT then
+                finish(b)
+                failed(b, 'tp')
+                return
+            end
+        elseif Q.free(b) and not (busy ~= nil and busy(b)) then
+            readyAt = readyAt or os.time()
+            local before = b:getTP()
+            local ok, sent, why = pcall(fire, b)
+            if not ok then
+                print('[v2] weapon skill request: ' .. tostring(sent))
+                finish(b)
+                return
+            elseif sent == nil then
+                finish(b) -- (the enemy is gone)
+                return
+            elseif sent then
+                b:timer(Q.LOOK_MS, function(later)
+                    if Q.WS_ASKED[id] ~= mine then
+                        return
+                    elseif later:getTP() < before then
+                        finish(later) -- (spent: it was used)
+                    elseif os.time() - readyAt >= Q.TRY_SECS then
+                        finish(later)
+                        failed(later, why)
+                    else
+                        try(later)
+                    end
+                end)
+
+                return
+            elseif os.time() - readyAt >= Q.TRY_SECS then
+                finish(b)
+                failed(b, why)
+                return
+            end
+        end
+
+        b:timer(500, try)
+    end
+
+    local waits = bot:getTP() < 1000
+    try(bot)
+    return waits
 end
 
 return Q

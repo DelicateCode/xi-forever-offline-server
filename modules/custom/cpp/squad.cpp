@@ -2819,6 +2819,8 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadRuleNoteEngine", []() -> int32 { return 1; });
         // (2026-12-13) the conditions HATE_LT / HATE_GTE, ENEMY_NAMED / NOT_ENEMY_NAMED and ENEMY_MOVE (squad_enemy_name.h)
         ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
+        // (2026-12-16, Discord mark devlin) the condition JA_READY: an ability whose recast is not running (gambits_container.h)
+        ::lua.set_function("SquadJaReadyEngine", []() -> int32 { return 1; });
         // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
         ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
         // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat

@@ -19,11 +19,11 @@ local EFF = { SNEAK = 71, INVISIBLE = 69, HASTE = 33, BLINK = 36, PROTECT = 40, 
 local LEAVES = { [137] = 71, [136] = 69, [57] = 33, [53] = 36, [125] = 40 }
 xi = { objType = { PC = 1, TRUST = 2, MOB = 3 }, squad = {}, effect = EFF, magic = { spell = IDS }, recast = { MAGIC = 1, ABILITY = 2 },
     animation = { HEALING = 33 }, action = { category = { MAGIC_CASTING = 30 } }, bots = {}, v2 = {},
-    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46 }, effectFlag = { ERASABLE = 1 } }
+    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46, STEAL = 41 }, effectFlag = { ERASABLE = 1 } }
 package.preload['modules/module_utils'] = function() return true end
 package.preload['modules/custom/lua/squad_requests_data'] = function() return dofile(ROOT .. '/modules/custom/lua/squad_requests_data.lua') end
 package.preload['modules/custom/lua/squad_ja_jobs_data'] = function()
-    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 } } }
+    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 }, [41] = { 6, 5 } } }
 end
 
 local COST = { [1] = 8, [2] = 24, [3] = 46 }
@@ -32,7 +32,7 @@ GetSpell = function(id)
         getRadius = function() return 10 end, getAoE = function() return 1 end,
         getSpellFamily = function() return id == 57 and 13 or id end }
 end
-GetAbility = function(id) return { getRecastID = function() return id end } end
+GetAbility = function(id) return { getRecastID = function() return id end, getRange = function() return id == 41 and 3 or id == 35 and 16 or 0 end } end
 SquadSpellIdByName = function(name) return IDS[name:upper()] end
 SquadSpellKind = function(id) return id == 12 and 'dead' or (id == 159 or id == 98 or id == 260 or id == 253 or id == 259 or id == 56) and 'enemy' or id == 53 and 'self' or 'party' end
 SquadSpellOnCaster = function(id) return id == 125 end
@@ -56,6 +56,7 @@ local function entity(id, name, objType, job)
     function e:isDead() return self.dead == true end
     function e:isEngaged() return false end
     function e:getAnimation() return 0 end
+    function e:getHitboxSize() return 0.5 end
     function e:checkDistance() return self.dist end
     function e:hasSpell(s) return self.spells[s] == true end
     function e:hasStatusEffect(x) return self.effects[x] == true end
@@ -72,6 +73,7 @@ local function entity(id, name, objType, job)
     function e:getNotorietyList() return self.foes or {} end
     function e:getZone() return { getMobs = function() return self.near or {} end } end
     function e:getCurrentAction() return self.casting and 30 or (self.ability or 0) > now and 6 or 16 end
+    function e:getTP() return math.floor(self.tp or 0) end
     return e
 end
 
@@ -93,7 +95,7 @@ BotCast = function(id, spellId, target)
 
     return true -- (the packet was valid: that is all the real one says)
 end
-BotAbilityNeedsEnemy = function(id) return id == 35 end
+BotAbilityNeedsEnemy = function(id) return id == 35 or id == 41 end
 BotAbility = function(id, ability, target)
     local e = all[id]
     if e.amnesia and not e.casting and now >= e.pause then
@@ -124,6 +126,13 @@ local function run(seconds)
                 end
             elseif e.song and not c and now >= e.pause and e:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time() then
                 startCast(e, 999, e, 8, true)
+            end
+
+            -- (weapon skills) TP from its swings; its own Gambits use a weapon skill at 1000 unless SQUAD_WS_ASKED_UNTIL holds them
+            -- (gambit_char_controller.cpp ScriptHolds)
+            e.tp = math.min(3000, (e.tp or 0) + (e.tpRate or 0) / 10)
+            if e.ownWs and e.tp >= 1000 and not e.casting and e:getLocalVar('SQUAD_WS_ASKED_UNTIL') <= os.time() then
+                e.ownUsed, e.tp = (e.ownUsed or 0) + 1, 0
             end
         end
 
@@ -413,6 +422,23 @@ check(#asked() == 2 and asked()[1].who ~= asked()[2].who and asked()[1].target =
 fight() say('all dispel crab') run(6)
 check(#asked() == 2 and asked()[2].target == 'Tiny_Crab', '"all dispel crab"')
 
+-- (2026-12-16, Discord blitz) everyone, everybody, every1, party, us: the same as "all"
+for _, line in ipairs({ 'everyone stone', 'Everybody stone', 'every1 stone', 'party stone', 'us stone', 'can everyone stone please' }) do
+    fight() say(line) run(6)
+    check(#asked() == 2 and asked()[1].who ~= asked()[2].who and asked()[1].target == 'Ouryu' and #said == 1, '"' .. line .. '": both mages, one voice')
+end
+fight() say('everyone dispel crab') run(6)
+check(#asked() == 2 and asked()[2].target == 'Tiny_Crab', '"everyone dispel crab"')
+world() say('everyone 2hr') run(3)
+check(#mira.used == 1 and #sten.used == 1, '"everyone 2hr": everyone who can')
+fight() say('everybody stop') run(3)
+check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() + 20, '"everybody stop": the order "stop", as "all stop"')
+for _, line in ipairs({ 'everyone ready?', 'everyone ready now', 'everybody focus', 'party time', 'us too', 'everyone hello', 'everyone stone is fun',
+    'Mira everyone stone', 'everyone Mira stone' }) do
+    fight() say(line) run(6)
+    check(#casts == 0 and #sten.used == 0 and #attacks == 0 and #said == 0 and talked == 1, '"' .. line .. '": talk')
+end
+
 -- abilities on a target
 for line, on in pairs({ ['provoke'] = 'Ouryu', ['provoke it'] = 'Ouryu', ['provoke Ouryu'] = 'Ouryu', ['Sten provoke crab please'] = 'Tiny_Crab' }) do
     fight() say(line) run(4)
@@ -439,7 +465,169 @@ check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() + 20, '"stop attacking
 say('attack')
 check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') == 0, 'and "attack" ends that')
 
+-- (2026-12-14, Discord Jaymz) "steal": it walks to the monster, and says why when it cannot
+local plainFollow, plainStop = BotFollow, BotStop
+local function thief(dist) fight() sten.fights = nil lina.job, lina.dist, lina.follows = 6, dist, nil end
+BotFollow = function(id, target, stop) all[id].follows = { target.name, stop } end
+BotStop = function(id) all[id].follows = nil end
+local function walk(seconds) for _ = 1, seconds do run(1) if lina.follows then lina.dist = math.max(lina.follows[2], lina.dist - 5) end end end
+for _, line in ipairs({ 'steal', 'steal Ouryu', 'Lina steal' }) do
+    thief(2) say(line) walk(3)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu' and lina.follows == nil, '"' .. line .. '" beside it: at once')
+    thief(20) say(line) walk(2)
+    check(#lina.used == 0 and lina.follows and lina.follows[1] == 'Ouryu' and state[3].requestWalk > os.time(), '"' .. line .. '" 20 yalms away: it walks there')
+    walk(6)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu', '"' .. line .. '": and steals when it is there')
+    walk(6)
+    check(state[3].requestWalk == nil and state[3].requestUntil <= os.time() and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time(), 'then its own things again')
+end
+thief(20) say('steal') run(28)
+check(#lina.used == 0 and heard("can't get to it") and state[3].requestWalk <= os.time(), 'no way there: says so, and lets go')
+thief(20) state[3].mode = 'stay' say('steal') run(10)
+check(#lina.used == 0 and lina.follows == nil and heard('you told me to stay'), 'told to stay: it stays, and says so')
+thief(2) lina.recast['2:41'] = now + 100 say('steal') run(3)
+check(#lina.used == 0 and #said == 1 and heard("steal isn't ready yet"), 'on recast: says so')
+thief(2) you.target = nil say('steal') run(3)
+check(#lina.used == 0 and #said == 1 and heard('no enemy targeted'), 'nothing to steal from: says so')
+BotFollow, BotStop = plainFollow, plainStop
+
+-- (2026-12-15, Discord tealeah) "food": as with a Classic squad mate, they eat now, in or out of a fight, once they are free
+EFF.FOOD = 251
+local ate = {}
+package.loaded['modules/custom/lua/bots_party'] = {
+    mealFor = function(b) return (b.meal and not b.effects[251]) and { slot = 1 } or nil end,
+    eat = function(b) if b.casting or not b.meal or b.effects[251] then return false end b.effects[251] = true ate[#ate + 1] = b.name return true end,
+}
+local function fed(...) local want = { ... } table.sort(ate) return table.concat(ate, ',') == table.concat(want, ',') end
+world() ate = {} mira.meal, lina.meal = true, true say('food') run(3)
+check(fed('Lina', 'Mira') and #casts == 0, '"food": each one with food eats, out of a fight too')
+world() ate = {} mira.meal, lina.meal = true, true say('Lina eat') run(3)
+check(fed('Lina'), '"Lina eat": only the one named')
+world() ate = {} mira.meal = true mira.casting = { id = 1, target = mira, done = now + 2 } say('food') run(4)
+check(fed('Mira'), 'one casting: eats once the cast is over')
+world() ate = {} say('food') run(3)
+check(#ate == 0 and heard('no food to eat on me'), 'no food at all: says so')
+world() ate = {} for _, b in ipairs({ mira, lina, sten }) do b.effects[251] = true end say('food') run(3)
+check(#ate == 0 and heard('we ate already'), 'all fed already: says so')
+package.loaded['modules/custom/lua/bots_party'] = nil
+
+-- (2026-12-15, Discord "WS commands in party chat"; the owner) a weapon skill by name: it waits for 1000 TP, its own wait with it
+xi.weaponskill = { FAST_BLADE = 32, BURNING_BLADE = 33, RAGING_AXE = 65, STARLIGHT = 163 }
+GetSquadWeaponSkillIds = function(b) return b.wsList or {} end
+BotWeaponSkill = function(id, ws, target)
+    local e = all[id]
+    if (e.tp or 0) >= 1000 and not e.casting and now >= e.pause and not e.refusesWs then
+        e.ws = e.ws or {}
+        e.ws[#e.ws + 1] = { id = ws, on = target and target.name, tp = math.floor(e.tp) }
+        e.tp = 0
+    end
+
+    return true
+end
+local function blade(...) -- (names: fight() makes the bots anew)
+    fight()
+    local by = { Mira = mira, Lina = lina, Sten = sten }
+    for _, name in ipairs({ ... }) do local b = by[name] b.wsList, b.dist, b.ws, b.tp = { { id = 32, name = 'Fast_Blade' } }, 2, {}, 0 end
+end
+local function used(b) return b.ws and #b.ws or 0 end
+local function var(b) return b:getLocalVar('SQUAD_WS_ASKED_UNTIL') end
+
+blade('Sten') sten.tp = 1500 say('Sten fast blade') run(2)
+check(used(sten) == 1 and sten.ws[1].id == 32 and sten.ws[1].on == 'Ouryu' and heard('Sten: ok') and var(sten) == 0, '"Sten fast blade" with 1500 TP: at once, on what it fights')
+blade('Sten') sten.tp, sten.tpRate, sten.ownWs = 400, 100, true say('Sten fast blade') run(3)
+check(used(sten) == 0 and heard('fast blade at 1000 tp') and var(sten) > os.time(), 'with 400 TP: it says it waits for 1000, and its own weapon skills wait')
+run(6)
+check(used(sten) == 1 and sten.ws[1].tp >= 1000 and (sten.ownUsed or 0) == 0, 'at 1000 TP: the one you asked for, not its own')
+run(1)
+check(var(sten) == 0, 'then its own weapon skills again')
+run(12)
+check((sten.ownUsed or 0) >= 1, 'and it uses them as before')
+blade('Lina', 'Sten') lina.tp, sten.tp = 1200, 300 say('fast blade') run(2)
+check(used(lina) == 1 and used(sten) == 0, '"fast blade": the one with 1000 TP')
+blade('Lina', 'Sten') lina.tp, sten.tp, lina.fights = 300, 500, nil say('fast blade') run(1)
+check(heard('Sten: ok, fast blade at 1000 tp') and not heard('Lina'), 'none with 1000 TP: one that fights, then the most TP')
+blade('Lina', 'Sten') lina.fights, lina.tp, sten.tp = ouryu, 1100, 1100 say('all fast blade') run(2)
+check(used(lina) == 1 and used(sten) == 1, '"all fast blade": each one that can')
+blade('Sten') sten.tp = 1500 say('Sten fast blade crab') run(2)
+check(used(sten) == 1 and sten.ws[1].on == 'Tiny_Crab', '"Sten fast blade crab": on the monster you named')
+blade('Sten') say('Mira fast blade') run(3)
+check(#said == 1 and heard("Mira: i can't use fast blade"), 'a mate that cannot use it: says so')
+blade() say('fast blade') run(3)
+check(#said == 1 and heard('none of us can use fast blade'), 'nobody can: one says so')
+blade('Sten') sten.fights, you.target = nil, nil say('Sten fast blade') run(3)
+check(used(sten) == 0 and heard('no enemy targeted'), 'nothing to use it on: says so')
+blade('Sten') say('Sten fast blade') run(Q.WS_WAIT + 2)
+check(used(sten) == 0 and heard('never got to 1000 tp for fast blade') and var(sten) == 0, 'no 1000 TP in time: says so, and lets go')
+blade('Sten') sten.tp, sten.tpRate = 500, 100 say('Sten fast blade') run(2) ouryu.dead = true sten.fights = nil run(8)
+check(used(sten) == 0 and #said == 1 and var(sten) == 0, 'the enemy is gone: it stops without a word')
+blade('Sten') sten.tp, sten.refusesWs = 1500, true say('Sten fast blade') run(Q.TRY_SECS + 3)
+check(used(sten) == 0 and heard("can't do fast blade right now") and var(sten) == 0, 'the server refuses it: tried a while, then says so')
+do
+    local plain = BotFollow
+    BotFollow = function(id, target) all[id].follows = target.name end
+    blade('Sten') sten.tp, sten.dist = 1500, 20 say('Sten fast blade') run(2)
+    check(used(sten) == 0 and sten.follows == 'Ouryu', 'out of reach: it walks to the monster')
+    sten.dist = 2 run(2)
+    check(used(sten) == 1, 'and uses it there')
+    BotFollow = plain
+end
+blade('Sten') sten.wsList, sten.tp = { { id = 163 } }, 1200 say('Sten starlight') run(2)
+check(used(sten) == 1 and sten.ws[1].on == 'Sten', '"Sten starlight": on itself')
+blade('Sten') sten.wsList, sten.tp = { { id = 163 } }, 1200 say('Sten starlight Ouryu') run(2)
+check(used(sten) == 0 and heard('starlight goes on myself'), '"Sten starlight Ouryu": says it goes on itself')
+for _, line in ipairs({ 'nice fast blade', 'fast blade was late', 'i love raging axe' }) do
+    blade('Sten') sten.tp = 1500 say(line) run(3)
+    check(used(sten) == 0 and #said == 0 and talked == 1, '"' .. line .. '": talk')
+end
+blade('Sten') sten.tp = 1500 sten.casting = { id = 1, target = sten, done = now + 2 } say('Sten fast blade') run(1)
+check(used(sten) == 0 and heard('ok, right after this'), 'in a cast: right after it')
+run(5)
+check(used(sten) == 1, 'and then it does')
+
 for _, line in ipairs(xi.v2.words.LIST) do check(#line <= 170, 'a line of !squad words is not too long: ' .. line) end
+
+-- (2026-12-16, Discord blitz) the camp's top-up (squad.lua SQUAD_CAMPX.topUp): a body that rests is cured by a body's healer, up to
+-- the camp's Ready HP, quietly; nothing here is a Classic mate (SQUAD_LOGIC is not loaded: R.pre takes nothing)
+do
+    local sq = assert(io.open(ROOT .. '/modules/custom/lua/squad.lua', 'rb'))
+    local squad = sq:read('*a'):gsub('\r\n', '\n')
+    sq:close()
+    local a = assert(squad:find('SQUAD_CAMPX.READY_HP = CAMP_READY_HP', 1, true))
+    local b = assert(squad:find('-- B1: the monsters fighting the party', a, true))
+    SQUAD_CAMPX, CAMP_READY_HP, CAMP_READY_MP = {}, 60, 30
+    assert(loadstring(squad:sub(a, b - 1), '=squad.lua topUp'))()
+    local function resting(e) e.getAnimation = function() return 33 end end
+    local c = {}
+
+    world() resting(sten) sten.hpp = 50
+    check(SQUAD_CAMPX.topUp(you, c, sten) == true, 'a body that rests at camp: the top-up is taken')
+    run(5)
+    check(asked()[1] and asked()[1].id <= 3 and asked()[1].target == 'Sten', '... and a healer cures it')
+    check(#said == 1 and heard('for Sten coming'), 'one answer, as for a request in chat')
+    check(SQUAD_CAMPX.topUp(you, c, sten) == false, 'not again within TOP_UP_EVERY seconds')
+
+    world() c = {} sten.hpp, you.vars.SQUAD_CAMP_READY_HP = 92, 96
+    check(SQUAD_CAMPX.topUp(you, c, sten) == true, 'Ready HP 95, Sten at 92%: asked (over the 90% of a request in chat)')
+    run(5)
+    check(asked()[1] and asked()[1].target == 'Sten', '... and cured')
+    check(SQUAD_REQ.campTopUp == nil, 'the camp\'s HP line is gone again after the top-up')
+    world() sten.hpp = 92 say('cure Sten') run(5)
+    check(#asked() == 0 and heard("Sten doesn't need cure"), 'in chat the 90% line stays')
+
+    world() c = {} you.vars.SQUAD_CAMP_READY_HP = 96 sten.hpp = 99
+    mira.spells, lina.spells = {}, {}
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(#casts == 0 and #said == 0, 'nobody can, or nothing to do: no word at all')
+
+    world() c = {} resting(you) you.hpp = 40
+    check(SQUAD_CAMPX.topUp(you, c, you) == false and #casts == 0, 'you, a real player, resting: left alone, as before')
+    you.getAnimation = function() return 0 end
+    local saved = xi.bots.bodyRequest
+    xi.bots.bodyRequest = nil
+    world() c = {}
+    check(SQUAD_CAMPX.topUp(you, c, sten) == false, 'no bodies\' request runner (older bots.lua): nothing, no error')
+    xi.bots.bodyRequest = saved
+end
 
 print = realPrint
 print(string.format('test_v2_requests: %d passed, %d failed', passed, failed))

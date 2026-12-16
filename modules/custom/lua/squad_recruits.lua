@@ -565,7 +565,9 @@ local function noteFall(bot, owner, e, r)
         return
     end
 
-    local dead = bot:isDead()
+    -- at 0 HP only: isDead() is also true while it changes areas (status Disappear), and a change of area taken for a
+    -- fall kept a recruit in the other area for as long as its owner fought
+    local dead = bot:isDead() and bot:getHP() == 0
     if dead and not r.fell then
         local pos = bot:getPos()
         r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
@@ -608,6 +610,13 @@ local function heldAfterFall(bot, owner, e, t)
 end
 
 R.heldAfterFall = heldAfterFall
+
+-- (2026-12-15, Discord Jaymz) the wait's line, without "A Raise brings them back now" when there is no body to raise
+-- beside you (dismissed: logged out, or in another area)
+R.waitLine = function(line, bot, owner)
+    local here = bot ~= nil and owner ~= nil and bot:getZoneID() == owner:getZoneID()
+    return here and line or (tostring(line):gsub(' A Raise brings them back now%.', ''))
+end
 
 -- (2026-12-11, Discord bug report) a fallen mate called when it may be called (its wait is over, or the comfort "Call fallen
 -- mates anytime" is on: xi.squad.fallenWait says nothing) comes back up, as a Classic mate is called back fresh: its body
@@ -1074,13 +1083,26 @@ local function applyJobs(bot, mate, all)
     if bot:getSubJob() ~= sub then
         if sub ~= 0 then
             bot:unlockJob(0) -- (job 0: the support job itself)
+            bot:unlockJob(sub) -- (a job the row has no level in is level 1 on the character, as a squad mate's is)
         end
 
         bot:changesJob(sub)
+        -- changesJob sets the support job but not its level (lua_base_entity.cpp CLuaBaseEntity::changesJob has no
+        -- SetSLevel): a body came out PLD75/WAR0 without Provoke until it logged in again (charutils LoadChar sets it).
+        -- changeJob of its main job sets it by the game's rule (SetSLevel: half the main level, never above the support
+        -- job's own level) and builds its abilities and traits again, as bot_job_request.lua does. A level limit it had
+        -- (Level Sync) is laid over again, as in putJob.
+        local cap = tonumber(bot:levelRestriction()) or 0
+        bot:changeJob(main)
+        if cap > 0 then
+            bot:levelRestriction(cap)
+        end
     end
 
     return #todo > 0 or mainTodo
 end
+
+R.applyJobs = applyJobs -- (test_v2_body_subjob.lua: the build, as applyRecord does it)
 
 -- combat and magic skills at the cap of its jobs and levels (decided: a converted mate starts capped, then skills up)
 local function capSkills(bot, mate)
@@ -1137,7 +1159,58 @@ local function learnSpells(bot, owner)
             end
         end
     end)
+
+    -- (2026-12-15, Discord Zerikferil: on Hardcore a mate still cast Kurayami: Ichi and Gravity it had no scroll for, while
+    -- its spell list said the scroll was needed) a mate whose player learns from scrolls had been taught every spell of its
+    -- level before v0.4.27 (P.learn then went by the world's switch). Once per character, what it should not know goes:
+    -- a spell on a scroll, of level 18 or more for its jobs, that the squad has not learned.
+    pcall(function()
+        if bot:getCharVar(R.PRUNE_VAR) >= 1 then
+            return
+        end
+
+        local P = require('modules/custom/lua/bots_party')
+        if type(P) ~= 'table' or type(P.scrollsOn) ~= 'function' or type(GetSpell) ~= 'function' or
+            type(SquadScrollSpell) ~= 'function' then
+            return
+        end
+
+        if not P.scrollsOn(bot) then
+            bot:setCharVar(R.PRUNE_VAR, 1) -- (its player's rule gives every spell of its level: nothing to take away)
+            return
+        end
+
+        local key = tonumber(rawget(_G, 'SQUAD_SPELL_KEY')) or 60000
+        local unlocks = (type(GetSquadUnlocks) == 'function' and perkOn(bot, 'spells')) and (GetSquadUnlocks(owner:getID()) or {}) or {}
+        local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
+        local function at(sp, job)
+            local l = job ~= 0 and tonumber(sp:getLevel(job)) or 0
+            return (l and l > 0 and l < 255) and l or nil
+        end
+
+        local gone = 0
+        for id = 1, 511 do
+            if (id < 288 or id > 310) and bot:hasSpell(id) and not unlocks[key + id] then
+                local sp = GetSpell(id)
+                local okS, scroll = pcall(SquadScrollSpell, 4608 + id)
+                if sp and okS and scroll ~= nil then
+                    local a, b = at(sp, main), at(sp, sub)
+                    if not ((a and a <= mlvl and a < R.SCROLL_LEVEL) or (b and b <= slvl and b < R.SCROLL_LEVEL)) then
+                        bot:delSpell(id)
+                        gone = gone + 1
+                    end
+                end
+            end
+        end
+
+        bot:setCharVar(R.PRUNE_VAR, 1)
+        if gone > 0 then
+            print(string.format('[v2] %s: %d spell(s) it had no scroll for were taken away (Hardcore scroll rule)', bot:getName(), gone))
+        end
+    end)
 end
+R.PRUNE_VAR = '[V2]SpellPrune'
+R.SCROLL_LEVEL = 18 -- (bots_party.lua SCROLL_LEVEL)
 
 -- [bot id] = true while it is in the world (kept for the places that forget a stay: retire, the strip pass)
 local seenJobs = {}
@@ -1241,6 +1314,15 @@ end
 -- The row and the character, brought together (at its log in, and when the row's jobs changed while it is out).
 -- First time: the build, checked before `built` is set. True when the saved entry changed.
 local function applyRecord(bot, owner, e, mate)
+    -- (2026-12-15, Discord Mechachu: every New mate was a citizen of San d'Oria) a squad mate is of its player's nation: no
+    -- squad row ever chose one, and the 0 they all carry is San d'Oria
+    pcall(function()
+        local nation = owner and tonumber(owner:getNation())
+        if nation and tonumber(bot:getNation()) ~= nation then
+            bot:setNation(nation)
+        end
+    end)
+
     if e.built ~= 1 then
         applyJobs(bot, mate, true)
         if perkOn(bot, 'maxSkills') then
@@ -1287,6 +1369,12 @@ local function applyRecord(bot, owner, e, mate)
     if changed then
         if perkOn(bot, 'maxSkills') then
             pcall(R.maxSkills, bot) -- (the caps of its new level, laid over in memory: R.maxSkills)
+        end
+
+        -- (2026-12-15, the owner: Level Sync, player and New mates) a party synced to it follows its new level, as it follows a
+        -- player who levels (party.cpp SquadMateLevelled; nothing happens when the party is synced to someone else)
+        if type(SquadSyncLevelled) == 'function' then
+            pcall(SquadSyncLevelled, bot, bot:getName(), tonumber(bot:getJobLevel(bot:getMainJob())) or 0)
         end
     end
 
@@ -1635,9 +1723,23 @@ local function giveRow(owner, id, e, bot, cache)
 end
 
 -- A recruited bot player is free again (a release, or its row was deleted): as a release of one did before rows.
+-- (2026-12-15, code review of r175) a recruit that is forgotten here (its run entry gone) has no next step to clear its
+-- "Gil and drops" switch in the map server (V2BodyNoShare): cleared here, or a free bot player would never get a drop again
+-- until the map server restarts
+local function noShareOff(id)
+    if type(V2BodyNoShare) == 'function' then
+        pcall(V2BodyNoShare, id, false)
+    end
+end
+
 local function freeBot(id, e, bot)
     if bot then
         unborrow(bot, e)
+        -- (2026-12-15) what it put in its Mog Case for its owner goes to the owner (squad_recruit_kit.lua K.bagOut)
+        if R.kit and R.kit.bagOut then
+            pcall(R.kit.bagOut, bot, (e.owner or 0) ~= 0 and GetPlayerByID(e.owner) or nil, true) -- (true: a release)
+        end
+
         load()[id] = nil
     elseif BotList()[id] and #(e.ws or {}) > 0 then
         e.owner, e.out, e.mate = 0, 0, 0 -- (what it borrowed goes back the next time it is on: step)
@@ -1645,6 +1747,7 @@ local function freeBot(id, e, bot)
         load()[id] = nil
     end
 
+    noShareOff(id)
     run[id] = nil
     noted = true
     if R.merits and R.merits.forget then
@@ -1748,6 +1851,9 @@ local function handGil(bot, owner, r)
     return gained
 end
 
+-- (2026-12-15, Discord Syfin: "my inventory filled up while exping and items started going to squadmates") a drop a mate won
+-- while the owner's bag was full (it had not passed yet: between areas, before its first look) is handed over by the kit's
+-- bag keeping (squad_recruit_kit.lua K.bagKeep, step below), with everything else in its bag that is not the kit's.
 -- in its owner's party, at each pass: what it found and gained goes to its owner. (Squadmates V2 step 5) "Gil and
 -- drops" off: it keeps its share and takes part in the loot as any bot player (the world's loot option,
 -- bots_live_loot.lua). -> true when something was handed over
@@ -1766,6 +1872,33 @@ R.handOver = function(id, bot, owner, r, gilSeen)
     r.gil = gilSeen
     local ok, gave = pcall(handGil, bot, owner, r)
     return ok and (tonumber(gave) or 0) > 0
+end
+
+-- (2026-12-15, Discord Syfin / the owner: mate inventory) at levels 1 and 2 its bag is kept by the kit (squad_recruit_kit.lua
+-- K.bagKeep: what is not the kit's to its owner, else sold or put in its Mog Case). A recruited bot player's old bag is
+-- cleaned out once, at its first pass as a mate (K.cleanOut). -> what was done, or nil
+R.bagKeep = function(bot, owner, e, r)
+    local K = R.kit
+    if type(K) ~= 'table' or type(K.bagKeep) ~= 'function' or (e.mate or 0) == 0 or not r.applied then
+        return nil
+    end
+
+    if (e.rec or 0) == 1 and type(K.cleanOut) == 'function' then
+        local okC, whyC = pcall(K.cleanOut, bot, owner)
+        if not okC then
+            print('[recruits] clean-out: ' .. tostring(whyC))
+        elseif whyC then
+            return nil
+        end
+    end
+
+    local ok, done = pcall(K.bagKeep, bot, owner)
+    if not ok then
+        print('[recruits] bag: ' .. tostring(done))
+        return nil
+    end
+
+    return done
 end
 
 -- (2026-12-13, Discord Altair: a Quadav Stew stolen by a New mate stayed in its own bag) who gets what this character steals or
@@ -2042,6 +2175,15 @@ local function step(id, e, list, t, cache)
         pcall(V2BodyUnseen, id, unseen)
         r.unseen = unseen
     end
+    -- (2026-12-15, Discord Syfin) "Gil and drops": while it is called, a treasure pool never gives it a drop (V2BodyNoShare,
+    -- v2_body.cpp; treasure_pool.cpp), so a drop its owner has no room for is lost, as with a Classic mate. Kept while it
+    -- is away between areas or logging in (no body at hand); dismissed, released or the perk off: cleared
+    local called = e.owner ~= 0 and e.out == 1 and e.off ~= 1
+    local noShare = called and ((bot ~= nil and perkOn(bot, 'noShare')) or (bot == nil and r.noShare == true))
+    if r.noShare ~= noShare and type(V2BodyNoShare) == 'function' then
+        pcall(V2BodyNoShare, id, noShare)
+        r.noShare = noShare
+    end
 
     if not row.online then
         r.applied, r.onlineSince = nil, nil -- (the row is looked at again at its next log in)
@@ -2102,6 +2244,12 @@ local function step(id, e, list, t, cache)
             end
         end
 
+        -- (2026-12-15) and what it put in its Mog Case for its owner, when the owner is in the world (else it waits for its
+        -- next enlistment: squad_recruit_kit.lua K.bagKeep)
+        if R.kit and R.kit.bagOut then
+            pcall(R.kit.bagOut, bot, GetPlayerByID(e.owner))
+        end
+
         e.strip, r.onlineSince, r.loginAt, r.stripTries = 0, nil, nil, nil
         seenJobs[id] = nil
         logout(id)
@@ -2152,6 +2300,7 @@ local function step(id, e, list, t, cache)
         if bot then
             unborrow(bot, e)
             load()[id] = nil
+            noShareOff(id)
             run[id] = nil
             return true
         end
@@ -2182,6 +2331,22 @@ local function step(id, e, list, t, cache)
     -- when its owner was last here, and under which name (a visitor's recruits: adopt and spare)
     if (e.on or '') == '' or (e.seen or 0) == 0 or t - e.seen >= 86400 or t < e.seen then
         e.seen, e.on, noted = t, plainName(owner:getName()), true
+    end
+
+    -- (2026-12-15, Discord Jaymz) dismissed while it lay dead, it logged out dead, and a call after the wait logged it in
+    -- dead: that counted as a new fall and started the wait again. Called back now, it rises as R.riseOnCall raises one
+    -- that stayed: its Home Point, then the call brings it.
+    -- (Only at its first look after the call: one that falls later in the fight is a fall, noted below.)
+    if bot and not r.looked then
+        r.looked = true
+        if r.calledAt and not r.rose and not r.fell and bot:isDead() then
+            local okR, rose = pcall(R.riseOnCall, bot, owner, e)
+            if okR and rose then
+                r.rose = true
+                busy = true
+                return false
+            end
+        end
     end
 
     if bot then
@@ -2226,6 +2391,7 @@ local function step(id, e, list, t, cache)
                 end
             end
 
+            pcall(R.followRename, id, e, list)
             place(id, owner)
             local ok, why = BotLogin(id)
             if not ok then
@@ -2279,6 +2445,8 @@ local function step(id, e, list, t, cache)
 
         r.tries = 0
         R.handOver(id, bot, owner, r, gilSeen)
+        r.poolZone = tonumber(bot:getZoneID()) -- (2026-12-15: the area whose pool it passed on; zoneWatch)
+        R.bagKeep(bot, owner, e, r) -- (2026-12-15) its bag, levels 1 and 2 (squad_recruit_kit.lua K.bagKeep)
         -- (step 5b) never above your level; your merits (both laid over in memory, design 3.3)
         local okL, whyL = pcall(R.levelLimit, bot, owner, r)
         if not okL then
@@ -2380,14 +2548,52 @@ local function step(id, e, list, t, cache)
     if r.tries >= R.JOIN_TRIES then
         e.out = 0
         r.tries = 0
+        -- (2026-12-15, Discord Yumainai: "could not join your party (it is full)" in a party that was not full) BotJoinParty
+        -- says no without a reason, so "it is full" is said only when the party has six now; the server log gets a line
+        local okS, size = pcall(function() -- (Trusts count, as in CParty::IsFull)
+            return #head:getPartyWithTrusts()
+        end)
+        local full = okS and size >= 6
+        print(string.format('[recruits] %s could not join the party of %s after %d tries (party size %s)', e.name,
+            head:getName(), R.JOIN_TRIES, okS and tostring(size) or '?'))
         tell(owner, string.format(
-            '%s could not join your party (it is full) and went home. !recruit call %s tries again.',
+            full and '%s could not join your party (it is full) and went home. !recruit call %s tries again.'
+                or '%s could not join your party and went home. !recruit call %s tries again.',
             e.name, e.name))
         return true
     end
 
     return changed
 end
+
+-- (2026-12-15, Discord Syfin: drops went to squad mates) a map server without V2BodyNoShare (an older xi_map) still lets the
+-- treasure pool give a drop to a mate that has not passed on it yet; one that just came into a new area has not. So, every
+-- second, a mate in its owner's party that is in another area than at its last pass brings the next pass forward (within a
+-- second), and it passes on the new area's pool at once (R.handOver). -> true when it did
+local function zoneWatch()
+    if type(V2BodyNoShare) == 'function' then
+        return false
+    end
+
+    local moved = false
+    for id, r in pairs(run) do
+        if r.poolZone ~= nil then
+            local bot = GetPlayerByID(id)
+            local okZ, zone = false, nil
+            if bot then
+                okZ, zone = pcall(bot.getZoneID, bot)
+            end
+
+            if okZ and tonumber(zone) ~= nil and tonumber(zone) ~= r.poolZone then
+                r.poolZone = nil -- (once: the pass sets it again while it is in the party)
+                lastTick, moved = 0, true
+            end
+        end
+    end
+
+    return moved
+end
+R.zoneWatch = zoneWatch -- (tests)
 
 -- once a second from bots_life.lua (L.tick); it does something every R.TICK_EVERY seconds
 R.tick = function(t)
@@ -2408,6 +2614,7 @@ R.tick = function(t)
         end
     end
 
+    zoneWatch()
     if t - lastTick < (busy and R.TICK_BUSY or R.TICK_EVERY) or not ready() then
         return
     end
@@ -2613,6 +2820,7 @@ R.release = function(player, word)
         load()[id] = nil
     end
 
+    noShareOff(id)
     run[id] = nil
     save()
     if R.merits and R.merits.forget then
@@ -2675,14 +2883,14 @@ R.call = function(player, word)
         -- (2026-12-11) a mate that fell waits, as a Trust mate does
         local wait = fallWait(player, e)
         if wait then
-            tell(player, wait)
+            tell(player, R.waitLine(wait, bot, player))
             return false
         end
 
         e.out = 1
         run[id] = { tries = 0, applied = run[id] and run[id].applied or nil,
             meritsOf = run[id] and run[id].meritsOf or nil, lvlCap = run[id] and run[id].lvlCap or nil,
-            calledAt = os.time() } -- (step 5b: its call is timed, R.callTimes)
+            calledAt = os.time(), rose = rose or nil } -- (step 5b: its call is timed, R.callTimes)
         tell(player, string.format('%s is on the way.', e.name))
         return true
     end)
@@ -2919,7 +3127,7 @@ R.callMate = function(player, mate)
     if wait then
         local bot = GetPlayerByID(id)
         if not (bot and inParty(bot, player)) then
-            tell(player, wait)
+            tell(player, R.waitLine(wait, bot, player))
             return true
         end
     end
@@ -3126,6 +3334,53 @@ local function nameChoices(name, list, st, now)
     return out, free
 end
 
+-- (2026-12-15, Discord Munro; Hurami: yes) A squad mate renamed with !squad rename: its body's character takes the new
+-- name too, the next time it logs in (only a logged-out character can be renamed). The same name rule as a new body:
+-- the name, else with "a", "o" ... added. A body whose name already is one of those forms is left as it is.
+-- -> true when it was renamed
+R.followRename = function(id, e, list)
+    if (e.mn or '') == '' or type(BotRename) ~= 'function' then
+        return false
+    end
+
+    local wanted = tostring(e.mn):gsub('^%l', string.upper)
+    local forms = { wanted }
+    for _, letter in ipairs(R.NAME_LETTERS) do
+        forms[#forms + 1] = #wanted >= 15 and (wanted:sub(1, 14) .. letter) or (wanted .. letter)
+    end
+
+    local current = string.lower(tostring(e.name or ''))
+    for _, form in ipairs(forms) do
+        if string.lower(form) == current then
+            return false
+        end
+    end
+
+    local taken = {}
+    for otherId, row in pairs(list or {}) do
+        if otherId ~= id then
+            taken[string.lower(tostring(row.name or ''))] = true
+        end
+    end
+
+    for _, form in ipairs(forms) do
+        if not taken[string.lower(form)] then
+            local ok, why = BotRename(id, form)
+            if ok then
+                print(string.format('[recruits] %s is now called %s (its squad mate was renamed)', tostring(e.name), form))
+                e.name = form
+                save()
+                return true
+            elseif why ~= 'that name is taken' then
+                print(string.format('[recruits] %s could not take the name %s: %s', tostring(e.name), form, tostring(why)))
+                return false
+            end
+        end
+    end
+
+    return false
+end
+
 R.enlist = function(player, word)
     -- (2026-12-11, Squadmates V2) a player whose squad is New enlists its squad mates by calling them
     if not (R.enlistmentOn() or isGM(player) or R.newBodies(player)) then
@@ -3242,6 +3497,7 @@ R.enlist = function(player, word)
             -- (a spare character had this name: BotCreate removed it, and its entry goes with it)
             local gone = free[string.lower(candidate)]
             if gone and gone ~= newId then
+                noShareOff(gone)
                 st[gone], run[gone] = nil, nil
             end
 
@@ -3344,20 +3600,28 @@ R.panel = function(player)
     end
 
     -- (Squadmates V2 step 5) the world's perks: squadpanel:recperks|<comforts | normal | mixed>|<the perks that are on,
-    -- comma separated, or ->  (sent before recend; an older menu ignores it)
+    -- comma separated, or ->  (sent before recend; an older menu ignores it). (2026-12-14) without the two that have a
+    -- choice of their own (Squad gear, Monsters notice squad mates): a game chat line holds at most 150 bytes
     local perks = R.perksLine()
-    say(string.format('squadpanel:recperks|%s|%s', perks.preset, perks.on))
+    local names = {}
+    for _, row in ipairs(perks.list) do
+        if row.on and row.name ~= 'sharedGear' and row.name ~= 'unseen' then
+            names[#names + 1] = row.name
+        end
+    end
+
+    say(string.format('squadpanel:recperks|%s|%s', perks.preset, #names > 0 and table.concat(names, ',') or '-'):sub(1, 150))
     say(string.format('squadpanel:recend|%d|%d', #ids, R.MAX_OWNED))
 end
 
 -- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
 -- list = { { name, on, own } } in the order of the design's table }
 R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare',
-    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'unseen' }
+    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'noAfflictor', 'unseen' }
 R.perksLine = function()
     local M = member()
     local base = (type(M) == 'table' and type(M.preset) == 'function') and M.preset() or 'comforts'
-    local on, list, mixed = {}, {}, false
+    local on, list, mixed = {}, {}, base == 'chosen'
     for _, name in ipairs(R.PERK_ORDER) do
         local yes = perkWorld(name)
         local own = (type(M) == 'table' and type(M.override) == 'function') and M.override(name) or nil
@@ -3374,16 +3638,11 @@ end
 -- (GM) one perk apart from the preset: 'on' | 'off' | 'preset'
 R.setPerk = function(name, want)
     local M = member()
-    if type(M) ~= 'table' or not M.PERKS or not M.PERKS[name] or type(SetServerVariable) ~= 'function' then
+    if type(M) ~= 'table' or not M.PERKS or not M.PERKS[name] then
         return false
     end
 
-    SetServerVariable(M.PERK_VAR .. name, (want == 'on' and 1) or (want == 'off' and 2) or 0)
-    if type(M.forget) == 'function' then
-        M.forget() -- (step 5b: the kept answers go, so the change counts at once)
-    end
-
-    return true
+    return M.setOverride(name, want)
 end
 
 -----------------------------------
@@ -3475,15 +3734,17 @@ R.command = function(player, action, a1, a2, a3, a4)
         local want = string.lower(tostring(a2 or ''))
         if name and (want == 'on' or want == 'off' or want == 'preset') then
             if not isGM(player) then
-                tell(player, 'Only a GM can set a perk apart from the world\'s preset (the launcher chooses the preset).')
+                tell(player, 'Only a GM can set a perk apart from the launcher\'s choice (Rules > Squad).')
             elseif R.setPerk(name, want) then
-                tell(player, string.format('The perk %s is %s in this world.', name,
-                    want == 'preset' and ('back to the preset: ' .. (perkWorld(name) and 'ON' or 'off')) or (want == 'on' and 'ON' or 'off')))
+                local M = member()
+                tell(player, string.format('The perk %s is %s in this world%s.', name,
+                    want == 'preset' and ('back to the launcher\'s choice: ' .. (perkWorld(name) and 'ON' or 'off')) or (want == 'on' and 'ON' or 'off'),
+                    (want ~= 'preset' and M.perPerk()) and ', until the next PLAY (the launcher: Rules > Squad)' or ''))
             end
         else
             local p = R.perksLine()
-            local titles = { comforts = 'Squadmate comforts', normal = 'Normal rules', mixed = 'set by a GM' }
-            tell(player, string.format('Perks in this world: %s (preset from the launcher: %s).', titles[p.preset], titles[p.base]))
+            local titles = { comforts = 'all on', normal = 'all off', chosen = 'your own choices' }
+            tell(player, string.format('Perks in this world, from the launcher (Rules > Squad): %s.', titles[p.base] or p.base))
             local parts = {}
             for _, row in ipairs(p.list) do
                 parts[#parts + 1] = string.format('%s %s%s', row.name, row.on and 'ON' or 'off', row.own and '*' or '')

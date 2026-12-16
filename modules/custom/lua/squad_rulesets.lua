@@ -91,7 +91,7 @@ R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3, PET = 4 }
 R.SUBJECT_STEP = 0x1000
 -- conditions that do not read a subject (a subject on them would mean nothing)
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
-                  PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, ENEMY_ECOSYSTEM = true,
+                  PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, JA_READY = true, ENEMY_ECOSYSTEM = true,
                   OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true, SC_PARTNER_READY = true,
                   NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true,
                   HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
@@ -321,6 +321,12 @@ function R.expandRules(rules)
                 local conds = {}
                 for _, c in ipairs(R.condList(rule)) do
                     conds[#conds + 1] = c
+                    -- (2026-12-16, Discord mark devlin) "Sneak Attack is ready" (JA_READY) holds the whole rule until the recast is
+                    -- over; once the ability is used its recast runs, so on every row it also holds while its effect is on (an "or"),
+                    -- or the weapon skill and the other ability would wait for the next recast
+                    if type(c) == 'table' and c[1] == 'JA_READY' and SATA[c[2]] and R.logicReady() then
+                        conds[#conds + 1] = { 'STATUS', c[2], orPrev = true }
+                    end
                 end
 
                 for _, c in ipairs(more) do
@@ -330,6 +336,8 @@ function R.expandRules(rules)
                 copy.cond, copy.cond2, copy.conds, copy.action = nil, nil, conds, action
                 if action[1] == 'ja' then
                     copy.retry = nil -- (the rule's wait is the weapon skill's; the abilities have their recast)
+                    copy.gs = nil    -- (2026-12-14, gear swaps) the rule's gear set is the weapon skill's
+                    copy.gss = nil
                 end
 
                 out[#out + 1] = copy
@@ -428,6 +436,33 @@ function R.subjectId(id, of)
     return id + (R.SUBJECTS[of or 'TARGET'] or 0) * R.SUBJECT_STEP
 end
 
+-- (2026-12-14, Discord Jaymz: his "Self: TP >= 1000 + Skillchain open" never ran) a skillchain lies on the enemy, never on the mate:
+-- in a rule on the mate itself such a condition that names nobody is read on the mate's enemy. "No skillchain" was always true
+-- there; in a rule that also runs out of combat it stays so, as there is no enemy to ask. Returns the subject to use (nil = the
+-- rule's target). The saved rule is not changed.
+R.CHAIN_CONDS = { SC_AVAILABLE = true, NOT_SC_AVAILABLE = true, MB_AVAILABLE = true, LUNGE_MB_AVAILABLE = true }
+function R.subjectFor(rule, cond)
+    local of = type(cond) == 'table' and cond.of or nil
+    if (of ~= nil and of ~= 'TARGET') or type(cond) ~= 'table' or not R.CHAIN_CONDS[cond[1]] or not R.subjectReady()
+        or (rule.target ~= 'SELF' and rule.target ~= 'TRIGGER_SELF_ACTION_TARGET') then
+        return of
+    end
+
+    if cond[1] == 'NOT_SC_AVAILABLE' then
+        if rule.ooc == true then
+            return of
+        end
+
+        for _, c in ipairs(R.condList(rule)) do
+            if type(c) == 'table' and c[1] == 'OUT_OF_COMBAT' then
+                return of
+            end
+        end
+    end
+
+    return 'ENEMY'
+end
+
 -- The argument each condition takes, as gambits_container.cpp CheckTrigger reads it (condition_arg is a uint32, so a
 -- negative number would wrap around; the TP and HP checks cast it to int16):
 --   'none'                 the engine ignores the argument (it must be left out)
@@ -438,7 +473,8 @@ end
 --                          only with the map server that reads tiers (R.tierReady)
 --   'flag'                 { flag = NAME } (xi.effectFlag)            STATUS_FLAG
 --   'ecosystem'            { ecosystem = NAME } (xi.ecosystem)        IS_ECOSYSTEM
---   'ja'                   a job ability name (xi.ja)                 JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running)
+--   'ja'                   a job ability name (xi.ja)                 JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running),
+--                                                                     JA_READY (2026-12-16: its recast is not running)
 -- A condition not listed here is not offered for Rule Sets (yet), so it fails clearly instead of being guessed at.
 -- (2026-11-20, Gambits WAR/PLD/RDM batch) HAS_MP, HAS_MP_MPP_LT/GTE (false for a target without MP), JA_ON_COOLDOWN (fixed
 -- in gambits_container.cpp) and the target PARTY_LOWEST_HPP need the map server built with that batch: R.ENGINE_NAMES are
@@ -527,7 +563,15 @@ R.CONDITIONS =
     -- 'MAAT' }, { 'ENEMY_MOVE', 'HUNDRED_FISTS' }. The enemy as for ENEMY_FAMILY, so a rule for yourself can ask. R.hateNameReady
     HATE_LT = { 1, 100 }, HATE_GTE = { 1, 100 },
     ENEMY_NAMED = 'name', NOT_ENEMY_NAMED = 'name', ENEMY_MOVE = 'name',
+    -- (2026-12-16, Discord mark devlin: "a condition to delay the weapon skill until SATA is ready") JA_ON_COOLDOWN turned round:
+    -- "Sneak Attack is ready -> SA + TA, then Viper Bite", "Berserk is ready -> Berserk". R.jaReadyReady
+    JA_READY = 'ja',
 }
+
+-- (2026-12-16) true when xi_map has JA_READY (squad.cpp registers SquadJaReadyEngine)
+function R.jaReadyReady()
+    return type(rawget(_G, 'SquadJaReadyEngine')) == 'function'
+end
 
 R.HATENAME_NAMES = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
 R.MAX_NAME = 40
@@ -997,6 +1041,10 @@ local function conditionProblem(cond)
 
     if R.HATENAME_NAMES[name] and not R.hateNameReady() then
         return name .. ' needs the updated map server (xi_map, 2026-12-13)'
+    end
+
+    if name == 'JA_READY' and not R.jaReadyReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-16)'
     end
 
     if name == 'SC_PARTNER_READY' and not R.wsReady() then
@@ -1580,6 +1628,90 @@ function R.ruleProblems(rule)
         out[#out + 1] = 'level must be a whole number, 0-75'
     end
 
+    -- (2026-12-14, gear swaps) gs: the name of the gear set a squad mate's body wears for this rule's action
+    if rule.gs ~= nil then
+        local kind = type(rule.action) == 'table' and rule.action[1] or nil
+        if not R.gearSetName(rule.gs) then
+            out[#out + 1] = 'gs must be the name of a gear set (letters, digits, spaces, at most 16)'
+        elseif not R.GEAR_SET_ACTIONS[kind or ''] then
+            out[#out + 1] = 'a gear set goes with a spell, a song, a weapon skill, a job ability or a ranged attack'
+        end
+    end
+
+    -- (2026-12-15, the owner: "Fast Cast > switch > Cure Potency") gss: the gear set worn for the START of the cast or the
+    -- shot only. The map server works out the cast time (Fast Cast) and the aim time (Snapshot) as the action begins, and
+    -- reads everything else (Cure Potency, skill, Magic Attack; Fast Cast once more, for the recast) when it lands: by then
+    -- the start set is off again and gs, when the rule has one, is what it wears.
+    if rule.gss ~= nil then
+        local kind = type(rule.action) == 'table' and rule.action[1] or nil
+        if not R.gearSetName(rule.gss) then
+            out[#out + 1] = 'gss must be the name of a gear set (letters, digits, spaces, at most 16)'
+        elseif not R.GEAR_START_ACTIONS[kind or ''] then
+            out[#out + 1] = 'a gear set for the start goes with a spell, a song or a ranged attack'
+        end
+    end
+
+    return out
+end
+
+-- (2026-12-15) the actions with a start of their own: something is worked out as they begin
+R.GEAR_START_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
+    curefit = true, cleanse = true, erase = true, ranged = true, shot = true }
+
+-- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not Blood Pacts, pet commands or items: later)
+R.GEAR_SET_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
+    curefit = true, cleanse = true, erase = true, ws = true, sata = true, ja = true, ranged = true, shot = true }
+
+-- is this a gear set's name as squad_gearsets.lua keeps it?
+function R.gearSetName(name)
+    if type(name) ~= 'string' then
+        return false
+    end
+
+    local ok, G = pcall(require, 'modules/custom/lua/squad_gearsets')
+    if ok and type(G) == 'table' and type(G.cleanName) == 'function' then
+        return G.cleanName(name) == name
+    end
+
+    return name ~= '' and #name <= 16 and not name:find('[^%w %-%.]')
+end
+
+-- (2026-12-14, gear swaps) a gear set of this job (its id) got another name: the Rule Sets that name it follow
+-- (squad_rulesets_store.lua St.renameGearSet). -> how many places changed | nil, why
+function R.renameGearSet(_, jobId, old, new)
+    local job = nil
+    for name, id in pairs(R.JOB_IDS) do
+        if id == jobId then
+            job = name
+        end
+    end
+
+    local ok, St = pcall(require, 'modules/custom/lua/squad_rulesets_store')
+    if job == nil or not ok or type(St) ~= 'table' or type(St.renameGearSet) ~= 'function' then
+        return nil, 'the Rule Sets could not be reached'
+    end
+
+    return St.renameGearSet(job, old, new)
+end
+
+-- (2026-12-14, gear swaps) set.gear: the gear sets for the body's modes, { fight = NAME, idle = NAME, rest = NAME }, each optional
+R.GEAR_MODES = { fight = true, idle = true, rest = true }
+function R.gearProblems(gear)
+    local out = {}
+    if gear == nil then
+        return out
+    elseif type(gear) ~= 'table' then
+        return { 'gear must be { fight = NAME, idle = NAME, rest = NAME }' }
+    end
+
+    for mode, name in pairs(gear) do
+        if not R.GEAR_MODES[mode] then
+            out[#out + 1] = 'gear: unknown mode ' .. tostring(mode) .. ' (fight, idle or rest)'
+        elseif not R.gearSetName(name) then
+            out[#out + 1] = 'gear.' .. mode .. ' must be the name of a gear set'
+        end
+    end
+
     return out
 end
 
@@ -1612,6 +1744,10 @@ function R.setProblems(set)
 
     if set.readonly ~= nil and type(set.readonly) ~= 'boolean' then
         out[#out + 1] = 'readonly must be true or false'
+    end
+
+    for _, problem in ipairs(R.gearProblems(set.gear)) do -- (2026-12-14, gear swaps)
+        out[#out + 1] = problem
     end
 
 

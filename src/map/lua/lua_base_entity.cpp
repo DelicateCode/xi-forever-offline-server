@@ -455,7 +455,20 @@ void CLuaBaseEntity::printToPlayer(const std::string& message, const sol::object
         // goes over several lines, broken at a space (or at the limit when a piece has none). Lines that fit are sent as
         // before, so the hidden lines add-ons read (all well under the limit) are unchanged.
         constexpr std::size_t maxLine = 148;
-        if (message.size() <= maxLine)
+        // (2026-12-15, Discord Jaymz: with the Profile open, part of a squad mate's stats showed in the chat every 5 s) a line
+        // that only an add-on reads ("squadown:v|...", "squadsheet:stat|...": a lower-case word and a colon at the start)
+        // is never broken: its second part has no prefix, so no add-on hides it. It goes in one packet, as before.
+        const auto addonLine = [&]() -> bool
+        {
+            std::size_t i = 0;
+            while (i < message.size() && ((message[i] >= 'a' && message[i] <= 'z') || (message[i] >= '0' && message[i] <= '9') || message[i] == '_'))
+            {
+                ++i;
+            }
+
+            return i > 0 && message[0] >= 'a' && message[0] <= 'z' && i + 1 < message.size() && message[i] == ':' && message[i + 1] != ' ';
+        };
+        if (message.size() <= maxLine || addonLine())
         {
             PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, messageType, message, name);
             return;

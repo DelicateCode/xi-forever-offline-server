@@ -158,7 +158,11 @@ public:
         }
 
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::Cast(aimed.value(), spellid);
+        // XI: Forever Offline (2026-12-14, gear swaps for squads) the gear set of the rule that casts goes on BEFORE the cast
+        // starts: CMagicState works out the cast time as it begins (GearSetBefore / GearSetRefused below)
+        const uint32 gearSet = GearSetBefore("ma", static_cast<uint32>(spellid));
+        const bool   ok      = m_PController->CPlayerController::Cast(aimed.value(), spellid);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), ok);
         return ok;
     }
@@ -216,7 +220,9 @@ public:
         }
 
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::Ability(target, abilityid);
+        const uint32 gearSet = GearSetBefore("ja", abilityid); // (gear swaps: the rule's set, see Cast)
+        const bool   ok      = m_PController->CPlayerController::Ability(target, abilityid);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ja", abilityid, target, ok);
         return ok;
     }
@@ -252,9 +258,36 @@ public:
         }
 
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::RangedAttack(target);
+        const uint32 gearSet = GearSetBefore("ra", 0); // (gear swaps: the rule's set, see Cast)
+        const bool   ok      = m_PController->CPlayerController::RangedAttack(target);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ra", 0, target, ok);
         return ok;
+    }
+
+    // XI: Forever Offline (2026-12-14, gear swaps for squads): a squad mate's body wears the gear set its rule names for the
+    // rule's action. The engine keeps the set's number in GAMBIT_GEAR_SET while that rule's actions run
+    // (gambits_container.cpp GearSetScope); here, right before the action, Lua puts the set on
+    // (modules/custom/v2/gearswap.lua S.before), and takes it off at once when the action was refused (S.after). When
+    // the action started, Lua takes it off once the character is no longer in that action. Only bots, and only when the
+    // rule names a set: any other action costs one local var read. Never the player's own character.
+    auto GearSetBefore(const char* kind, const uint32 id) -> uint32
+    {
+        const uint32 gearSet = IsBot() ? m_PChar->GetLocalVar("GAMBIT_GEAR_SET") : 0;
+        if (gearSet != 0)
+        {
+            luautils::callGlobal<void>("xi.v2.gearswap.before", m_PChar, std::string(kind), id, gearSet);
+        }
+
+        return gearSet;
+    }
+
+    void GearSetRefused(const uint32 gearSet, const bool started)
+    {
+        if (gearSet != 0 && !started)
+        {
+            luautils::callGlobal<void>("xi.v2.gearswap.after", m_PChar);
+        }
     }
 
     auto WeaponSkill(const EntityId target, const uint16 wsid) -> bool override
@@ -324,7 +357,10 @@ public:
             luautils::callGlobal<void>("xi.v2.wsset.before", m_PChar, wsid);
         }
 
-        const bool ok = m_PController->CPlayerController::WeaponSkill(target, wsid);
+        // (2026-12-14, gear swaps for squads) and the gear set of the rule itself, without its weapons (see Cast)
+        const uint32 gearSet = GearSetBefore("ws", wsid);
+        const bool   ok      = m_PController->CPlayerController::WeaponSkill(target, wsid);
+        GearSetRefused(gearSet, ok);
         if (wsSet && !ok)
         {
             luautils::callGlobal<void>("xi.v2.wsset.after", m_PChar);
@@ -375,9 +411,13 @@ public:
         return 0;
     }
 
-    auto ScriptHolds(uint32 /* bit */) -> bool override
+    auto ScriptHolds(uint32 bit) -> bool override
     {
-        return false; // (the trust script holds, trust_hold.h, are for trusts)
+        // (the trust script holds, trust_hold.h, are for trusts)
+        // XI: Forever Offline (2026-12-15, Discord "WS commands in party chat"; the owner) a weapon skill you asked for in party
+        // chat (custom/v2/requests.lua Q.weaponSkill): its own weapon skills wait while SQUAD_WS_ASKED_UNTIL (os.time() seconds,
+        // renewed about every half second) has not run out, so its TP is there for the one you asked for. Nothing else is held.
+        return bit == trust_hold::HoldWeaponSkill && m_PChar->GetLocalVar("SQUAD_WS_ASKED_UNTIL") > static_cast<uint32>(std::time(nullptr));
     }
 
     auto Master() const -> CCharEntity* override
@@ -806,7 +846,8 @@ private:
         }
     }
 
-    // the weapon skills it can use with the weapons it holds now, the lowest skill first (the engine opens with the last).
+    // the weapon skills it can use with the weapons it holds now, the lowest skill first (a bot: the least damage first, see
+    // below; the engine opens with the last).
     // (2026-12-08) the Weapon Skills settings are gone, so nothing narrows the list to a "chosen" one any more: a weapon skill
     // rule names one when it should
     void RefreshWeaponSkills(gambits::CGambitsContainer& container) const
@@ -826,6 +867,28 @@ private:
                                  {
                                      return a->getSkillLevel() < b->getSkillLevel();
                                  });
+
+        // XI: Forever Offline (2026-12-16, Discord Yurial; the owner: no separate "Most damage", "Best" itself goes by damage) a
+        // bot orders them by the damage each would do at 1000 TP with what it holds and its stats now, the most LAST (Lua:
+        // modules/custom/v2/wsrank.lua); equal scores keep the skill order. No score for one of them (0: no data, or the Lua
+        // file is not loaded): the skill order stays for all. The player's own character keeps the skill order.
+        if (IsBot() && !usable.empty() && luautils::detail::findGlobalLuaFunction("xi.v2.wsrank.score").valid())
+        {
+            std::vector<std::pair<CWeaponSkill*, uint32>> scored;
+            for (auto* PWeaponSkill : usable)
+            {
+                scored.emplace_back(PWeaponSkill, luautils::callGlobal<uint32>("xi.v2.wsrank.score", m_PChar, PWeaponSkill->getID()));
+            }
+
+            if (std::ranges::all_of(scored, [](const auto& entry) { return entry.second > 0; }))
+            {
+                std::ranges::stable_sort(scored, {}, &std::pair<CWeaponSkill*, uint32>::second);
+                for (std::size_t i = 0; i < scored.size(); ++i)
+                {
+                    usable[i] = scored[i].first;
+                }
+            }
+        }
 
         // XI: Forever Offline (2026-12-10, Discord blitz: "Preferred List is not available for player gambits") the character's
         // preferred weapon skills (SQUAD_WSP_1..6, the most preferred first; squad.cpp SquadPreferWeaponSkills): the list is cut

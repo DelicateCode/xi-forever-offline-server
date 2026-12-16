@@ -36,6 +36,7 @@ local TOPICS =
         '!squad equip <slot> <item> [equip slot]  |  !squad unequip <slot> <equip slot | all>  |  !squad gear <slot>',
         'Equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back',
         '!squad autoequip on | off  |  !squad gearlock <slot> [<equip slot> | all] [on | off]',
+        '!squad autoequip never <item> | allow <item> | list  pieces auto-equip never puts on your mates',
         '!squad weapon <slot> main <type>  |  !squad lockstyle <slot> <item>',
         '!startergear me | squad  basic level 1 gear  |  !squad spells  spells learned from scrolls',
     } },
