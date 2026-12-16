@@ -946,6 +946,9 @@ local LINES = {
     bagfull   = { polite = { 'My bags are full. May I run to town to sell? I can be back in {time}.' }, casual = { 'my bags are full, ok if i run to town to sell? back in {time}', 'bags full :( can i go sell some stuff? back in {time}' }, terse = { 'bags full. go sell? back in {time}' } },
     selldone  = { polite = { 'Done, I sold {n} things ({gil} gil from the shop).' }, casual = { 'sold {n} things ({gil} gil from the shop)' }, terse = { 'sold {n}' } },
     sellbackn = { polite = { 'No shop would take what I have, and my auction listings are full. On my way back.' }, casual = { 'could not sell anything, my auction listings are full. heading back' }, terse = { 'sold nothing, coming' } },
+    -- (2026-12-15, Discord Syfin) nothing sold for another reason (bots_craft.lua C.unsoldReason): the real one
+    sellkept  = { polite = { 'I could not sell anything: all I carry is my own gear or things no one buys. On my way back.' }, casual = { 'couldnt sell anything, its all my own gear or stuff nobody buys. heading back' }, terse = { 'nothing to sell, coming' } },
+    sellnone  = { polite = { 'No shop would take what I have. On my way back.' }, casual = { 'could not sell anything, no shop wanted it. heading back' }, terse = { 'sold nothing, coming' } },
     sellback  = { polite = { 'I sold {n} things ({gil} gil from the shop). On my way back.' }, casual = { 'sold {n} things ({gil} gil from the shop), heading back', 'bags emptied, coming back' }, terse = { 'sold {n}, coming' } },
     tripshop  = { polite = { 'I would have to go back to town to shop for gear, I would be gone {time}. Shall I?' }, casual = { 'want me to run to town for gear? i\'d be gone {time}', 'i\'d have to go to town to shop, back in {time}. ok?' }, terse = { 'town for gear (gone {time}). ok?' } },
     shopdone  = { polite = { 'I found some upgrades: {n} new {pieces}.' }, casual = { 'got {n} {upgrades} :)', 'nice, {n} new {pieces}!' }, terse = { '{n} {upgrades}' } },
@@ -1091,6 +1094,19 @@ L.extend(xi.bots, 'onTick', 'jobtalk', function(onTick, ...)
     end
 end)
 
+-- (2026-12-15, Discord Syfin: a mate whose bag held only its own gear blamed its auction listings) the line for a sell trip
+-- that sold nothing: 'sellbackn' (listings full), 'sellkept' (nothing it carries may be sold) or 'sellnone'
+local function unsoldKey(bot)
+    local okC, C = pcall(require, 'modules/custom/lua/bots_craft')
+    if not okC or type(C) ~= 'table' or type(C.unsoldReason) ~= 'function' then
+        return 'sellbackn' -- (as before)
+    end
+
+    local ok, why = pcall(C.unsoldReason, bot)
+    why = ok and why or nil
+    return (why == 'listings' and 'sellbackn') or (why == 'kept' and 'sellkept') or 'sellnone'
+end
+
 -- a queued change done (bot_job_request.lua): tell the player who asked, in the bot's voice
 api.onQueuedDone = function(bot, playerName, kind, want, soon, trip)
     if L.mode('jobtalk') ~= 'on' then
@@ -1105,7 +1121,7 @@ api.onQueuedDone = function(bot, playerName, kind, want, soon, trip)
         L.log('jobtalk', string.format('%s -> %s (%s): selling trip done, %d sold, %d gil, %d free', bot:getName(), playerName, channel, n,
             t.shopGil or 0, type(want) == 'table' and want.free or 0))
         pcall(xi.bots.diary, bot, string.format('went to town to sell, its bags full, because %s said yes', playerName), false)
-        queue(bot, playerName, channel, line(bot, n > 0 and 'sellback' or 'sellbackn', { n = n, gil = t.shopGil or 0 }))
+        queue(bot, playerName, channel, line(bot, n > 0 and 'sellback' or unsoldKey(bot), { n = n, gil = t.shopGil or 0 }))
         return
     end
 
@@ -1201,7 +1217,12 @@ local function supplyCheck()
                 -- asks (once per SELL_GAP), and a yes is a trip to town like shopping (bot_job_request.lua requestSell)
                 local name = player:getName()
                 local bagKey = string.format('%d:%s', id, name)
-                local sellable = okCraft and type(CRAFT) == 'table' and type(CRAFT.sellNow) == 'function' and
+                -- (2026-12-15, Discord Syfin / the owner) never a squad mate's body: its bag is the squad's, kept by the recruit
+                -- kit (squad_recruit_kit.lua K.squadBag, K.bagKeep), so no "may I go sell?" and no sell trip
+                local recruits = rawget(xi, 'recruits')
+                local kit = type(recruits) == 'table' and rawget(recruits, 'kit') or nil
+                local squadBag = type(kit) == 'table' and type(kit.squadBag) == 'function' and select(2, pcall(kit.squadBag, bot)) == true
+                local sellable = not squadBag and okCraft and type(CRAFT) == 'table' and type(CRAFT.sellNow) == 'function' and
                     type(CRAFT.hasSellables) == 'function' and type(api.requestSell) == 'function'
                 local okF, free = pcall(function()
                     return bot:getFreeSlotsCount()
@@ -1492,7 +1513,7 @@ local function doSell(bot, from, player)
     if ok and code == 'done' then
         local t = task or {}
         local n = (t.shopped or 0) + (t.sold or 0)
-        return n > 0 and 'selldone' or 'sellbackn', { n = n, gil = t.shopGil or 0 }, nil
+        return n > 0 and 'selldone' or unsoldKey(bot), { n = n, gil = t.shopGil or 0 }, nil
     elseif ok and code == 'trip' then
         return 'tripgo', { time = api.tripText() }, string.format('went to town to sell, its bags full, because %s said yes', from)
     end

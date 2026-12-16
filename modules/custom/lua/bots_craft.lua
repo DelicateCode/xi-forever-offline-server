@@ -1071,6 +1071,29 @@ function C.sellNow(bot, steps)
     return bot:getFreeSlotsCount(), task
 end
 
+-- (2026-12-15, Discord Syfin: "No shop would take what I have, and my auction listings are full" from a mate whose bag was
+-- its own gear) why a sell trip sold nothing: 'listings' (something is worth a listing and it may put up no more), 'kept'
+-- (nothing it carries may go: gear and reserves it keeps, worn things, Ex/Rare and what no one pays for), or nil
+function C.unsoldReason(bot)
+    local ok, ah, shop, _, _, learn = pcall(sellPlan, bot, wanted(bot, craftOfBot(bot)), 'bazaar')
+    if not ok or type(ah) ~= 'table' or type(shop) ~= 'table' then
+        return nil
+    end
+
+    if #ah == 0 and #shop == 0 and #(learn or {}) == 0 then
+        return 'kept'
+    end
+
+    if #ah > 0 and type(BotAucCount) == 'function' then
+        local okR, room = pcall(listRoom, bot)
+        if okR and (tonumber(room) or 0) <= 0 then
+            return 'listings'
+        end
+    end
+
+    return nil
+end
+
 local function thinkMarket(bot, st)
     local task = st.task
     local t = now()

@@ -512,6 +512,14 @@ function api.requestSell(player, bot)
         return false, 'off'
     end
 
+    -- (2026-12-15, Discord Syfin / the owner) a squad mate's body never goes on a sell trip: its bag is the squad's, kept by the
+    -- recruit kit (squad_recruit_kit.lua K.squadBag, K.bagKeep)
+    local recruits = rawget(xi, 'recruits')
+    local kit = type(recruits) == 'table' and rawget(recruits, 'kit') or nil
+    if type(kit) == 'table' and type(kit.squadBag) == 'function' and select(2, pcall(kit.squadBag, bot)) == true then
+        return false, 'off'
+    end
+
     local code = busyNow(bot)
     if code == 'busy' or code == 'battlefield' then
         return false, code

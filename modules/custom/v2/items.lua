@@ -123,7 +123,8 @@ IT.WHY_TEXT =
     notusable = 'is not something to use',
     gear      = 'is gear: give it as gear (the squad collection or a gear bag)',
     scroll    = 'is a spell scroll: it is learned, not used',
-    food      = 'is a food: it goes on the squad\'s food menu',
+    -- (2026-12-15, Discord idontwannaknow) and how it gets there
+    food      = 'is a food: it goes on the squad\'s food menu. Trade one to a squad mate, or carry one and use !squad unlock <name>',
     movesaway = 'would take a squad mate away from you (warp, teleport, escape)',
     noscript  = 'has no use on this server',
 }
@@ -186,14 +187,53 @@ local function names()
     end
 end
 
+-- (2026-12-15, Discord Jaymz) an item the xi.item list leaves out (Bottle of Yellow Liquid, 5264: the list jumps from 5263
+-- to 5265) gets a name made from its own, shaped as the list's keys are (BOTTLE_OF_YELLOW_LIQUID): without one it was never
+-- in the Gambits "Use item" list. Only for ids the list has no key for; made names are kept (false = none).
+local madeName, madeId = {}, {}
+local function keyOf(name)
+    local key = string.upper(tostring(name or '')):gsub("'", ''):gsub('[^%w]+', '_'):gsub('^_+', ''):gsub('_+$', '')
+    return key
+end
+
 function IT.idOf(name)
     names()
-    return byName[tostring(name or '')]
+    local key = tostring(name or '')
+    if byName[key] or madeId[key] ~= nil then
+        return byName[key] or madeId[key] or nil
+    end
+
+    -- a made name asked before its item was (a rule saved before a server start): the item's name in the database
+    madeId[key] = false
+    if key:match('^[A-Z0-9_]+$') and type(rawget(_G, 'GetItemIDByName')) == 'function' then
+        local ok, id = pcall(GetItemIDByName, string.lower(key))
+        id = ok and tonumber(id) or 0
+        if id > 0 and id < 0xFF00 and IT.ruleName(id) == key then
+            madeId[key] = id
+        end
+    end
+
+    return madeId[key] or nil
 end
 
 function IT.ruleName(id)
     names()
-    return nameOf[tonumber(id) or 0]
+    id = tonumber(id) or 0
+    if nameOf[id] or madeName[id] ~= nil then
+        return nameOf[id] or madeName[id] or nil
+    end
+
+    madeName[id] = false
+    local item = id > 0 and readOnly(id) or nil
+    local okN, name = pcall(function()
+        return item and item:getName()
+    end)
+    local key = okN and name and keyOf(name) or ''
+    if key ~= '' and byName[key] == nil then
+        madeName[id], madeId[key] = key, id
+    end
+
+    return madeName[id] or nil
 end
 
 -- -------------------------------------------------------------------- the unlock record (whole squad, on its owner)
@@ -495,6 +535,12 @@ local function foodOrScroll(bot, giver, owner, id, why)
                 giver:printToPlayer(text, channel)
             end,
         }, owner, { itemId = id, slot = 0 }, food, function() end)
+    elseif why == 'food' then
+        -- (2026-12-15, Discord idontwannaknow) it was silent: say why the food stays in the mate's bag
+        giver:printToPlayer(string.format(IT.levelThree() and
+            '%s keeps the %s in its bag to eat: at this world level foods do not go on the squad\'s food menu.' or
+            '%s keeps the %s in its bag to eat: its Supplies perk is off. To put it on the squad\'s food menu, carry one and use !squad unlock <name>.',
+            bot:getName(), IT.name(id)), xi.msg.channel.SYSTEM_3)
     end
 
     return taken
@@ -866,6 +912,44 @@ local function tell(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
 end
 
+-- (2026-12-15, Discord idontwannaknow) "!squad unlock <food>": one from your bag goes on the squad's food menu, as a food
+-- traded to a squad mate (squad_meals.lua giveFood: taken only when it is added). Levels 1-2 only (IT.command stops at
+-- level 3 first). No Supplies perk asked: the menu is the squad's, a Classic trade asks none either; the perk only says
+-- whether a New mate is fed from it. -> true when told something
+function IT.foodCommand(player, id)
+    local okF, food = pcall(require, 'modules/custom/lua/squad_food')
+    local meals = okF and type(food) == 'table' and food.meals or nil
+    if meals == nil then
+        local okM, M = pcall(require, 'modules/custom/lua/squad_meals')
+        meals = okM and type(M) == 'table' and M or nil
+    end
+
+    if type(food) ~= 'table' or meals == nil or type(meals.giveFood) ~= 'function' then
+        return false
+    end
+
+    local slot = carriedSlot(player, id)
+    if slot == nil then
+        tell(player, string.format('%s is a food: it goes on the squad\'s food menu. Trade one to a squad mate, or carry one and use !squad unlock <name>.',
+            IT.name(id)))
+        return true
+    end
+
+    local ok, done = pcall(meals.giveFood, player, player, { itemId = id, slot = slot }, food, function(event, vars)
+        local name = (type(vars) == 'table' and vars.item) or IT.name(id)
+        if event == 'alreadyhave' then
+            tell(player, string.format('%s is already on your squad\'s food menu.', name))
+        elseif event == 'failed' then
+            tell(player, string.format('%s could not be taken from your inventory: nothing added.', name))
+        end
+    end)
+    if not ok then
+        print('[v2] !squad unlock of a food: ' .. tostring(done))
+    end
+
+    return ok and done == true
+end
+
 function IT.command(player, args)
     local asked = {}
     for _, a in ipairs(args or {}) do
@@ -925,13 +1009,17 @@ function IT.command(player, args)
 
         id = fits[1]
         if id == nil then
-            tell(player, string.format('You carry nothing called "%s".', table.concat(asked, ' ')))
+            -- (2026-12-15) a food is added the same way: one must be in your bag
+            tell(player, string.format('You carry nothing called "%s": carry one to unlock it (a food too), or trade one to a squad mate.',
+                table.concat(asked, ' ')))
             return
         end
     end
 
     local why = IT.why(id)
-    if why then
+    if why == 'food' and IT.foodCommand(player, id) then
+        return
+    elseif why then
         tell(player, string.format('%s %s.', IT.name(id), IT.WHY_TEXT[why] or 'cannot be unlocked'))
         return
     end
