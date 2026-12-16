@@ -905,6 +905,9 @@ local CAMP_FIGHT = 20          -- (2026-12-12) yalms, when the camp does not say
 local CAMP_PULL_GIVE_UP = 120  -- seconds before a pull that went nowhere is dropped
 local CAMP_PULL_FLEE_HP = 40
 local CAMP_PULL_NEAR = 10       -- a pulled monster this close to the camp spot has been brought in
+-- (2026-12-16, Discord Jaymz "squad resets on tank death") a monster at the side of a party member (CAMP_LEASH_SIDE yalms), or on one who
+-- has left the Fight radius, is the camp's fight out to CAMP_LEASH times the Fight radius from the camp spot
+local CAMP_LEASH, CAMP_LEASH_SIDE = 2, 8
 
 local function campOf(leader)
     if not (xi.v2.party and xi.v2.party.campInfo) then
@@ -1139,13 +1142,59 @@ xi.bots.partyMember = function(playerId, memberId)
     return nil
 end
 
-local function campTarget(leader, c, st)
+local function campTarget(leader, c, st, bot)
     local reach = c.fight or CAMP_FIGHT -- (2026-12-12, Discord blitz) your Fight radius, as the mates
     -- (2026-12-12) the monster being pulled is nobody's yet until it is at camp (10 yalms: SQUAD_DRAG.near), as campTick holds
     -- the mates: they ran out to it, and it stopped there
     local pulled = c.state == 'pulling' and c.targetEnt or nil
+    -- (2026-12-16, Discord Jaymz "squad resets on tank death": the healer ran, the monster followed it out of the Fight radius and
+    -- everyone sat down) a monster fighting a party member (or a member's pet) at its side, or one that has left the Fight radius
+    -- with it, is still the camp's fight, out to CAMP_LEASH times the Fight radius. One that stopped short of camp (it casts or
+    -- shoots at someone at camp) is not: that is HOME_GRACE's and the drag's.
+    local members = nil
+    local function onParty(mob)
+        local t = mob:isEngaged() and mob:getTarget() or nil
+        if t == nil then
+            return false
+        end
+
+        if members == nil then
+            members = {}
+            for _, m in pairs(leader:getPartyWithTrusts() or {}) do
+                members[m:getID()] = true
+            end
+        end
+
+        local mine = members[t:getID()] == true
+        if not mine then
+            local okM, master = pcall(function()
+                local m = t:getMaster()
+                return m ~= nil and type(m) ~= 'number' and type(m) ~= 'boolean' and members[m:getID()] == true
+            end)
+            mine = okM and master == true
+        end
+
+        if not mine then
+            return false
+        end
+
+        local mp, wp = mob:getPos(), t:getPos()
+        return not nearCamp(c, t, reach) or (mp.x - wp.x) ^ 2 + (mp.z - wp.z) ^ 2 <= CAMP_LEASH_SIDE * CAMP_LEASH_SIDE
+    end
+
     local function ours(mob)
-        return nearCamp(c, mob, reach) and not (pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(c, mob, CAMP_PULL_NEAR))
+        if pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(c, mob, CAMP_PULL_NEAR) then
+            return false
+        end
+
+        return nearCamp(c, mob, reach) or (nearCamp(c, mob, reach * CAMP_LEASH) and onParty(mob))
+    end
+
+    -- (2026-12-16, Discord Syfin / Jaymz / Kupo Nut "Squad Attacking Adds") the one it fights is kept while it is still the camp's,
+    -- as fightOnTarget does away from camp: a new focus or a newly pulled monster waits until this one is down
+    local held = bot ~= nil and bot:isEngaged() and bot:getTarget() or nil
+    if held and held:isAlive() and held:getObjType() == xi.objType.MOB and ours(held) then
+        return held
     end
 
     -- (2026-12-06, parity audit gap 8) the monster the puller brought first (SQUAD_CAMP_FOCUS on you, as the mates' campFocus)
@@ -1181,11 +1230,14 @@ local function campTarget(leader, c, st)
     -- near camp counts too, also before anyone has engaged it (the squad camp's rule: SquadPartyFoes, squad_threat.h)
     local f = rawget(_G, 'SquadPartyFoes')
     if type(f) == 'function' then
-        local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, reach)
-        if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
-            local t = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ)
-            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
-                return t
+        -- (2026-12-16) then out to the leash, for one on a member who left the Fight radius (ours() decides)
+        for _, radius in ipairs({ reach, reach * CAMP_LEASH }) do
+            local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, radius)
+            if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
+                local t = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ)
+                if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
+                    return t
+                end
             end
         end
     end
@@ -1195,7 +1247,15 @@ end
 
 -- its own spot around the camp (so a few bots don't stand inside each other)
 local function campSpot(bot, st, c)
-    if not st.campSpot or st.campSpot.zone ~= c.zone or st.campSpot.cx ~= c.x or st.campSpot.cz ~= c.z then
+    -- (2026-12-16, the owner) the Tank of Gambits' Party roles stands in the middle of the camp, where it holds the monsters
+    local tank = xi.bots.campTank(bot)
+    local s = st.campSpot
+    if tank and not (s and s.tank and s.zone == c.zone and s.cx == c.x and s.cz == c.z) then
+        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = c.x, y = c.y, z = c.z, tank = true }
+        st.campNear, st.campStuck = nil, 0
+    end
+
+    if not st.campSpot or st.campSpot.zone ~= c.zone or st.campSpot.cx ~= c.x or st.campSpot.cz ~= c.z or (st.campSpot.tank and not tank) then
         -- (2026-11-19, Impending Descent: still no rest at camp) a random spot could be inside a rock or off the
         -- navmesh; the bot then walked at it for ever and never counted as there, so it never sat. Only walkable spots
         -- now (else the camp spot itself), and campStuck() below settles a bot that can't get any closer.
@@ -1235,6 +1295,71 @@ local function campStuck(bot, st, d2)
     end
 
     return false
+end
+
+-- (2026-12-16, the owner, Discord Jaymz "squad resets on tank death") the camp's tank keeps its monster in the middle of the camp.
+-- The tank is the member chosen as Tank in Gambits' Party roles (SQUAD_ROLE on it: 1, or 16 + a mask with the tank bit; "by job"
+-- does not count). While the monster is on it and stands more than DEAD_ZONE yalms from the camp spot, the tank walks to the
+-- camp spot instead of after the monster, which follows it there. The walk ends when the monster is within IN yalms (a gap
+-- between the two numbers, so it does not start again at once), or WAIT seconds after the tank got there (a monster that does
+-- not come, it casts or shoots: then it is fought where it is, and the next walk waits RETRY seconds), or after GIVE_UP seconds.
+xi.bots.CAMP_TANK = { DEAD_ZONE = 4.5, IN = 2.5, THERE = 1.5, WAIT = 4, GIVE_UP = 15, RETRY = 10, MOVE_EVERY = 3 }
+
+xi.bots.campTank = function(bot)
+    local v = tonumber(bot:getLocalVar('SQUAD_ROLE')) or 0
+    return v == 1 or (v > 16 and v <= 47 and (v - 16) % 2 == 1)
+end
+
+-- true: this turn the tank walks (or waits) at the camp spot, nothing else moves it. Only with a camp and the monster on it.
+xi.bots.campTankTurn = function(bot, st, camp, target)
+    local T, t = xi.bots.CAMP_TANK, os.time()
+    local mine = camp ~= nil and target ~= nil and target:isAlive() and xi.bots.campTank(bot)
+    local on = mine and target:getTarget() or nil
+    if on == nil or on:getID() ~= bot:getID() then
+        st.tankHome = nil
+        return false
+    end
+
+    local function away(ent, r)
+        local p = ent:getPos()
+        return (p.x - camp.x) ^ 2 + (p.z - camp.z) ^ 2 > r * r
+    end
+
+    local id, h = bot:getID(), st.tankHome
+    if h == nil then
+        if not away(target, T.DEAD_ZONE) or t < (st.tankHomeNext or 0) then
+            return false
+        end
+
+        h = { since = t }
+        st.tankHome = h
+    end
+
+    -- the monster is in, it does not come, or the walk takes too long: it fights where it is
+    if not away(target, T.IN) or t - h.since >= T.GIVE_UP or (h.thereAt and t - h.thereAt >= T.WAIT) then
+        st.tankHome = nil
+        if away(target, T.DEAD_ZONE) then
+            st.tankHomeNext = t + T.RETRY
+        end
+
+        return false
+    end
+
+    if not away(bot, T.THERE) then
+        h.thereAt = h.thereAt or t
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        pcall(function()
+            bot:lookAt(target:getPos())
+        end)
+    elseif not BotIsMoving(id) or t >= (h.moveAt or 0) then
+        h.moveAt = t + T.MOVE_EVERY -- (not a new walk every second)
+        BotMoveTo(id, camp.x, camp.y, camp.z)
+    end
+
+    return true
 end
 
 -- (2026-12-12) tell the camp that a pull is over: the monster it brought, or none and no new pull for `wait` seconds
@@ -1341,7 +1466,7 @@ local function campPullTurn(bot, st, leader, c)
             return false
         end
 
-        local ok, mob = pcall(xi.v2.party.campNextPull, leader, bot, campTarget(leader, c, st) ~= nil)
+        local ok, mob = pcall(xi.v2.party.campNextPull, leader, bot, campTarget(leader, c, st, bot) ~= nil)
         if not ok then
             if t >= (st.pullErrAt or 0) then
                 st.pullErrAt = t + 60
@@ -1972,7 +2097,7 @@ think = function(bot, token)
         end
 
         if target == nil and camp then
-            target = campTarget(leader, camp, st)
+            target = campTarget(leader, camp, st, bot)
         elseif target == nil then
             target = leader:isEngaged() and leader:getTarget() or nil
             -- (2026-12-06, parity audit gap 9) !squad engage normal (TrustEngageType 2): it joins after your first action on
@@ -2047,6 +2172,8 @@ think = function(bot, token)
                 -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate)
                 if (st.requestWalk or 0) > os.time() then
                     -- (2026-12-14) it walks to the enemy of an ability you asked for (abilityRequest)
+                elseif xi.bots.campTankTurn(bot, st, camp, target) then
+                    -- (2026-12-16, the owner) the camp's tank brings its monster back to the middle of the camp
                 elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
                     BotFollow(id, leader, 2.5)
                 elseif xi.bots.behindTankTurn(bot, target, MELEE_STOP, true) then
@@ -4691,6 +4818,12 @@ local function bodyRequest(player, text)
     end
 
     return result
+end
+
+-- (2026-12-16, Discord blitz) the camp's top-up asks the bodies' healers for a cure through this (squad.lua SQUAD_CAMPX.topUp): only
+-- the spell request, none of partyOrder's other readings or party talk
+xi.bots.bodyRequest = function(player, text)
+    return bodyRequest(player, text)
 end
 
 xi.bots.partyOrder = function(player, text)
