@@ -151,7 +151,7 @@ GM.install(pld, pld)
 check(find(seenRules, 'DEFENDER') ~= nil and pld.vars.SQUAD_ROLE == 1, '6. a bot party\'s Paladin: the changed set, role tank (1, as by its job)', pld.vars.SQUAD_ROLE)
 GM.install(r15, pld)
 check(r15.vars.SQUAD_ROLE == 36 and select(2, find(seenRules, 'CURE')).id == 'bot1', '6. its Red Mage: healer, the 75% cure')
-check(printed[#printed]:find('Reddy: a bot party, its healer; bot rule changes:', 1, true) ~= nil, '6. a [gambits] line says it', printed[#printed])
+check(printed[#printed]:find('Reddy: a bot party, its healer; Stock set; bot rule changes:', 1, true) ~= nil, '6. a [gambits] line says it', printed[#printed])
 check(pld.vars.SQUAD_ROLE == 1, '6. the leader (the tank) keeps its role after another member\'s build (2026-12-10)', pld.vars.SQUAD_ROLE)
 local pct = false
 for _, l in ipairs(printed) do pct = pct or l:find('%', 1, true) ~= nil end
