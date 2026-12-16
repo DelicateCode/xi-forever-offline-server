@@ -152,6 +152,7 @@ ai.condition =
     ENEMY_NAMED        = 88, -- (XI: Forever Offline, 2026-12-13) the enemy has this name: argument squad_rulesets.lua R.nameHash
     NOT_ENEMY_NAMED    = 89, -- (XI: Forever Offline, 2026-12-13) ... has another name
     ENEMY_MOVE         = 90, -- (XI: Forever Offline, 2026-12-13) the enemy is readying or using this move: argument R.nameHash
+    JA_READY           = 91, -- (XI: Forever Offline, 2026-12-16) that job ability's recast is not running: JA_ON_COOLDOWN turned round (argument: its id)
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)

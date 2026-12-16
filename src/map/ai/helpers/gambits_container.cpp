@@ -2407,6 +2407,16 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                                            m_Host->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
                 continue;
             }
+            case G_CONDITION::JA_READY:
+            {
+                // XI: Forever Offline (2026-12-16) JA_ON_COOLDOWN turned round: the ability's recast (its own, or a player's shared
+                // group or charges for a squad mate) is not running. False for an unknown id. An ability the mate does not have is
+                // "ready" here: the rule's own action is still checked when it is used.
+                const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<ABILITY>(predicate.condition_arg)) : nullptr;
+                predicateResults.push_back(PAbility != nullptr && POwner->PRecastContainer != nullptr &&
+                                           !m_Host->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
+                continue;
+            }
             case G_CONDITION::HAS_MP:
             {
                 predicateResults.push_back(triggerTarget->GetMaxMP() > 0);

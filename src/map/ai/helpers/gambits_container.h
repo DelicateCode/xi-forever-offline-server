@@ -245,6 +245,9 @@ enum class G_CONDITION : uint16
     // XI: Forever Offline (2026-12-13) that monster is readying or using this move (hash of the move's name): from "readies" until
     // the move's animation is over, so an instant move (a monster's Hundred Fists) is seen too.
     ENEMY_MOVE = 90,
+    // XI: Forever Offline (2026-12-16, Discord mark devlin: "a condition to delay the weapon skill until SATA is ready") the
+    // opposite of JA_ON_COOLDOWN: that ability's recast is not running (the same check, IsAbilityOnRecast); condition_arg = its id
+    JA_READY = 91,
 };
 
 enum class G_REACTION : uint16
