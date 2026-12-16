@@ -11123,10 +11123,11 @@ local function ruleCondition(spec, isSub)
 
     -- (Gambits WAR/PLD/RDM batch) JA_ON_COOLDOWN names a job ability: the engine wants its id (cond would read a name as
     -- a status effect)
-    if spec[1] == 'JA_ON_COOLDOWN' then
+    -- (2026-12-16) and so does JA_READY
+    if spec[1] == 'JA_ON_COOLDOWN' or spec[1] == 'JA_READY' then
         local jaId = type(spec[2]) == 'string' and xi.ja[spec[2]] or nil
         if jaId == nil then
-            print(string.format('[squad] unknown job ability %s for JA_ON_COOLDOWN - rule skipped', tostring(spec[2])))
+            print(string.format('[squad] unknown job ability %s for %s - rule skipped', tostring(spec[2]), spec[1]))
             return nil
         end
 

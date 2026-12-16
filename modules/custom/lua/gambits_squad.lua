@@ -1957,6 +1957,8 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             or (R.PET_COND_NAMES ~= nil and R.PET_COND_NAMES[name] and not (withGo and R.petReady ~= nil and R.petReady()))
             or (R.HATENAME_NAMES ~= nil and R.HATENAME_NAMES[name] and not (withName and R.hateNameReady ~= nil and R.hateNameReady()))
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
+            -- (2026-12-16) "Ability ready": with an editor of the name conditions (0.4.40+) and this map server
+            or (name == 'JA_READY' and not (withName and R.jaReadyReady ~= nil and R.jaReadyReady()))
             or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady()))
             -- (2026-12-10) the 2-hour and weakness conditions: with an editor of the immunity conditions and this map server
             or (R.SUGGEST_NAMES ~= nil and R.SUGGEST_NAMES[name] and not (healerOk and R.suggestReady ~= nil and R.suggestReady())) then

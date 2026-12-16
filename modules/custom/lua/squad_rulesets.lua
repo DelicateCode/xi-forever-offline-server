@@ -91,7 +91,7 @@ R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3, PET = 4 }
 R.SUBJECT_STEP = 0x1000
 -- conditions that do not read a subject (a subject on them would mean nothing)
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
-                  PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, ENEMY_ECOSYSTEM = true,
+                  PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, JA_READY = true, ENEMY_ECOSYSTEM = true,
                   OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true, SC_PARTNER_READY = true,
                   NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true,
                   HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
@@ -321,6 +321,12 @@ function R.expandRules(rules)
                 local conds = {}
                 for _, c in ipairs(R.condList(rule)) do
                     conds[#conds + 1] = c
+                    -- (2026-12-16, Discord mark devlin) "Sneak Attack is ready" (JA_READY) holds the whole rule until the recast is
+                    -- over; once the ability is used its recast runs, so on every row it also holds while its effect is on (an "or"),
+                    -- or the weapon skill and the other ability would wait for the next recast
+                    if type(c) == 'table' and c[1] == 'JA_READY' and SATA[c[2]] and R.logicReady() then
+                        conds[#conds + 1] = { 'STATUS', c[2], orPrev = true }
+                    end
                 end
 
                 for _, c in ipairs(more) do
@@ -467,7 +473,8 @@ end
 --                          only with the map server that reads tiers (R.tierReady)
 --   'flag'                 { flag = NAME } (xi.effectFlag)            STATUS_FLAG
 --   'ecosystem'            { ecosystem = NAME } (xi.ecosystem)        IS_ECOSYSTEM
---   'ja'                   a job ability name (xi.ja)                 JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running)
+--   'ja'                   a job ability name (xi.ja)                 JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running),
+--                                                                     JA_READY (2026-12-16: its recast is not running)
 -- A condition not listed here is not offered for Rule Sets (yet), so it fails clearly instead of being guessed at.
 -- (2026-11-20, Gambits WAR/PLD/RDM batch) HAS_MP, HAS_MP_MPP_LT/GTE (false for a target without MP), JA_ON_COOLDOWN (fixed
 -- in gambits_container.cpp) and the target PARTY_LOWEST_HPP need the map server built with that batch: R.ENGINE_NAMES are
@@ -556,7 +563,15 @@ R.CONDITIONS =
     -- 'MAAT' }, { 'ENEMY_MOVE', 'HUNDRED_FISTS' }. The enemy as for ENEMY_FAMILY, so a rule for yourself can ask. R.hateNameReady
     HATE_LT = { 1, 100 }, HATE_GTE = { 1, 100 },
     ENEMY_NAMED = 'name', NOT_ENEMY_NAMED = 'name', ENEMY_MOVE = 'name',
+    -- (2026-12-16, Discord mark devlin: "a condition to delay the weapon skill until SATA is ready") JA_ON_COOLDOWN turned round:
+    -- "Sneak Attack is ready -> SA + TA, then Viper Bite", "Berserk is ready -> Berserk". R.jaReadyReady
+    JA_READY = 'ja',
 }
+
+-- (2026-12-16) true when xi_map has JA_READY (squad.cpp registers SquadJaReadyEngine)
+function R.jaReadyReady()
+    return type(rawget(_G, 'SquadJaReadyEngine')) == 'function'
+end
 
 R.HATENAME_NAMES = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
 R.MAX_NAME = 40
@@ -1026,6 +1041,10 @@ local function conditionProblem(cond)
 
     if R.HATENAME_NAMES[name] and not R.hateNameReady() then
         return name .. ' needs the updated map server (xi_map, 2026-12-13)'
+    end
+
+    if name == 'JA_READY' and not R.jaReadyReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-16)'
     end
 
     if name == 'SC_PARTNER_READY' and not R.wsReady() then

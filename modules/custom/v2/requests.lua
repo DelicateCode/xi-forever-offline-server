@@ -268,12 +268,140 @@ function Q.food(player, read, bots, E)
     return true
 end
 
+-- (2026-12-16, Discord mark devlin: "I really wish I could see the cool down timers") "recast", "Fox recast", "cooldowns?",
+-- "Fox cd", "timers": each body asked says which of its job abilities are on cooldown and for how long (V2BodyRecasts), or
+-- that all are ready. Several abilities on one recast (rolls, Quick Draw, steps, stratagems, the 2-hour) go by one name.
+Q.RECAST_WORDS = { recast = true, recasts = true, cooldown = true, cooldowns = true, cd = true, cds = true, timers = true,
+    timer = true }
+Q.RECAST_GROUPS = { [0] = '2-hour', [193] = 'Phantom Roll', [195] = 'Quick Draw', [210] = 'Maneuvers', [216] = 'Sambas',
+    [217] = 'Waltzes', [218] = 'Jigs', [220] = 'Steps', [221] = 'Flourishes I', [222] = 'Flourishes II', [226] = 'Flourishes III',
+    [231] = 'Stratagems', [254] = 'SP ability (Brazen Rush ...)', [10] = 'Runes' }
+Q.MAX_RECAST_LINE = 110 -- (one party chat line; the rest is "and N more")
+Q.MAX_RECAST_BOTS = 5 -- (one party's worth of answers: more than that and a name is needed)
+
+local recastNames = nil
+-- recast id -> a name to say: the group's name, else the ability with the lowest id on that recast ("Sneak Attack")
+function Q.recastName(recastId)
+    if recastNames == nil then
+        recastNames = {}
+        for id = 1, 511 do
+            local okA, ability = pcall(GetAbility, id)
+            if okA and ability ~= nil then
+                local okR, rid = pcall(function() return ability:getRecastID() end)
+                local okN, name = pcall(function() return ability:getName() end)
+                if okR and okN and rid ~= nil and recastNames[rid] == nil and type(name) == 'string' and name ~= '' then
+                    recastNames[rid] = name:gsub('_', ' '):gsub('(%a)([%w\']*)', function(a, b) return a:upper() .. b end)
+                end
+            end
+        end
+    end
+
+    return Q.RECAST_GROUPS[recastId] or recastNames[recastId] or ('recast ' .. tostring(recastId))
+end
+
+-- what one body says: "Sneak Attack 34s, Trick Attack 12s" (soonest first) or "all my abilities are ready"
+function Q.recastLine(bot)
+    local okR, list = pcall(V2BodyRecasts, bot:getID())
+    local rows = {}
+    for rid, seconds in pairs((okR and type(list) == 'table') and list or {}) do
+        rows[#rows + 1] = { name = Q.recastName(tonumber(rid)), s = tonumber(seconds) or 0 }
+    end
+
+    if #rows == 0 then
+        return 'all my abilities are ready'
+    end
+
+    table.sort(rows, function(a, b)
+        return a.s < b.s or (a.s == b.s and a.name < b.name)
+    end)
+
+    local parts, used = {}, 0
+    for i, row in ipairs(rows) do
+        local part = row.s >= 60 and string.format('%s %d:%02d', row.name, math.floor(row.s / 60), row.s % 60) or
+            string.format('%s %ds', row.name, row.s)
+        if used + #part > Q.MAX_RECAST_LINE and #parts > 0 then
+            parts[#parts + 1] = string.format('and %d more', #rows - i + 1)
+            break
+        end
+
+        parts[#parts + 1] = part
+        used = used + #part + 2
+    end
+
+    return 'on cooldown: ' .. table.concat(parts, ', ')
+end
+
+-- the line, if it asks for recasts: { bots asked } (one named, or "all"/none = each one), else nil
+function Q.recastAsked(text, bots)
+    local toks = {}
+    for word in tostring(text or ''):lower():gsub('[%?%.!,]', ' '):gmatch('%S+') do
+        toks[#toks + 1] = word
+    end
+
+    if #toks == 0 or #toks > 3 or not Q.RECAST_WORDS[toks[#toks]] then
+        return nil
+    end
+
+    local who = {}
+    for i = 1, #toks - 1 do
+        local word = toks[i]
+        if word ~= 'all' and word ~= 'your' and word ~= 'ur' then
+            local found = nil
+            for _, bot in ipairs(bots) do
+                if bot:getName():lower() == word then
+                    found = bot
+                end
+            end
+
+            if found == nil then
+                return nil -- ("check recast", "long recast": talk)
+            end
+
+            who[#who + 1] = found
+        end
+    end
+
+    return #who > 0 and who or bots
+end
+
+-- -> true when the line asked for recasts (answered)
+function Q.recasts(player, text, bots, E)
+    if type(V2BodyRecasts) ~= 'function' then
+        return false
+    end
+
+    local who = Q.recastAsked(text, bots)
+    if who == nil then
+        return false
+    end
+
+    if #who > Q.MAX_RECAST_BOTS then
+        who[1]:timer(300, function(b)
+            E.say(b, string.format('that is %d of us: say whose, "%s recast"', #who, b:getName()))
+        end)
+
+        return true
+    end
+
+    for i, bot in ipairs(who) do
+        bot:timer(300 + 500 * i, function(b)
+            E.say(b, Q.recastLine(b))
+        end)
+    end
+
+    return true
+end
+
 -- a line in party chat. -> true: a request (done or answered); false: not one; a spell name: ask for that one by its name
 -- E = { canCast(bot, id) -> ok, why; busy(bot); say(bot, text); start(run, player): the runner of bots.lua }
 function Q.spells(player, text, bots, E)
     local P = xi.v2.party
     if #bots == 0 or P == nil or P.requestRead == nil then
         return false
+    end
+
+    if Q.recasts(player, text, bots, E) then
+        return true
     end
 
     local read = P.requestRead(player, text, bots)
