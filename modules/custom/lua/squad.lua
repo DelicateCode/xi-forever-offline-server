@@ -401,6 +401,7 @@ local function usage(player)
     say(player, '!squad sync <name> | off   - Level Sync to a player, bot or squad mate in your party (party menu works too)')
     say(player, '!squad autoequip on | off   - mates wear the best gear you gave the squad (picked again at each call); with Squad gear set to All gear, the best their jobs can wear')
     say(player, '!squad autoequip now [slot]   - put the best gear on once, right now, and keep choosing by hand')
+    say(player, '!squad autoequip never <item> | allow <item> | list   - pieces auto-equip never puts on your mates (given gear too)')
     say(player, '!squad gearlock <slot> [<equip slot> | all] [on | off]   - slots auto-equip leaves alone (per job); a piece chosen by hand there keeps auto-equip on')
     say(player, '!squad weapon <slot> main <type> | sub <type>   - the kind of weapon auto-equip uses (per job): it picks the best of that kind')
     say(player, '!squad spells [locked]   - spells your squad learned from scrolls (when the launcher option is on; trade scrolls to a mate); locked = the ones still missing')
@@ -4417,6 +4418,7 @@ end
 SQUAD_GEAR_POOL = SQUAD_GEAR_POOL or {}
 -- (2026-11-30, the user: "when new players or squad mates are starting out the cassie earring should no longer spawn")
 -- never put on by auto-equip either: a level 1 earring every new mate took. It can still be given and worn by hand.
+-- (2026-12-16) since then also when given (squadAutoEquip checks this list for given gear too).
 SQUAD_AUTO_NEVER = { cassie_earring = true }
 
 function squadAutoSkips(name)
@@ -4426,6 +4428,41 @@ function squadAutoSkips(name)
 
     local low = name:lower()
     return low:find('^judges_') ~= nil or SQUAD_AUTO_NEVER[low] == true
+end
+
+-- (2026-12-16, Discord blitz: a Sol Cap he gave kept being put on; the owner: per character, for given gear too) each
+-- player's own "never auto-equip" list (!squad autoequip never | allow <item> | list), for every mate of that player:
+-- char vars SQUAD_ANEVER_N (how many) and SQUAD_ANEVER1.. (item ids, in the order added). Read once per auto-equip run. (No
+-- underscore before the number: the launcher reads SQUAD_<NAME>_<number> as the setting of the mate with that number and drops
+-- it when a character moves worlds: launcher_passport.py MATE_VAR.)
+SQUAD_ANEVER_MAX = 30
+function squadAutoNeverList(player)
+    local out = {}
+    pcall(function()
+        for i = 1, math.min(player:getCharVar('SQUAD_ANEVER_N'), SQUAD_ANEVER_MAX) do
+            local id = player:getCharVar('SQUAD_ANEVER' .. i)
+            if id > 0 then
+                out[#out + 1] = id
+            end
+        end
+    end)
+    return out
+end
+
+function squadAutoNeverIds(player)
+    local set = {}
+    for _, id in ipairs(squadAutoNeverList(player)) do
+        set[id] = true
+    end
+    return set
+end
+
+function squadAutoNeverSave(player, list)
+    local old = math.min(player:getCharVar('SQUAD_ANEVER_N'), SQUAD_ANEVER_MAX)
+    for i = 1, math.max(old, #list) do
+        player:setCharVar('SQUAD_ANEVER' .. i, list[i] or 0)
+    end
+    player:setCharVar('SQUAD_ANEVER_N', #list)
 end
 
 -- (2026-12-11, Jaymz, FalconX51: an Animator in Ranged on a mate with a throwing weapon in Ammo) every job can wear
@@ -4643,6 +4680,13 @@ function squadAutoEquip(player, mate, sync)
         bagCount = xi.squad.bagGear.stock(player, mate.id)
     end
 
+    -- (2026-12-16, Discord blitz; the owner) the player's own never list and the shipped one (SQUAD_AUTO_NEVER, the
+    -- Judge's set) count for given gear too, not only for "Squad gets all gear": a given Cassie Earring is skipped now
+    local never = type(squadAutoNeverIds) == 'function' and squadAutoNeverIds(player) or {}
+    local function blocked(itemId, info)
+        return never[itemId] == true or (type(squadAutoSkips) == 'function' and squadAutoSkips(info.name))
+    end
+
     for itemId in pairs(given) do
         local info = not SQUAD_SHELVED_GEAR[itemId] and SQUAD_ITEM_INFO[itemId] or nil
         if info == nil and not SQUAD_SHELVED_GEAR[itemId] then
@@ -4651,7 +4695,7 @@ function squadAutoEquip(player, mate, sync)
         end
 
         if info and info.valid and info.level <= lvl and hasBit(info.jobs, job - 1) and squadRaceFits(info, mate.race) and
-            squadAutoAnimatorFits(info, mate) then
+            squadAutoAnimatorFits(info, mate) and not blocked(itemId, info) then
             local score = nil
             if scored then
                 local ok, value = pcall(rate, info, job, lvl)
@@ -4668,7 +4712,7 @@ function squadAutoEquip(player, mate, sync)
     if pool then
         local race = (mate.race or 0) > 0 and mate.race or 1 -- (a mate with no race chosen is a Hume male)
         for itemId, info in pairs(pool) do
-            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) and squadGearEraFits(itemId) and
+            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and not never[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) and squadGearEraFits(itemId) and
                 squadAutoAnimatorFits(info, mate) then
                 local ok, value = pcall(rate, info, job, lvl)
                 if ok and type(value) == 'number' and value > (info.level or 0) * 0.005 + 0.0001 then
@@ -7433,6 +7477,72 @@ function squadFindItem(player, typed, mode, withSlot, wearable)
     return id, why, nil, text, slotWord
 end
 
+-- (2026-12-16, Discord blitz; the owner: per character) !squad autoequip never <item> | allow <item> | list: the player's
+-- own list of pieces auto-equip never puts on any of their mates (squadAutoNeverList above). Names as !squad equip takes
+-- them (squadFindItem, mode 'wear'), or the id. A piece already worn stays until auto-equip finds another for that slot.
+function squadAutoNeverCommand(player, wanted, words)
+    local list = squadAutoNeverList(player)
+    if wanted == 'list' then
+        local line = nil
+        for _, id in ipairs(list) do
+            local info = GetSquadItemInfo(id)
+            local name = string.format('%s (%d)', prettyItem(info and info.valid and info.name or tostring(id)), id)
+            if line ~= nil and #line + #name + 2 > 150 then
+                say(player, line)
+                line = nil
+            end
+            line = line and (line .. ', ' .. name) or ('Auto-equip never puts on: ' .. name)
+        end
+        say(player, line or 'Your auto-equip never list is empty. Add a piece with !squad autoequip never <item>.')
+        say(player, 'Always left off too: Cassie Earring and the Judge\'s set. You can still put any of them on by hand.')
+        return
+    end
+
+    if words[1] == nil or words[1] == '' then
+        say(player, '!squad autoequip never <item> | allow <item> | list   - pieces auto-equip never puts on your mates')
+        return
+    end
+
+    local itemId, _, why = squadFindItem(player, words, 'wear', false)
+    if itemId == 0 then
+        say(player, why)
+        return
+    end
+
+    local info = GetSquadItemInfo(itemId)
+    if not (info and info.valid) then
+        say(player, 'Only equipment can be kept off auto-equip.')
+        return
+    end
+
+    local name, at = prettyItem(info.name), nil
+    for i, id in ipairs(list) do
+        if id == itemId then
+            at = i
+        end
+    end
+
+    if wanted == 'never' then
+        if at then
+            say(player, string.format('%s is already on your auto-equip never list.', name))
+        elseif #list >= SQUAD_ANEVER_MAX then
+            say(player, string.format('Your auto-equip never list is full (%d pieces). Take one off with !squad autoequip allow <item>.', SQUAD_ANEVER_MAX))
+        else
+            list[#list + 1] = itemId
+            squadAutoNeverSave(player, list)
+            say(player, string.format('Auto-equip will no longer put %s on your mates (by hand still works). Undo: !squad autoequip allow %d', name, itemId))
+        end
+    elseif at then
+        table.remove(list, at)
+        squadAutoNeverSave(player, list)
+        say(player, string.format('Auto-equip may put %s on your mates again.', name))
+    elseif squadAutoSkips(info.name) then
+        say(player, string.format('%s is always left off by auto-equip on this server (you can still put it on by hand).', name))
+    else
+        say(player, string.format('%s is not on your auto-equip never list.', name))
+    end
+end
+
 local function save(player, mate)
     SaveSquadMate(player:getID(), mate.slot, mate)
     if xi.squad.quietSave then -- (a preset is being called: squad_presets.lua calls the mate again itself)
@@ -9428,8 +9538,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     only and ('slot ' .. only) or 'every mate', allGear and ', from everything their jobs can wear' or '', total,
                     player:getCharVar('SQUAD_AUTOEQUIP') == 1 and 'on' or 'off, so you can still change any piece by hand', noPool))
             end
+        elseif wanted == 'never' or wanted == 'allow' or wanted == 'list' then
+            squadAutoNeverCommand(player, wanted, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }) -- (2026-12-16, Discord blitz)
         else
             say(player, '!squad autoequip on | off | now [slot]   - mates wear ' .. (allGear and 'the best gear their job and level can wear' or 'the best given gear for their job and level') .. ' (now = once, right away). Now: ' .. (player:getCharVar('SQUAD_AUTOEQUIP') == 1 and 'on' or 'off'))
+            say(player, '!squad autoequip never <item> | allow <item> | list   - pieces auto-equip never puts on your mates')
         end
 
         return
