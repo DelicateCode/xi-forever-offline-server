@@ -424,6 +424,87 @@ do
     pass(2)
     xi.recruits = kit
     check(#uses == 1, 'its free one went back while it waited: it gets a new one')
+
+    -- (2026-12-16, Discord blitz) "everyone <item>": each bot with one uses its own on itself, one line for the group
+    print('== everyone <item>: each its own')
+    ITEMS[4154] = { 'flask_of_holy_water', CAN_USE, USABLE, 1 }
+    local bodyTimer, belanTimer = body.timer, belan.timer
+    local queue = {}
+    local function slow(c)
+        c.action = 16
+        function c:getCurrentAction() return self.action end
+        function c:timer(_, fn) queue[#queue + 1] = { c, fn } end
+    end
+    slow(body) slow(belan)
+    local byId = { [BODY] = body, [21000005] = belan }
+    BotUseItem = function(id, ...)
+        uses[#uses + 1] = { id, ... }
+        byId[id].action = 28
+        return true
+    end
+    local function tick(seconds)
+        for _ = 1, seconds do
+            clock2 = clock2 + 1
+            local due = queue
+            queue = {}
+            for _, t in ipairs(due) do t[2](t[1]) end
+        end
+    end
+    local function group(text, seconds)
+        uses, lines, queue = {}, {}, {}
+        clock2 = clock2 + 30
+        body.action, belan.action = body.action == 30 and 30 or 16, 16
+        local took = IT.partyRequest(owner, text, 2) or IT.partyRequest(owner, text)
+        tick(seconds or 3)
+        return took
+    end
+    local function usedBy(id) for _, u in ipairs(uses) do if u[1] == id then return u end end return nil end
+
+    body.bag, belan.bag = { [4154] = 1 }, { [4154] = 2 }
+    check(group('everyone holy water') and usedBy(BODY) and usedBy(21000005) and usedBy(BODY)[4] == nil and usedBy(21000005)[4] == nil,
+        '"everyone holy water": each uses its own, on itself (not the spell Holy)')
+    check(#lines == 1 and lines[1] == 'Flask of Holy Water: Mira, Belan', 'one line for the group: ' .. tostring(lines[1]))
+    body.bag, belan.bag = { [4151] = 1 }, {}
+    check(group('all echo drops') and usedBy(BODY) and not usedBy(21000005), '"all echo drops": the one that has it')
+    check(#lines == 1 and lines[1] == 'Flask of Echo Drops: Mira (Belan has none)', 'and who had none: ' .. tostring(lines[1]))
+    for _, lead in ipairs({ 'everybody', 'party', 'us', 'every1' }) do
+        body.bag = { [4151] = 1 }
+        check(group(lead .. ' echo drops') and usedBy(BODY), '"' .. lead .. ' echo drops"')
+    end
+    body.bag, belan.bag = {}, {}
+    check(group('everyone echo drops') and #uses == 0 and lines[1] == 'none of us has Flask of Echo Drops', 'nobody has one: one line says so')
+    body.bag, belan.bag = { [4154] = 1 }, { [4154] = 1 }
+    body.action = 30
+    check(group('everyone holy water', 2) and usedBy(21000005) and not usedBy(BODY), 'one casting: the free one at once')
+    body.action = 16
+    tick(4)
+    check(usedBy(BODY) ~= nil and #lines == 1, '... the other right after its cast, and still one line')
+    body.bag, belan.bag = { [5261] = 1 }, {}
+    check(group('all psychoanima') and #uses == 0 and lines[1] and lines[1]:find('by name', 1, true), 'an item for an enemy: not for each, ask one by name')
+    body.bag = { [4154] = 1 }
+    check(group('everyone holy water Mira') == false and #uses == 0, 'a name after it: not this (no target for the group)')
+    check(group('everyone ready') == false and group('everyone hello there') == false, 'talk: not an item request')
+    xi.recruits = { kit = { supplyFor = function(b, id) if b == belan then b.bag[id] = 1 return true end return false end } }
+    body.bag, belan.bag = {}, {}
+    owner:setCharVar('SQUAD_ITEMU_4151', 1)
+    check(group('everyone echo drops') and usedBy(21000005) and lines[1] == 'Flask of Echo Drops: Belan (Mira has none)',
+        'issued by the same supply rules as one mate: ' .. tostring(lines[1]))
+    owner:setCharVar('SQUAD_ITEMU_4151', 0)
+    xi.recruits = nil
+    -- a full party of long names: the line stays short
+    local party = { owner }
+    for k = 1, 5 do
+        local b = inWorld(character(21000100 + k, string.rep(string.char(64 + k), 15)), 1)
+        slow(b)
+        b.bag, byId[b:getID()] = { [4154] = 1 }, b
+        party[#party + 1] = b
+    end
+    local plainParty = owner.getPartyWithTrusts
+    function owner:getPartyWithTrusts() return party end
+    group('everyone holy water')
+    check(#uses == 5 and lines[1] ~= nil and #lines[1] <= 150 and lines[1]:find('+', 1, true), 'a full party of long names: all five use it, the line stays within 150 bytes: ' .. tostring(lines[1]))
+    owner.getPartyWithTrusts = plainParty
+    body.timer, belan.timer = bodyTimer, belanTimer
 end
 
 -- ---------------------------------------------------------------- gear given to the body (Discord MisterProfane)

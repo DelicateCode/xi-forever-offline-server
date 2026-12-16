@@ -4,7 +4,7 @@
 --
 --     [who]  what  [on whom]        "dispel", "Lina dispel Ouryu", "all stone", "provoke it", "attack", "Mira stay"
 --
---   * who: a bot's name, or "all". what: a spell (a number is its tier: "sleep 2"), an ability, "2hr", or follow / stay / attack /
+--   * who: a bot's name, or "all" (or "everyone", "everybody", "party", "us": GROUP). what: a spell (a number is its tier: "sleep 2"), an ability, "2hr", or follow / stay / attack /
 --     stop / release. on whom: you, a name, "all", a monster's name (the game writes it for <t>) or "it": what you target.
 --   * Small words ("please", "can you") are skipped. Any other word makes the line talk and nothing is done: "sleep well everyone"
 --     was cast as Sleep, "stop using dispel" called the bots off.
@@ -36,7 +36,8 @@ local TAIL     = set('please pls plz now again asap quick thanks thx ty on at to
 local SELFTALK = set('i we to need will') -- "i need to sleep", "can we stop": about you
 local TIRED    = { SLEEP = true, SLOW = true }
 local ME       = set('me myself')
-local GROUP    = set('all us everyone everybody party group team squad')
+local GROUP    = set('all us everyone everybody every1 party group team squad')
+W.GROUP        = GROUP -- (custom/v2/items.lua: "everyone echo drops")
 local IT       = set('it that this him her them target mob monster enemy boss')
 local ORDERS   = { follow = set('me'), stay = set('here there put'), attack = {}, stop = set('attacking fighting'), release = {} }
 local ROMAN    = { ['2'] = 'II', ['3'] = 'III', ['4'] = 'IV', ['5'] = 'V', ['6'] = 'VI' }
@@ -276,7 +277,7 @@ function W.read(player, text)
 
     -- who, and the small words before the action
     local read = { everyone = false, group = false }
-    local i, selfTalk = 1, false
+    local i, selfTalk, lead = 1, false, nil
     while toks[i] ~= nil do
         local word = toks[i]
         local bot = people[word]
@@ -284,8 +285,9 @@ function W.read(player, text)
             break
         elseif bot ~= nil and read.asked == nil and not read.everyone and bot:getObjType() == xi.objType.PC and BotIsBot(bot:getID()) then
             read.asked = bot
-        elseif word == 'all' and read.asked == nil then
-            read.everyone = true
+        elseif GROUP[word] and read.asked == nil and (word == 'all' or not read.everyone) then
+            -- (2026-12-16, Discord blitz) "everyone", "everybody", "party", "us" ... mean the same as "all"
+            read.everyone, lead = true, lead or word
         elseif ME[word] and i > 1 then
             read.who = player
         elseif not (LEAD[word] or (i > 1 and LEAD_MID[word])) then
@@ -304,6 +306,19 @@ function W.read(player, text)
 
     if selfTalk or toks[1] == 'give' or toks[2] == 'give' then
         if read.key == '2HR' and HOURS[join(toks, '_', i, after - 1)] then
+            return nil
+        end
+    end
+
+    -- (2026-12-16) "everyone ready?", "everybody focus": a word that is talk alone stays talk after the new group words
+    -- ("all" as before: "all fire" is the spell)
+    if lead ~= nil and lead ~= 'all' and after == i + 1 and VAGUE[toks[i]] then
+        local rest = after
+        while TAIL[toks[rest]] do
+            rest = rest + 1
+        end
+
+        if toks[rest] == nil then
             return nil
         end
     end
@@ -447,8 +462,8 @@ W.LIST =
     'Attack spells: "dispel", "sleep 2", "silence it", "stone <t>" - on what you target, or name a monster that fights your party.',
     'Abilities: "provoke", "provoke <t>", "2hr" or "two hour". Orders: "follow", "stay", "attack", "stop", "release" (a fallen one goes home).',
     'Weapon skills: "Lina fast blade", "Sten raging axe <t>" - it waits for 1000 TP (its own weapon skills wait too), then uses it.',
-    'One of them: the name first, "Lina dispel". Every one that can: "all stone", "all 2hr".',
-    'Items: "Lina echo drops", "Lina hi-potion Sten".   Small words are fine ("can you dispel please"); any other word makes it talk.',
+    'One of them: the name first, "Lina dispel". Every one that can: "all stone", "everyone 2hr" (or everybody, party, us).',
+    'Items: "Lina echo drops", "Lina hi-potion Sten"; each its own: "everyone holy water". Small words are fine ("can you dispel please").',
 }
 
 return W
