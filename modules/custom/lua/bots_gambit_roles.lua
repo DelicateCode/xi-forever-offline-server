@@ -304,7 +304,11 @@ function B.wrapInstall(GM)
             B.wrapStock(R)
         end
 
-        active = { done = {}, member = member }
+        -- (2026-12-16, Meli: "a solo bots shouldn't really take those gambits") the Gambit Library is for parties of 2+: its
+        -- profiles are party roles (a White Mage that waits to cure, a Black Mage that nukes once the tank has the monster
+        -- below 85%); alone, the 14:42 session's Black Mages took 46 s a fight (18 s on Stock) and died twice as often.
+        -- A bot alone keeps its job's Stock set (with the changes below), as before the library.
+        active = { done = {}, member = (#party >= 2) and member or nil }
         local ok, result = pcall(install, member, leader)
         local done = active.done
         local library = active.library

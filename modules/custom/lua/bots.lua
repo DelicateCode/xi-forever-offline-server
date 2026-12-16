@@ -1076,8 +1076,11 @@ end
 -- monster and its level, alone / bot party / with a player, party size, whether the gambit engine ran it, the party's HP
 -- (2026-12-16, the 13:15 session: 17 death lines said "by ?", all White and Black Mages beaten while they stood back or
 -- walked: their own last target was nothing; Meli: "Fix 5 yes") the monster that killed it: one attacking it now (the
--- nearest), else its last target when it is near, else the nearest monster in a fight within KILLER_NEAR yalms
+-- nearest), else its last target when it is near, else the nearest monster in a fight within KILLER_NEAR yalms, else
+-- (the 14:42 session: 12 still "by ?", mages killed alone far from the party: the monster lets go of its target the moment
+-- it falls) the nearest monster within KILLER_CLOSE yalms, fighting or not
 xi.bots.KILLER_NEAR = 25
+xi.bots.KILLER_CLOSE = 10
 xi.bots.killerOf = function(bot, lastFoe)
     local zone = bot:getZone()
     local pos = bot:getPos()
@@ -1086,22 +1089,25 @@ xi.bots.killerOf = function(bot, lastFoe)
     local okL, mobs = pcall(function()
         return zone and zone:getMobs() or {}
     end)
+    local close, closeD
     for _, m in ipairs(okL and mobs or {}) do
-        local ok, d, tid = pcall(function()
-            if not (m:isAlive() and m:isEngaged()) then
+        local ok, d, tid, engaged = pcall(function()
+            if not m:isAlive() then
                 return nil
             end
 
             local p = m:getPos()
             local tg = m:getTarget()
-            return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2, tg and tg:getID() or 0
+            return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2, tg and tg:getID() or 0, m:isEngaged()
         end)
-        if ok and d and d <= xi.bots.KILLER_NEAR ^ 2 then
+        if ok and d and engaged and d <= xi.bots.KILLER_NEAR ^ 2 then
             if tid == id and (not onItD or d < onItD) then
                 onIt, onItD = m, d
             elseif not nearD or d < nearD then
                 near, nearD = m, d
             end
+        elseif ok and d and d <= xi.bots.KILLER_CLOSE ^ 2 and (not closeD or d < closeD) then
+            close, closeD = m, d
         end
     end
 
@@ -1120,7 +1126,7 @@ xi.bots.killerOf = function(bot, lastFoe)
         end
     end
 
-    return near or foe
+    return near or close or foe
 end
 
 xi.bots.deathLine = function(bot, st)

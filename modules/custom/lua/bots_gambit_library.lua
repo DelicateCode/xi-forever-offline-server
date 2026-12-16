@@ -31,12 +31,11 @@ L.SUB_ACTIONS = {
 }
 L.SUB_DONOR_SKIP = { WHM = { RDM = true, PLD = true } } -- (a Red Mage's or Paladin's cures are its own, not /WHM rows)
 L.FIRST = { UTSUSEMI_ICHI = true, UTSUSEMI_NI = true } -- (sub rows put at the top; the others go before the weapon skills)
--- (2026-12-16, the 13:15 session: Black Mages in bot parties cast 68 nukes in an hour, against about 1,150 the session
--- before on the Stock set; their library rows nuke only with "My hate below 80%", and a Black Mage that has not acted
--- yet is on no hate list, so that never held: 6 such casts in parties, 62 by bots alone, who have hate on their monster.
--- Meli: "Fix 1 yes") for bots, "My hate below N%" reads "the monster is not on me" (NOT_HAS_TOP_ENMITY), the same
--- intent: it holds back once it has pulled the monster off the tank
-L.SWAP_CONDS = { HATE_LT = { 'NOT_HAS_TOP_ENMITY' } }
+-- Conditions read differently for bots: { [name] = replacement }. (2026-12-16: "My hate below N%" was read as "the
+-- monster is not on me" for one session, on a wrong reading of the 13:15 logs - the nukes missing were those of bots
+-- alone on library sets, not of a hate check; the 14:42 session's bots alone cast none at all with it. Undone, Meli:
+-- "Yes, both": the library's rows run as written.)
+L.SWAP_CONDS = {}
 
 local data = nil
 function L.data()
