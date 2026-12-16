@@ -11487,8 +11487,9 @@ local function applyRules(mob, rules, isSub)
                 if target ~= nil then
                     local id = addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
                     -- (2026-12-14, gear swaps stage 3) gs = the gear set a squad mate's body wears for this rule's action
-                    if rule.gs ~= nil and id ~= nil and rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
-                        pcall(xi.v2.gearswap.rule, mob, id, rule.gs)
+                    -- (2026-12-15) gss = the set for the start of a cast or a shot only (Fast Cast, Snapshot), over gs
+                    if (rule.gs ~= nil or rule.gss ~= nil) and id ~= nil and rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
+                        pcall(xi.v2.gearswap.rule, mob, id, rule.gs, rule.gss)
                     end
                     if xi.squad.ruleNotes ~= nil and okRs then
                         xi.squad.ruleNotes.add(mob, rule, id, condOf, Rs.rowOf)
