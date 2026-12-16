@@ -4893,6 +4893,24 @@ function squadAutoEquip(player, mate, sync)
         end
     end
 
+    -- (2026-12-15, Discord tealeah_: a WHM's only ammunition choice, a Phantom Tathlum, was never put on) with nothing in
+    -- Ranged, Ammo takes the best stat ammunition (no skill: a tathlum, not arrows, bolts, bullets or something thrown).
+    -- Before, Ammo was only ever chosen to go with a bow, crossbow or gun.
+    local rangedNow = pick[2]
+    if rangedNow == nil then
+        rangedNow = saved[2] or 0
+    end
+    -- (2026-12-15, code review of r175) only into an empty Ammo slot or over other stat ammunition: a Ninja's shuriken (or
+    -- anything with a skill) stays
+    local ammoNow = infoOf(saved[3])
+    local ammoFree = (saved[3] or 0) == 0 or (ammoNow ~= nil and (ammoNow.skill or 0) == 0)
+    if not locked(3) and pick[3] == nil and rangedNow == 0 and ammoFree then
+        local statAmmo = best(3, function(i) return (i.skill or 0) == 0 end)
+        if statAmmo then
+            pick[3] = statAmmo
+        end
+    end
+
     -- (2026-11-27, R1PFake: a hat on a mate in a robe that covers the head) a piece that takes other slots away (rslot: a
     -- robe the head, Track Pants the feet) leaves them empty, and is not chosen over something already in them. Body and
     -- legs are chosen first, so a covered slot is known before it would be filled. (An xi_map without rslot: as before.)
