@@ -2380,6 +2380,7 @@ local function step(id, e, list, t, cache)
                 end
             end
 
+            pcall(R.followRename, id, e, list)
             place(id, owner)
             local ok, why = BotLogin(id)
             if not ok then
@@ -3290,6 +3291,53 @@ local function nameChoices(name, list, st, now)
     end
 
     return out, free
+end
+
+-- (2026-12-15, Discord Munro; Hurami: yes) A squad mate renamed with !squad rename: its body's character takes the new
+-- name too, the next time it logs in (only a logged-out character can be renamed). The same name rule as a new body:
+-- the name, else with "a", "o" ... added. A body whose name already is one of those forms is left as it is.
+-- -> true when it was renamed
+R.followRename = function(id, e, list)
+    if (e.mn or '') == '' or type(BotRename) ~= 'function' then
+        return false
+    end
+
+    local wanted = tostring(e.mn):gsub('^%l', string.upper)
+    local forms = { wanted }
+    for _, letter in ipairs(R.NAME_LETTERS) do
+        forms[#forms + 1] = #wanted >= 15 and (wanted:sub(1, 14) .. letter) or (wanted .. letter)
+    end
+
+    local current = string.lower(tostring(e.name or ''))
+    for _, form in ipairs(forms) do
+        if string.lower(form) == current then
+            return false
+        end
+    end
+
+    local taken = {}
+    for otherId, row in pairs(list or {}) do
+        if otherId ~= id then
+            taken[string.lower(tostring(row.name or ''))] = true
+        end
+    end
+
+    for _, form in ipairs(forms) do
+        if not taken[string.lower(form)] then
+            local ok, why = BotRename(id, form)
+            if ok then
+                print(string.format('[recruits] %s is now called %s (its squad mate was renamed)', tostring(e.name), form))
+                e.name = form
+                save()
+                return true
+            elseif why ~= 'that name is taken' then
+                print(string.format('[recruits] %s could not take the name %s: %s', tostring(e.name), form, tostring(why)))
+                return false
+            end
+        end
+    end
+
+    return false
 end
 
 R.enlist = function(player, word)

@@ -16,6 +16,7 @@
   Lua API (global functions, used by modules/custom/lua/bots.lua):
     BotCreate(name, race, face, job, nation, zone, x, y, z) -> charId or 0, message
     BotLogin(charId) -> true/false, message          BotLogout(charId)
+    BotRename(charId, name) -> true/false, message    (only while logged out)
     BotIsBot(charId) -> bool                          BotList() -> { charId = { name, online, zone } }
     BotMoveTo(charId, x, y, z) -> bool                BotFollow(charId, entity, distance)   BotStop(charId)
     BotIsMoving(charId) -> bool
@@ -2044,6 +2045,42 @@ class BotsModule : public CPPModule
                                {
                                    logout(b);
                                }
+                           });
+
+        // (2026-12-15, Discord Munro; Hurami: a squad mate's rename goes through to its body) a bot's character takes a
+        // new name while it is logged out. The name must be free among all characters (a player's too).
+        ::lua.set_function("BotRename",
+                           [](uint32 charId, const std::string& name) -> std::tuple<bool, std::string>
+                           {
+                               Bot* b = botOf(charId);
+                               if (!b)
+                               {
+                                   return { false, "not a bot" };
+                               }
+
+                               if (b->online || b->zoning)
+                               {
+                                   return { false, "it is online" };
+                               }
+
+                               if (!validName(name))
+                               {
+                                   return { false, "name must be 3-15 letters, starting with a capital" };
+                               }
+
+                               auto taken = db::preparedStmt("SELECT charid FROM chars WHERE charname = ? AND charid <> ? LIMIT 1", name, charId);
+                               if (taken && taken->rowsCount() > 0)
+                               {
+                                   return { false, "that name is taken" };
+                               }
+
+                               if (!db::preparedStmt("UPDATE chars SET charname = ? WHERE charid = ?", name, charId))
+                               {
+                                   return { false, "could not rename the character (see the map server log)" };
+                               }
+
+                               b->name = name;
+                               return { true, "renamed" };
                            });
 
         ::lua.set_function("BotIsBot", [](uint32 charId) -> bool
