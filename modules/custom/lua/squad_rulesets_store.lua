@@ -697,6 +697,11 @@ function St.renameGearSet(job, old, new, path, fs)
                     rule.gs = new
                     changed = changed + 1
                 end
+
+                if type(rule) == 'table' and type(rule.gss) == 'string' and string.lower(rule.gss) == want then
+                    rule.gss = new -- (2026-12-15: the set for the start of a cast)
+                    changed = changed + 1
+                end
             end
 
             for mode, name in pairs(type(set.gear) == 'table' and set.gear or {}) do

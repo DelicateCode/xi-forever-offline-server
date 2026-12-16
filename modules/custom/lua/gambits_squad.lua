@@ -528,7 +528,7 @@ end
 function G.decodeRule(text, index)
     local f = splitPlain(text, ',')
     -- (2026-12-14, gear swaps, cap gearset1) a 17th field: the name of the rule's gear set, "_" for a space ("MP_recovery")
-    if #f < 8 or (#f > 11 and #f ~= 16 and #f ~= 17) then
+    if #f < 8 or (#f > 11 and #f ~= 16 and #f ~= 17 and #f ~= 18) then
         return nil, 'rule ' .. index .. ' has ' .. #f .. ' fields (8 to 11, 16 or 17 expected)'
     end
 
@@ -637,17 +637,31 @@ function G.decodeRule(text, index)
 
     -- (version 12) the long form: subjects, conditions 3 and 4, flags. Back to the rule's shape: cond / cond2 when that
     -- still says it all (squad_rulesets.lua R.setConds), else conds.
-    if #f == 17 then
+    -- (2026-12-15) an 18th field: the gear set for the start of the cast (rule.gss). The 17th is then empty when the rule has
+    -- no set of its own.
+    if #f == 17 or #f == 18 then
         local okG, Rg = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local usable = okG and type(Rg) == 'table' and type(Rg.gearSetName) == 'function'
         local name = string.gsub(f[17], '_', ' ')
-        if f[17] == '' or not okG or type(Rg) ~= 'table' or type(Rg.gearSetName) ~= 'function' or not Rg.gearSetName(name) then
+        if (f[17] == '' and #f == 17) or (f[17] ~= '' and not (usable and Rg.gearSetName(name))) then
             return nil, 'rule ' .. index .. ': the gear set must be a set\'s name'
         end
 
-        rule.gs = name
+        if f[17] ~= '' then
+            rule.gs = name
+        end
+
+        if #f == 18 then
+            local start = string.gsub(f[18], '_', ' ')
+            if f[18] == '' or not (usable and Rg.gearSetName(start)) then
+                return nil, 'rule ' .. index .. ': the gear set for the start must be a set\'s name'
+            end
+
+            rule.gss = start
+        end
     end
 
-    if #f == 16 or #f == 17 then
+    if #f >= 16 and #f <= 18 then
         local list, gap = {}, false
         for _, pair in ipairs({ { 3, 4 }, { 5, 6 }, { 12, 13 }, { 14, 15 } }) do
             local c = condOf(f[pair[1]], f[pair[2]])
@@ -707,7 +721,7 @@ end
 -- rule as "?" and keeps it read-only, so nothing is ever lost by an edit.
 local RULE_KEYS = { id = true, on = true, target = true, cond = true, cond2 = true, action = true, retry = true, level = true,
                     include = true, exclude = true, conds = true, wake = true, ooc = true, early = true, -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
-                    gs = true } -- (2026-12-14, gear swaps: the rule's gear set, the 17th field)
+                    gs = true, gss = true } -- (gear swaps: the rule's gear set, the 17th field; 2026-12-15 its start set, the 18th)
 function G.encodeRule(rule, index)
     if type(rule) ~= 'table' or type(rule.action) ~= 'table' or (type(rule.cond) ~= 'table' and type(rule.conds) ~= 'table') then
         return nil
@@ -886,13 +900,24 @@ function G.encodeRule(rule, index)
         long = true
     end
 
+    local startSet = nil -- (2026-12-15) the set for the start of the cast: an 18th field
+    if rule.gss ~= nil then
+        if type(rule.gss) ~= 'string' or rule.gss == '' or string.find(rule.gss, '[^%w %-%.]') then
+            return nil
+        end
+
+        startSet = string.gsub(rule.gss, ' ', '_')
+        long = true
+    end
+
     if long then
         -- (version 12) the long form, always all 16 fields
         fields[10], fields[11] = level, id
         fields[12], fields[13] = conds[3] and conds[3][1] or '', conds[3] and conds[3][2] or ''
         fields[14], fields[15] = conds[4] and conds[4][1] or '', conds[4] and conds[4][2] or ''
         fields[16] = (rule.wake == true and 'w' or '') .. (rule.ooc == true and 'o' or '') .. (rule.early == true and 'e' or '')
-        fields[17] = gearSet
+        fields[17] = gearSet or (startSet and '' or nil)
+        fields[18] = startSet
         return table.concat(fields, ',')
     end
 
@@ -1521,6 +1546,12 @@ function G.capsMore2()
     -- with the map server that keeps the sets and tells the engine a rule's set (squad_gearsets.lua, custom/v2/gearswap.lua)
     if G.gearSets() ~= nil then
         words[#words + 1] = 'gearset1'
+        -- (2026-12-15) gearset2: an 18th field on a rule line, the gear set for the start of a cast or a shot (rule.gss)
+        local v2 = rawget(xi, 'v2')
+        local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+        if R ~= nil and type(R.GEAR_START_ACTIONS) == 'table' and type(swap) == 'table' and type(swap.started) == 'function' then
+            words[#words + 1] = 'gearset2'
+        end
     end
 
     -- (2026-12-13) hatename1: the conditions HATE_LT / HATE_GTE, ENEMY_NAMED / NOT_ENEMY_NAMED and ENEMY_MOVE; offered in catm

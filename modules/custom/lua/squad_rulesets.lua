@@ -331,6 +331,7 @@ function R.expandRules(rules)
                 if action[1] == 'ja' then
                     copy.retry = nil -- (the rule's wait is the weapon skill's; the abilities have their recast)
                     copy.gs = nil    -- (2026-12-14, gear swaps) the rule's gear set is the weapon skill's
+                    copy.gss = nil
                 end
 
                 out[#out + 1] = copy
@@ -1618,8 +1619,25 @@ function R.ruleProblems(rule)
         end
     end
 
+    -- (2026-12-15, the owner: "Fast Cast > switch > Cure Potency") gss: the gear set worn for the START of the cast or the
+    -- shot only. The map server works out the cast time (Fast Cast) and the aim time (Snapshot) as the action begins, and
+    -- reads everything else (Cure Potency, skill, Magic Attack; Fast Cast once more, for the recast) when it lands: by then
+    -- the start set is off again and gs, when the rule has one, is what it wears.
+    if rule.gss ~= nil then
+        local kind = type(rule.action) == 'table' and rule.action[1] or nil
+        if not R.gearSetName(rule.gss) then
+            out[#out + 1] = 'gss must be the name of a gear set (letters, digits, spaces, at most 16)'
+        elseif not R.GEAR_START_ACTIONS[kind or ''] then
+            out[#out + 1] = 'a gear set for the start goes with a spell, a song or a ranged attack'
+        end
+    end
+
     return out
 end
+
+-- (2026-12-15) the actions with a start of their own: something is worked out as they begin
+R.GEAR_START_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
+    curefit = true, cleanse = true, erase = true, ranged = true, shot = true }
 
 -- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not Blood Pacts, pet commands or items: later)
 R.GEAR_SET_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
