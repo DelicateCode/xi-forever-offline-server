@@ -3105,9 +3105,22 @@ auto apiList(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     {
         return refuse("qty"); // whole rows only
     }
-    const bool plain = signature.empty() && extraBytes.size() == ExtraSize &&
-                       std::all_of(extraBytes.begin(), extraBytes.end(), [](char c)
-                                   { return c == 0; });
+    bool plain = signature.empty() && extraBytes.size() == ExtraSize &&
+                 std::all_of(extraBytes.begin(), extraBytes.end(), [](char c)
+                             { return c == 0; });
+    // (2026-12-15, Discord Jaymz: a Mighty Ring at 50/50 charges could not be put up) a charged item's own data holds its
+    // charges, so it is never all zero. As at the auction counter (auctionutils isPartiallyUsed), one with every charge
+    // left may go up: the buyer gets a full one, which is what the auction house hands out anyway.
+    if (!plain && signature.empty() && extraBytes.size() == ExtraSize)
+    {
+        Extra stored{};
+        std::memcpy(stored.data(), extraBytes.data(), ExtraSize);
+        if (auto PCharged = hydrate(storedItem, 1, "", stored); PCharged != nullptr && PCharged->isSubType(ITEM_CHARGED))
+        {
+            const auto* PUsable = dynamic_cast<CItemUsable*>(PCharged.get());
+            plain = PUsable != nullptr && PUsable->getCurrentCharges() >= PUsable->getMaxCharges();
+        }
+    }
     if (!plain)
     {
         return refuse("noauction"); // the auction house keeps no signature and no data of an item
