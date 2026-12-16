@@ -323,6 +323,71 @@ check('at its own level the cloak goes on and the hat comes off', bot.worn[5] ==
 S.rules(bot, nil); S.tick(bot)
 bot.canEquipItem, bot.getJobLevel = hadCan, nil
 GetSquadItemInfo, squadSubConflict = nil, nil
+print('== a set for the start of a cast only (2026-12-15, the owner: Fast Cast > switch > Cure Potency)')
+local LISTEN = {}
+function bot:addListener(event, id, fn) LISTEN[event] = { id = id, fn = fn } end
+function bot:removeListener(id) for ev, l in pairs(LISTEN) do if l.id == id then LISTEN[ev] = nil end end end
+bot:add(12700); bot:add(12510)
+SETS['3:fc'] = { [4] = 12510, [6] = 12700 }       -- a Fast Cast hat and Fast Cast gloves
+SETS['3:cure'] = { [4] = 12500, [15] = 15000 }    -- a Cure Potency hat and a cape
+S.forget(bot.id)
+S.rules(bot, nil)
+check('the body listens for the start of a cast and of a shot', LISTEN.MAGIC_START ~= nil and LISTEN.RANGE_START ~= nil)
+GEAR_SET = {}
+check('a rule with both sets is told to the engine', S.rule(bot, '9_2_1', 'Cure', 'FC') == true and GEAR_SET['9_2_1'] == 1)
+check('the same pair again is the same number', S.rule(bot, '9_2_2', 'cure', 'fc') == true and GEAR_SET['9_2_2'] == 1)
+check('the same set without a start set is another', S.rule(bot, '9_2_3', 'Cure') == true and GEAR_SET['9_2_3'] == 2)
+check('a start set alone is a rule\'s set too', S.rule(bot, '9_2_4', nil, 'FC') == true and GEAR_SET['9_2_4'] == 3)
+check('neither: nothing', S.rule(bot, '9_2_5', nil, nil) == false)
+check('the kit hands out the pieces of both', table.concat(S.setsFor(bot).rules, ',') == 'Cure,FC')
+BUSY = false
+S.before(bot, 'ma', 3, 1)
+check('before the cast: the start set over the rule\'s set (the Fast Cast hat and gloves, the Cure set\'s cape)',
+    bot.worn[4] == 12510 and bot.worn[6] == 12700 and bot.worn[15] == 15000 and bot.worn[0] == 16500)
+LISTEN.MAGIC_START.fn(bot)
+check('the cast has begun: the Cure Potency hat is on, the Fast Cast gloves are off, the cape stays', bot.worn[4] == 12500 and bot.worn[6] == nil and bot.worn[15] == 15000)
+check('said once: a second start changes nothing', S.started(bot) == false)
+BUSY = true; clock = clock + 2
+S.tick(bot)
+check('while it casts: still the rule\'s set', bot.worn[4] == 12500 and bot.worn[15] == 15000)
+BUSY = false
+S.tick(bot)
+check('it has landed: the outfit again', wears(OUTFIT))
+S.before(bot, 'ma', 3, 3)
+check('a start set alone: on before the cast', bot.worn[4] == 12510 and bot.worn[6] == 12700 and bot.worn[15] == nil)
+LISTEN.MAGIC_START.fn(bot)
+check('and off as the cast begins: the outfit lands the spell', wears(OUTFIT))
+S.after(bot)
+S.before(bot, 'ma', 3, 1)
+S.after(bot)
+check('a cast that was refused: both sets off at once', wears(OUTFIT))
+S.before(bot, 'ma', 3, 1)
+BUSY = true; clock = clock + 2
+LISTEN.MAGIC_START = nil
+S.tick(bot)
+check('no word from the map server: its next think takes the start set off', bot.worn[4] == 12500 and bot.worn[6] == nil)
+BUSY = false
+S.tick(bot)
+S.before(bot, 'ja', 16, 1)
+check('an ability has no start of its own: the rule\'s set only', bot.worn[4] == 12500 and bot.worn[6] == nil)
+S.after(bot)
+check('an ability with a start set alone: nothing is worn', S.before(bot, 'ja', 16, 3) == false and wears(OUTFIT))
+S.before(bot, 'ra', 0, 1)
+check('a ranged attack has one (Snapshot)', bot.worn[6] == 12700)
+S.started(bot)
+check('and it comes off as the aim begins', bot.worn[6] == nil and bot.worn[4] == 12500)
+S.after(bot)
+PLAYERS[bot.id] = bot
+SETS['3:quick'] = SETS['3:fc']; SETS['3:fc'] = nil
+S.changed(me, nil, nil, { old = 'FC', new = 'Quick' })
+PLAYERS[bot.id] = nil
+S.tick(bot)
+S.before(bot, 'ma', 3, 1)
+check('the start set was renamed while it is out: the rule follows', bot.worn[6] == 12700 and table.concat(S.setsFor(bot).rules, ',') == 'Cure,Quick')
+S.after(bot)
+S.rules(bot, nil)
+SETS['3:cure'] = { [0] = 17000, [4] = 12500, [15] = 15000 }
+bot.addListener, bot.removeListener = nil, nil
 print('== another job, a new stay')
 bot.job = 4
 S.tick(bot)
