@@ -43,6 +43,70 @@ and advances the quest on, so the trade did nothing. The override goes straight 
 when it ends. Examining the ??? gives "The air here is warmer than the surrounding area..." instead of "You find
 nothing."
 
+`lua/zones/port_jeuno/npcs/sagheera.lua`: Sagheera's menu (Port Jeuno event 310), for clients up to `20100904_2`.
+The legacy event sells Cosmo-Cleanse itself and works out the restock time on its own: out of stock while p4 + 72
+hours is later than p5, and it shows p4 + 72 hours as the next shipment, in seconds since the Vana'diel epoch. The
+core sends a later client's values (p5 = 1, p4 = a ready flag or the ready time), so the shipment time showed 74 hours
+late. The override sends p5 = now and p4 = the core's ready time less 72 hours; the other params are the core's.
+
+`lua/rotz_the_new_frontier.lua`: ZM1 The New Frontier (Norg event 1), for clients up to `20100904_2`. Today's event
+opens with a notice that asks whether to watch now (option 1) or later (option 0, then the Tales' Beginning plays it
+as event 293). The 2010 event is the full cutscene: it reads no params and never writes the option, so it always
+ends with 0 and the core postponed the storyline. The 2010 client has neither event 293 nor the Tales' Beginning, so
+ZM1 could never be finished. With the override, event 1 completes the mission, and a player who was already
+postponed gets event 1 again on zoning into Norg.
+
+`lua/you_call_that_a_knife.lua`: You Call That a Knife (Kazham event 127, the Sandfish trade), for clients up to
+`20100904_2`. Today's event asks "Give her the Sandfish?" and the core takes it only on option 511. The 2010 event
+has no question and never writes the option, so the trade was never taken and the quest never started. With the
+override, event 127 takes the Sandfish and moves the quest on.
+
+`lua/dnc_af2_the_road_to_divadom.lua`: The Road to Divadom's last scene (Upper Jeuno), for clients up to
+`20100904_2`. Today event 10139 stops early when p1 = 0, and events 10214 and 10215 tell Laila's story before the
+reward event 10170. The 2010 event 10139 reads no params and plays the story itself, and the client has neither 10214
+nor 10215, so the server released them unplayed. With the override, Laila plays 10139 and then 10170.
+
+`lua/asa_a_shantotto_ascension.lua`: A Shantotto Ascension's intro (Windurst Walls event 510), for clients up to
+`20100904_2`. Today the intro is two events: the core plays 514 when 510 ends and completes the mission when 514
+ends. The 2010 event 510 plays the whole intro and the client has no event 514, so the server released it without its
+finish handler, and 510 played again on every zone-in from Windurst Waters or Woods. With the override, event 510
+completes the mission. The 2010 event reads no params, so they stay the core's.
+
+`lua/a_pose_by_any_other_name.lua`: Angelica's request (Windurst Waters event 92), for clients up to `20100904_2`.
+The event takes p0 as the player's main job to choose which body piece to ask for, then says "Go equip yourself with"
+that item from p1-p6. The core sends p0 = 0, which matches no job, so she never said which body to wear and the
+player had to guess before the hour ran out. The override sends the main job as p0, with GEO sent as WHM and RUN as
+WAR because the 2010 event has no case for them (both pairs ask for the same body). The other params are the core's.
+
+`lua/the_truth_beckons.lua`: Joachim in The Truth Beckons (Port Jeuno events 326 and 327), for clients up to
+`20100904_2`. Event 326 names a group of maws for each of p4 and p5 that is 1, then says "These [zero/three/six/nine]
+areas" picked by p7. The core sent no params, so players heard "These zero areas". Event 327 picks the player's
+reaction from p0 as the race, which the core sent as 0. The override sends p4 = p5 = 1 and p7 = 2 ("six") to 326,
+and the race as p0 to 327. Today's 327 also reads p0 > 0 as a 60-minute stone, so later clients keep the core's params.
+
+`lua/zones/aht_urhgan_whitegate/npcs/runic_portal.lua`: The Whitegate Runic Portal menu (event 101), for clients up
+to `20100904_2`. The 2010 event takes one flag per staging point in p1-p6 (1 shows it) and returns the destination as
+option 1-6, with no payment step. The core sent today's bitmask and payment params, so destinations showed by the
+wrong flags, and it read options 1-6 as the Captain's free trip, so no one else could travel. With the override, a
+player with a Runic Portal Use Permit or the Captain Wildcat Badge gets the 2010 flags, and the permit is used up on
+travel (the captain travels free). Anyone else is turned away with "You cannot use the runic portal without the
+Empire's authorization", since the 2010 event can't confirm a charge of 200 Imperial Standing. Assault orders
+(events 120-125) are unchanged. Text in this part of zone 50 is still off because of the dialog map.
+
+`lua/limit_break_8_to_10_guard.lua`: Limit Break 8 to 10 at the Nomad Moogle (Ru'Lude Gardens), for clients up to
+`20100904_2`. That client has Limit Break 6 and 7 only: its event 10045 falls through to the merit-points talk for any
+later quest and ends with option 0, and the events LB8-LB10 play next aren't in its zone data. Some core handlers act
+on option 0 (LB09_2 completes the quest), so a 2010 player who got that far on another client could finish it just by
+talking. With the override, in Ru'Lude Gardens those quests' Nomad Moogle trigger plays the merit-points talk, their
+trades take nothing, and their update and finish handlers do nothing. 2010 players stop at level 85.
+
+`lua/wotg_19_betrayal_at_beaucedine.lua`: Betrayal at Beaucedine's last scene (Beaucedine Glacier [S] event 16), for
+clients up to `20100904_2`. Today event 16 stops early when p0 = 0 and zone-in event 30 plays the rest; the core
+completes the mission when 30 ends. The 2010 event 16 plays the whole scene and the client has no event 30, so the
+server released it on every zone-in and the mission never completed. Both clients read p0 as the player's race for
+their reactions. With the override, event 16 gets the race and completes the mission, and a player already waiting
+for event 30 plays event 16 again at the Regal Pawprints.
+
 ## Turning off what the 2010 PS2 client lacks
 
 Turns off the NPCs, mobs and items the 2010 PS2 client (patch `20100904_2`) has no entry for, so a server
