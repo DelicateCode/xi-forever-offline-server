@@ -310,6 +310,9 @@ custom/v2/body.lua
 custom/v2/rest.lua
 # Squadmates V2 (2026-12-11, Gambits on bot bodies B): a squad mate's WS gear set worn by its body (the gambit engine calls it)
 custom/v2/wsset.lua
+# Squadmates V2 (2026-12-16, Discord Yurial): "Best" weapon skill by estimated damage; the gambit engine asks it when a bot's
+# weapon skill list is built (custom/lua/squad_ws_data.lua is read with require, not listed)
+custom/v2/wsrank.lua
 # Squadmates V2 (2026-12-12): every usable item can be unlocked for the squad by trading one (custom/v2/items.lua; after the
 # bot files above: it wraps xi.bots.onGift for a squad mate's body, and the Ex trade needs the rebuilt map server)
 custom/v2/items.lua

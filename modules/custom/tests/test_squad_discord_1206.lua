@@ -323,7 +323,8 @@ do
     check(has(fn, 'SpellID::Enfire_II') and has(fn, 'xi::StatusEffect::EnwaterIi'), 'R17: the II tier counts too')
     local _, direct = gc:gsub('EnSpellAgainstTargetWeakness%(', '')
     local _, viaHelper = gc:gsub('EnspellForWeakness%(POwner, Spells%(%)%)', '')
-    check(direct == 1 and viaHelper == 2, 'R17: both places (choice and cast) go through the helper (' .. direct .. ', ' .. viaHelper .. ')')
+    -- (2026-12-16) the helper picks by squad_enspell_pick.h and no longer asks the engine's one pick
+    check(direct == 0 and viaHelper == 2, 'R17: both places (choice and cast) go through the helper (' .. direct .. ', ' .. viaHelper .. ')')
     local msc = readAll(SERVER .. '/src/map/mob_spell_container.cpp')
     local en = msc:match('auto CMobSpellContainer::EnSpellAgainstTargetWeakness%(.-%-> Maybe<SpellID>\n{.-getMod') or ''
     check(has(en, 'if (PTarget == nullptr)'), 'R17: EnSpellAgainstTargetWeakness itself checks for no target')

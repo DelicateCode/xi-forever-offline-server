@@ -91,7 +91,7 @@ R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3, PET = 4 }
 R.SUBJECT_STEP = 0x1000
 -- conditions that do not read a subject (a subject on them would mean nothing)
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
-                  PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, ENEMY_ECOSYSTEM = true,
+                  PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, JA_READY = true, ENEMY_ECOSYSTEM = true,
                   OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true, SC_PARTNER_READY = true,
                   NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true,
                   HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
@@ -321,6 +321,12 @@ function R.expandRules(rules)
                 local conds = {}
                 for _, c in ipairs(R.condList(rule)) do
                     conds[#conds + 1] = c
+                    -- (2026-12-16, Discord mark devlin) "Sneak Attack is ready" (JA_READY) holds the whole rule until the recast is
+                    -- over; once the ability is used its recast runs, so on every row it also holds while its effect is on (an "or"),
+                    -- or the weapon skill and the other ability would wait for the next recast
+                    if type(c) == 'table' and c[1] == 'JA_READY' and SATA[c[2]] and R.logicReady() then
+                        conds[#conds + 1] = { 'STATUS', c[2], orPrev = true }
+                    end
                 end
 
                 for _, c in ipairs(more) do
@@ -331,6 +337,7 @@ function R.expandRules(rules)
                 if action[1] == 'ja' then
                     copy.retry = nil -- (the rule's wait is the weapon skill's; the abilities have their recast)
                     copy.gs = nil    -- (2026-12-14, gear swaps) the rule's gear set is the weapon skill's
+                    copy.gss = nil
                 end
 
                 out[#out + 1] = copy
@@ -466,7 +473,8 @@ end
 --                          only with the map server that reads tiers (R.tierReady)
 --   'flag'                 { flag = NAME } (xi.effectFlag)            STATUS_FLAG
 --   'ecosystem'            { ecosystem = NAME } (xi.ecosystem)        IS_ECOSYSTEM
---   'ja'                   a job ability name (xi.ja)                 JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running)
+--   'ja'                   a job ability name (xi.ja)                 JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running),
+--                                                                     JA_READY (2026-12-16: its recast is not running)
 -- A condition not listed here is not offered for Rule Sets (yet), so it fails clearly instead of being guessed at.
 -- (2026-11-20, Gambits WAR/PLD/RDM batch) HAS_MP, HAS_MP_MPP_LT/GTE (false for a target without MP), JA_ON_COOLDOWN (fixed
 -- in gambits_container.cpp) and the target PARTY_LOWEST_HPP need the map server built with that batch: R.ENGINE_NAMES are
@@ -555,7 +563,15 @@ R.CONDITIONS =
     -- 'MAAT' }, { 'ENEMY_MOVE', 'HUNDRED_FISTS' }. The enemy as for ENEMY_FAMILY, so a rule for yourself can ask. R.hateNameReady
     HATE_LT = { 1, 100 }, HATE_GTE = { 1, 100 },
     ENEMY_NAMED = 'name', NOT_ENEMY_NAMED = 'name', ENEMY_MOVE = 'name',
+    -- (2026-12-16, Discord mark devlin: "a condition to delay the weapon skill until SATA is ready") JA_ON_COOLDOWN turned round:
+    -- "Sneak Attack is ready -> SA + TA, then Viper Bite", "Berserk is ready -> Berserk". R.jaReadyReady
+    JA_READY = 'ja',
 }
+
+-- (2026-12-16) true when xi_map has JA_READY (squad.cpp registers SquadJaReadyEngine)
+function R.jaReadyReady()
+    return type(rawget(_G, 'SquadJaReadyEngine')) == 'function'
+end
 
 R.HATENAME_NAMES = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
 R.MAX_NAME = 40
@@ -1025,6 +1041,10 @@ local function conditionProblem(cond)
 
     if R.HATENAME_NAMES[name] and not R.hateNameReady() then
         return name .. ' needs the updated map server (xi_map, 2026-12-13)'
+    end
+
+    if name == 'JA_READY' and not R.jaReadyReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-16)'
     end
 
     if name == 'SC_PARTNER_READY' and not R.wsReady() then
@@ -1618,8 +1638,25 @@ function R.ruleProblems(rule)
         end
     end
 
+    -- (2026-12-15, the owner: "Fast Cast > switch > Cure Potency") gss: the gear set worn for the START of the cast or the
+    -- shot only. The map server works out the cast time (Fast Cast) and the aim time (Snapshot) as the action begins, and
+    -- reads everything else (Cure Potency, skill, Magic Attack; Fast Cast once more, for the recast) when it lands: by then
+    -- the start set is off again and gs, when the rule has one, is what it wears.
+    if rule.gss ~= nil then
+        local kind = type(rule.action) == 'table' and rule.action[1] or nil
+        if not R.gearSetName(rule.gss) then
+            out[#out + 1] = 'gss must be the name of a gear set (letters, digits, spaces, at most 16)'
+        elseif not R.GEAR_START_ACTIONS[kind or ''] then
+            out[#out + 1] = 'a gear set for the start goes with a spell, a song or a ranged attack'
+        end
+    end
+
     return out
 end
+
+-- (2026-12-15) the actions with a start of their own: something is worked out as they begin
+R.GEAR_START_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
+    curefit = true, cleanse = true, erase = true, ranged = true, shot = true }
 
 -- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not Blood Pacts, pet commands or items: later)
 R.GEAR_SET_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,

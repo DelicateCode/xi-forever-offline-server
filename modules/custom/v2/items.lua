@@ -123,7 +123,8 @@ IT.WHY_TEXT =
     notusable = 'is not something to use',
     gear      = 'is gear: give it as gear (the squad collection or a gear bag)',
     scroll    = 'is a spell scroll: it is learned, not used',
-    food      = 'is a food: it goes on the squad\'s food menu',
+    -- (2026-12-15, Discord idontwannaknow) and how it gets there
+    food      = 'is a food: it goes on the squad\'s food menu. Trade one to a squad mate, or carry one and use !squad unlock <name>',
     movesaway = 'would take a squad mate away from you (warp, teleport, escape)',
     noscript  = 'has no use on this server',
 }
@@ -186,14 +187,53 @@ local function names()
     end
 end
 
+-- (2026-12-15, Discord Jaymz) an item the xi.item list leaves out (Bottle of Yellow Liquid, 5264: the list jumps from 5263
+-- to 5265) gets a name made from its own, shaped as the list's keys are (BOTTLE_OF_YELLOW_LIQUID): without one it was never
+-- in the Gambits "Use item" list. Only for ids the list has no key for; made names are kept (false = none).
+local madeName, madeId = {}, {}
+local function keyOf(name)
+    local key = string.upper(tostring(name or '')):gsub("'", ''):gsub('[^%w]+', '_'):gsub('^_+', ''):gsub('_+$', '')
+    return key
+end
+
 function IT.idOf(name)
     names()
-    return byName[tostring(name or '')]
+    local key = tostring(name or '')
+    if byName[key] or madeId[key] ~= nil then
+        return byName[key] or madeId[key] or nil
+    end
+
+    -- a made name asked before its item was (a rule saved before a server start): the item's name in the database
+    madeId[key] = false
+    if key:match('^[A-Z0-9_]+$') and type(rawget(_G, 'GetItemIDByName')) == 'function' then
+        local ok, id = pcall(GetItemIDByName, string.lower(key))
+        id = ok and tonumber(id) or 0
+        if id > 0 and id < 0xFF00 and IT.ruleName(id) == key then
+            madeId[key] = id
+        end
+    end
+
+    return madeId[key] or nil
 end
 
 function IT.ruleName(id)
     names()
-    return nameOf[tonumber(id) or 0]
+    id = tonumber(id) or 0
+    if nameOf[id] or madeName[id] ~= nil then
+        return nameOf[id] or madeName[id] or nil
+    end
+
+    madeName[id] = false
+    local item = id > 0 and readOnly(id) or nil
+    local okN, name = pcall(function()
+        return item and item:getName()
+    end)
+    local key = okN and name and keyOf(name) or ''
+    if key ~= '' and byName[key] == nil then
+        madeName[id], madeId[key] = key, id
+    end
+
+    return madeName[id] or nil
 end
 
 -- -------------------------------------------------------------------- the unlock record (whole squad, on its owner)
@@ -495,6 +535,12 @@ local function foodOrScroll(bot, giver, owner, id, why)
                 giver:printToPlayer(text, channel)
             end,
         }, owner, { itemId = id, slot = 0 }, food, function() end)
+    elseif why == 'food' then
+        -- (2026-12-15, Discord idontwannaknow) it was silent: say why the food stays in the mate's bag
+        giver:printToPlayer(string.format(IT.levelThree() and
+            '%s keeps the %s in its bag to eat: at this world level foods do not go on the squad\'s food menu.' or
+            '%s keeps the %s in its bag to eat: its Supplies perk is off. To put it on the squad\'s food menu, carry one and use !squad unlock <name>.',
+            bot:getName(), IT.name(id)), xi.msg.channel.SYSTEM_3)
     end
 
     return taken
@@ -547,6 +593,7 @@ end
 --   /p Mira echo drops          Mira uses Echo Drops on herself
 --   /p Mira catholicon Belan    Mira uses it on Belan ("me" = you)
 --   /p Mira psychoanima         an item that only goes on an enemy: on the enemy you have targeted (else Mira's own)
+--   /p everyone holy water      each bot of your party with one (or "all", "everybody", "party", "us") uses its own on itself
 -- The item: one it carries, or (a squad mate's body with the Supplies perk, levels 1-2) one unlocked for your squad,
 -- issued now (squad_recruit_kit.lua K.supplyFor). Its name as the game writes it, or its end ("echo drops" for Flask of
 -- Echo Drops, "psychoanima"); an exact name wins over a shorter end ("potion" is Potion, not Hi-Potion). The game's own item
@@ -655,6 +702,204 @@ local function candidates(bot, owner)
     return ids
 end
 
+-- (2026-12-12, the owner) asked while it casts, or right after another item: it waits its turn, and goes before its Gambits
+local function queued()
+    local Q = rawget(xi.v2, 'requests')
+    return type(Q) == 'table' and type(Q.whenFree) == 'function' and Q or nil
+end
+
+-- (asked again when it is used: a free one goes back after a while, squad_recruit_kit.lua K.SUPPLY_HOLD)
+local function slotFor(b, itemId)
+    local at = carriedSlot(b, itemId)
+    local kit = rawget(xi, 'recruits') and xi.recruits.kit
+    if not at and type(kit) == 'table' and type(kit.supplyFor) == 'function' and kit.supplyFor(b, itemId) then
+        at = carriedSlot(b, itemId)
+    end
+
+    return at
+end
+
+-- the bot uses the item on target now, or once it is free. -> true when it waits its turn
+local function useWhenFree(player, bot, itemId, target, label)
+    local Q = queued()
+    local queue = Q ~= nil
+    -- (who and where are looked up again at every try: both may have changed while it waited)
+    local playerId, targetId, onEnemy = player:getID(), target:getID(), target:getObjType() == xi.objType.MOB
+    local function use(b)
+        local at = slotFor(b, itemId)
+        if type(BotUseItem) ~= 'function' or at == nil then
+            return false
+        end
+
+        if type(BotStop) == 'function' then
+            BotStop(b:getID()) -- (an item is dropped by a step)
+        end
+
+        local used, why
+        if targetId == b:getID() then
+            used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at)
+        else
+            local who = not queue and target or onEnemy and Q.mob(b, targetId) or nil
+            if who == nil and not onEnemy then
+                who = xi.bots.partyMember(playerId, targetId)
+            end
+
+            if who == nil then
+                return false, 'the target is gone'
+            end
+
+            used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at, who:getID(), who:getTargID())
+        end
+
+        -- (true says only that the request was valid: the item state says that it is being used)
+        if used == true and (not queue or b:getCurrentAction() == IT.USING_ITEM) then
+            b:setLocalVar('GAMBIT_ITEM_AT', os.time())
+            return true
+        end
+
+        return false, why
+    end
+
+    local function cannot(b, why)
+        say(b, "can't use " .. label .. ' now' .. (why and why ~= '' and (' (' .. tostring(why) .. ')') or ''))
+    end
+
+    if not queue then
+        local ok, why = use(bot)
+        if not ok then
+            cannot(bot, why)
+        end
+
+        return false
+    end
+
+    return Q.whenFree(bot, function(b)
+        if os.time() - b:getLocalVar('GAMBIT_ITEM_AT') < IT.REQUEST_GAP then
+            return false
+        end
+
+        return use(b)
+    end, cannot) == true
+end
+
+-- (2026-12-16, Discord blitz) "/p everyone <item>", "/p all echo drops": every bot of your party that carries one (or, a squad
+-- mate's body, may be issued one by the same rules as "/p Mira <item>") uses its own on itself, in its turn. One line answers
+-- for the group: who uses it, and who has none. Only an item that goes on oneself; no target after it
+IT.ALL_WORDS = { all = true, everyone = true, everybody = true, every1 = true, party = true, us = true } -- (custom/v2/words.lua W.GROUP when loaded)
+IT.LINE_MAX = 150
+
+local function groupWord(word)
+    local W = rawget(xi.v2, 'words')
+    local list = (type(W) == 'table' and type(W.GROUP) == 'table') and W.GROUP or IT.ALL_WORDS
+    return list[word] == true
+end
+
+-- "<label>: Mira, Sten (Lina has none)", at most IT.LINE_MAX bytes
+local function groupLine(label, users, none)
+    local function names(list, room)
+        local out = ''
+        for i, name in ipairs(list) do
+            local more = (i == 1 and '' or ', ') .. name
+            if #out + #more > room then
+                return out .. ' +' .. (#list - i + 1)
+            end
+
+            out = out .. more
+        end
+
+        return out
+    end
+
+    local line
+    if #users == 0 then
+        line = 'none of us has ' .. label
+    else
+        line = label .. ': ' .. names(users, 70)
+        if #none > 0 then
+            line = line .. ' (' .. names(none, 50) .. (#none == 1 and ' has none)' or ' have none)')
+        end
+    end
+
+    return line:sub(1, IT.LINE_MAX)
+end
+
+local function groupRequest(player, w, least)
+    local bots = {}
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        if member:getZoneID() == player:getZoneID() and member:getObjType() == xi.objType.PC and type(BotIsBot) == 'function' and
+            BotIsBot(member:getID()) and member:isAlive()
+        then
+            bots[#bots + 1] = member
+        end
+    end
+
+    if #bots == 0 then
+        return false
+    end
+
+    -- the item: the longest fitting words to the end of the line (an exact name first), from what any of them could be asked for
+    local list, seen = {}, {}
+    for _, bot in ipairs(bots) do
+        for _, id in ipairs(candidates(bot, bodyOwner(bot:getID()) or player)) do
+            if not seen[id] then
+                seen[id], list[#list + 1] = true, id
+            end
+        end
+    end
+
+    local asked = { (table.unpack or unpack)(w, 2) }
+    if #asked < least then
+        return false
+    end
+
+    local exact, ends = {}, {}
+    for _, id in ipairs(list) do
+        local f = nameFits(asked, id)
+        if f == 2 then
+            exact[#exact + 1] = id
+        elseif f == 1 then
+            ends[#ends + 1] = id
+        end
+    end
+
+    local fits = #exact > 0 and exact or ends
+    if #fits == 0 then
+        return false
+    end
+
+    local speaker = bots[1]
+    if #fits > 1 then
+        local names = {}
+        for i = 1, math.min(3, #fits) do
+            names[#names + 1] = IT.name(fits[i])
+        end
+
+        say(speaker, 'which one? ' .. table.concat(names, ', '))
+        return true
+    end
+
+    local itemId = fits[1]
+    local label = IT.name(itemId)
+    if not IT.targets(itemId, 'self') then
+        say(speaker, label .. ' is not for each of us: ask one of us by name')
+        return true
+    end
+
+    local users, none = {}, {}
+    for _, bot in ipairs(bots) do
+        if slotFor(bot, itemId) then
+            useWhenFree(player, bot, itemId, bot, label)
+            users[#users + 1] = bot:getName()
+            speaker = #users == 1 and bot or speaker
+        else
+            none[#none + 1] = bot:getName()
+        end
+    end
+
+    say(speaker, groupLine(label, users, none))
+    return true
+end
+
 -- -> true when the line was an item request (handled or answered); false: not one, the line goes on
 -- least: only an item named with at least that many words (bots.lua asks with 2 before it looks for a spell: "sleep bolt" is
 -- no Sleep, "holy water" no Holy); nil = any
@@ -663,6 +908,10 @@ function IT.partyRequest(player, text, least)
     local w = words(text)
     if #w < 2 or #w > 8 then
         return false
+    end
+
+    if groupWord(w[1]) then
+        return groupRequest(player, w, least)
     end
 
     local people, bot = {}, nil
@@ -753,26 +1002,12 @@ function IT.partyRequest(player, text, least)
         return true
     end
 
-    -- (2026-12-12, the owner) asked while it casts, or right after another item: it waits its turn, and goes before its Gambits
-    local Q = rawget(xi.v2, 'requests')
-    local queue = type(Q) == 'table' and type(Q.whenFree) == 'function'
-    if not queue and os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < IT.REQUEST_GAP then
+    if not queued() and os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < IT.REQUEST_GAP then
         say(bot, 'one moment')
         return true
     end
 
-    -- (asked again when it is used: a free one goes back after a while, squad_recruit_kit.lua K.SUPPLY_HOLD)
-    local function slotFor(b)
-        local at = carriedSlot(b, itemId)
-        local kit = rawget(xi, 'recruits') and xi.recruits.kit
-        if not at and type(kit) == 'table' and type(kit.supplyFor) == 'function' and kit.supplyFor(b, itemId) then
-            at = carriedSlot(b, itemId)
-        end
-
-        return at
-    end
-
-    local slot = slotFor(bot)
+    local slot = slotFor(bot, itemId)
 
     if not slot then
         local hint = ''
@@ -793,63 +1028,7 @@ function IT.partyRequest(player, text, least)
         return true
     end
 
-    -- (who and where are looked up again at every try: both may have changed while it waited)
-    local playerId, targetId, onEnemy = player:getID(), target:getID(), target:getObjType() == xi.objType.MOB
-    local function use(b)
-        local at = slotFor(b)
-        if type(BotUseItem) ~= 'function' or at == nil then
-            return false
-        end
-
-        if type(BotStop) == 'function' then
-            BotStop(b:getID()) -- (an item is dropped by a step)
-        end
-
-        local used, why
-        if targetId == b:getID() then
-            used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at)
-        else
-            local who = not queue and target or onEnemy and Q.mob(b, targetId) or nil
-            if who == nil and not onEnemy then
-                who = xi.bots.partyMember(playerId, targetId)
-            end
-
-            if who == nil then
-                return false, 'the target is gone'
-            end
-
-            used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at, who:getID(), who:getTargID())
-        end
-
-        -- (true says only that the request was valid: the item state says that it is being used)
-        if used == true and (not queue or b:getCurrentAction() == IT.USING_ITEM) then
-            b:setLocalVar('GAMBIT_ITEM_AT', os.time())
-            return true
-        end
-
-        return false, why
-    end
-
-    local function cannot(b, why)
-        say(b, "can't use " .. label .. ' now' .. (why and why ~= '' and (' (' .. tostring(why) .. ')') or ''))
-    end
-
-    if not queue then
-        local ok, why = use(bot)
-        if not ok then
-            cannot(bot, why)
-        end
-
-        return true
-    end
-
-    if Q.whenFree(bot, function(b)
-        if os.time() - b:getLocalVar('GAMBIT_ITEM_AT') < IT.REQUEST_GAP then
-            return false
-        end
-
-        return use(b)
-    end, cannot) then
+    if useWhenFree(player, bot, itemId, target, label) then
         say(bot, label .. ', right after this')
     end
 
@@ -864,6 +1043,44 @@ end
 -- The name as in a /p request: the game's name or its end ("daedalus wing", "echo drops"), an exact name first.
 local function tell(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
+end
+
+-- (2026-12-15, Discord idontwannaknow) "!squad unlock <food>": one from your bag goes on the squad's food menu, as a food
+-- traded to a squad mate (squad_meals.lua giveFood: taken only when it is added). Levels 1-2 only (IT.command stops at
+-- level 3 first). No Supplies perk asked: the menu is the squad's, a Classic trade asks none either; the perk only says
+-- whether a New mate is fed from it. -> true when told something
+function IT.foodCommand(player, id)
+    local okF, food = pcall(require, 'modules/custom/lua/squad_food')
+    local meals = okF and type(food) == 'table' and food.meals or nil
+    if meals == nil then
+        local okM, M = pcall(require, 'modules/custom/lua/squad_meals')
+        meals = okM and type(M) == 'table' and M or nil
+    end
+
+    if type(food) ~= 'table' or meals == nil or type(meals.giveFood) ~= 'function' then
+        return false
+    end
+
+    local slot = carriedSlot(player, id)
+    if slot == nil then
+        tell(player, string.format('%s is a food: it goes on the squad\'s food menu. Trade one to a squad mate, or carry one and use !squad unlock <name>.',
+            IT.name(id)))
+        return true
+    end
+
+    local ok, done = pcall(meals.giveFood, player, player, { itemId = id, slot = slot }, food, function(event, vars)
+        local name = (type(vars) == 'table' and vars.item) or IT.name(id)
+        if event == 'alreadyhave' then
+            tell(player, string.format('%s is already on your squad\'s food menu.', name))
+        elseif event == 'failed' then
+            tell(player, string.format('%s could not be taken from your inventory: nothing added.', name))
+        end
+    end)
+    if not ok then
+        print('[v2] !squad unlock of a food: ' .. tostring(done))
+    end
+
+    return ok and done == true
 end
 
 function IT.command(player, args)
@@ -925,13 +1142,17 @@ function IT.command(player, args)
 
         id = fits[1]
         if id == nil then
-            tell(player, string.format('You carry nothing called "%s".', table.concat(asked, ' ')))
+            -- (2026-12-15) a food is added the same way: one must be in your bag
+            tell(player, string.format('You carry nothing called "%s": carry one to unlock it (a food too), or trade one to a squad mate.',
+                table.concat(asked, ' ')))
             return
         end
     end
 
     local why = IT.why(id)
-    if why then
+    if why == 'food' and IT.foodCommand(player, id) then
+        return
+    elseif why then
         tell(player, string.format('%s %s.', IT.name(id), IT.WHY_TEXT[why] or 'cannot be unlocked'))
         return
     end

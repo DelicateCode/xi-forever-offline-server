@@ -26,6 +26,7 @@
 #include "squad_burst_pick.h"
 #include "squad_cond_subject.h"
 #include "squad_enemy_name.h"
+#include "squad_enspell_pick.h"
 #include "squad_fallen_target.h"
 #include "squad_pact_rule.h"
 #include "squad_reaction.h"
@@ -120,6 +121,9 @@ auto StatusRunsOutWithin(const CBattleEntity* target, uint32 arg, const timer::d
 // battle target is none: EnSpellAgainstTargetWeakness read its resistances through a null pointer), and nothing while that
 // element's Enspell (I or II) is already on. Another element's Enspell is replaced (Enspells overwrite each other), so the
 // rule needs no condition: "Self: Always -> Best Enspell for its weakness".
+// (2026-12-16, Discord) with a fallback: the elements in order of the enemy's resistance, the first Enspell the mate can cast
+// (squad_enspell_pick.h). Before, only the one best element was asked for: a mate that did not know that Enspell, or an
+// enemy that resists Light or Dark least, got nothing. The engine's EnSpellAgainstTargetWeakness (trusts) is unchanged.
 auto EnspellForWeakness(CBattleEntity* POwner, CMobSpellContainer* spells) -> Maybe<xi::Spell>
 {
     CBattleEntity* PEnemy = POwner != nullptr ? POwner->GetBattleTarget() : nullptr;
@@ -128,34 +132,44 @@ auto EnspellForWeakness(CBattleEntity* POwner, CMobSpellContainer* spells) -> Ma
         return std::nullopt;
     }
 
-    const auto spell = spells->EnSpellAgainstTargetWeakness(PEnemy);
-    if (!spell.has_value())
+    // Fire, Ice, Wind, Earth, Thunder, Water: the resistance mod, the Enspell family and its effects (I and II)
+    static constexpr xi::Mod          kRank[squad::enspell::Elements]      = { xi::Mod::FIRE_RES_RANK, xi::Mod::ICE_RES_RANK, xi::Mod::WIND_RES_RANK,
+                                                                               xi::Mod::EARTH_RES_RANK, xi::Mod::THUNDER_RES_RANK, xi::Mod::WATER_RES_RANK };
+    static constexpr xi::SpellFamily  kFamily[squad::enspell::Elements]    = { xi::SpellFamily::Enfire, xi::SpellFamily::Enblizzard, xi::SpellFamily::Enaero,
+                                                                               xi::SpellFamily::Enstone, xi::SpellFamily::Enthunder, xi::SpellFamily::Enwater };
+    static constexpr xi::StatusEffect kEnspell[squad::enspell::Elements]   = { xi::StatusEffect::Enfire, xi::StatusEffect::Enblizzard, xi::StatusEffect::Enaero,
+                                                                               xi::StatusEffect::Enstone, xi::StatusEffect::Enthunder, xi::StatusEffect::Enwater };
+    static constexpr xi::StatusEffect kEnspellII[squad::enspell::Elements] = { xi::StatusEffect::EnfireIi, xi::StatusEffect::EnblizzardIi, xi::StatusEffect::EnaeroIi,
+                                                                               xi::StatusEffect::EnstoneIi, xi::StatusEffect::EnthunderIi, xi::StatusEffect::EnwaterIi };
+
+    std::array<int16, squad::enspell::Elements> ranks{};
+    for (std::size_t i = 0; i < squad::enspell::Elements; ++i)
+    {
+        ranks[i] = PEnemy->getMod(kRank[i]);
+    }
+
+    std::array<Maybe<xi::Spell>, squad::enspell::Elements> best{}; // asked once per element
+    // clang-format off
+    const int element = squad::enspell::Pick(ranks,
+        [&](const int i)
+        {
+            const auto e = static_cast<std::size_t>(i);
+            return POwner->StatusEffectContainer->HasStatusEffect({ kEnspell[e], kEnspellII[e] });
+        },
+        [&](const int i)
+        {
+            const auto e = static_cast<std::size_t>(i);
+            best[e]      = spells->GetBestAvailable(kFamily[e]);
+            return best[e].has_value();
+        });
+    // clang-format on
+
+    if (element < 0)
     {
         return std::nullopt;
     }
 
-    // Enfire .. Enwater (100-105) and Enfire II .. Enwater II (312-317), in the order of their effects (94-99, 277-282)
-    static constexpr xi::StatusEffect kEnspell[6]   = { xi::StatusEffect::Enfire, xi::StatusEffect::Enblizzard, xi::StatusEffect::Enaero,
-                                                        xi::StatusEffect::Enstone, xi::StatusEffect::Enthunder, xi::StatusEffect::Enwater };
-    static constexpr xi::StatusEffect kEnspellII[6] = { xi::StatusEffect::EnfireIi, xi::StatusEffect::EnblizzardIi, xi::StatusEffect::EnaeroIi,
-                                                        xi::StatusEffect::EnstoneIi, xi::StatusEffect::EnthunderIi, xi::StatusEffect::EnwaterIi };
-    const auto  id      = static_cast<uint16>(spell.value());
-    std::size_t element = 6;
-    if (id >= static_cast<uint16>(xi::Spell::Enfire) && id <= static_cast<uint16>(xi::Spell::Enwater))
-    {
-        element = id - static_cast<uint16>(xi::Spell::Enfire);
-    }
-    else if (id >= static_cast<uint16>(xi::Spell::EnfireIi) && id <= static_cast<uint16>(xi::Spell::EnwaterIi))
-    {
-        element = id - static_cast<uint16>(xi::Spell::EnfireIi);
-    }
-
-    if (element < 6 && POwner->StatusEffectContainer->HasStatusEffect({ kEnspell[element], kEnspellII[element] }))
-    {
-        return std::nullopt;
-    }
-
-    return spell;
+    return best[static_cast<std::size_t>(element)];
 }
 
 // XI: Forever Offline (job expansion): a skillchain effect's resonance. Before a skillchain forms (tier 0, an opening)
@@ -2405,6 +2419,16 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<ABILITY>(predicate.condition_arg)) : nullptr;
                 predicateResults.push_back(PAbility != nullptr && POwner->PRecastContainer != nullptr &&
                                            m_Host->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
+                continue;
+            }
+            case G_CONDITION::JA_READY:
+            {
+                // XI: Forever Offline (2026-12-16) JA_ON_COOLDOWN turned round: the ability's recast (its own, or a player's shared
+                // group or charges for a squad mate) is not running. False for an unknown id. An ability the mate does not have is
+                // "ready" here: the rule's own action is still checked when it is used.
+                const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<ABILITY>(predicate.condition_arg)) : nullptr;
+                predicateResults.push_back(PAbility != nullptr && POwner->PRecastContainer != nullptr &&
+                                           !m_Host->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
                 continue;
             }
             case G_CONDITION::HAS_MP:

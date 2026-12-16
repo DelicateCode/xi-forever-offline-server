@@ -32,6 +32,8 @@
 #include "utils/charutils.h"
 #include "utils/itemutils.h"
 
+#include <unordered_set>
+
 static constexpr timer::duration treasure_checktime = 3s;
 static constexpr timer::duration treasure_livetime  = 5min;
 
@@ -319,6 +321,13 @@ void CTreasurePool::lotItem(CCharEntity* PChar, uint8 SlotID, uint16 Lot)
         return;
     }
 
+    // XI: Forever Offline (2026-12-15, Discord Syfin): a character that never gets a drop (noshare) passes instead
+    if (noshare::Has(PChar->id))
+    {
+        passItem(PChar, SlotID);
+        return;
+    }
+
     const CItem* PItem = xi::items::lookup(m_PoolItems[SlotID].ID);
     if (PItem == nullptr)
     {
@@ -363,7 +372,8 @@ void CTreasurePool::lotItem(CCharEntity* PChar, uint8 SlotID, uint16 Lot)
     }
 
     // if all lotters have lotted, evaluate immediately.
-    if (m_PoolItems[SlotID].Lotters.size() == memberCount())
+    // XI: Forever Offline (2026-12-15, Discord Syfin): a noshare member counts as having passed (allDecided)
+    if (allDecided(SlotID))
     {
         checkTreasureItem(m_Tick, SlotID);
     }
@@ -423,10 +433,33 @@ void CTreasurePool::passItem(CCharEntity* PChar, uint8 SlotID)
     }
 
     // if all lotters have lotted, evaluate immediately.
-    if (m_PoolItems[SlotID].Lotters.size() == memberCount())
+    // XI: Forever Offline (2026-12-15, Discord Syfin): a noshare member counts as having passed (allDecided)
+    if (allDecided(SlotID))
     {
         checkTreasureItem(m_Tick, SlotID);
     }
+}
+
+// XI: Forever Offline (2026-12-15, Discord Syfin): every member lotted or passed, a noshare member counting as passed
+// whether or not it did (it never gets the drop, so the item does not wait for it)
+auto CTreasurePool::allDecided(const uint8 SlotID) const -> bool
+{
+    const auto& lotters = m_PoolItems[SlotID].Lotters;
+    size_t      decided = lotters.size();
+    for (const auto* member : m_Members)
+    {
+        if (noshare::Has(member->id) &&
+            std::ranges::none_of(lotters,
+                                 [member](const LotInfo& info)
+                                 {
+                                     return info.member->id == member->id;
+                                 }))
+        {
+            ++decided;
+        }
+    }
+
+    return decided == memberCount();
 }
 
 auto CTreasurePool::hasLottedItem(CCharEntity* PChar, uint8 SlotID) -> bool
@@ -486,13 +519,19 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
     const auto& timeStamp = m_PoolItems[SlotID].TimeStamp;
     if (!timeStamp.has_value() || (tick - *timeStamp) > treasure_livetime ||
         (memberCount() == 1 && m_Members[0]->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0) ||
-        m_PoolItems[SlotID].Lotters.size() == memberCount())
+        allDecided(SlotID)) // XI: Forever Offline (2026-12-15, Discord Syfin): was Lotters.size() == memberCount()
     {
         // Find item's highest lotter
         LotInfo highestInfo;
 
         for (auto curInfo : m_PoolItems[SlotID].Lotters)
         {
+            // XI: Forever Offline (2026-12-15, Discord Syfin): a noshare member never wins (a lot from before it was set)
+            if (noshare::Has(curInfo.member->id))
+            {
+                continue;
+            }
+
             if (curInfo.lot > highestInfo.lot)
             {
                 highestInfo = curInfo;
@@ -528,6 +567,12 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
             for (auto& member : m_Members)
             {
                 if (charutils::HasItem(member, m_PoolItems[SlotID].ID) && xi::items::lookup(m_PoolItems[SlotID].ID)->hasFlag(xi::ItemFlag::Rare))
+                {
+                    continue;
+                }
+
+                // XI: Forever Offline (2026-12-15, Discord Syfin): a noshare member (a squad mate's body) is never drawn
+                if (noshare::Has(member->id))
                 {
                     continue;
                 }
@@ -600,6 +645,34 @@ void CTreasurePool::treasureError(CCharEntity* winner, uint8 SlotID)
     m_PoolItems[SlotID].ID = 0;
     m_PoolItems[SlotID].Lotters.clear();
 }
+
+// XI: Forever Offline (2026-12-15, Discord Syfin): the characters that never get a drop (treasure_pool.h, noshare)
+namespace noshare
+{
+
+namespace
+{
+std::unordered_set<uint32> ids;
+} // namespace
+
+void Set(const uint32 charId, const bool on)
+{
+    if (on)
+    {
+        ids.insert(charId);
+    }
+    else
+    {
+        ids.erase(charId);
+    }
+}
+
+auto Has(const uint32 charId) -> bool
+{
+    return !ids.empty() && ids.contains(charId);
+}
+
+} // namespace noshare
 
 void CTreasurePool::treasureLost(uint8 SlotID)
 {

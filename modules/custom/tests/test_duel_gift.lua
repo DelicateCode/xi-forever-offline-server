@@ -40,4 +40,18 @@ code = 3; local g = P('Fail'); login(g, false, false); ok(g.vars[V] == 0 and g.v
 code = 0; login(g, false, false); ok(g.vars[V] == 1 and g.vars[F] == 1, 'and then goes through')
 known = false; local h = P('Wait'); before = #sent; login(h, false, false); ok(#sent == before and h.vars[V] == nil, 'item not on the server yet: waits')
 known = true; login(h, false, false); ok(#sent == before + 3 and h.vars[V] == 1, 'and is sent once it is')
+-- (2026-12-15) Hex Pop: only for a character that had finished Gobbiebag Part V; a copy in XITrove counts as had
+xi.quest = { id = { jeuno = { THE_GOBBIEBAG_PART_V = 55 } } }; xi.questLog = { JEUNO = 3 }
+XiTrovePage = function(p, after, count) local rows = {}; for i, it in ipairs(p.trove or {}) do if i > after then rows[#rows + 1] = { id = i, itemId = it } end end; return { ok = true, rows = rows, more = false } end
+local function Pv(name, done) local p = P(name); for _, m in ipairs({ V, F, K }) do p.vars[m] = 2 end
+  function p:hasCompletedQuest(log, id) return done and log == 3 and id == 55 end; return p end
+local H = '[CB]HexPopGift'
+before = #sent; local r1 = Pv('DidV', true); login(r1, false, false)
+ok(#sent == before + 1 and sent[#sent][2] == 8113 and r1.vars[H] == 1 and r1.said[1]:find('Spire Recollection'), 'finished Part V before: Hex Pop sent, marked 1')
+login(r1, false, false); ok(#sent == before + 1, 'only once')
+local r2 = Pv('NotYet', false); login(r2, false, false); ok(#sent == before + 1 and r2.vars[H] == 2, 'Part V not finished: nothing sent, marked 2 (Bluffnix gives it)')
+r2.hasCompletedQuest = function() return true end; login(r2, false, false); ok(#sent == before + 1, 'and finishing Part V later sends nothing (it came with the part)')
+local r3 = Pv('Stored', true); r3.trove = { 4096, 8113 }; login(r3, false, false); ok(#sent == before + 1 and r3.vars[H] == 2, 'one already in the trove: only marked')
+local r4 = Pv('BoyInTrove', true); r4.trove = { 8100 }; login(r4, false, false); ok(#sent == before + 2 and not r4.said[2], 'Crystal Boy in the trove: no "No Crystal Boy yet?" hint')
+local r5 = P('Fresh'); create(r5); ok(r5.vars[H] == 2, 'a new character is marked 2 for Hex Pop too')
 print(string.format('crystal boy gifts: %d checks, %d failed', n, fails)); if fails > 0 then os.exit(1) end
