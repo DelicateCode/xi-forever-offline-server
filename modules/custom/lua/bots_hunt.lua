@@ -2797,7 +2797,18 @@ local function fightTurn(bot, h, target)
     -- in a party a WHM / BLM / BRD / SMN stays back and casts, as it does in your party (it used to run into melee)
     local back = inParty and partyPlay and partyPlay.stayBack(bot) or false
     if back then
-        h.attacking = nil
+        -- (2026-12-16, the 14:42 session: Black Mages in bot parties never nuked - a Lv17 one stood a whole hour at full MP
+        -- and cast nothing; Meli: "I use gambits on my squads and my BLM always nukes when it doesn't have enmity") one that
+        -- stays back engages too, as it does in your party and as a squad mate does (bots.lua: "a mage that does not melee
+        -- engages too ... the gambit engine runs its fight rules, with the monster as its target, only while it is engaged"):
+        -- not engaged, the engine ran only its support rules (cures, -na), never a nuke, Dia or Paralyze. It keeps its place
+        -- at the back (backLineTurn) and does not melee.
+        if partyPlay and partyPlay.ENGINE and bot:getGambitsEnabled() and not (xi.bots.isCasting and xi.bots.isCasting(bot)) and
+            (h.attacking ~= target:getID() or (not bot:isEngaged() and now() >= (h.attackAt or 0))) then
+            h.attackAt = now() + 3
+            h.attacking = BotAttack(id, target) and target:getID() or nil
+        end
+
         backLineTurn(bot, h, target)
     else
         -- the attack is sent again (every 3 s) until the server really has the bot engaged: a refused packet
