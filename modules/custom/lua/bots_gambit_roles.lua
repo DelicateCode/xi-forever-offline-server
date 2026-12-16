@@ -253,7 +253,21 @@ function B.wrapStock(R)
 
     local stockSet = R.stockSet
     R.stockSet = function(...)
-        local set = stockSet(...)
+        -- (2026-12-15) a bot of a bot-only party: its Gambit Library profile instead of the Stock set (bots_gambit_library.lua;
+        -- nil there = the Stock set, as before)
+        local set
+        if active and active.member then
+            local okL, Lib = pcall(require, 'modules/custom/lua/bots_gambit_library')
+            if okL and type(Lib) == 'table' then
+                local okS, libSet, words = pcall(Lib.setFor, active.member, (...), R, stockSet)
+                if okS and libSet then
+                    set = libSet
+                    active.library = words
+                end
+            end
+        end
+
+        set = set or stockSet(...)
         if active and type(set) == 'table' and type(set.rules) == 'table' then
             local jobId = ...
             if type(jobId) == 'string' and type(R.JOB_IDS) == 'table' then
@@ -290,9 +304,10 @@ function B.wrapInstall(GM)
             B.wrapStock(R)
         end
 
-        active = { done = {} }
+        active = { done = {}, member = member }
         local ok, result = pcall(install, member, leader)
         local done = active.done
+        local library = active.library
         active = nil
 
         -- the party roles, after the rule build. (2026-12-10, the 08:33 session: 8 tanks used Berserk 3 s after they got
@@ -308,8 +323,8 @@ function B.wrapInstall(GM)
         end
 
         table.sort(words)
-        local text = string.format('[gambits] %s: a bot party%s; bot rule changes: %s', member:getName(),
-            role and (', its ' .. role) or '', #words > 0 and table.concat(words, ', ') or 'none')
+        local text = string.format('[gambits] %s: a bot party%s; %s; bot rule changes: %s', member:getName(),
+            role and (', its ' .. role) or '', library or 'Stock set', #words > 0 and table.concat(words, ', ') or 'none')
         if told[member:getID()] ~= text then
             told[member:getID()] = text
             print(text)
