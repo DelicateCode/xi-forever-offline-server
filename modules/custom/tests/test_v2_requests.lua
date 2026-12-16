@@ -73,6 +73,7 @@ local function entity(id, name, objType, job)
     function e:getNotorietyList() return self.foes or {} end
     function e:getZone() return { getMobs = function() return self.near or {} end } end
     function e:getCurrentAction() return self.casting and 30 or (self.ability or 0) > now and 6 or 16 end
+    function e:getTP() return math.floor(self.tp or 0) end
     return e
 end
 
@@ -125,6 +126,13 @@ local function run(seconds)
                 end
             elseif e.song and not c and now >= e.pause and e:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time() then
                 startCast(e, 999, e, 8, true)
+            end
+
+            -- (weapon skills) TP from its swings; its own Gambits use a weapon skill at 1000 unless SQUAD_WS_ASKED_UNTIL holds them
+            -- (gambit_char_controller.cpp ScriptHolds)
+            e.tp = math.min(3000, (e.tp or 0) + (e.tpRate or 0) / 10)
+            if e.ownWs and e.tp >= 1000 and not e.casting and e:getLocalVar('SQUAD_WS_ASKED_UNTIL') <= os.time() then
+                e.ownUsed, e.tp = (e.ownUsed or 0) + 1, 0
             end
         end
 
@@ -485,6 +493,79 @@ check(#ate == 0 and heard('no food to eat on me'), 'no food at all: says so')
 world() ate = {} for _, b in ipairs({ mira, lina, sten }) do b.effects[251] = true end say('food') run(3)
 check(#ate == 0 and heard('we ate already'), 'all fed already: says so')
 package.loaded['modules/custom/lua/bots_party'] = nil
+
+-- (2026-12-15, Discord "WS commands in party chat"; the owner) a weapon skill by name: it waits for 1000 TP, its own wait with it
+xi.weaponskill = { FAST_BLADE = 32, BURNING_BLADE = 33, RAGING_AXE = 65, STARLIGHT = 163 }
+GetSquadWeaponSkillIds = function(b) return b.wsList or {} end
+BotWeaponSkill = function(id, ws, target)
+    local e = all[id]
+    if (e.tp or 0) >= 1000 and not e.casting and now >= e.pause and not e.refusesWs then
+        e.ws = e.ws or {}
+        e.ws[#e.ws + 1] = { id = ws, on = target and target.name, tp = math.floor(e.tp) }
+        e.tp = 0
+    end
+
+    return true
+end
+local function blade(...) -- (names: fight() makes the bots anew)
+    fight()
+    local by = { Mira = mira, Lina = lina, Sten = sten }
+    for _, name in ipairs({ ... }) do local b = by[name] b.wsList, b.dist, b.ws, b.tp = { { id = 32, name = 'Fast_Blade' } }, 2, {}, 0 end
+end
+local function used(b) return b.ws and #b.ws or 0 end
+local function var(b) return b:getLocalVar('SQUAD_WS_ASKED_UNTIL') end
+
+blade('Sten') sten.tp = 1500 say('Sten fast blade') run(2)
+check(used(sten) == 1 and sten.ws[1].id == 32 and sten.ws[1].on == 'Ouryu' and heard('Sten: ok') and var(sten) == 0, '"Sten fast blade" with 1500 TP: at once, on what it fights')
+blade('Sten') sten.tp, sten.tpRate, sten.ownWs = 400, 100, true say('Sten fast blade') run(3)
+check(used(sten) == 0 and heard('fast blade at 1000 tp') and var(sten) > os.time(), 'with 400 TP: it says it waits for 1000, and its own weapon skills wait')
+run(6)
+check(used(sten) == 1 and sten.ws[1].tp >= 1000 and (sten.ownUsed or 0) == 0, 'at 1000 TP: the one you asked for, not its own')
+run(1)
+check(var(sten) == 0, 'then its own weapon skills again')
+run(12)
+check((sten.ownUsed or 0) >= 1, 'and it uses them as before')
+blade('Lina', 'Sten') lina.tp, sten.tp = 1200, 300 say('fast blade') run(2)
+check(used(lina) == 1 and used(sten) == 0, '"fast blade": the one with 1000 TP')
+blade('Lina', 'Sten') lina.tp, sten.tp, lina.fights = 300, 500, nil say('fast blade') run(1)
+check(heard('Sten: ok, fast blade at 1000 tp') and not heard('Lina'), 'none with 1000 TP: one that fights, then the most TP')
+blade('Lina', 'Sten') lina.fights, lina.tp, sten.tp = ouryu, 1100, 1100 say('all fast blade') run(2)
+check(used(lina) == 1 and used(sten) == 1, '"all fast blade": each one that can')
+blade('Sten') sten.tp = 1500 say('Sten fast blade crab') run(2)
+check(used(sten) == 1 and sten.ws[1].on == 'Tiny_Crab', '"Sten fast blade crab": on the monster you named')
+blade('Sten') say('Mira fast blade') run(3)
+check(#said == 1 and heard("Mira: i can't use fast blade"), 'a mate that cannot use it: says so')
+blade() say('fast blade') run(3)
+check(#said == 1 and heard('none of us can use fast blade'), 'nobody can: one says so')
+blade('Sten') sten.fights, you.target = nil, nil say('Sten fast blade') run(3)
+check(used(sten) == 0 and heard('no enemy targeted'), 'nothing to use it on: says so')
+blade('Sten') say('Sten fast blade') run(Q.WS_WAIT + 2)
+check(used(sten) == 0 and heard('never got to 1000 tp for fast blade') and var(sten) == 0, 'no 1000 TP in time: says so, and lets go')
+blade('Sten') sten.tp, sten.tpRate = 500, 100 say('Sten fast blade') run(2) ouryu.dead = true sten.fights = nil run(8)
+check(used(sten) == 0 and #said == 1 and var(sten) == 0, 'the enemy is gone: it stops without a word')
+blade('Sten') sten.tp, sten.refusesWs = 1500, true say('Sten fast blade') run(Q.TRY_SECS + 3)
+check(used(sten) == 0 and heard("can't do fast blade right now") and var(sten) == 0, 'the server refuses it: tried a while, then says so')
+do
+    local plain = BotFollow
+    BotFollow = function(id, target) all[id].follows = target.name end
+    blade('Sten') sten.tp, sten.dist = 1500, 20 say('Sten fast blade') run(2)
+    check(used(sten) == 0 and sten.follows == 'Ouryu', 'out of reach: it walks to the monster')
+    sten.dist = 2 run(2)
+    check(used(sten) == 1, 'and uses it there')
+    BotFollow = plain
+end
+blade('Sten') sten.wsList, sten.tp = { { id = 163 } }, 1200 say('Sten starlight') run(2)
+check(used(sten) == 1 and sten.ws[1].on == 'Sten', '"Sten starlight": on itself')
+blade('Sten') sten.wsList, sten.tp = { { id = 163 } }, 1200 say('Sten starlight Ouryu') run(2)
+check(used(sten) == 0 and heard('starlight goes on myself'), '"Sten starlight Ouryu": says it goes on itself')
+for _, line in ipairs({ 'nice fast blade', 'fast blade was late', 'i love raging axe' }) do
+    blade('Sten') sten.tp = 1500 say(line) run(3)
+    check(used(sten) == 0 and #said == 0 and talked == 1, '"' .. line .. '": talk')
+end
+blade('Sten') sten.tp = 1500 sten.casting = { id = 1, target = sten, done = now + 2 } say('Sten fast blade') run(1)
+check(used(sten) == 0 and heard('ok, right after this'), 'in a cast: right after it')
+run(5)
+check(used(sten) == 1, 'and then it does')
 
 for _, line in ipairs(xi.v2.words.LIST) do check(#line <= 170, 'a line of !squad words is not too long: ' .. line) end
 

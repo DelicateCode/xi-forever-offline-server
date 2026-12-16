@@ -19,6 +19,7 @@ local W = xi.v2.words
 
 W.MAX_WORDS = 12
 W.REACH     = 50 -- yalms: a monster further away than this is not meant
+W.SELF_WS   = { STARLIGHT = true, MOONLIGHT = true } -- (weapon skills that go on the one who uses them)
 
 local function set(text)
     local out = {}
@@ -242,13 +243,15 @@ local function action(toks, i)
             return 'order', key, nil, last + 1
         elseif abilities[keys[1]] ~= nil then
             return 'ability', keys[1], abilities[keys[1]], last + 1
+        elseif (xi.weaponskill or {})[keys[1]] ~= nil then
+            return 'ws', keys[1], xi.weaponskill[keys[1]], last + 1 -- (2026-12-15) "Lina fast blade", "Sten raging axe <t>"
         end
     end
 
     return nil
 end
 
--- -> nil: talk. Else { kind = 'spell' | 'ability' | 'order', key, id, name, asked = bot, everyone = bool, group = bool,
+-- -> nil: talk. Else { kind = 'spell' | 'ability' | 'ws' | 'order', key, id, name, asked = bot, everyone = bool, group = bool,
 --    who = a party member, foe = a monster (named = you said which), vague = talk when nobody can, problem = what a bot says instead, again = the line to read in its place }
 function W.read(player, text)
     local first = tostring(text or ''):match('^%s*(.)')
@@ -402,6 +405,11 @@ function W.read(player, text)
     local needsEnemy
     if read.kind == 'spell' then
         needsEnemy = type(SquadSpellKind) == 'function' and SquadSpellKind(read.id) == 'enemy'
+    elseif read.kind == 'ws' then
+        needsEnemy = not W.SELF_WS[read.key] -- (Starlight, Moonlight: on itself)
+        if not needsEnemy and (read.foe ~= nil or read.who ~= nil or read.group or it) then
+            return problem('%s goes on myself', read.name)
+        end
     else
         needsEnemy = read.id ~= nil and type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(read.id)
     end
@@ -438,6 +446,7 @@ W.LIST =
     'Buffs and cures: cure, haste, protect, sneak, invis, stealth, raise, erase, "cure 3" or "c3" ... on you; on others: "haste Sten", "haste all".',
     'Attack spells: "dispel", "sleep 2", "silence it", "stone <t>" - on what you target, or name a monster that fights your party.',
     'Abilities: "provoke", "provoke <t>", "2hr" or "two hour". Orders: "follow", "stay", "attack", "stop", "release" (a fallen one goes home).',
+    'Weapon skills: "Lina fast blade", "Sten raging axe <t>" - it waits for 1000 TP (its own weapon skills wait too), then uses it.',
     'One of them: the name first, "Lina dispel". Every one that can: "all stone", "all 2hr".',
     'Items: "Lina echo drops", "Lina hi-potion Sten".   Small words are fine ("can you dispel please"); any other word makes it talk.',
 }

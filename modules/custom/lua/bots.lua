@@ -4524,6 +4524,130 @@ local function abilityRequest(player, read)
     return false
 end
 
+-- (2026-12-15, Discord "WS commands in party chat"; the owner: "Ja, bygg det") a weapon skill by name: "Lina fast blade",
+-- "Sten raging axe <t>", "all fast blade". A bot you named, else the one that can use it now (the weapon skills it has and can
+-- use with the weapon it holds: GetSquadWeaponSkillIds), one with 1000 TP and in a fight first. It waits for 1000 TP, and its
+-- own weapon skills wait with it (custom/v2/requests.lua Q.weaponSkill); then it uses it on the monster it fights, or the one you
+-- named, walking into reach as for a swing. read: custom/v2/words.lua (kind 'ws')
+local function canWeaponSkill(bot, wsId)
+    local ok, list = pcall(function()
+        return GetSquadWeaponSkillIds(bot)
+    end)
+
+    for _, entry in ipairs(ok and type(list) == 'table' and list or {}) do
+        if tonumber(entry.id) == wsId then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function wsRequest(player, read)
+    local bots, named, everyone = {}, read.asked, read.everyone
+    for _, member in pairs(player:getParty() or {}) do
+        if
+            member:getObjType() == xi.objType.PC and
+            BotIsBot(member:getID()) and
+            member:isAlive() and
+            member:getZoneID() == player:getZoneID()
+        then
+            bots[#bots + 1] = member
+        end
+    end
+
+    if #bots == 0 or read.id == nil then
+        return false
+    end
+
+    local onSelf = xi.v2.words.SELF_WS ~= nil and xi.v2.words.SELF_WS[read.key] == true
+    local foeId = read.foe and read.foe:getID() or nil
+    local can, noEnemy = {}, false
+    for n, bot in ipairs(named and { named } or bots) do
+        if canWeaponSkill(bot, read.id) then
+            if not onSelf and foeId == nil and bot:getTarget() == nil then
+                noEnemy = true
+            else
+                can[#can + 1] = { bot = bot, botId = bot:getID(), ready = bot:getTP() >= 1000 and 0 or 1, idle = bot:getTarget() == nil and 1 or 0,
+                    tp = bot:getTP(), n = n }
+            end
+        end
+    end
+
+    table.sort(can, function(a, b)
+        if a.ready ~= b.ready then
+            return a.ready < b.ready
+        elseif a.idle ~= b.idle then
+            return a.idle < b.idle
+        elseif a.tp ~= b.tp then
+            return a.tp > b.tp
+        end
+
+        return a.n < b.n
+    end)
+
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+    -- -> sent, why; nil when there is no enemy any more
+    local function fire(b)
+        local target = b
+        if not onSelf then
+            target = read.named and foeId ~= nil and xi.v2.requests.mob(b, foeId) or b:getTarget() or (foeId ~= nil and xi.v2.requests.mob(b, foeId)) or nil
+            if target == nil or not target:isAlive() then
+                return nil
+            end
+
+            local near = b:checkDistance(target) < 4
+            if okJ and type(J) == 'table' and type(J.inSwingReach) == 'function' then
+                near = J.inSwingReach(b, target)
+            end
+
+            if not near then
+                local bst = state[b:getID()]
+                if bst ~= nil and bst.mode == 'stay' and b:getTarget() == nil then
+                    return false, 'stay'
+                end
+
+                BotFollow(b:getID(), target, MELEE_STOP)
+                return false, 'far'
+            end
+        end
+
+        return BotWeaponSkill(b:getID(), read.id, target) == true, 'refused'
+    end
+
+    local busy = function(b)
+        local bst = state[b:getID()]
+        return bst ~= nil and bst.requestBusy ~= nil
+    end
+
+    for n = 1, everyone and #can or math.min(1, #can) do
+        local row = can[n]
+        local waits = xi.v2.requests.weaponSkill(row.bot, fire, function(b, why)
+            answer(b, 4, (why == 'tp' and 'never got to 1000 tp for ' .. read.name) or (why == 'far' and "can't get to it") or
+                (why == 'stay' and "you told me to stay, i can't reach it") or "can't do " .. read.name .. ' right now')
+        end, busy)
+        row.bot:timer(math.random(300, 700), function(b)
+            answer(b, 4, waits and ('ok, ' .. read.name .. ' at 1000 tp') or (not xi.v2.requests.free(b) and 'ok, right after this') or 'ok')
+        end)
+    end
+
+    if #can > 0 then
+        return true
+    end
+
+    -- nobody can: the one you named says why; else one says it, unless a Classic squad mate has answered
+    local speaker = named or (not classicHeard(player) and bots[1]) or nil
+    if speaker then
+        speaker:timer(math.random(800, 1600), function(b)
+            answer(b, 4, (noEnemy and 'no enemy targeted') or (named and "i can't use " .. read.name) or 'none of us can use ' .. read.name)
+        end)
+
+        return true
+    end
+
+    return false
+end
+
 -- (an item or a shot you asked for lets its own rules go on only when no spell request is left)
 xi.v2.requests.busy = function(bot)
     local st = state[bot:getID()]
@@ -4643,6 +4767,10 @@ xi.bots.partyOrder = function(player, text)
     end
 
     if read ~= nil and read.kind == 'ability' and abilityRequest(player, read) then
+        return
+    end
+
+    if read ~= nil and read.kind == 'ws' and wsRequest(player, read) then
         return
     end
 

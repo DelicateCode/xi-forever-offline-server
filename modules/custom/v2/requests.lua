@@ -33,6 +33,9 @@ Q.open = Q.open or {} -- [bot id] = { [done] = true }: the spells it has taken
 function Q.drop(id)
     local open = Q.open[id]
     Q.waiting[id], Q.open[id] = nil, nil
+    if Q.WS_ASKED ~= nil then
+        Q.WS_ASKED[id] = nil -- (a weapon skill it was asked for)
+    end
     for done in pairs(open or {}) do
         done()
     end
@@ -459,6 +462,87 @@ function Q.ability(bot, id, recastId, E, failed)
         local sent, reason = E.use(b:getID(), id, b)
         return sent and started(b) and 'look', reason
     end, failed, E.busy, started)
+end
+
+-- (2026-12-15, Discord "WS commands in party chat"; the owner: "Ja, bygg det") a weapon skill you asked for. It waits for 1000
+-- TP, at most Q.WS_WAIT seconds, and its own weapon skills wait with it (SQUAD_WS_ASKED_UNTIL: gambit_char_controller.cpp
+-- ScriptHolds); its other rules go on. With 1000 TP and free it is tried until the TP is spent, at most Q.TRY_SECS.
+--   fire(bot) -> sent, why: BotWeaponSkill on the enemy; nil when the enemy is gone (then it stops without a word)
+--   failed(bot, why): it never used it ('tp': no 1000 TP in time). -> true when it waits for TP first
+Q.WS_WAIT   = 90
+Q.WS_HOLD   = 3   -- seconds each renewal of SQUAD_WS_ASKED_UNTIL lasts
+Q.WS_ASKED  = Q.WS_ASKED or {} -- [bot id] = the request under way (a new one takes its place)
+function Q.weaponSkill(bot, fire, failed, busy)
+    local id, started = bot:getID(), os.time()
+    local mine = {}
+    Q.WS_ASKED[id] = mine
+    local readyAt = nil
+
+    local function finish(b)
+        if Q.WS_ASKED[id] == mine then
+            Q.WS_ASKED[id] = nil
+            if b ~= nil then
+                b:setLocalVar('SQUAD_WS_ASKED_UNTIL', 0)
+            end
+        end
+    end
+
+    local try = nil
+    try = function(b)
+        if Q.WS_ASKED[id] ~= mine then
+            return -- (asked again: the newer request goes on)
+        elseif not b:isAlive() then
+            finish(b)
+            return
+        end
+
+        b:setLocalVar('SQUAD_WS_ASKED_UNTIL', os.time() + Q.WS_HOLD)
+        if b:getTP() < 1000 then
+            readyAt = nil
+            if os.time() - started >= Q.WS_WAIT then
+                finish(b)
+                failed(b, 'tp')
+                return
+            end
+        elseif Q.free(b) and not (busy ~= nil and busy(b)) then
+            readyAt = readyAt or os.time()
+            local before = b:getTP()
+            local ok, sent, why = pcall(fire, b)
+            if not ok then
+                print('[v2] weapon skill request: ' .. tostring(sent))
+                finish(b)
+                return
+            elseif sent == nil then
+                finish(b) -- (the enemy is gone)
+                return
+            elseif sent then
+                b:timer(Q.LOOK_MS, function(later)
+                    if Q.WS_ASKED[id] ~= mine then
+                        return
+                    elseif later:getTP() < before then
+                        finish(later) -- (spent: it was used)
+                    elseif os.time() - readyAt >= Q.TRY_SECS then
+                        finish(later)
+                        failed(later, why)
+                    else
+                        try(later)
+                    end
+                end)
+
+                return
+            elseif os.time() - readyAt >= Q.TRY_SECS then
+                finish(b)
+                failed(b, why)
+                return
+            end
+        end
+
+        b:timer(500, try)
+    end
+
+    local waits = bot:getTP() < 1000
+    try(bot)
+    return waits
 end
 
 return Q

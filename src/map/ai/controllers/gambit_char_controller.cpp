@@ -411,9 +411,13 @@ public:
         return 0;
     }
 
-    auto ScriptHolds(uint32 /* bit */) -> bool override
+    auto ScriptHolds(uint32 bit) -> bool override
     {
-        return false; // (the trust script holds, trust_hold.h, are for trusts)
+        // (the trust script holds, trust_hold.h, are for trusts)
+        // XI: Forever Offline (2026-12-15, Discord "WS commands in party chat"; the owner) a weapon skill you asked for in party
+        // chat (custom/v2/requests.lua Q.weaponSkill): its own weapon skills wait while SQUAD_WS_ASKED_UNTIL (os.time() seconds,
+        // renewed about every half second) has not run out, so its TP is there for the one you asked for. Nothing else is held.
+        return bit == trust_hold::HoldWeaponSkill && m_PChar->GetLocalVar("SQUAD_WS_ASKED_UNTIL") > static_cast<uint32>(std::time(nullptr));
     }
 
     auto Master() const -> CCharEntity* override
