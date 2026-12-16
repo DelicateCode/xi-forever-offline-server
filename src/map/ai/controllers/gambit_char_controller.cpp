@@ -842,7 +842,8 @@ private:
         }
     }
 
-    // the weapon skills it can use with the weapons it holds now, the lowest skill first (the engine opens with the last).
+    // the weapon skills it can use with the weapons it holds now, the lowest skill first (a bot: the least damage first, see
+    // below; the engine opens with the last).
     // (2026-12-08) the Weapon Skills settings are gone, so nothing narrows the list to a "chosen" one any more: a weapon skill
     // rule names one when it should
     void RefreshWeaponSkills(gambits::CGambitsContainer& container) const
@@ -862,6 +863,28 @@ private:
                                  {
                                      return a->getSkillLevel() < b->getSkillLevel();
                                  });
+
+        // XI: Forever Offline (2026-12-16, Discord Yurial; the owner: no separate "Most damage", "Best" itself goes by damage) a
+        // bot orders them by the damage each would do at 1000 TP with what it holds and its stats now, the most LAST (Lua:
+        // modules/custom/v2/wsrank.lua); equal scores keep the skill order. No score for one of them (0: no data, or the Lua
+        // file is not loaded): the skill order stays for all. The player's own character keeps the skill order.
+        if (IsBot() && !usable.empty() && luautils::detail::findGlobalLuaFunction("xi.v2.wsrank.score").valid())
+        {
+            std::vector<std::pair<CWeaponSkill*, uint32>> scored;
+            for (auto* PWeaponSkill : usable)
+            {
+                scored.emplace_back(PWeaponSkill, luautils::callGlobal<uint32>("xi.v2.wsrank.score", m_PChar, PWeaponSkill->getID()));
+            }
+
+            if (std::ranges::all_of(scored, [](const auto& entry) { return entry.second > 0; }))
+            {
+                std::ranges::stable_sort(scored, {}, &std::pair<CWeaponSkill*, uint32>::second);
+                for (std::size_t i = 0; i < scored.size(); ++i)
+                {
+                    usable[i] = scored[i].first;
+                }
+            }
+        }
 
         // XI: Forever Offline (2026-12-10, Discord blitz: "Preferred List is not available for player gambits") the character's
         // preferred weapon skills (SQUAD_WSP_1..6, the most preferred first; squad.cpp SquadPreferWeaponSkills): the list is cut
