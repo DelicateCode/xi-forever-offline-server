@@ -97,6 +97,39 @@ local function invOf(name)
     return xi.inv[name] or xi.inv[INV_NAMES[name] or '']
 end
 
+-- (2026-12-15, Discord datadecay: "the subjob quest said Mog Wardrobe +5, but no wardrobe opened") a Steel or Silver
+-- character's bags go back to what it has earned at every log in, and Phoenix's wardrobe rewards for missions, quests and
+-- key items (modules/phoenix/lua/custom/wardrobe_unlocks.lua) weren't counted as earned, so they were taken away again.
+-- -> { [bag] = slots earned that way }, read from the rewards this character got ([Wardrobe]... character variables)
+bags.phoenixRewards = nil
+bags.wardrobeEarned = function(player)
+    if bags.phoenixRewards == nil then
+        bags.phoenixRewards = {}
+        local f = io.open('modules/phoenix/lua/custom/wardrobe_unlocks.lua', 'r')
+        if f then
+            local seen = {}
+            for var, bag, amount in f:read('*a'):gmatch("var%s*=%s*'(%[Wardrobe%][^']+)'%s*,%s*bag%s*=%s*xi%.inv%.([%u_%d]+)%s*,%s*amount%s*=%s*(%d+)") do
+                if not seen[var] then
+                    seen[var] = true
+                    bags.phoenixRewards[#bags.phoenixRewards + 1] = { var = var, bag = bag, amount = tonumber(amount) }
+                end
+            end
+
+            f:close()
+        end
+    end
+
+    local out = {}
+    for _, r in ipairs(bags.phoenixRewards) do
+        local loc = xi.inv[r.bag]
+        if loc and player:getCharVar(r.var) ~= 0 then
+            out[loc] = (out[loc] or 0) + r.amount
+        end
+    end
+
+    return out
+end
+
 local CRYSTAL_BOY = 8100
 
 -- Rewards for finishing a Recollection (a Game Boy game) in the Crystal Boy, handed over by Bluffnix once per character.
@@ -792,11 +825,18 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             end)
 
             local sack = player:getContainerSize(xi.inv.MOG_SACK) > 0 and want or 0
+            local fromPhoenix = {}
+            pcall(function()
+                fromPhoenix = bags.wardrobeEarned(player)
+            end)
+            local function wr(name, base)
+                return math.min(80, base + (fromPhoenix[invOf(name)] or 0))
+            end
             local earned = { { 'INVENTORY', want, 'inventory' }, { 'MOGSATCHEL', want, 'Mog Satchel' },
                              { 'MOGSAFE', math.min(80, safe), 'Mog Safe' }, { 'MOGSACK', sack, 'Mog Sack' },
                              { 'MOGCASE', 0, 'Mog Case' },
-                             { 'WARDROBE', 0, 'Mog Wardrobe' }, { 'WARDROBE2', 0, 'Mog Wardrobe 2' },
-                             { 'WARDROBE3', wardrobe3, 'Mog Wardrobe 3' }, { 'WARDROBE4', 0, 'Mog Wardrobe 4' },
+                             { 'WARDROBE', wr('WARDROBE', 0), 'Mog Wardrobe' }, { 'WARDROBE2', wr('WARDROBE2', 0), 'Mog Wardrobe 2' },
+                             { 'WARDROBE3', wr('WARDROBE3', wardrobe3), 'Mog Wardrobe 3' }, { 'WARDROBE4', wr('WARDROBE4', 0), 'Mog Wardrobe 4' },
                              { 'WARDROBE5', 0, 'Mog Wardrobe 5' }, { 'WARDROBE6', 0, 'Mog Wardrobe 6' },
                              { 'WARDROBE7', 0, 'Mog Wardrobe 7' } }
             for _, b in ipairs(earned) do
