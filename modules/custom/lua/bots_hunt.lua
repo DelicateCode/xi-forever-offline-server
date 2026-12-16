@@ -1011,6 +1011,72 @@ local function partyFit(probe, mob, size, lvl, levels)
     return d
 end
 
+-- (2026-12-16, the 13:15 session: parties gave a camp up 266 times because "nothing to pull here", about every 4
+-- minutes; a party then walked through other monsters to a camp it knew nothing about, where the era's parties sat and
+-- waited for the respawns. Meli: "wait a few minutes like at least 5 or 10? Look at the respawn tables for monsters and
+-- cross reference that for a normal wait time + 1 minute or 2") how long after its last pull a party waits at its camp
+-- for its monsters to come back: the respawn time (the zone files, mob:getRespawnTime) of the dead monsters that fit it
+-- whose spawn is around the camp, the shortest of them, + RESPAWN_MARGIN s; RESPAWN_MIN to RESPAWN_MAX. 0: none of its
+-- monsters is down around here (nothing will come back): it moves on.
+H.RESPAWN_MARGIN, H.RESPAWN_MIN, H.RESPAWN_MAX, H.RESPAWN_DEFAULT = 90, 300, 660, 300
+H.deadSeen = H.deadSeen or {} -- [mob id] = when it was first seen dead (the respawn counts from its death)
+
+function H.respawnOf(mob)
+    local ok, r = pcall(function()
+        return mob:getRespawnTime()
+    end)
+    r = ok and tonumber(r) or nil
+    if r and r > 36000 then
+        r = r / 1000 -- (milliseconds)
+    end
+
+    return (r and r > 0) and r or H.RESPAWN_DEFAULT
+end
+
+function H.campWait(h, party, probe, lvl, t)
+    h.respawnWhy = nil
+    local zone = party[1] and party[1]:getZone()
+    if not zone or not h.camp then
+        return 0
+    end
+
+    local levels = H.partyLevels(party, h)
+    local reach = (CAMP_RADIUS + 10) ^ 2
+    local shortest, soonest, n = nil, nil, 0
+    for _, m in ipairs(mobsOf(zone)) do
+        local ok, dead, sp = pcall(function()
+            return not m:isAlive(), m:getSpawnPos()
+        end)
+        if ok and dead and type(sp) == 'table' and sp.x and d2(sp, h.camp) <= reach and isEnemy(m) then
+            local okF, fit = pcall(partyFit, probe or party[1], m, #party, lvl, levels)
+            if okF and fit then
+                local id = m:getID()
+                H.deadSeen[id] = H.deadSeen[id] or t
+                local r = H.respawnOf(m)
+                local left = r - (t - H.deadSeen[id])
+                n = n + 1
+                shortest = shortest and math.min(shortest, r) or r
+                soonest = soonest and math.min(soonest, left) or left
+            end
+        end
+    end
+
+    -- (alive again: forget when it fell)
+    for id, at in pairs(H.deadSeen) do
+        if t - at > 2 * H.RESPAWN_MAX then
+            H.deadSeen[id] = nil
+        end
+    end
+
+    if n == 0 then
+        return 0
+    end
+
+    h.respawnWhy = string.format('%d of its monsters down here, they respawn every %d min, the first in about %d min', n,
+        math.floor(shortest / 60 + 0.5), math.max(0, math.floor((soonest or 0) / 60 + 0.5)))
+    return math.max(H.RESPAWN_MIN, math.min(H.RESPAWN_MAX, shortest + H.RESPAWN_MARGIN))
+end
+
 H.partyFit = partyFit
 
 -- (2026-12-09) a party's levels for partyFit / levelRange: nil for fewer than 3 standing, or a Level Sync party (it
@@ -1372,6 +1438,11 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         -- (2026-12-12) and the night ones, from NIGHT_AHEAD before their time (H.nightStrong)
         for _, n in ipairs(H.nightStrong(zoneId, lvl + over)) do
             strong[#strong + 1] = { p = { x = n[1], y = 0, z = n[2] }, r2 = H.NIGHT_NEAR * H.NIGHT_NEAR }
+        end
+
+        -- (2026-12-16) where a member of a party fell on its way to camp to a monster far above it (H.onWayDeath)
+        for _, d in ipairs(H.wayDangerFor(zoneId, lvl, now())) do
+            strong[#strong + 1] = { p = { x = d.x, y = 0, z = d.z }, r2 = H.WAY_NEAR * H.WAY_NEAR }
         end
     end
 
@@ -1863,6 +1934,56 @@ local function deathAtCamp(bot, h, t)
     if H.onCampDeath then
         pcall(H.onCampDeath, bot:getZoneID(), partyCamp(bot, h), t) -- (2026-12-10: deaths per camp table spot, bots_camps.lua)
     end
+
+    pcall(H.onWayDeath, bot, partyCamp(bot, h), t)
+end
+
+-- (2026-12-16, the 13:15 session: one Malboro Lv27 in Pashhow killed 11 bots of two Lv13-19 parties, 13 minutes apart,
+-- both on their way to the same camp; Meli: "Fix 3 yes") a party member killed WAY_FAR+ yalms from its camp by a monster
+-- WAY_OVER+ levels above it: for WAY_BLOCK s no party up to that monster's level camps within WAY_NEAR yalms of where it
+-- fell (findCamp), nor at the camp it was walking to when that is a camp table spot (bots_camps.lua H.onWayBlockSpot)
+H.WAY_FAR, H.WAY_OVER, H.WAY_BLOCK, H.WAY_NEAR = 60, 2, 3600, 100
+H.wayDanger = H.wayDanger or {} -- [zone id] = { { x, z, lvl, untilT, name } }
+function H.onWayDeath(bot, camp, t)
+    local pos = bot:getPos()
+    if not camp or d2(pos, camp) <= H.WAY_FAR * H.WAY_FAR then
+        return
+    end
+
+    local killer = xi.bots and type(xi.bots.killerOf) == 'function' and xi.bots.killerOf(bot) or nil
+    if not killer or killer:getMainLvl() < bot:getMainLvl() + H.WAY_OVER then
+        return
+    end
+
+    local zoneId, kl = bot:getZoneID(), killer:getMainLvl()
+    local list = H.wayDanger[zoneId] or {}
+    H.wayDanger[zoneId] = list
+    list[#list + 1] = { x = pos.x, z = pos.z, lvl = kl, untilT = t + H.WAY_BLOCK, name = killer:getName() }
+    if H.onWayBlockSpot then
+        pcall(H.onWayBlockSpot, zoneId, camp, kl, t + H.WAY_BLOCK)
+    end
+
+    print(string.format('[bots] %s fell %d yalms from its camp to %s Lv%d on its way: no party up to Lv%d camps near there for %d minutes',
+        bot:getName(), math.sqrt(d2(pos, camp)), killer:getName(), kl, kl, math.floor(H.WAY_BLOCK / 60)))
+end
+
+-- the places closed to a party of `lvl` in a zone now: { { x, z, lvl, untilT, name } }
+function H.wayDangerFor(zoneId, lvl, t)
+    local out, list = {}, H.wayDanger[zoneId]
+    if not list then
+        return out
+    end
+
+    for i = #list, 1, -1 do
+        local d = list[i]
+        if d.untilT <= t then
+            table.remove(list, i)
+        elseif lvl <= d.lvl then
+            out[#out + 1] = d
+        end
+    end
+
+    return out
 end
 
 local function deathsAtCamp(zoneId, camp, t)
@@ -3227,8 +3348,138 @@ end
 -- do. The way is planned once (again after WALK_REPLAN s, monsters roam); no way around: straight, as before.
 local WALK_REPLAN = 10
 
+-- (2026-12-16, the 13:15 session: 33 bots fell 200+ yalms from their camp, twice as many as the session before: a
+-- Malboro Lv27 in Pashhow killed 11 of two Lv13-19 parties walking 800 yalms to their camp, and White Mages walking back
+-- alone from their Home Point fell to goblins and a Bogy on the way. The way around was planned once at the start of a
+-- walk, from where the monsters stood then, or not at all on a long one. Meli: "can the bot just look around and just
+-- don't aggro, aggros monsters and walk around them like normal player without items?") on every walk it looks ahead as
+-- a player does: every LOOK_EVERY s, the next LOOK_AHEAD yalms of its way; an aggressive monster that would attack it
+-- there (bots_senses.lua watchers: its notice range, "too weak" left out) and it walks around it (a short way past it,
+-- S.route); no way around, it stops and waits up to LOOK_WAIT s for the monster to move on, then goes on.
+H.LOOK_EVERY = 2
+H.LOOK_AHEAD = 40
+H.LOOK_PAST  = 15
+H.LOOK_WAIT  = 30
+H.LOOK_STEP  = 5
+
+-- the first aggressive monster that would notice it on the next LOOK_AHEAD yalms from `pos` towards `toward`: mob, the
+-- distance along the way to it
+function H.lookAheadFoe(bot, pos, toward, mobs)
+    local dx, dz = toward.x - pos.x, toward.z - pos.z
+    local len = math.sqrt(dx * dx + dz * dz)
+    if len < 1 then
+        return nil
+    end
+
+    local reach = math.min(len, H.LOOK_AHEAD)
+    -- (only the monsters near enough to matter: one distance check each, the senses only for those)
+    local near, far2 = {}, (reach + 60) ^ 2
+    for _, m in ipairs(mobs) do
+        local okP, mp = pcall(function()
+            return m:getPos()
+        end)
+        if okP and mp and d2(mp, pos) <= far2 then
+            near[#near + 1] = m
+        end
+    end
+
+    if #near == 0 then
+        return nil
+    end
+
+    mobs = near
+    for k = 0, math.ceil(reach / H.LOOK_STEP) do
+        local f = math.min(k * H.LOOK_STEP, reach) / len
+        local p = { x = pos.x + dx * f, y = pos.y, z = pos.z + dz * f }
+        local ok, list = pcall(senses.watchers, p, mobs, bot)
+        if ok and list and list[1] then
+            return list[1], f * len
+        end
+    end
+
+    return nil
+end
+
+-- true: it waits this turn (a monster in the way, no way around yet)
+function H.lookAhead(bot, h, dest)
+    if not senses or type(senses.watchers) ~= 'function' then
+        return false
+    end
+
+    local t = now()
+    if h.lookWaitUntil and t >= h.lookWaitUntil then
+        h.lookWaitUntil, h.lookSkipUntil = nil, t + H.LOOK_WAIT -- (waited long enough: it goes on, and looks again later)
+        return false
+    end
+
+    if t < (h.lookAt or 0) or t < (h.lookSkipUntil or 0) then
+        return h.lookWaitUntil ~= nil
+    end
+
+    h.lookAt = t + H.LOOK_EVERY
+    local zone = bot:getZone()
+    if not zone then
+        return false
+    end
+
+    local mobs = mobsOf(zone)
+    local pos = bot:getPos()
+    local w = h.safeWalk
+    local toward = (w and w.route and w.route[1]) or dest
+    local foe, along = H.lookAheadFoe(bot, pos, toward, mobs)
+    if not foe then
+        if h.lookWaitUntil then
+            h.lookWaitUntil = nil -- (it moved on: the way is clear)
+        end
+
+        return false
+    end
+
+    -- a short way around it: to a point LOOK_PAST yalms beyond it on the way (or the destination, if nearer)
+    local dx, dz = dest.x - pos.x, dest.z - pos.z
+    local len = math.sqrt(dx * dx + dz * dz)
+    local r = 15
+    pcall(function()
+        r = senses.noticeRange(senses.info(foe))
+    end)
+    local past = math.min(len, along + r + H.LOOK_PAST)
+    local goal = len > 0 and { x = pos.x + dx * past / len, y = dest.y, z = pos.z + dz * past / len } or dest
+    local nav = function(p)
+        local okN, yes = pcall(function()
+            return zone:isNavigablePoint(p)
+        end)
+        return okN and yes == true
+    end
+    local ok, way = pcall(senses.route, pos, goal, mobs, bot, nil, nav)
+    local name = foe:getName()
+    if ok and way and #way > 0 then
+        h.directTo = nil
+        h.safeWalk = { dest = { x = dest.x, y = dest.y, z = dest.z }, route = way }
+        h.lookWaitUntil = nil
+        if h.lookSaid ~= foe:getID() then
+            h.lookSaid = foe:getID()
+            print(string.format('[bots] %s walks around %s Lv%d on its way', bot:getName(), name, foe:getMainLvl()))
+        end
+
+        BotStop(bot:getID())
+        return false
+    end
+
+    if not h.lookWaitUntil then
+        h.lookWaitUntil = t + H.LOOK_WAIT
+        print(string.format('[bots] %s stops: %s Lv%d is in its way and there is no way around; it waits for it to move on',
+            bot:getName(), name, foe:getMainLvl()))
+    end
+
+    BotStop(bot:getID())
+    return true
+end
+
 walkSafe = function(bot, h, dest)
     local id = bot:getID()
+    if H.lookAhead(bot, h, dest) then
+        return
+    end
     -- (2026-12-05, 17:09: a party "running around trying to find a camp": the way around the aggressive
     -- monsters was planned again every WALK_REPLAN s, each time another way through Valkurm's roaming goblins, so it
     -- zigzagged and never got nearer) one plan per destination, walked to its end, then straight on; a camp the
@@ -4416,7 +4667,7 @@ function H.think(bot, st)
     -- (2026-12-06) a party that pulled here in the last 4 minutes waits for its monsters to come back (they respawn
     -- where they were) instead of walking off through other monsters to a camp it knows nothing about. Not when every
     -- monster here would link or bring adds: that camp is no good.
-    local waits = #party > 1 and (h.risky or 0) == 0 and h.campOf == h.camp and t - (h.campPullAt or -1e9) < 240
+    local waits = #party > 1 and (h.risky or 0) == 0 and h.campOf == h.camp and t - (h.campPullAt or -1e9) < H.campWait(h, party, probe, lvl, t)
     -- (2026-12-06: "a lot of monsters in this game chains and links. That is normal stuff") monsters that would
     -- link or bring adds right now roam: a party watches its camp up to 2 minutes for one to come clear (each is looked
     -- at again after RISKY_KEEP s) before it gives the camp up
@@ -4426,8 +4677,8 @@ function H.think(bot, st)
         if not h.waitSaid then
             h.waitSaid = true
             if waits then
-                print(string.format("[bots] %s's party waits at its camp for the monsters to come back (last pull %d s ago)",
-                    bot:getName(), t - h.campPullAt))
+                print(string.format("[bots] %s's party waits at its camp for the monsters to come back (last pull %d s ago; %s)",
+                    bot:getName(), t - h.campPullAt, h.respawnWhy or 'its monsters respawn here'))
             else
                 print(string.format("[bots] %s's party waits at its camp for a monster to come clear of its kin (%d would link or bring adds now)",
                     bot:getName(), h.risky))
