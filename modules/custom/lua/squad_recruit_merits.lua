@@ -16,6 +16,7 @@
 -- Exp or limit points (decided 2026-12-10): a recruit follows its owner's switch. While the owner is level 75 or more
 -- on its job (so it can use the switch), the recruit is put on the owner's choice at each pass. Needs BotMeritMode
 -- (bots.cpp, the recruits rebuild batch); without it a recruit earns limit points once its exp is full, as any player.
+-- (2026-12-15) While the owner is below 75, a recruit whose own job is 75 or more is put on limit points.
 --
 -- The launcher and the app (the game may be closed, the recruit away):
 --   * the SHEET: squad_recruit_merits_sheet.txt, written here whenever something changed. What they show.
@@ -523,6 +524,15 @@ M.pass = function(id, bot, owner, e, t, inParty)
         local want = BotMeritMode(owner:getID()) and true or false
         if (BotMeritMode(id) and true or false) ~= want then
             BotMeritMode(id, want)
+        end
+    elseif inParty and type(BotMeritMode) == 'function' then
+        -- (2026-12-15, Discord Albe: "level 49 with 4 level 75 squad members, they do not gain limit points"; Hurami:
+        -- fix it) an owner below 75 has no switch to follow. A mate whose own job is 75 or more plays at its owner's
+        -- level (levelLimit, like Level Sync) and can't level any further, so it earns limit points, as a 75 under
+        -- Level Sync does; the exp it would get is of no use to it. Back on the owner's choice once the owner is 75.
+        local okL, own = pcall(function() return bot:getJobLevel(bot:getMainJob()) end)
+        if okL and (tonumber(own) or 0) >= 75 and not BotMeritMode(id) then
+            BotMeritMode(id, true)
         end
     end
 
