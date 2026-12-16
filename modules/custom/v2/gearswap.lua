@@ -300,6 +300,44 @@ local function itemInfo(id)
     return (ok and type(info) == 'table' and info.valid) and info or nil
 end
 
+-- May this body wear the piece now: its job, its race, its level? (2026-12-16, Discord blitz: a level 75 White Mage synced
+-- to 30 never wore its Cure set.) With the launcher's "Gear scaling under level sync" on (map.DISABLE_GEAR_SCALING false) the
+-- game goes by the body's OWN level and scales the piece down (charutils.cpp EquipArmor); canEquipItem's level check only
+-- knows the level it plays at, so the own level is compared here. With it off (the default) the level it plays at counts.
+local function mayWear(bot, id)
+    local map = xi.settings and xi.settings.map
+    local scaled = type(map) == 'table' and map.DISABLE_GEAR_SCALING == false
+    local ok, may = pcall(bot.canEquipItem, bot, id, not scaled)
+    if not ok or not may then
+        return false
+    end
+
+    if scaled then
+        local info = itemInfo(id)
+        local okL, own = pcall(function()
+            return bot:getJobLevel(bot:getMainJob())
+        end)
+        if info ~= nil and okL and (tonumber(info.level) or 0) > (tonumber(own) or 0) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Only the pieces of a set the body may wear now. The others are left out BEFORE the set is laid over the layer under it:
+-- a cloak above its level would otherwise empty the head slot, and a staff above it the shield's, for nothing.
+local function wearable(bot, pieces)
+    local out = {}
+    for slot, id in pairs(pieces) do
+        if mayWear(bot, id) then
+            out[slot] = id
+        end
+    end
+
+    return out
+end
+
 local function covers(info, slot)
     local takes = info and tonumber(info.rslot) or 0
     return math.floor(takes / 2 ^ slot) % 2 == 1
@@ -373,7 +411,7 @@ function S.layer(bot, owner, mateId, want)
 
     s.mode = s.mode or S.modeOf(bot)
     local lock = locked(owner, mateId)
-    return overlay(out, piecesOf(owner, s.job, s.modes[s.mode], lock))
+    return overlay(out, wearable(bot, piecesOf(owner, s.job, s.modes[s.mode], lock)))
 end
 
 -- ... and with the set of the rule that runs now on top
@@ -384,7 +422,7 @@ local function withRule(bot, owner, mateId, layered)
     end
 
     local noWeapons = s.act.kind == 'ws' or locked(owner, mateId)
-    return overlay(layered, piecesOf(owner, s.job, s.act.name, noWeapons))
+    return overlay(layered, wearable(bot, piecesOf(owner, s.job, s.act.name, noWeapons)))
 end
 
 -----------------------------------
@@ -446,11 +484,11 @@ function S.put(bot, owner, base, target)
 
         if slot == 0 and want ~= nil and want ~= now then
             local subWas = bot:getEquipID(1)
-            local okE, may = pcall(bot.canEquipItem, bot, want, true)
-            local loc = (okE and may) and carried(bot, want) or nil
+            local may = mayWear(bot, want)
+            local loc = may and carried(bot, want) or nil
             if loc ~= nil then
                 pcall(bot.equipItem, bot, want, loc, slot)
-            elseif okE and may then
+            elseif may then
                 missing(bot, owner, want)
             end
 
@@ -467,11 +505,11 @@ function S.put(bot, owner, base, target)
                 end
             end
         elseif want ~= nil and want ~= now then
-            local okE, may = pcall(bot.canEquipItem, bot, want, true)
-            local loc = (okE and may) and carried(bot, want) or nil
+            local may = mayWear(bot, want)
+            local loc = may and carried(bot, want) or nil
             if loc ~= nil then
                 pcall(bot.equipItem, bot, want, loc, slot)
-            elseif okE and may then
+            elseif may then
                 missing(bot, owner, want)
             end
 
