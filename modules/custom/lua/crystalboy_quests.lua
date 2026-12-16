@@ -13,6 +13,7 @@
 --   Part II  -> Duel Recollection   (8110, plays Forever XI Duel)
 --   Part III -> Moogle Recollection (8111, plays Flappy Moogle)
 --   Part IV  -> Folk Recollection   (8112, plays Forever Folk; closed while FOLK_OPEN is false, see below)
+--   Part V   -> Spire Recollection  (8113, plays Hex Pop! / Shantotto's Spire; 2026-12-15, see HEXPOP below)
 -- (2026-12-14, Hurami: "keep Forever XI Duel, take out the rest; part 1 is Forever Duel, part 2 is Flappy Moogle, part 3
 -- is Forever Folk"; his parts count the games, so they are Gobbiebag Parts II-IV.) Legend of Jueno and Dragonland no
 -- longer ship: Parts V and VI went back to the game's own bag quests, and the Jueno and Dragonland bonuses a character
@@ -180,8 +181,51 @@ RECOLLECTIONS[FOLK] =
     story   = 'Whole seasons on that island farm? Bluffnix can almost smell the lanterns and the harvest.',
 }
 
+-- (2026-12-15, Hurami: "add this as the 4th crystalboy game from the gobbiebag, dont send it to everyone but if theyve
+-- done it make sure they get it retroactively") Hex Pop! / Shantotto's Spire is Part V's reward. Characters that had
+-- finished Part V already (when it was still a plain bag quest) get one by delivery box (duel_recollection_gift.lua);
+-- nobody else is sent one.
+local HEXPOP = 8113
+RECOLLECTIONS[HEXPOP] =
+{
+    titles  = { 'SHANTOTTO POP' },
+    game    = 'Hex Pop',
+    memory  = nil,
+    items   = { 4198, 15793 },
+    gil     = 25000,
+    var     = '[CB]Done8113',
+    story   = 'All twelve rooms, right up to the Behemoth on the roof? Shantotto will be furious... Bluffnix loves it!',
+}
+
 -- the tablets every character got once by delivery box (duel_recollection_gift.lua), by marker
-local GIFT_MARKER = { [DUEL] = '[CB]DuelGift', [FLAPPY] = '[CB]FlappyGift', [FOLK] = '[CB]FolkGift' }
+local GIFT_MARKER = { [DUEL] = '[CB]DuelGift', [FLAPPY] = '[CB]FlappyGift', [FOLK] = '[CB]FolkGift', [HEXPOP] = '[CB]HexPopGift' }
+
+-- (2026-12-15, Hurami: "make it so the crystalboy and its games can go in and out of the trove") XITrove stores them
+-- (they have no script and no item data, so nothing in xitrove.cpp refuses them), but the game's own hasItem cannot see
+-- the trove. One there counts as had where Bluffnix would otherwise hand out a new copy: a second Rare copy on the
+-- character would stop the stored one from ever coming out ("rare", apiTake). The trove is shared by the account's
+-- characters (a hardcore character has its own), so any of them may take it out. Best effort: no trove, no answer.
+local TROVE_PAGES = 40 -- 50 rows a page: 2,000 stacks looked at, at most
+
+local function inTrove(player, id)
+    if XiTrovePage == nil or id == nil then return false end
+    local after = 0
+    for _ = 1, TROVE_PAGES do
+        local ok, page = pcall(XiTrovePage, player, after, 50)
+        if not ok or type(page) ~= 'table' or not page.ok or type(page.rows) ~= 'table' then return false end
+        for _, row in ipairs(page.rows) do
+            if row.itemId == id then return true end
+            after = row.id or after
+        end
+        if not page.more then return false end
+    end
+    return false
+end
+
+-- had anywhere at all, the trove included: only for "lost it, here is a new one"
+local function hasAnywhere(player, id)
+    return player:hasItem(id) or inTrove(player, id)
+end
 
 -- Does the character have this part's item already? Anywhere counts (bags, Mog House, wardrobes). The Duel also counts
 -- once the thank-you copy was sent ([CB]DuelGift, duel_recollection_gift.lua): one waiting in the delivery box is not
@@ -190,6 +234,11 @@ local function owns(player, id)
     if id == nil then return false end
     if player:hasItem(id) then return true end
     return GIFT_MARKER[id] ~= nil and player:getCharVar(GIFT_MARKER[id]) == 1
+end
+
+-- (2026-12-15) the same, the trove included: a tablet stored there is not "lost"
+local function ownsAnywhere(player, id)
+    return owns(player, id) or inTrove(player, id)
 end
 
 -- reward = item id, or nil while that part has no reward yet (the part then stays closed)
@@ -204,8 +253,8 @@ local parts =
     { file = 'The_Gobbiebag_Part_IV',   quest = 'THE_GOBBIEBAG_PART_IV',   prev = 'THE_GOBBIEBAG_PART_III',  size = 45, fame = 5,
       reward = FOLK_OPEN and FOLK or nil,
       items = { 'CERMET_CHUNK', 'DARKSTEEL_INGOT', 'SQUARE_OF_SILK_CLOTH', 'GOSHENITE' }, recollection = FOLK_OPEN and FOLK or nil },
-    { file = 'The_Gobbiebag_Part_V',    quest = 'THE_GOBBIEBAG_PART_V',    prev = 'THE_GOBBIEBAG_PART_IV',   size = 50, fame = 6, reward = nil,
-      items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' } },
+    { file = 'The_Gobbiebag_Part_V',    quest = 'THE_GOBBIEBAG_PART_V',    prev = 'THE_GOBBIEBAG_PART_IV',   size = 50, fame = 6, reward = HEXPOP,
+      items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' }, recollection = HEXPOP },
     { file = 'The_Gobbiebag_Part_VI',   quest = 'THE_GOBBIEBAG_PART_VI',   prev = 'THE_GOBBIEBAG_PART_V',    size = 55, fame = 6, reward = nil,
       items = { 'SHAKUDO_INGOT', 'SQUARE_OF_BALLON_CLOTH', 'IOLITE', 'HIGH_QUALITY_EFT_SKIN' } },
     { file = 'The_Gobbiebag_Part_VII',  quest = 'THE_GOBBIEBAG_PART_VII',  prev = 'THE_GOBBIEBAG_PART_VI',   size = 60, fame = 7, reward = nil,
@@ -327,6 +376,24 @@ talk.story =
         have =
         {
             'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Moogle for you... but you carry one already!',
+            'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
+        },
+    },
+    [HEXPOP] =
+    {
+        found =
+        {
+            'Psst! Bluffnix found a tablet in the rubble under Heavens Tower. It crackles, and it giggles. Ohohoho...',
+            'A Recollection of a certain Tarutaru\'s spire: twelve rooms of bubbles, and a Behemoth on the roof.',
+        },
+        mended =
+        {
+            'There! Mended and shining. Bluffnix only got singed a little.',
+            'This is the Recollection of the Spire. Use it with your Crystal Boy and pop your way to the top!',
+        },
+        have =
+        {
+            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Spire for you... but you carry one already!',
             'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
         },
     },
@@ -571,7 +638,8 @@ local function bluffnixPlan(player)
 
     -- (2026-11-27, Hasuko) Part I is finished and its Crystal Boy is nowhere on the character (transferred from another
     -- server, or thrown away): a new one, before anything else. (A lost Recollection: below, where he would ask for it.)
-    if statusOf(player, parts[1]) == xi.questStatus.QUEST_COMPLETED and not player:hasItem(CRYSTAL_BOY) then
+    -- (2026-12-15) one in the trove is not lost
+    if statusOf(player, parts[1]) == xi.questStatus.QUEST_COMPLETED and not hasAnywhere(player, CRYSTAL_BOY) then
         return 1, 'lost'
     end
 
@@ -616,7 +684,8 @@ local function bluffnixPlan(player)
 
         -- (2026-11-27) not in the bag, and not anywhere else either: a new one instead of "bring it"
         -- (2026-12-14) one waiting in the delivery box (the thank-you copy) counts as had: never a second Rare tablet
-        return pending, owns(player, tablet) and 'noTablet' or 'lost'
+        -- (2026-12-15) one in the trove counts too: "bring it in your bag"
+        return pending, ownsAnywhere(player, tablet) and 'noTablet' or 'lost'
     end
 
     if done then return done, 'thanks' end
@@ -1032,7 +1101,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         if g.kind == 'exp' and member:getCharVar(g.var) == 1 then percent = percent + 1 end
     end
 
-    for _, id in ipairs({ DUEL, FLAPPY, FOLK }) do -- (no key items: see DUEL)
+    for _, id in ipairs({ DUEL, FLAPPY, FOLK, HEXPOP }) do -- (no key items: see DUEL)
         if member:getCharVar(RECOLLECTIONS[id].var) == 1 then percent = percent + 1 end
     end
 
@@ -1071,7 +1140,7 @@ end
 xi.module.registerCommand('cbfame', fameCommand)
 
 -- GM helper: count a Recollection as finished without playing it (to test Bluffnix's rewards).
--- !cbfinish [8110-8112] counts that Recollection as finished (paid at the next log in);  !cbfinish [id] reset undoes it
+-- !cbfinish [8110-8113] counts that Recollection as finished (paid at the next log in);  !cbfinish [id] reset undoes it
 local finishCommand = {}
 
 finishCommand.cmdprops =
@@ -1088,7 +1157,7 @@ finishCommand.onTrigger = function(player, arg)
 
     local r = RECOLLECTIONS[id]
     if not r then
-        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Forever Folk] [reset]')
+        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Forever Folk, 8113 Hex Pop] [reset]')
         return
     end
 
