@@ -1439,18 +1439,25 @@ end
 
 -- (2026-12-04) while the camp waits for someone's HP, a healer mate cures them: the same request as "cure me" / "cure <name>"
 -- in party chat (squad_requests.lua; the mate that fits, its own answer). At most once per TOP_UP_EVERY seconds a person, never
--- for someone who rests. True when the request was taken.
+-- for a real player or a Classic mate who rests (see below). True when the request was taken.
 SQUAD_CAMPX.TOP_UP_EVERY = 12
 
+-- (2026-12-16, Discord blitz: the camp sits a mate down and then never heals it) a bot or a mate's body that rests is cured too
+-- (a cure does not break /heal; a real player or a Classic mate that rests is still left alone), and when no Classic mate takes
+-- the request the bodies' healers get it (bots.lua xi.bots.bodyRequest), quietly and up to the camp's Ready HP.
 function SQUAD_CAMPX.topUp(player, c, member)
     local req = rawget(_G, 'SQUAD_REQ')
-    if req == nil or type(req.pre) ~= 'function' or c == nil or member == nil or not member:isAlive() or
-        member:getAnimation() == xi.animation.HEALING then
+    if req == nil or type(req.pre) ~= 'function' or c == nil or member == nil or not member:isAlive() then
+        return false
+    end
+
+    local id, now = member:getID(), os.time()
+    local character = member:getObjType() == xi.objType.PC and type(BotIsBot) == 'function' and BotIsBot(id) == true
+    if member:getAnimation() == xi.animation.HEALING and not character then
         return false
     end
 
     c.topUpAt = c.topUpAt or {}
-    local id, now = member:getID(), os.time()
     if (c.topUpAt[id] or 0) > now then
         return false
     end
@@ -1459,7 +1466,19 @@ function SQUAD_CAMPX.topUp(player, c, member)
     local name = member:getObjType() == xi.objType.PC and member:getName() or member:getPacketName()
     local text = id == player:getID() and 'cure me' or ('cure ' .. tostring(name))
     local ok, taken = pcall(req.pre, player, text, false)
-    return ok and taken == true
+    if ok and taken == true then
+        return true
+    end
+
+    local bots = rawget(xi, 'bots')
+    if type(bots) ~= 'table' or type(bots.bodyRequest) ~= 'function' then
+        return false
+    end
+
+    req.campTopUp = SQUAD_CAMPX.readyHp(player)
+    local okB, done = pcall(bots.bodyRequest, player, text)
+    req.campTopUp = nil
+    return okB and done == true
 end
 SQUAD_CAMPX.GEAR_LIST_MAX = 150 -- (2026-12-01) the most pieces !squad gearlist sends for one slot (it was 40)
 
@@ -2612,8 +2631,20 @@ function SQUAD_CAMPX.focus(player, c)
     end)
 end
 
--- the puller is back with c.targetEnt
-function SQUAD_CAMPX.home(player, c, trusts)
+-- (2026-12-16) is a party member fighting a live monster other than foe?
+function SQUAD_CAMPX.otherFight(player, foe)
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        local t = member:isEngaged() and member:getTarget() or nil
+        if t ~= nil and t:isAlive() and t:getObjType() == xi.objType.MOB and (foe == nil or t:getID() ~= foe:getID()) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- the puller is back with c.targetEnt. byCharacter: a character pulled it (xi.squad.campPullEnd), not campTick's Trust puller
+function SQUAD_CAMPX.home(player, c, trusts, byCharacter)
     -- (2026-12-01) the monster brought is the camp's focus, unless the one before (an early pull) is still being fought
     pcall(function()
         local old, foe = c.focusEnt, c.targetEnt
@@ -2625,8 +2656,15 @@ function SQUAD_CAMPX.home(player, c, trusts)
     -- (2026-11-23, Eureka629; the user's choice: the squad takes what the puller brings) the monster brought to camp is
     -- the squad's fight even while you rest or keep your weapon away: everyone stands up and goes in, the tank
     -- included (it provokes as soon as it is engaged), the same order !squad attack gives
+    -- (2026-12-16, Discord Syfin / Jaymz / Kupo Nut "Squad Attacking Adds") not while the party still fights another monster,
+    -- when a character pulled it and no Classic mate is out (they read this order too and keep their old way): the mates finish
+    -- that one first, then take the new one as the camp's focus
     pcall(function()
         local foe = c.targetEnt
+        if byCharacter and #trusts == 0 and SQUAD_CAMPX.otherFight(player, foe) then
+            return
+        end
+
         if foe ~= nil and foe:isAlive() and not player:isEngaged() and player:getLocalVar('SQUAD_ATTACK_TARGET') == 0 then
             player:setLocalVar('SQUAD_ATTACK_TARGET', foe:getTargID())
             player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
@@ -12508,6 +12546,25 @@ xi.squad.campInfo = function(player)
     return c
 end
 
+-- (2026-12-16, Discord Jaymz "squad resets on tank death": the monster followed the healer out of the Fight radius, the camp went
+-- idle and everyone sat down) for a character puller's camp (campNextPull): a monster on the party out to LEASH times the Fight
+-- radius (at least the camp's 20 yalms) is still a fight. bots.lua campTarget has the same leash for the characters' targets.
+SQUAD_CAMPX.LEASH = 2
+function SQUAD_CAMPX.leashFoes(player, c)
+    local f = rawget(_G, 'SquadPartyFoes')
+    if type(f) ~= 'function' or c == nil then
+        return 0, ''
+    end
+
+    local reach = math.max(xi.squad.ATTACK_CAMP_REACH or 20, SQUAD_CAMPX.LEASH * SQUAD_CAMPX.fightRadius(player))
+    local ok, n, name = pcall(f, player, c.x, c.y, c.z, reach)
+    if not ok or type(n) ~= 'number' then
+        return 0, ''
+    end
+
+    return n, name or ''
+end
+
 SQUAD_CAMPX.HOME_GRACE = 8 -- seconds
 SQUAD_CAMPX.BEAT_LOST  = 10 -- seconds without a word from a character that is out pulling (it fell, left or was dismissed)
 
@@ -12547,6 +12604,10 @@ xi.squad.campNextPull = function(player, puller, fighting)
     end
 
     local foesN, foeName = SQUAD_CAMPX.foes(player, c)
+    if foesN == 0 then
+        foesN, foeName = SQUAD_CAMPX.leashFoes(player, c)
+    end
+
     local early = nil
     if fighting or busyWho ~= nil or foesN > 0 then
         local why
@@ -12664,7 +12725,7 @@ xi.squad.campPullEnd = function(player, mob, wait)
     end
 
     c.state, c.since, c.homeAt = 'fighting', now, c.homeAt or now
-    SQUAD_CAMPX.home(player, c, squadTrusts(player))
+    SQUAD_CAMPX.home(player, c, squadTrusts(player), true)
 end
 
 xi.squad.campRestOn = function(player)

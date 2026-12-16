@@ -488,6 +488,49 @@ package.loaded['modules/custom/lua/bots_party'] = nil
 
 for _, line in ipairs(xi.v2.words.LIST) do check(#line <= 170, 'a line of !squad words is not too long: ' .. line) end
 
+-- (2026-12-16, Discord blitz) the camp's top-up (squad.lua SQUAD_CAMPX.topUp): a body that rests is cured by a body's healer, up to
+-- the camp's Ready HP, quietly; nothing here is a Classic mate (SQUAD_LOGIC is not loaded: R.pre takes nothing)
+do
+    local sq = assert(io.open(ROOT .. '/modules/custom/lua/squad.lua', 'rb'))
+    local squad = sq:read('*a'):gsub('\r\n', '\n')
+    sq:close()
+    local a = assert(squad:find('SQUAD_CAMPX.READY_HP = CAMP_READY_HP', 1, true))
+    local b = assert(squad:find('-- B1: the monsters fighting the party', a, true))
+    SQUAD_CAMPX, CAMP_READY_HP, CAMP_READY_MP = {}, 60, 30
+    assert(loadstring(squad:sub(a, b - 1), '=squad.lua topUp'))()
+    local function resting(e) e.getAnimation = function() return 33 end end
+    local c = {}
+
+    world() resting(sten) sten.hpp = 50
+    check(SQUAD_CAMPX.topUp(you, c, sten) == true, 'a body that rests at camp: the top-up is taken')
+    run(5)
+    check(asked()[1] and asked()[1].id <= 3 and asked()[1].target == 'Sten', '... and a healer cures it')
+    check(#said == 1 and heard('for Sten coming'), 'one answer, as for a request in chat')
+    check(SQUAD_CAMPX.topUp(you, c, sten) == false, 'not again within TOP_UP_EVERY seconds')
+
+    world() c = {} sten.hpp, you.vars.SQUAD_CAMP_READY_HP = 92, 96
+    check(SQUAD_CAMPX.topUp(you, c, sten) == true, 'Ready HP 95, Sten at 92%: asked (over the 90% of a request in chat)')
+    run(5)
+    check(asked()[1] and asked()[1].target == 'Sten', '... and cured')
+    check(SQUAD_REQ.campTopUp == nil, 'the camp\'s HP line is gone again after the top-up')
+    world() sten.hpp = 92 say('cure Sten') run(5)
+    check(#asked() == 0 and heard("Sten doesn't need cure"), 'in chat the 90% line stays')
+
+    world() c = {} you.vars.SQUAD_CAMP_READY_HP = 96 sten.hpp = 99
+    mira.spells, lina.spells = {}, {}
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(#casts == 0 and #said == 0, 'nobody can, or nothing to do: no word at all')
+
+    world() c = {} resting(you) you.hpp = 40
+    check(SQUAD_CAMPX.topUp(you, c, you) == false and #casts == 0, 'you, a real player, resting: left alone, as before')
+    you.getAnimation = function() return 0 end
+    local saved = xi.bots.bodyRequest
+    xi.bots.bodyRequest = nil
+    world() c = {}
+    check(SQUAD_CAMPX.topUp(you, c, sten) == false, 'no bodies\' request runner (older bots.lua): nothing, no error')
+    xi.bots.bodyRequest = saved
+end
+
 print = realPrint
 print(string.format('test_v2_requests: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)
