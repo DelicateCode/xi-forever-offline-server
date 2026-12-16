@@ -219,6 +219,19 @@ do
     check(xi.bots.killerOf(bot, nil) == nil, 'none around: unknown')
 end
 
+-----------------------------------
+-- 6. a mage at the back of a bot party engages (the engine runs its fight rules: nukes) and keeps its place
+-----------------------------------
+do
+    local a = hunt:find('    if back then', 1, true)
+    local b = a and hunt:find('    else', a, true)
+    local block = a and b and hunt:sub(a, b) or ''
+    check(block:find('BotAttack(id, target)', 1, true) ~= nil, 'the back line engages its target (bots_hunt.lua fightTurn)')
+    check(block:find('bot:getGambitsEnabled()', 1, true) ~= nil, '... only while the gambit engine runs it')
+    check(block:find('backLineTurn(bot, h, target)', 1, true) ~= nil and not block:find('BotFollow(id, target, MELEE_STOP)', 1, true),
+        '... and keeps its place at the back, no melee follow')
+end
+
 print = realPrint
 print(string.format('%d passed, %d failed', passed, failed))
 if failed > 0 then
