@@ -40,6 +40,9 @@ OPEN_ZONES = {
     'qufim_island', 'yuhtunga_jungle', 'yhoator_jungle', 'eastern_altepa_desert', 'western_altepa_desert', 'bibiki_bay',
     'the_sanctuary_of_zitah', 'beaucedine_glacier', 'east_ronfaure', 'west_ronfaure', 'north_gustaberg',
     'south_gustaberg', 'east_sarutabaruta', 'west_sarutabaruta', 'carpenters_landing', 'cape_teriggan', 'xarcabard',
+    # (2026-12-16, the Lv30-75 camps) the open areas of the higher levels
+    'lufaise_meadows', 'misareaux_coast', 'attohwa_chasm', 'uleguerand_range', 'valley_of_sorrows', 'wajaom_woodlands',
+    'bhaflau_thickets', 'caedarva_mire', 'mount_zhayolm',
 }
 # aggressive monsters this close to a spot are its dangers (height counted twice)
 DANGER_NEAR = 60.0

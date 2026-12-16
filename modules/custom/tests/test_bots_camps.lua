@@ -153,9 +153,12 @@ end
 
 check(all == 0, '5. all of those monsters in the zone drawn')
 
--- 6. nothing fits (a Lv70 party: no table camp above Lv31): the old zone list and finder, as before
+-- 6. nothing fits (a Lv95 party: the table ends with Lv82 monsters): the old zone list and finder, as before
+local z95, c95 = H.partyCamp(95, 6, nil, nil, { low = 95, high = 95, guard = 95, cap = 98 })
+check(z95 == 'old' and c95 == 'old camp', '6. no table camp for Lv95: the old way')
+-- (2026-12-16, camp step 6) the table holds Lv30-75 camps too
 local z70, c70 = H.partyCamp(70, 6, nil, nil, { low = 70, high = 70, guard = 70, cap = 73 })
-check(z70 == 'old' and c70 == 'old camp', '6. no table camp for Lv70: the old way')
+check(z70 ~= 'old' and c70 ~= 'old camp', '6. a Lv70 party: a table camp now', z70)
 
 -- 7. a zone is avoided (a party leaving it)
 local seen = {}
@@ -213,6 +216,14 @@ check(C.spotWeight(gus, gus.spots[1], { 11, 19, 14, 14 }, {}, {}, {}) == nil, '1
 check(C.spotWeight(gus, gus.spots[1], { 15, 21, 16, 18, 16 }, {}, {}, {}) ~= nil, '11. a Lv16-18 party, guard Lv16: allowed')
 check(C.spotWeight(gus, gus.spots[1], { 14, 18, 16, 16, 13 }, {}, {}, {}) == nil, '11. a Lv13-16 party, guard Lv16 (the 15:53 session): not there')
 check(camp('Meriphataud Mountains: Saplings and Jubjubs') == nil, '11. Meriphataud Saplings and Jubjubs left out (Lv24-27 roamers)')
+
+-- 11b. (2026-12-16) from Lv30 a party camps aggressive monsters as the era's did (C.AGGRO_FROM): Cape Teriggan's crabs
+local crabs = camp('Cape Teriggan: Robber Crabs, Velociraptors and Terror Pugils')
+local cs = crabs and crabs.spots[1]
+check(cs and cs.aggro >= 3, '11b. the crab spot is aggressive', cs and cs.aggro)
+check(cs and C.spotWeight(crabs, cs, { cs.hi - 2, cs.hi + 3, cs.hi - 3, cs.hi - 1, cs.hi - 3 }, {}, {}, {}) ~= nil,
+    '11b. a party 1-3 under the crabs camps there')
+check(C.spotWeight(gus, gus.spots[1], { 14, 18, 16, 16, 13 }, {}, {}, {}) == nil, '11b. Gusgen Skeletons still not for the Lv13-16 party')
 
 -- 12. at least 3 of the spot's monsters up now: else another spot
 local e = { camp = gus, spot = gus.spots[1], n = 1 }
