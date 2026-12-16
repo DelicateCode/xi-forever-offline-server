@@ -90,6 +90,12 @@ function C.spotWeight(camp, spot, win, others, players, time)
         return nil
     end
 
+    -- (2026-12-16) a party member fell on its way here to a monster far above it: closed to parties up to its level
+    local wb = C.wayBlocked[spot]
+    if wb and wb.untilT > os.time() and low <= wb.lvl then
+        return nil
+    end
+
     local at = { x = spot.x, z = spot.z }
     for _, c in ipairs(others) do
         if d2(c, at) <= C.SPOT_TAKEN * C.SPOT_TAKEN then
@@ -312,6 +318,16 @@ function C.onDeath(zoneId, camp, t)
     end
 end
 
+-- H.onWayBlockSpot (bots_hunt.lua H.onWayDeath): the table spot a party walked to when a member fell on the way, to a
+-- monster of `lvl`: closed to parties whose lowest is up to `lvl` until `untilT`
+C.wayBlocked = C.wayBlocked or {}
+function C.onWayBlock(zoneId, camp, lvl, untilT)
+    local spot = C.spotAt(zoneId, camp)
+    if spot then
+        C.wayBlocked[spot] = { lvl = lvl, untilT = untilT }
+    end
+end
+
 -- H.campBlocked: the camp is at a blocked table spot
 function C.isBlocked(zoneId, camp)
     local spot = C.spotAt(zoneId, camp)
@@ -325,6 +341,7 @@ function C.hook(H)
 
     H.campTableHooked = true
     H.onCampDeath = C.onDeath
+    H.onWayBlockSpot = C.onWayBlock
     H.campBlocked = C.isBlocked
     H.tableCamp = function(zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
         return C.inZone(H, zoneId, lvl, partyLvl, probe, otherCamps, near, levels)

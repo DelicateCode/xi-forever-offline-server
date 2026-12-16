@@ -1074,9 +1074,58 @@ end
 
 -- (2026-12-06, the user: "are bots dying a lot, and why?") one line per bot death, to count causes: level, job, zone, the
 -- monster and its level, alone / bot party / with a player, party size, whether the gambit engine ran it, the party's HP
+-- (2026-12-16, the 13:15 session: 17 death lines said "by ?", all White and Black Mages beaten while they stood back or
+-- walked: their own last target was nothing; Meli: "Fix 5 yes") the monster that killed it: one attacking it now (the
+-- nearest), else its last target when it is near, else the nearest monster in a fight within KILLER_NEAR yalms
+xi.bots.KILLER_NEAR = 25
+xi.bots.killerOf = function(bot, lastFoe)
+    local zone = bot:getZone()
+    local pos = bot:getPos()
+    local id = bot:getID()
+    local onIt, onItD, near, nearD
+    local okL, mobs = pcall(function()
+        return zone and zone:getMobs() or {}
+    end)
+    for _, m in ipairs(okL and mobs or {}) do
+        local ok, d, tid = pcall(function()
+            if not (m:isAlive() and m:isEngaged()) then
+                return nil
+            end
+
+            local p = m:getPos()
+            local tg = m:getTarget()
+            return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2, tg and tg:getID() or 0
+        end)
+        if ok and d and d <= xi.bots.KILLER_NEAR ^ 2 then
+            if tid == id and (not onItD or d < onItD) then
+                onIt, onItD = m, d
+            elseif not nearD or d < nearD then
+                near, nearD = m, d
+            end
+        end
+    end
+
+    if onIt then
+        return onIt
+    end
+
+    local foe = lastFoe and GetMobByID(lastFoe) or nil
+    if foe then
+        local ok, d = pcall(function()
+            local p = foe:getPos()
+            return foe:isAlive() and (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 or nil
+        end)
+        if ok and d and d <= xi.bots.KILLER_NEAR ^ 2 then
+            return foe
+        end
+    end
+
+    return near or foe
+end
+
 xi.bots.deathLine = function(bot, st)
     local ok, err = pcall(function()
-        local foe = st.lastFoe and GetMobByID(st.lastFoe) or nil
+        local foe = xi.bots.killerOf(bot, st.lastFoe)
         local party = bot:getParty() or {}
         local withPlayer, hp, n = false, 0, 0
         for _, m in pairs(party) do

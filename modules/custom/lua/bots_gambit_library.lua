@@ -31,6 +31,12 @@ L.SUB_ACTIONS = {
 }
 L.SUB_DONOR_SKIP = { WHM = { RDM = true, PLD = true } } -- (a Red Mage's or Paladin's cures are its own, not /WHM rows)
 L.FIRST = { UTSUSEMI_ICHI = true, UTSUSEMI_NI = true } -- (sub rows put at the top; the others go before the weapon skills)
+-- (2026-12-16, the 13:15 session: Black Mages in bot parties cast 68 nukes in an hour, against about 1,150 the session
+-- before on the Stock set; their library rows nuke only with "My hate below 80%", and a Black Mage that has not acted
+-- yet is on no hate list, so that never held: 6 such casts in parties, 62 by bots alone, who have hate on their monster.
+-- Meli: "Fix 1 yes") for bots, "My hate below N%" reads "the monster is not on me" (NOT_HAS_TOP_ENMITY), the same
+-- intent: it holds back once it has pulled the monster off the tank
+L.SWAP_CONDS = { HATE_LT = { 'NOT_HAS_TOP_ENMITY' } }
 
 local data = nil
 function L.data()
@@ -90,6 +96,29 @@ function L.pick(job, sub, lvl)
     end
 
     return best
+end
+
+-- a rule's conditions with L.SWAP_CONDS swapped (in place, on a copy): how many
+function L.swapConds(rule)
+    local n = 0
+    local function swap(c)
+        local to = type(c) == 'table' and L.SWAP_CONDS[c[1]]
+        if not to then
+            return c
+        end
+
+        n = n + 1
+        local out = copy(to)
+        out.orPrev = c.orPrev
+        return out
+    end
+
+    rule.cond, rule.cond2 = swap(rule.cond), swap(rule.cond2)
+    for i, c in ipairs(rule.conds or {}) do
+        rule.conds[i] = swap(c)
+    end
+
+    return n
 end
 
 local function actionName(rule)
@@ -207,6 +236,11 @@ function L.setFor(member, jobId, R, stockSet)
         end
     end
 
+    local swapped = 0
+    for _, rule in ipairs(rules) do
+        swapped = swapped + L.swapConds(rule)
+    end
+
     -- what this map server can run (as R.stockSet does)
     local set = { format = R.SET_FORMAT, version = R.VERSION, num = 0, id = 'library.' .. p.key, name = 'Library ' .. p.title,
                   job = jobName, stock = true, readonly = true, rules = {} }
@@ -220,9 +254,10 @@ function L.setFor(member, jobId, R, stockSet)
         end
     end
 
-    local words = string.format('library %s (%s)%s%s%s', p.key, tostring(L.data().source),
+    local words = string.format('library %s (%s)%s%s%s%s', p.key, tostring(L.data().source),
         added > 0 and string.format(', +%d %s rows', added, subName) or '',
         tankRows > 0 and string.format(', +%d tank rows', tankRows) or '',
+        swapped > 0 and string.format(', %d hate checks read as not on me', swapped) or '',
         left > 0 and string.format(', %d rows this server cannot run', left) or '')
     return set, words
 end

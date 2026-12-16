@@ -101,6 +101,23 @@ s = setOf('WHM', 20, 'BLM', 10)
 s.rules[1].ooc = 'changed'
 check(setOf('WHM', 20, 'BLM', 10).rules[1].ooc ~= 'changed', 'each bot gets its own copy of the rules')
 
+-- (2026-12-16) "My hate below N%" reads "the monster is not on me" for bots (L.SWAP_CONDS)
+s, words = setOf('BLM', 30, 'WHM', 15)
+local hateLeft, notOnMe = 0, 0
+for _, r in ipairs(s.rules) do
+    for _, c in ipairs(r.conds or { r.cond, r.cond2 }) do
+        if type(c) == 'table' and c[1] == 'HATE_LT' then hateLeft = hateLeft + 1 end
+        if type(c) == 'table' and c[1] == 'NOT_HAS_TOP_ENMITY' then notOnMe = notOnMe + 1 end
+    end
+end
+check(hateLeft == 0 and notOnMe >= 3, 'BLM: no hate check left, the nukes read "not on me" (' .. notOnMe .. ')')
+check(words:find('hate checks read as not on me', 1, true) ~= nil, '... said in its line: ' .. tostring(words))
+local raw
+for _, p in ipairs(data.profiles) do if p.key == 'BLM/WHM EXP 1-75' then raw = p end end
+local still = 0
+for _, r in ipairs(raw.rules) do for _, c in ipairs(r.conds or {}) do if c[1] == 'HATE_LT' then still = still + 1 end end end
+check(still >= 3, '... the library data itself is unchanged')
+
 print(string.format('%d passed, %d failed', passed, failed))
 if failed > 0 then
     os.exit(1)
