@@ -1109,6 +1109,16 @@ auto zoneIn(Bot* b) -> bool
     b->lastStep = timer::now();
     b->path.clear();
     drainPackets(b);
+
+    // (2026-12-15, Discord jamiehavok and Jaymz: "my squadmates all have ?s by their name") a bot character is new, so it
+    // carried the New Adventurer "?" for its first hours of play time; bot players and squad mates' bodies never wear it
+    if (b->online && !PChar->playerConfig.NewAdventurerOffFlg)
+    {
+        PChar->playerConfig.NewAdventurerOffFlg = true;
+        PChar->updatemask |= UPDATE_HP;
+        charutils::SavePlayerSettings(PChar);
+    }
+
     return b->online;
 }
 
