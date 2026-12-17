@@ -1224,12 +1224,17 @@ auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
         return out;
     }
 
-    const auto rset = db::preparedStmt("SELECT DISTINCT b.spellid FROM blue_spell_list b JOIN mob_skill_lists l ON l.mob_skill_id = b.mob_skill_id "
-                                       "WHERE l.skill_list_id = ?",
-                                       PMob->m_MobSkillList);
-    int index = 1;
+    // (2026-12-17) the skill lists are data/mob_skill_lists.yaml since v0.4.30, no table any more
+    const auto& skills = battleutils::GetMobSkillList(PMob->m_MobSkillList);
+    const auto  rset   = db::preparedStmt("SELECT DISTINCT mob_skill_id, spellid FROM blue_spell_list");
+    int         index  = 1;
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
+        if (std::ranges::find(skills, static_cast<xi::MobSkill>(rset->get<uint16>("mob_skill_id"))) == skills.end())
+        {
+            continue;
+        }
+
         const auto spellId = rset->get<uint16>("spellid");
         CSpell*    PSpell  = spell::GetSpell(static_cast<xi::Spell>(spellId));
         if (PSpell == nullptr)
@@ -2708,13 +2713,14 @@ class SquadModule : public CPPModule
         // The first non-passive trust of each main job becomes that job's template. Prefer a trust that
         // actually has usable weapon skills: Lhu Mhakaracca (the first BST trust) points at a skill list
         // with no rows, while Aamr has axe weapon skills, so without this a squad BST would get TP settings
-        // with no skills behind them. The subquery counts real rows because a non-zero list id can be empty.
+        // with no skills behind them. The real length is taken because a non-zero list id can be empty.
+        // (2026-12-17) from data/mob_skill_lists.yaml: the table went with v0.4.30, the query failed, and no Classic squad
+        // mate but a Summoner, Blue Mage, Corsair or Puppetmaster could be called.
         // (XI: Forever Offline, 2026-12-10) LandSandBoat dropped the spell_list table (spells come from data/spells.yaml
         // now): a trust's pool is its spell id + 5000, and the trust pools are 5896-6019 (the 122 trust spells 896-1019;
         // 6040 is the Luopan), so mob_pools alone gives the same rows the spell_list join did, before and after.
         const auto rset = db::preparedStmt("SELECT mp.poolid AS poolid, mp.mJob AS mjob, mp.name AS name, "
-                                           "mp.skill_list_id AS skill_list_id, "
-                                           "(SELECT COUNT(*) FROM mob_skill_lists msl WHERE msl.skill_list_id = mp.skill_list_id) AS skill_count "
+                                           "mp.skill_list_id AS skill_list_id "
                                            "FROM mob_pools mp WHERE mp.poolid BETWEEN 5896 AND 6039 ORDER BY mp.poolid");
 
         std::map<int, uint16> templateSkillCounts;
@@ -2724,7 +2730,7 @@ class SquadModule : public CPPModule
             const auto spellId    = rset->get<uint32>("poolid") - 5000;
             const auto job        = static_cast<int>(rset->get<uint8>("mjob"));
             const auto name       = rset->get<std::string>("name");
-            const auto skillCount = rset->get<uint16>("skill_count");
+            const auto skillCount = static_cast<uint16>(battleutils::GetMobSkillList(rset->get<uint16>("skill_list_id")).size());
 
             if (!isPassiveTemplate(name))
             {
