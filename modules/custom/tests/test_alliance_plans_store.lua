@@ -96,7 +96,7 @@ for _, line in ipairs(left) do
     check(not string.find(line, 'careful', 1, true), 'and it is not reported as left out: ' .. line)
 end
 
-check(next(plan.defaults) == nil and table.concat(plan.defaultCalls, ';', #plans.BASE + 1) == 'pt1 join engage;pt1 defend on',
+check(next(plan.defaults) == nil and table.concat(plan.defaultCalls, ';', #plans.BASE + 1) == 'pt1 join defend',
     '(2026-12-16) party defaults of plan format 1: rows of the Defaults for that party (follow 3 is no value): ' .. table.concat(plan.defaultCalls, ';'))
 check(#plan.macros == 2 and #plan.macros[2] == 120 and plan.cautions[1] == 'wyrm', 'macro lines and cautions are lines of text, cut to size')
 check(plan.code == nil and plan.extra.kept == 1, 'your own saved plan keeps plain fields a newer version added, never a function')

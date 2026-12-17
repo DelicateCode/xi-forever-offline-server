@@ -50,8 +50,8 @@ local okAssist, whyAssist = pcall(function()
     local kept = plans.saved(plans.readStore(), 4, 'assisted')
     check(kept ~= nil and kept.plan.defaults[2] == nil and #kept.plan.defaultCalls == #plans.BASE, 'plan save: no Assist taken from the moment, the Defaults as they are')
     local old = plans.clean({ defaults = { [2] = { assist = 0, engage = 1 }, [3] = { assist = 1 } } }, true)
-    check(old.defaultCalls[1] == 'follow' and old.defaultCalls[7] == 'pt2 assist off' and old.defaultCalls[8] == 'pt2 join engage' and
-        #old.defaultCalls == 8 and next(old.defaults) == nil, 'a plan saved with pt2 Assist off: a Defaults row "pt2 assist off" (and its engage a row), the old value dropped: ' ..
+    check(old.defaultCalls[1] == 'follow' and old.defaultCalls[7] == 'pt2 join order' and
+        #old.defaultCalls == 7 and next(old.defaults) == nil, 'a plan saved with pt2 Assist off: a Defaults row "pt2 join order" (its engage said nothing then), the old value dropped: ' ..
         table.concat(old.defaultCalls, ';'))
     A.partyAssist = nil
     T.disk[plans.PATH] = nil -- (the store as it was: the cases below start with no saved plan)
@@ -604,7 +604,7 @@ do
     check(T.said(player, '^squadpanel:alin|%-|gone rest off') == nil, 'alin: not for a member that is not out')
     c.orders = nil
     check(T.said(player, '^squadpanel:alin|wabu tactic air off|tactic air|wabu|tactic$') ~= nil, 'alin: a tactic')
-    check(T.said(player, '^squadpanel:alin|pt1 stop|attack Wyvern Add|pt1|attack$') ~= nil, '(2026-12-14) alin: an attack order from party chat, ended by stop')
+    check(T.said(player, '^squadpanel:alin|%-|attack Wyvern Add|pt1|attack$') ~= nil, '(2026-12-14) alin: an attack order from party chat (2026-12-17: its x ends it, with no stop)')
     check(T.said(player, '^squadpanel:alkd|ledge:50:NE,wall:0:here$') ~= nil, 'alkd: the marks here with yalms and direction')
     -- (2026-12-14) the careful setting is gone: no alcf line, also with a careful table left in the plan in use
     check(T.said(player, '^squadpanel:alcf|') == nil, 'no alcf line')

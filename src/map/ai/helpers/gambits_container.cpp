@@ -5499,7 +5499,7 @@ auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> b
     camp.z            = decode(POwner->GetLocalVar("SQUAD_CAMP_Z"));
     // (2026-12-12, Discord blitz) a character the engine runs: the player's Fight radius (bots.lua, every think). A Trust: 20.
     const uint32 own   = POwner->GetLocalVar("SQUAD_CAMP_FIGHT");
-    const float  reach = (own >= 5 && own <= 20) ? static_cast<float>(own) : 20.0f;
+    const float  reach = (own >= 5 && own <= 60) ? static_cast<float>(own) : 20.0f; // (2026-12-17: 60, the Engage distance of a plan)
     return distance(camp, PEntity->loc.p, true) <= reach + PEntity->modelHitboxSize;
 }
 

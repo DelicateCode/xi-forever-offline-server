@@ -28,7 +28,7 @@
 -- its SQUAD_ROLE through squad_jobs.lua J.setRole, as the Gambits editor does, and a party role nobody was named for is
 -- read from SQUAD_ROLE or the main job, so the White Mages are healers and the Paladins tanks with nothing set.
 -- (2026-12-14) Single party, deliberate exception: "attack <t>" in party chat holds until the monster dies, "stop", a
--- new "attack", "follow", "stay", "reset all", or the player engaging another monster with Defend the party on (bots.lua
+-- new "attack", "follow", "stay", "reset all", or, without plans, the player engaging another monster with Defend the party on (bots.lua
 -- xi.bots.memberOrder). Before, the members answered "on it" and dropped the target the next turn. It shows in
 -- !squad status and as an "in force" chip on the panel.
 -- (2026-12-14, the owner: an alliance works with no setup) The sleepers, stunners and raisers nobody was named for are
@@ -2200,7 +2200,7 @@ function A.reset(controller, members, actions)
         -- all" also calls them back)
         local state = (mode ~= 'tactics' and xi.bots and type(xi.bots.state) == 'function') and xi.bots.state(id) or nil
         if state then
-            state.order, state.stopped, state.backFoe = nil, nil, nil
+            state.order, state.stopped = nil, nil
             member:setLocalVar('SQUAD_ORDER_TARGET', 0)
             if mode == 'all' then
                 state.mode = 'follow'
@@ -2708,7 +2708,7 @@ function A.tickRecord(controller, c, t)
     end
 
     -- (2026-12-17, review) the primary target an attack for everyone set (alliance_calls.lua C.attackPrimary, c.attackKill)
-    -- ends with that attack, however it ends: stop, follow, the player engaging another monster, a change of area, the
+    -- ends with that attack, however it ends: stop, follow, a change of area, the
     -- order no longer carried out ... It ends once no member carries an attack order on it any more (bots.lua st.order).
     -- One the player set himself ("kill", "primary") is never marked so, and stays
     if c.attackKill ~= nil then

@@ -2267,6 +2267,12 @@ function SQUAD_CAMPX.fightReady()
 end
 
 function SQUAD_CAMPX.fightRadius(player)
+    -- (2026-12-17) with plans: the Engage distance of the Defaults for everyone
+    local plans = xi.squad.plansOn(player) and rawget(rawget(xi, 'alliance') or {}, 'plans') or nil
+    if type(plans) == 'table' and type(plans.engageDistance) == 'function' then
+        return plans.engageDistance(player)
+    end
+
     local own = player:getCharVar('SQUAD_CAMP_FIGHT')
     return (own >= 5 and own <= 20) and own or 20
 end
@@ -6475,9 +6481,8 @@ xi.squad.attackOrder = function(player, stop)
     player:setLocalVar('SQUAD_ATTACK_TARGET', mob:getTargID())
     player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
     player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
-    if xi.squad.plansOn(player) and xi.bots and type(xi.bots.orderedWhileOn) == 'function' then
+    if xi.squad.plansOn(player) then
         player:setLocalVar('SQUAD_ATTACK_BY_CAMP', 0)
-        player:setLocalVar('ORDER_WHILE_ON', xi.bots.orderedWhileOn(player, mob))
     end
 
     for _, mate in ipairs(mates) do
@@ -9109,6 +9114,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local n = tonumber(arg2 or '')
             if not SQUAD_CAMPX.fightReady() then
                 say(player, 'Fight radius needs the updated map server.')
+            elseif xi.squad.plansOn(player) then
+                -- (2026-12-17) with plans this is the row Engage distance of the Defaults: one number
+                if n == nil then
+                    say(player, string.format('Engage distance is %d yalms (Plan > Defaults). !squad camp fight <5-60> changes that row.', SQUAD_CAMPX.fightRadius(player)))
+                elseif n >= 5 and n <= 60 then
+                    xi.alliance.plans.setRow(player, '', 'engagedist', string.format('engagedist %d', math.floor(n)))
+                    SQUAD_CAMPX.push(player, true)
+                else
+                    say(player, 'Engage distance is 5 to 60 yalms.')
+                end
             elseif n and n >= 5 and n <= 20 then
                 player:setCharVar('SQUAD_CAMP_FIGHT', math.floor(n))
                 say(player, string.format('At camp your mates now fight a monster within %d yalms of the camp spot.', math.floor(n)))
@@ -13392,15 +13407,10 @@ xi.squad.campInfo = function(player)
     -- (2026-12-12, Discord blitz) how far from the camp spot the characters fight: your Fight radius. A monster the puller
     -- brought that stops short of it (it shoots or casts) is fought anyway after HOME_GRACE seconds, or nobody would.
     c.fight = SQUAD_CAMPX.fightRadius(player)
-    -- (2026-12-17, plans) for that monster alone (c.short, bots.lua campTarget): the radius the menu shows stays the radius for
-    -- everything else. It was 20 for every monster in any fight that lasted 8 seconds after a pull
-    c.short = nil
-    if c.homeAt ~= nil and os.time() - c.homeAt >= SQUAD_CAMPX.HOME_GRACE then
-        if xi.squad.plansOn(player) then
-            c.short = c.targetEnt ~= nil and c.targetEnt:getID() or nil
-        else
-            c.fight = 20
-        end
+    -- (2026-12-17) not with plans: there Engage distance is the one number, and a monster that shoots at a member within it is
+    -- fought at once (bots.lua xi.bots.planTarget)
+    if c.homeAt ~= nil and os.time() - c.homeAt >= SQUAD_CAMPX.HOME_GRACE and not xi.squad.plansOn(player) then
+        c.fight = 20
     end
 
     return c

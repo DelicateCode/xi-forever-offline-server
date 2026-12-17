@@ -163,7 +163,7 @@ local function mate(id, name, slot, charId, charName, owner)
             seen = os.time(), on = 'x', mn = name, lk = 257 }
     end
 end
-local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest on', 'restfight off' }
+local BASE = { 'follow', 'join defend', 'engagedist 20', 'getup now', 'rest on', 'restfight off' }
 -- a plan that names `who` in every place a plan has, beside Koten and Paku
 local function planOf(who, name)
     local rows = {}

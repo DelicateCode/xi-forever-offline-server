@@ -78,7 +78,7 @@ check(share.slots[3][3].need == 'healer' and share.slots[3][3].job == nil, 'an o
 check(share.careful == nil, '(2026-12-14) an old careful field is not shared')
 check(share.zones[7].marks.wall.x == 10.25 and share.zones[7].routes.loop[1] == 'ledge' and share.zones[7].layouts.air[3] == 'ledge'
     and share.watchlists.stun[2] == 'horrid roar' and share.tactics.air ~= nil and share.partyNames[2] == 'north'
-    and table.concat(share.defaultCalls, ';'):find('pt2 join engage', 1, true) ~= nil and share.macros[2] == '/p tactic air',
+    and table.concat(share.defaultCalls, ';'):find('pt2 join defend', 1, true) ~= nil and share.macros[2] == '/p tactic air',
     'marks, routes, layouts, watchlists, tactics, party values (2026-12-16: a Defaults row) and macros travel')
 check(plan.lineup[2][1] == 'koten' and plan.roles.tanks[1] == 'koten', 'sharing does not change the plan itself')
 

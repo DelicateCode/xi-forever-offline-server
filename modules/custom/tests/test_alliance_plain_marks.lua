@@ -48,7 +48,7 @@ A.register(me, koten, 2)
 A.register(me, paku, 2)
 A.setFormed(me)
 
-local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest 100', 'restfight off' }
+local BASE = { 'follow', 'join defend', 'engagedist 20', 'getup now', 'rest 100', 'restfight off' }
 local function defaults(own)
     local list = {}
     for _, row in ipairs(BASE) do

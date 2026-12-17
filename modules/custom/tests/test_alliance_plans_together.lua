@@ -1030,7 +1030,7 @@ local p = A.plan(me)
 check(p.general == true and p.name == 'general' and stored('general') ~= nil, 'the first plan command makes General and keeps it')
 local pt1 = table.concat(p.lineup[1], ',')
 check(pt1 == 'oriel,mira,koten,kelin' or (#p.lineup[1] == 4 and pt1:find('kelin', 1, true) ~= nil), 'General: the members out are party 1 (' .. pt1 .. ')')
-check(table.concat(p.defaultCalls, ';', 1, 6) == 'follow close;join first;defend off;getup now;rest off;restfight off',
+check(table.concat(p.defaultCalls, ';', 1, 6) == 'follow close;join me;engagedist 20;getup now;rest off;restfight off',
     'General\'s six base rows are the player\'s own settings: ' .. table.concat(p.defaultCalls, ';'))
 local so = slotOf(p, 'oriel')
 check(so ~= nil and so.job == 'PLD' and so.s and so.s.PLD and so.s.PLD.range == 1, 'Oriel\'s slot: PLD, its Range melee')
@@ -1044,8 +1044,8 @@ for k, v in pairs(before) do
 end
 
 check(same, 'nothing the player had set changed (the char vars are as before)')
-check(value(oriel, 'followdist') == 1 and value(mira, 'engage') == 2 and value(koten, 'defend') == 'off' and value(oriel, 'getup') == 'now' and
-    value(kelin, 'rest') == 0, 'what the readers get is what the player had: follow close, after the first hit, defend off, up at once, no rest')
+check(value(oriel, 'followdist') == 1 and value(mira, 'engage') == 1 and value(koten, 'defend') == 'off' and value(oriel, 'getup') == 'now' and
+    value(kelin, 'rest') == 0, 'what the readers get is what the player had: follow close, with me only, up at once, no rest')
 check(R.choice(me, mira, miraRow.id, xi.job.WHM).num == 3, 'Mira still runs Heals')
 check(not A.assists or A.assists(mira, me) ~= false, 'they join fights by themselves, as before')
 
