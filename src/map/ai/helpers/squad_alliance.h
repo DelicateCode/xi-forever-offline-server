@@ -39,6 +39,10 @@ inline constexpr const char* VarParty   = "ALLY_PARTY";   // 1-3, its party in t
 inline constexpr const char* VarGates   = "ALLY_GATES";   // Gate bits: the hold calls and kiting
 inline constexpr const char* VarLift    = "ALLY_LIFT";    // the id of the monster an attack order lifts its holds for (LiftedGates)
 inline constexpr const char* VarTank    = "ALLY_TANK";    // 1 = main tank, 2 and up = off tanks in turn order
+// (2026-12-17) on the player: who is the active tank of the monster he fights, when that is not told by the order above: himself with
+// the role Tank, or the member that took it from him. Written by modules/custom/lua/alliance_stand.lua alone (ActiveTankOf)
+inline constexpr const char* VarActiveMob  = "ALLY_TANK_MOB"; // the id of that monster, 0 = the order tells it
+inline constexpr const char* VarActiveTank = "ALLY_TANK_ID";  // the id of that tank
 inline constexpr const char* VarSupport = "ALLY_SUPPORT"; // the party its default-scope rules serve first
 inline constexpr const char* VarBurst   = "ALLY_MB";      // the only element it may magic burst with
 inline constexpr const char* VarKill    = "ALLY_KILL";    // the id of the kill target
@@ -276,6 +280,45 @@ constexpr auto MeansMainTank(const uint32_t mainPlace, const uint32_t place, con
     }
 
     return place == mainPlace;
+}
+
+// (2026-12-17, the owner: the player may tank himself) the active tank of this enemy as a player's two vars say it, 0 = they say nothing
+// about it and the order counts. enemy 0: the member fights nothing now, so the player's monster is meant
+constexpr auto ActiveTankOf(const uint32_t enemy, const uint32_t activeMob, const uint32_t activeTank) -> uint32_t
+{
+    if (activeMob == 0 || (enemy != 0 && enemy != activeMob))
+    {
+        return 0;
+    }
+
+    return activeTank;
+}
+
+// is this character the main tank, with an active tank told (ActiveTankOf) or by the order?
+constexpr auto IsTheMainTank(const uint32_t activeTank, const uint32_t id, const uint32_t mainPlace, const uint32_t place, const bool roleTank) -> bool
+{
+    if (activeTank != 0)
+    {
+        return id == activeTank;
+    }
+
+    return MeansMainTank(mainPlace, place, roleTank);
+}
+
+// ... or one of the other tanks: every member of the tanks order but the main tank, also one before it that is weakened after a Raise
+constexpr auto IsOffTank(const uint32_t activeTank, const uint32_t id, const uint32_t mainPlace, const uint32_t place) -> bool
+{
+    if (place == 0)
+    {
+        return false;
+    }
+
+    if (activeTank != 0)
+    {
+        return id != activeTank;
+    }
+
+    return mainPlace != 0 && place != mainPlace;
 }
 
 // (2026-12-14, the owner: "only nuke when under 80% of the tank's enmity", the player decides) the condition HATE_LT_TANK, "my

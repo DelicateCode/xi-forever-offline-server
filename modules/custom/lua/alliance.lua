@@ -2743,6 +2743,7 @@ function A.tickRecord(controller, c, t)
     local stand = rawget(A, 'stand')
     if type(stand) == 'table' and type(stand.swapTick) == 'function' then
         stand.swapTick(controller) -- (2026-12-17: the new tank of a swap is there, or took too long)
+        stand.publish(controller)
     end
 
     local kept = {}

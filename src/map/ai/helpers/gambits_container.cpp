@@ -1697,7 +1697,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             // XI: Forever Offline (alliances, 2026-12-13): from the tanks role (ALLY_TANK on the members: the lowest place
             // alive is the main tank, the others are off tanks in their order). With no tanks role: Main tank = the members
             // with the party role Tank, Off tank = nobody.
-            const uint32 mainPlace = MainTankPlace();
+            // (2026-12-17) on the monster the player holds himself with the role Tank, he is the Main tank, and they are all off tanks
+            const uint32 mainPlace  = MainTankPlace();
+            const uint32 activeTank = ActiveTank(POwner->GetBattleTarget());
             forMembers([&](CBattleEntity* PMember)
                        {
                            if (!isValidMember(target, PMember))
@@ -1710,11 +1712,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                            {
                                if (targetType == G_TARGET::OFF_TANK)
                                {
-                                   // (every other tank: also one before the main tank that is weakened after a Raise)
-                                   return mainPlace != 0 && place != 0 && place != mainPlace;
+                                   return al::IsOffTank(activeTank, PMember->id, mainPlace, place);
                                }
 
-                               return IsMainTank(PMember, mainPlace);
+                               return IsMainTank(PMember, mainPlace, activeTank);
                            }();
                            if (wanted)
                            {
@@ -3792,7 +3793,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
 
                 if (predicate.condition == G_CONDITION::MAIN_TANK_NOT_ON)
                 {
-                    const auto tanks = ActingMainTanks();
+                    const auto tanks = ActingMainTanks(PEnemy);
                     const bool mine  = std::ranges::find(tanks, static_cast<const CBattleEntity*>(POwner)) != tanks.end();
                     predicateResults.push_back(mine || std::ranges::none_of(tanks, [PEnemy](const CBattleEntity* PTank)
                                                                             {
@@ -3828,7 +3829,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 else if (predicate.condition == G_CONDITION::HATE_LT_TANK)
                 {
                     // XI: Forever Offline (alliances, 2026-12-14) against the tank's enmity on that monster (HateBelowTank)
-                    const auto tanks = ActingMainTanks();
+                    const auto tanks = ActingMainTanks(PEnemy);
                     int64      mine  = 0;
                     int64      high  = 0;
                     int64      tank  = 0;
@@ -6873,21 +6874,66 @@ auto CGambitsContainer::MainTankPlace() const -> uint32
 }
 
 // Whom the target MAIN_TANK means: with a tanks role (ALLY_TANK), the member at the main tank's place (MainTankPlace: the lowest
-// place that stands); with none, the members with the party role Tank. The condition HATE_LT_TANK asks the same.
-auto CGambitsContainer::IsMainTank(const CBattleEntity* PMember, const uint32 mainPlace) const -> bool
+// place that stands); with none, the members with the party role Tank. The condition HATE_LT_TANK asks the same. activeTank: ActiveTank
+auto CGambitsContainer::IsMainTank(const CBattleEntity* PMember, const uint32 mainPlace, const uint32 activeTank) const -> bool
 {
-    return squad::alliance::MeansMainTank(mainPlace, PMember->GetLocalVar(squad::alliance::VarTank), InRole(PMember, squad::partyrole::Tank));
+    return squad::alliance::IsTheMainTank(activeTank, PMember->id, mainPlace, PMember->GetLocalVar(squad::alliance::VarTank),
+                                          InRole(PMember, squad::partyrole::Tank));
+}
+
+// (2026-12-17, the owner: the player may tank himself) the active tank of this enemy as alliance_stand.lua told it on a player of the
+// alliance (S.publish: the one place that decides it); 0 = it told nothing, or that one is down or away, and the order counts.
+// Only for a member of a player who uses plans
+auto CGambitsContainer::ActiveTank(const CBattleEntity* PEnemy) const -> uint32
+{
+    namespace al = squad::alliance;
+    if (!UsesPlans(POwner))
+    {
+        return 0;
+    }
+
+    uint32 enemy = 0;
+    if (PEnemy != nullptr)
+    {
+        enemy = PEnemy->id;
+    }
+
+    uint32 active = 0;
+    ForOwnAlliance([&](CBattleEntity* PMember)
+                   {
+                       if (PMember != nullptr && active == 0)
+                       {
+                           active = al::ActiveTankOf(enemy, PMember->GetLocalVar(al::VarActiveMob), PMember->GetLocalVar(al::VarActiveTank));
+                       }
+                   });
+    if (active == 0)
+    {
+        return 0;
+    }
+
+    bool stands = false;
+    ForOwnAlliance([&](CBattleEntity* PMember)
+                   {
+                       stands = stands || (PMember != nullptr && PMember->id == active && PMember->isAlive() && PMember->loc.zone == POwner->loc.zone);
+                   });
+    if (!stands)
+    {
+        return 0;
+    }
+
+    return active;
 }
 
 // HATE_LT_TANK: the members the target MAIN_TANK would mean now, alive and in this zone, looked for in the whole alliance (a rule's
 // scope does not limit it: the tank may stand in another party; in a plain party that is the party)
-auto CGambitsContainer::ActingMainTanks() const -> std::vector<const CBattleEntity*>
+auto CGambitsContainer::ActingMainTanks(const CBattleEntity* PEnemy) const -> std::vector<const CBattleEntity*>
 {
-    const uint32                      mainPlace = MainTankPlace();
+    const uint32                      mainPlace  = MainTankPlace();
+    const uint32                      activeTank = ActiveTank(PEnemy);
     std::vector<const CBattleEntity*> out;
     ForOwnAlliance([&](CBattleEntity* PMember)
                    {
-                       if (PMember == nullptr || !PMember->isAlive() || PMember->loc.zone != POwner->loc.zone || !IsMainTank(PMember, mainPlace) ||
+                       if (PMember == nullptr || !PMember->isAlive() || PMember->loc.zone != POwner->loc.zone || !IsMainTank(PMember, mainPlace, activeTank) ||
                            std::ranges::find(out, PMember) != out.end())
                        {
                            return;

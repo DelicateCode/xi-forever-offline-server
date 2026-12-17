@@ -203,6 +203,47 @@ TEST_CASE("alliance: who the main tank is, for MAIN_TANK and HATE_LT_TANK (2026-
     CHECK_FALSE(MeansMainTank(0, 0, false));
 }
 
+TEST_CASE("alliance: the player tanks himself (2026-12-17)", "[squad][alliance]")
+{
+    using namespace squad::alliance;
+    constexpr uint32_t Player = 1;
+    constexpr uint32_t First  = 21000001; // place 1 of the tanks order
+    constexpr uint32_t Second = 21000002; // place 2
+    constexpr uint32_t Dragon = 17000001;
+    constexpr uint32_t Wyrm   = 17000002;
+
+    // he holds the dragon with the role Tank: told for that monster alone, and for a member that fights nothing now
+    CHECK(ActiveTankOf(Dragon, Dragon, Player) == Player);
+    CHECK(ActiveTankOf(0, Dragon, Player) == Player);
+    CHECK(ActiveTankOf(Wyrm, Dragon, Player) == 0);
+    // nothing told (no role Tank, no plans, he fights nothing): the order
+    CHECK(ActiveTankOf(Dragon, 0, 0) == 0);
+    CHECK(ActiveTankOf(0, 0, 0) == 0);
+
+    // the dragon: he is the main tank, nobody of the order is, and they are all off tanks
+    CHECK(IsTheMainTank(Player, Player, 1, 0, false));
+    CHECK_FALSE(IsTheMainTank(Player, First, 1, 1, true));
+    CHECK_FALSE(IsTheMainTank(Player, Second, 1, 2, true));
+    CHECK(IsOffTank(Player, First, 1, 1));
+    CHECK(IsOffTank(Player, Second, 1, 2));
+    CHECK_FALSE(IsOffTank(Player, Player, 1, 0));
+    CHECK_FALSE(IsOffTank(Player, 21000003, 1, 0)); // (no tank at all)
+
+    // the second of the order took it from him: the first leaves it to that one
+    CHECK(IsTheMainTank(Second, Second, 1, 2, true));
+    CHECK_FALSE(IsTheMainTank(Second, First, 1, 1, true));
+    CHECK(IsOffTank(Second, First, 1, 1));
+
+    // nothing told: exactly as before
+    CHECK(IsTheMainTank(0, First, 1, 1, false));
+    CHECK_FALSE(IsTheMainTank(0, Player, 1, 0, true));
+    CHECK(IsTheMainTank(0, Player, 0, 0, true)); // (no tanks order: whoever has the role)
+    CHECK(IsOffTank(0, Second, 1, 2));
+    CHECK(IsOffTank(0, First, 2, 1)); // (weakened after a Raise)
+    CHECK_FALSE(IsOffTank(0, First, 1, 1));
+    CHECK_FALSE(IsOffTank(0, First, 0, 0));
+}
+
 TEST_CASE("alliance: my hate below N% of the tank's (HATE_LT_TANK, 2026-12-14)", "[squad][alliance]")
 {
     using namespace squad::alliance;

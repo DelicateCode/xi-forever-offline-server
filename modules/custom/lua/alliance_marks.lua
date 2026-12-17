@@ -1618,6 +1618,12 @@ M.stackAnchor = function(bot, leader)
     end
 
     local tank = type(xi.alliance.mainTank) == 'function' and xi.alliance.mainTank(leader) or nil
+    -- (2026-12-17) with plans the player himself while he tanks
+    local stand = rawget(xi.alliance, 'stand')
+    if stand ~= nil and xi.bots.planned(bot, leader) and stand.byPlayer(leader) then
+        tank = leader
+    end
+
     local first, melee = nil, nil
     local here = tank ~= nil and tank:isAlive() and tank:getZoneID() == bot:getZoneID()
     local anchor = here and tank or nil

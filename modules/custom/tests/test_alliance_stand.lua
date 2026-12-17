@@ -535,6 +535,41 @@ for role, text in pairs({ [1] = 'I have the role Tank', [2] = 'no role Tank, but
     check(select(1, stand.byPlayer(me)) and moved() == 0, text .. ': it looks at Koten and Mira for two seconds each: I still tank, nobody walks')
 end
 
+-- what the rules of the members are told: for the monster I fight, who its tank is (0: the Tanks order says it)
+local function toldTo(text, mob, tank)
+    check(me:getLocalVar('ALLY_TANK_MOB') == mob and me:getLocalVar('ALLY_TANK_ID') == tank, string.format('told to the rules, %s: %d %d', text, me:getLocalVar('ALLY_TANK_MOB'), me:getLocalVar('ALLY_TANK_ID')))
+end
+
+iTank(1)
+run(6)
+toldTo('I tank with the role Tank', dragon.id, me.id)
+A.setCall(me, { mira }, 'stack', true)
+run(15)
+check(far(mira, me) <= 2.5, '"Gather on the tank" gathers on me')
+A.clearCall(me, { mira }, 'stack')
+A.swap(me)
+run(1)
+toldTo('a swap, Koten on his way: still me', dragon.id, me.id)
+run(10)
+toldTo('after the swap: the order, so Koten', 0, 0)
+iTank(1)
+run(6)
+dragon.target = oriel
+run(6)
+toldTo('the second tank took it and holds it', dragon.id, oriel.id)
+me.alive, me.engaged = false, false
+run(1)
+toldTo('I fell: the order', 0, 0)
+iTank(2)
+run(6)
+toldTo('without the role Tank', 0, 0)
+iTank(1)
+run(6)
+plans = false
+run(1)
+toldTo('plans switched off', 0, 0)
+plans = true
+
 -- a swap
 iTank(1)
 run(40)

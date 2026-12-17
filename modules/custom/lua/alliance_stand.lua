@@ -108,6 +108,7 @@ S.byPlayer = function(leader)
 
     local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
     local ticked = okJ and type(J) == 'table' and type(J.inRole) == 'function' and J.inRole(leader, A.PARTY_ROLES.tanks)
+    h.ticked = ticked
     local long = now - h.since >= S.HELD
     local byTank = on ~= id and hated ~= nil and A.hasRole(hated, 'tanks')
     if byTank and long then
@@ -149,7 +150,37 @@ S.now = function(leader)
     local main = A.mainTank(leader)
     kept = { at = now, mob = mob, main = main ~= nil and main:getID() or 0, tank = (not player and tank ~= nil) and tank:getID() or 0, back = {} }
     S.seconds[id] = kept
+    -- (2026-12-17, the owner) the same for the rules of the members (gambits_container.cpp ActiveTank reads these two: the target Main tank, "My
+    -- hate below N% of the tank's", "The main tank is not on this monster"), told when the order of the tanks does not say it: the
+    -- player himself when he has the role Tank, or the member that took the monster from him. Without the role Tank his tanks
+    -- go on taking it off him
+    local told = 0
+    if player then
+        told = S.held[id].ticked and id or 0
+    elseif member ~= nil and kept.tank == member then
+        told = member
+    end
+
+    S.tellEngine(leader, told ~= 0 and mob or 0, told)
     return kept
+end
+
+S.tellEngine = function(leader, mob, tank)
+    for var, value in pairs({ ALLY_TANK_MOB = mob, ALLY_TANK_ID = tank }) do
+        if leader:getLocalVar(var) ~= value then
+            leader:setLocalVar(var, value)
+        end
+    end
+end
+
+-- once a second (alliance.lua A.tickRecord), also between the members' turns: the engine is told, or told nothing without plans
+S.publish = function(controller)
+    local one = (A.all(controller) or {})[1]
+    if one ~= nil and xi.bots.planned(one, controller) then
+        S.now(controller)
+    else
+        S.tellEngine(controller, 0, 0)
+    end
 end
 
 -- -> 'tank', 'melee' or 'back', on this monster. back: its Range is not Melee (bots_party.lua P.stayBack)

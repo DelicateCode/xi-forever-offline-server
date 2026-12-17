@@ -98,7 +98,7 @@ check(has(gs, 'R.ALLY_HATE_NAMES[name] and not (withAllyHate and R.allyHateReady
       'gambits_squad.lua: HATE_LT_TANK is offered only with cap allyhate1, to an editor asking "...abt"')
 check(has(readAll(SERVER .. '/modules/custom/cpp/squad.cpp'), '"SquadAllianceHateTankEngine"'), 'squad.cpp registers SquadAllianceHateTankEngine')
 check(has(gc, 'case G_CONDITION::HATE_LT_TANK:') and has(gc, 'squad::alliance::HateBelowTank(selfIsTank, !tanks.empty(), mine, tank, high,') and
-      has(gc, 'return IsMainTank(PMember, mainPlace);') and has(gc, '!IsMainTank(PMember, mainPlace)'),
+      has(gc, 'return IsMainTank(PMember, mainPlace, activeTank);') and has(gc, '!IsMainTank(PMember, mainPlace, activeTank)'),
       'HATE_LT_TANK: HateBelowTank, with the tank the target MAIN_TANK means (one IsMainTank for both)')
 check(has(gc, 'case G_CONDITION::NOT_FOUGHT:') and has(gc, 'squad::alliance::NotFought(SomebodyFights(triggerTarget), KillTarget(ReadAlly()) == triggerTarget)'),
       'NOT_FOUGHT is SomebodyFights (a monster somebody attacks is never slept) and not the kill target')
@@ -118,6 +118,12 @@ check(not has(gc, 'SleepDuty') and not has(gh, 'SleepDuty') and not has(gc, 'Get
 -- (2026-12-17, the owner) "the main tank is not on this monster" is a condition the player sees; the hidden block is gone with plans
 check(has(gc, 'al::SwitchedOn() && !UsesPlans(POwner) && gambit.category == al::Category::Hate') and has(gc, 'case G_CONDITION::MAIN_TANK_NOT_ON:') and
       has(gc, 'mine || std::ranges::none_of(tanks,'), 'a hate rule waits for its own conditions alone, and the condition asks whom the target Main tank means')
+-- (2026-12-17, the owner) the player as the active tank: one source, alliance_stand.lua; the engine reads it for a player with plans
+local _, asks = gc:gsub('ActingMainTanks%(PEnemy%)', '')
+check(asks == 2 and has(gc, 'ActiveTank(POwner->GetBattleTarget())') and has(gc, 'al::IsOffTank(activeTank, PMember->id, mainPlace, place)') and
+      has(gc, 'if (!UsesPlans(POwner))\n    {\n        return 0;\n    }\n\n    uint32 enemy = 0;'), 'both conditions and the targets Main tank and Off tank ask who the active tank of that monster is')
+check(has(ah, '"ALLY_TANK_MOB"') and has(ah, '"ALLY_TANK_ID"') and has(readAll(SERVER .. '/modules/custom/lua/alliance_stand.lua'), 'ALLY_TANK_MOB = mob, ALLY_TANK_ID = tank'),
+      'the two sides name the same values')
 check(has(readAll(SERVER .. '/modules/custom/cpp/squad.cpp'), '"SquadMainTankNotOnEngine"'), 'squad.cpp registers SquadMainTankNotOnEngine')
 -- (2026-12-17, audit 46) a sleep row ticked "Also out of combat" needs no tactic
 check(has(gc, '(gambit.tactics_in != 0 || squad::alliance::SwitchedOn())'), 'the Stock sleep rows run for a sleeper that stands back')
