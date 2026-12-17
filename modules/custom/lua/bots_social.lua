@@ -10,10 +10,12 @@
 --   * back on its feet after dying: a /sigh
 --   * out of town, you walk past a bot that is not busy: now and then a /wave (each of you once in half an hour)
 --   * in town, two bots standing near each other trade a couple of emotes, turned to each other
---   * your New squadmates, while you stand still out of a fight: a calm emote now and then (!squad idle off stops it)
+--   * with you, while you stand still out of a fight: a calm emote now and then, for whom the party wants one
+--     (xi.v2.party.idleEmote; for the squad !squad idle off stops it)
 -- Every bot waits GAP seconds between two emotes, so nobody spams. Nothing here moves a bot, changes its target or
 -- its party, or touches how it fights. Switch: !extras bot_social off.
 -----------------------------------
+require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
 local S = {}
 
 local GAP          = 20   -- seconds between two emotes of the same bot
@@ -41,8 +43,6 @@ local ANSWERS =
     DOUBT = { 'YES', 'NO', 'LAUGH' },
     JOY   = { 'CLAP', 'CHEER', 'JOY' },
 }
-
-local IDLE = { 'BOW', 'WAVE', 'JOY', 'STAGGER', 'SIGH', 'THINK', 'HURRAY' } -- (the calm ones of squad.lua SQUAD_IDLEFUN.EMOTES)
 
 local state = nil -- bots.lua's own table: [bot id] = st
 
@@ -154,63 +154,6 @@ local function realMember(bot)
     return nil
 end
 
--- The squad option Idle (!squad idle, squad.lua SQUAD_IDLEFUN) for a New squadmate: out of a fight, once its owner has stood
--- still a while, one emote for the whole squad every EMOTE_GAP seconds. When the next one is due is kept on the owner, in the
--- same variables as for Classic squadmates, so a mixed squad does not emote twice as often.
-local function idleTick(bot, st)
-    local idle = rawget(_G, 'SQUAD_IDLEFUN')
-    local recruits = xi.recruits
-    local id = bot:getID()
-    if idle == nil or recruits == nil or recruits.mateOf == nil or recruits.mateOf(id) == nil then
-        return
-    end
-
-    local owner = GetPlayerByID(recruits.ownerOf(id) or 0)
-    if
-        owner == nil or
-        not owner:isAlive() or
-        owner:getZoneID() ~= bot:getZoneID() or
-        not idle.on(owner) or
-        not SQUAD_IDLEREST.playerStill(owner, now())
-    then
-        return
-    end
-
-    local inParty = false
-    for _, member in pairs(bot:getParty() or {}) do
-        inParty = inParty or member:getID() == owner:getID()
-        if member:isEngaged() then
-            return
-        end
-    end
-
-    if not inParty or SQUAD_F18.partyFighting(owner) then
-        return
-    end
-
-    local t = now()
-    local stillAt = owner:getLocalVar('SQUAD_STILL_AT')
-    if owner:getLocalVar('SQUAD_IDLE_EMOTE_FOR') ~= stillAt then
-        owner:setLocalVar('SQUAD_IDLE_EMOTE_FOR', stillAt)
-        owner:setLocalVar('SQUAD_IDLE_EMOTE_AT', stillAt + idle.EMOTE_AFTER + rnd(0, 15))
-    end
-
-    -- (half the time the next one's turn: not always the same squadmate)
-    if
-        t < owner:getLocalVar('SQUAD_IDLE_EMOTE_AT') or
-        bot:getAnimation() ~= xi.animation.NONE or
-        BotIsMoving(id) or
-        xi.bots.isCasting(bot) or
-        math.random(1, 2) == 1
-    then
-        return
-    end
-
-    if emote(bot, st, nil, pick(IDLE)) then
-        owner:setLocalVar('SQUAD_IDLE_EMOTE_AT', t + rnd(idle.EMOTE_GAP[1], idle.EMOTE_GAP[2]))
-    end
-end
-
 function S.setup(brainState)
     state = brainState
 end
@@ -301,7 +244,17 @@ function S.tick(bot, st)
         end
     end
 
-    idleTick(bot, st)
+    -- standing about with you: one calm emote when it is its turn
+    if
+        xi.v2.party.idleEmote and
+        bot:getAnimation() == xi.animation.NONE and
+        not BotIsMoving(bot:getID()) and
+        not xi.bots.isCasting(bot)
+    then
+        xi.v2.party.idleEmote(bot, function(name)
+            return emote(bot, st, nil, name)
+        end)
+    end
 
     -- out of town and not busy with you: a wave at a player walking past
     if t >= (s.passAt or 0) then

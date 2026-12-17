@@ -1,4 +1,5 @@
--- The squad option Idle (!squad idle) for New squadmates (bots_social.lua): a calm emote now and then while you stand still.
+-- The squad option Idle (!squad idle) for New squadmates: a calm emote now and then while you stand still. The bots' emotes
+-- (bots_social.lua) ask the squad (squad.lua xi.squad.idleEmote) through the V2 party services (v2/party.lua).
 --   luajit test_squad_idle_new.lua <server folder>
 local SERVER = assert(arg[1], 'usage: test_squad_idle_new.lua <server folder>')
 local passed, failed = 0, 0
@@ -65,6 +66,21 @@ SQUAD_IDLEREST = { playerStill = function(master, now)
     return now - master.vars.SQUAD_STILL_AT >= 5
 end }
 SQUAD_F18 = { partyFighting = function() return false end }
+
+package.preload['modules/custom/v2/party'] = function()
+    return assert(loadfile(string.format('%s/modules/custom/v2/party.lua', SERVER)))() or true
+end
+
+-- the squad's own part, as it stands in squad.lua
+local f = assert(io.open(string.format('%s/modules/custom/lua/squad.lua', SERVER), 'rb'))
+local squad = f:read('*a'):gsub('\r\n', '\n')
+f:close()
+local service = squad:match('\n(SQUAD_IDLE_CALM = .-\n)')
+local from = squad:find('\nxi.squad.idleEmote = function', 1, true)
+xi.squad = {}
+if service ~= nil and from ~= nil then
+    assert(loadstring(string.format('%s%s', service, squad:sub(from, select(2, squad:find('\nend\n', from, true))))))()
+end
 
 local social = assert(loadfile(string.format('%s/modules/custom/lua/bots_social.lua', SERVER)))()
 social.setup({})
