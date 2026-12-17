@@ -4579,7 +4579,7 @@ plans.check = function(player)
     end
 
     if plan.joinWas ~= nil and plan.joinWas.lone then
-        add('A tactic turned Defend the party on or off for members that fight on your order: that row is gone. "With me, or if attacked" in the tactic lets them join', 'tactics')
+        add('A tactic turned Defend the party on or off: that row is gone. "With me, or if attacked" lets them join', 'tactics')
     end
 
     if plan.joinWas ~= nil and plan.joinWas.cross then
@@ -4824,6 +4824,21 @@ plans.checkCall = function(player, words)
     tell(player, string.format('squadpanel:alok|call|1|%d|%s', standing, (standing == 1 and kind) or (kind ~= 'once' and kind) or '-'))
 end
 
+-- (2026-12-17, soak: a line of the check ended in the middle of a word) a text in parts of at most `room` characters, cut between words;
+-- a further part starts with "... "
+plans.parts = function(text, room)
+    local out, head = {}, ''
+    while #head + #text > room do
+        local cut = room - #head
+        local at = string.find(string.sub(text, 1, cut + 1), ' [^ ]*$') or cut + 1
+        out[#out + 1] = string.format('%s%s', head, string.sub(text, 1, at - 1))
+        text, head = string.gsub(string.sub(text, at), '^ +', ''), '... '
+    end
+
+    out[#out + 1] = string.format('%s%s', head, text)
+    return out
+end
+
 commands.check = function(player, words)
     if string.lower(tostring(words and words[2] or '')) == 'call' then
         plans.checkCall(player, words)
@@ -4839,9 +4854,12 @@ commands.check = function(player, words)
             local text = string.gsub(line, '|', '/')
             if plans.on(player) then
                 local who = string.sub(string.gsub(tostring(tags[i].who), '[|,]', ' '), 1, 15)
-                -- (2026-12-16, review) the text is cut so the whole line fits (plans.LINE), part and who kept whole
+                -- (2026-12-16, review) the text is cut so the whole line fits (plans.LINE), part and who kept whole; the rest comes
+                -- as a line of its own (alckend counts the things to look at, not the lines)
                 local room = math.min(110, plans.LINE - #'squadpanel:alck|' - 2 - #tostring(tags[i].part) - #who)
-                tell(player, string.format('squadpanel:alck|%s|%s|%s', string.sub(text, 1, room), tags[i].part, who))
+                for _, part in ipairs(plans.parts(text, room)) do
+                    tell(player, string.format('squadpanel:alck|%s|%s|%s', part, tags[i].part, who))
+                end
             else
                 tell(player, string.format('squadpanel:alck|%s', string.sub(text, 1, plans.LINE)))
             end
@@ -4858,7 +4876,9 @@ commands.check = function(player, words)
 
     tell(player, string.format('Plan check, %d to look at:', #lines))
     for _, line in ipairs(lines) do
-        tell(player, string.format('- %s', string.sub(line, 1, plans.LINE)))
+        for n, part in ipairs(plans.parts(line, plans.LINE)) do
+            tell(player, string.format('%s%s', n == 1 and '- ' or '  ', part))
+        end
     end
 end
 
