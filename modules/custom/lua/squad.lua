@@ -2852,6 +2852,10 @@ function SQUAD_CAMPX.home(player, c, trusts, byCharacter)
             player:setLocalVar('SQUAD_ATTACK_TARGET', foe:getTargID())
             player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
             player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
+            if xi.squad.plansOn(player) then
+                player:setLocalVar('SQUAD_ATTACK_BY_CAMP', 1) -- (2026-12-17) no attack order of the player's: the Fight radius counts
+            end
+
             for _, trust in ipairs(trusts) do
                 if trust:isAlive() and trust:getAnimation() == xi.animation.HEALING then
                     trust:setAnimation(xi.animation.NONE)
@@ -6460,7 +6464,8 @@ xi.squad.attackOrder = function(player, stop)
     if c then
         local p = mob:getPos()
         local away = math.sqrt((p.x - c.x) ^ 2 + (p.z - c.z) ^ 2)
-        if away > xi.squad.ATTACK_CAMP_REACH then
+        -- (2026-12-17, plans) your order goes beyond the camp, they come back to it after
+        if away > xi.squad.ATTACK_CAMP_REACH and not xi.squad.plansOn(player) then
             say(player, string.format('At a camp your squad only fights within %d yalms of it, and the %s is %d away. !squad camp off lets them roam with you.',
                 xi.squad.ATTACK_CAMP_REACH, name, math.floor(away)))
             return false
@@ -6470,6 +6475,11 @@ xi.squad.attackOrder = function(player, stop)
     player:setLocalVar('SQUAD_ATTACK_TARGET', mob:getTargID())
     player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
     player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
+    if xi.squad.plansOn(player) and xi.bots and type(xi.bots.orderedWhileOn) == 'function' then
+        player:setLocalVar('SQUAD_ATTACK_BY_CAMP', 0)
+        player:setLocalVar('ORDER_WHILE_ON', xi.bots.orderedWhileOn(player, mob))
+    end
+
     for _, mate in ipairs(mates) do
         if mate:getAnimation() == xi.animation.HEALING then
             mate:setAnimation(xi.animation.NONE) -- (sitting with you: up, the fight is on)
@@ -9242,6 +9252,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             if c then
                 -- (2026-12-16, review) the player's word is the last: an ordered pull no longer pauses the camp again after it
                 c.paused, c.orderPause = what == 'pause', nil
+                if what ~= 'pause' and xi.squad.plansOn(player) and xi.bots and type(xi.bots.endStop) == 'function' then
+                    xi.bots.endStop(player) -- (2026-12-17) Start after Stop: they fight what is pulled
+                end
+
                 say(player, what == 'pause' and 'Pulls paused (the squad still holds camp).' or (what == 'start' and 'Pulling starts.' or 'Pulls resume.'))
             else
                 say(player, campStatus(player))
@@ -10126,7 +10140,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local stop = action == 'stop' or wanted == 'off' or wanted == 'stop'
         if stop then
             -- (2026-11-30, !squad fighton) stop also calls off the party's fight for 30 s (trust_controller.cpp FightOnTarget)
-            player:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30)
+            -- (2026-12-17) with plans they stay out until you order an attack or engage again (xi.bots.stopped), no 30 seconds
+            if not xi.squad.plansOn(player) then
+                player:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30)
+            end
         end
         local result = xi.squad.attackOrder(player, stop)
         if xi.bots and type(xi.bots.partyOrder) == 'function' then
@@ -10989,7 +11006,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- for one of its rules marked Wake to act. Stored as SQUAD_RESTFIGHT_<id> (0 = off, the default).
         local said = string.lower(arg2 or '')
         local n = tonumber(said)
-        if said ~= 'off' and (n == nil or n < 10 or n > 90) then
+        local most = xi.squad.plansOn(player) and 100 or 90 -- (2026-12-17: with plans the range of the Defaults row)
+        if said ~= 'off' and (n == nil or n < 10 or n > most) then
             -- (2026-12-16, plans) with plans the rows of the plan's Defaults decide it: the value in force, and which row
             local members = xi.squad.plansOn(player) and rawget(xi, 'alliance') and xi.alliance.memberSettings or nil
             local report = members ~= nil and type(members.restReport) == 'function' and members.restReport(player, mate) or nil
@@ -13374,8 +13392,15 @@ xi.squad.campInfo = function(player)
     -- (2026-12-12, Discord blitz) how far from the camp spot the characters fight: your Fight radius. A monster the puller
     -- brought that stops short of it (it shoots or casts) is fought anyway after HOME_GRACE seconds, or nobody would.
     c.fight = SQUAD_CAMPX.fightRadius(player)
+    -- (2026-12-17, plans) for that monster alone (c.short, bots.lua campTarget): the radius the menu shows stays the radius for
+    -- everything else. It was 20 for every monster in any fight that lasted 8 seconds after a pull
+    c.short = nil
     if c.homeAt ~= nil and os.time() - c.homeAt >= SQUAD_CAMPX.HOME_GRACE then
-        c.fight = 20
+        if xi.squad.plansOn(player) then
+            c.short = c.targetEnt ~= nil and c.targetEnt:getID() or nil
+        else
+            c.fight = 20
+        end
     end
 
     return c
@@ -13575,6 +13600,10 @@ function SQUAD_CAMPX.pullOrder(player)
               temp = true }
         camps[charId] = c
         campApplyAll(player)
+    end
+
+    if xi.bots and type(xi.bots.endStop) == 'function' then
+        xi.bots.endStop(player) -- (2026-12-17) the pull is an order to fight it: a "stop" before it is over
     end
 
     c.order = { mob = mob, puller = puller:getID(), at = now }

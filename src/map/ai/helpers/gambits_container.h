@@ -646,7 +646,8 @@ private:
     struct AllyState
     {
         uint32 party{ 0 };
-        uint32 gates{ 0 };
+        uint32 gates{ 0 };    // (with what an attack order lifts: squad_alliance.h LiftedGates)
+        uint32 addGates{ 0 }; // ... as they stand, for its rules on an add
         uint32 tank{ 0 };
         uint32 support{ 0 };
         uint32 burst{ 0 };
@@ -656,6 +657,7 @@ private:
     };
 
     auto ReadAlly() const -> AllyState;
+    auto HoldGates() const -> uint32; // (the gates that count against the monster it fights)
     // the party walks: the owner's own party (a trust's: its master's, as before), its whole alliance, the members a rule's
     // scope means now, and the number (1-3) of a party of the alliance
     void ForOwnParty(const std::function<void(CBattleEntity*)>& fn) const;

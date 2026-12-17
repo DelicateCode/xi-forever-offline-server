@@ -26,7 +26,7 @@
 --   spread <n> / stack   at least n yalms between those members / close together
 --   bring to <mark>      the main tank (or the named member) walks the monster to the mark
 --   <name> kite <t> <route>   /   kite <t> around <mark> <radius>   /   kite off
---   ended by "<call> off", or "follow" for every position call (xi.alliance.follow)
+--   ended by "<call> off"; "follow" ends to, layout, stack and bring, not how they stand in a fight (xi.alliance.follow)
 --
 -- How it reaches a member (bots.lua think, small hooks):
 --   M.begin(bot, st, leader)   once a turn: st.markHold (it holds a place of its own: no pace, no "cut off from its leader"),
@@ -1348,7 +1348,7 @@ end
 
 -- the controller went to another area: marks belong to an area, so the calls that hold a place there end (to, layout,
 -- bring, kite). Where a member stands around the monster or among the others (away, side, front, spread, stack) is no
--- place of an area: those calls go along, until "<call> off" or "follow"
+-- place of an area: those calls go along, until "<call> off"
 M.leftArea = function(controller)
     local all = membersOf(controller)
     if type(xi.alliance.endCalls) == 'function' then
@@ -1357,6 +1357,13 @@ M.leftArea = function(controller)
 
     M.pending[controller:getID()] = nil
     M.cache[controller:getID()] = nil
+
+    -- (2026-12-17) the place rows of the plan's Defaults and of the tactics that are on name marks by their names: in an area that
+    -- has the mark they hold again (alliance_calls.lua C.enteredArea)
+    local calls = rawget(xi.alliance, 'calls')
+    if type(calls) == 'table' and type(calls.enteredArea) == 'function' then
+        calls.enteredArea(controller)
+    end
 end
 
 M.decide = function(bot, st, leader)
@@ -1577,8 +1584,9 @@ M.sideAngle = function(index)
     return sign * math.rad(90 + fan)
 end
 
--- the one the others stack on: the main tank when it is one of them, else the first of them that fights up close, else
--- the first
+-- the one the others stack on: the main tank, whoever was told to stack (2026-12-17, "plain meaning": a party without the tank
+-- stacked on one of its own, away from the fight); with no tank standing here the first of them that fights up close, else the
+-- first
 M.stackAnchor = function(bot, leader)
     local id, now = leader:getID(), os.time()
     local kept = M.cache[id]
@@ -1587,7 +1595,9 @@ M.stackAnchor = function(bot, leader)
     end
 
     local tank = type(xi.alliance.mainTank) == 'function' and xi.alliance.mainTank(leader) or nil
-    local first, melee, anchor = nil, nil, nil
+    local first, melee = nil, nil
+    local here = tank ~= nil and tank:isAlive() and tank:getZoneID() == bot:getZoneID()
+    local anchor = here and tank or nil
     for _, member in ipairs(membersOf(leader)) do
         if
             member:isAlive() and
@@ -1595,10 +1605,6 @@ M.stackAnchor = function(bot, leader)
             xi.alliance.call(member, 'stack') ~= nil
         then
             first = first or member
-            if tank ~= nil and tank:getID() == member:getID() then
-                anchor = member
-            end
-
             if melee == nil and not (partyPlay ~= nil and partyPlay.stayBack(member)) then
                 melee = member
             end
@@ -2206,7 +2212,7 @@ M.kiteTurn = function(bot, st, leader)
     end
 
     -- a plain "stop" (it holds the member back for a while) ends the kite too
-    if bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > now then
+    if bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > now or st.stopped ~= nil then
         endKite(bot, leader, k.phase == 'run' and 'kite off, bringing it back' or 'kite off')
 
         return false
@@ -2798,7 +2804,7 @@ M.CALLS.front = function(controller, members, args, who)
     end
 
     if type(xi.alliance.POSITION) == 'table' then
-        xi.alliance.POSITION.front = true -- ("follow" ends it with the other position calls)
+        xi.alliance.POSITION.front = true -- (a position call as "side" is)
     end
 
     clear(controller, members, { 'side' })
@@ -2974,6 +2980,10 @@ M.CALLS.kite = function(controller, members, args, who)
     M.kiters[kiter:getID()] = nil
     -- (a plain "stop" holds it back for 30 seconds, and the kite reads that as a stop: this call comes after it)
     kiter:setLocalVar('SQUAD_FIGHT_ON_HOLD', 0)
+    local state = type(xi.bots.state) == 'function' and xi.bots.state(kiter:getID()) or nil
+    if state ~= nil then
+        state.stopped = nil
+    end
 
     -- (2026-12-15) what will happen, in the player's words: it takes the monster first (its own rules, nothing held), then runs
     -- with it; the others leave it alone meanwhile (M.leaveAlone)

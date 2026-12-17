@@ -10,7 +10,7 @@
 --
 --   !squad plan member <Name> <field> <value> [<field> <value> ...]    one member's row of Plan > Members (also field=value)
 --     fields: range auto|melee|close|near|mid|long|far   attack auto|on|off   pos normal|behind|ta|withyou|tank|front|side
---             rest off|10-90   wait job|0-10   getup default|safe|now|call   job <JOB>   sub <JOB>|none
+--             rest off|10-100   wait job|0-10   getup default|safe|now|call   job <JOB>   sub <JOB>|none
 --             gambit auto|alliance|<number>
 --   !squad plan role <Name|me> <tank|melee|mage|ranged|healer|auto>[,...]   its party roles for its main job
 --   !squad plan ui members     almbs|<n>, then almb lines (one per member), algs (the Rule Sets of their jobs), alav, alok|members|<n>
@@ -816,7 +816,7 @@ S.restReport = function(player, who)
         end
     end
 
-    return string.format('%s: rest in fights %s (%s). !squad restfight <slot> off | <10-90> gives it a row of its own.', rec.shown,
+    return string.format('%s: rest in fights %s (%s). !squad restfight <slot> off | <10-100> gives it a row of its own.', rec.shown,
         value > 0 and string.format('below %d%% MP', value) or 'off', whose)
 end
 
@@ -1331,8 +1331,8 @@ S.valueProblem = function(field, value)
 
         table.sort(words)
         return string.format('%s takes %s', field, table.concat(words, ', '))
-    elseif field == 'rest' and value ~= 'off' and (n == nil or n < 10 or n > 90) then
-        return 'rest takes off or 10-90 (MP %)'
+    elseif field == 'rest' and value ~= 'off' and (n == nil or n < 10 or n > 100) then
+        return 'rest takes off or 10-100 (MP %)'
     elseif field == 'wait' and value ~= 'job' and (n == nil or n < 0 or n > 10) then
         return 'wait takes job or 0-10 (seconds)'
     elseif field == 'gambit' and value ~= 'auto' and value ~= 'alliance' and n == nil then

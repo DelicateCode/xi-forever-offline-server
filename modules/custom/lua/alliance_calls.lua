@@ -117,18 +117,21 @@ C.MEMBER_CALLS =
 }
 C.MEMBER_KINDS = set('range autoattack') -- (the kinds of a member's own settings that are no rows of the Defaults; 'pos' is kind 'side')
 
--- (2026-12-16, F5) Rest in fights, a row of the Defaults: off, or below this MP % (the release's !squad restfight range)
-C.REST_FIGHT  = { low = 10, high = 90 }
+-- (2026-12-17, the owner) Rest between fights ("rest") and Rest in fights ("restfight"), two rows of the Defaults that read alike:
+-- off, or below this %: between fights HP or MP, in a fight MP (HP is the healers' there). 100: whenever it is not full
+C.REST        = { low = 10, high = 100 }
 
--- the value of a Rest in fights word: 0 for off, the MP % for a whole number from 10 to 90, else nil
-function C.restFightValue(word)
+-- the value of a rest word: 0 for off, 100 for on (what plans from before say), a whole number from 10 to 100, else nil
+function C.restValue(word)
     if word == 'off' then
         return 0
+    elseif word == 'on' then
+        return C.REST.high
     elseif not string.match(tostring(word or ''), '^%d+$') then
         return nil
     end
 
-    return A.number(word, C.REST_FIGHT.low, C.REST_FIGHT.high)
+    return A.number(word, C.REST.low, C.REST.high)
 end
 
 -- (said for a call word with a who in front and words after it that do not fit)
@@ -149,10 +152,10 @@ local USAGE =
     assist     = 'assist off (they wait for your order) | assist on (they join fights by themselves)',
     join       = 'join engage (when you engage) | join first (after your first hit) | join order (only on your order)',
     defend     = 'defend on | defend off (fight what attacks the party)',
-    rest       = 'rest on | rest off (rest between fights)',
+    rest       = 'rest off | rest <10-100> (between fights, when HP or MP is below that %; 100 = whenever not full)',
     afterraise = 'getup safe | getup now | getup call (after a Raise); get up: up now',
     followdist = 'follow normal | follow close | follow far',
-    restfight  = 'restfight off | restfight <10-90> (rest in fights below that MP %)',
+    restfight  = 'restfight off | restfight <10-100> (in a fight, when MP is below that %; 100 = whenever not full)',
     setpos     = 'position normal | behind | ta | withyou | tank | front | side',
     setrange   = 'range auto | melee | close | near | mid | long | far',
     autoattack = 'autoattack auto | on | off (their normal attacks)',
@@ -176,10 +179,11 @@ C.plansOn = plansOn
 -- plans are asked of that record's player, whose plan gave the value; the leader the bot follows stands in while that player
 -- is away
 C.PLANS_EVERY = 5
-function C.planValue(bot, leader, key)
+-- (2026-12-17) C.plansFor: the test itself, for what differs from the release only for a player who uses plans
+function C.plansFor(bot, leader)
     local c = leader ~= nil and bot ~= nil and A.recordOf(bot) or nil
     if c == nil then
-        return nil
+        return false
     end
 
     local now = GetSystemTime()
@@ -188,7 +192,11 @@ function C.planValue(bot, leader, key)
         c.plansOn, c.plansAt = plansOn(owner), now
     end
 
-    if not c.plansOn then
+    return c.plansOn == true
+end
+
+function C.planValue(bot, leader, key)
+    if not C.plansFor(bot, leader) then
         return nil
     end
 
@@ -485,8 +493,18 @@ CALL.hold = function(ctx)
         table.insert(groups[key].members, member)
     end
 
-    if off and not held then
+    if off and not held and (C.making or C.running ~= nil) then
+        return reply(ctx, members, 'hold off') -- (2026-12-17) a row that keeps a member out of the holds below it: no problem
+    elseif off and not held then
         return ctx.wide and refuse(ctx, members, 'not holding') -- (in one party: talk, "hold off a moment")
+    end
+
+    -- (2026-12-17) a hold said after an attack order counts at once (not one a list makes again: C.making)
+    for _, member in ipairs((not off and not C.making) and members or {}) do
+        local st = type(xi.bots.state) == 'function' and xi.bots.state(member:getID()) or nil
+        if st ~= nil then
+            st.lift = nil
+        end
     end
 
     for _, group in pairs(groups) do
@@ -516,7 +534,7 @@ CALL.go = function(ctx)
         held = held or A.call(member, 'hold') ~= nil
     end
 
-    if not held and C.running ~= nil then
+    if not held and (C.making or C.running ~= nil) then
         return reply(ctx, members, 'not holding') -- (2026-12-15) a tactic's "go" with nothing held: nothing to end, no problem
     elseif not held and (ctx.who == nil or not ctx.wide) then
         return false -- (nothing is held: "go" is talk; so is "Mira go" in one party)
@@ -660,9 +678,8 @@ CALL.kill = function(ctx)
 
         -- (2026-12-15) the player's word goes first: a kill order that names a kited monster ends the kite
         unkited = type(A.marks) == 'table' and type(A.marks.release) == 'function' and A.marks.release(player, mob) or false
-        -- (2026-12-14, the owner: the later call wins) a kill target named after "hold" ends the hold: the kill order is
-        -- everyone's, so is the hold it ends ("hold" after it still stops the damage, as before)
-        A.clearCall(player, ctx.all, 'hold')
+        -- (2026-12-17, the owner) it never touches a hold: with "hold melee" the mages cast on it and the melee stay. Only an attack
+        -- order lifts one (alliance.lua A.liftOf)
     end
 
     local names = {}
@@ -831,8 +848,8 @@ CALL.join = function(ctx)
     return reply(ctx, members, value == 1 and 'joining fights when you engage' or 'joining fights after your first hit')
 end
 
--- (2026-12-16, plans; the Defaults rows "Defend the party" and "Rest between fights") "defend on | off", "rest on | off": a
--- standing value of the member, read by bots.lua before your own !squad defend and !squad idlerest
+-- (2026-12-16, plans; the Defaults row "Defend the party") "defend on | off": a standing value of the member, read by bots.lua
+-- before your own !squad defend
 CALL.defend = function(ctx)
     if #ctx.args ~= 1 or not C.SWITCH[ctx.args[1]] then
         return false
@@ -843,29 +860,30 @@ CALL.defend = function(ctx)
     return reply(ctx, members, ctx.args[1] == 'on' and 'defending the party' or 'not defending: only what you order')
 end
 
-CALL.rest = function(ctx)
-    if #ctx.args ~= 1 or not C.SWITCH[ctx.args[1]] then
-        return false
+-- (2026-12-17) a rest value in words, the same everywhere a player reads it
+function C.restWords(value, kind)
+    if value == 0 then
+        return kind == 'rest' and 'no rest between fights (only when you rest)' or 'no rest in fights'
     end
 
-    local members = reach(ctx, 'all')
-    A.setCall(ctx.player, members, 'rest', ctx.args[1])
-    return reply(ctx, members, ctx.args[1] == 'on' and 'resting between fights' or 'not resting between fights (only when you rest)')
+    return string.format(kind == 'rest' and 'rest between fights below %d%% HP or MP' or 'rest in fights below %d%% MP', value)
 end
 
--- (2026-12-16, F5: the owner, "it feels like it should just be a default") "restfight off | restfight <10-90>": the Defaults row
--- Rest in fights, a standing value of the member (0 off, else the MP % below which it rests in a fight), read by bots.lua
--- xi.bots.fightPause before the member's own !squad restfight setting
-CALL.restfight = function(ctx)
-    local value = C.restFightValue(ctx.args[1])
-    if #ctx.args ~= 1 or value == nil then
-        return false
-    end
+-- (2026-12-16, F5: the owner, "it feels like it should just be a default"; 2026-12-17: both alike) "rest off | <10-100>" and
+-- "restfight off | <10-100>": the Defaults rows Rest between fights and Rest in fights, standing values of the member (0 off, else
+-- the % below which it rests), read by bots.lua (xi.bots.restRules; xi.bots.fightPause) before your own !squad idlerest and
+-- !squad restfight
+for _, kind in ipairs({ 'rest', 'restfight' }) do
+    CALL[kind] = function(ctx)
+        local value = C.restValue(ctx.args[1])
+        if #ctx.args ~= 1 or value == nil then
+            return false
+        end
 
-    local members = reach(ctx, 'all')
-    A.setCall(ctx.player, members, 'restfight', value)
-    return reply(ctx, members, value == 0 and 'fighting through (no resting in fights)' or
-        string.format('resting in fights below %d%% MP', value))
+        local members = reach(ctx, 'all')
+        A.setCall(ctx.player, members, kind, value)
+        return reply(ctx, members, C.restWords(value, kind))
+    end
 end
 
 -- (2026-12-16, item 7) "position <v>", "range <v>", "autoattack <v>": the member's Position, Range or Attack while the call stands
@@ -910,7 +928,7 @@ CALL.afterraise = function(ctx)
 end
 
 -- (2026-12-16, plans; the Defaults row "Follow me") "follow normal | close | far": they follow you at that distance (a
--- standing value, read by bots.lua before your own !squad follow), and "follow" as always (every position call ends)
+-- standing value, read by bots.lua before your own !squad follow), and "follow" as always (A.follow)
 CALL.followdist = function(ctx)
     local dist = C.FOLLOW_DIST[ctx.second or '']
     if #ctx.args > 0 or dist == nil then
@@ -1167,7 +1185,9 @@ local function runList(ctx, name, run)
     -- (2026-12-16, F5) the list is read from the top: for each member the first call of a standing kind (C.rowKey gives it one)
     -- that names it decides that kind; a call a higher one covers for everyone it names is not made. What happens once, the
     -- kill order and a tactic turned on are made in their listed order, as they come
-    local lines, only, taken = {}, {}, {}
+    -- (2026-12-17) holds add up: the hold calls are made from the last to the first, each in the place of one of them, so the
+    -- upper one has the last word on what both speak of (C.holdSum)
+    local lines, only, taken, holds, isHold = {}, {}, {}, {}, {}
     for at, call in ipairs(calls) do
         local line = call
         if ctx.whoText ~= nil then
@@ -1183,7 +1203,9 @@ local function runList(ctx, name, run)
 
         lines[at] = line
         local okR, _, kind = pcall(C.rowKey, call)
-        if okR and kind ~= nil then
+        if okR and kind == 'hold' then
+            holds[#holds + 1], isHold[at] = at, true
+        elseif okR and kind ~= nil then
             taken[kind] = taken[kind] or {}
             local reached, mine, covered = reachOf(ctx.player, line, C.limit), {}, false
             for id in pairs(reached) do
@@ -1200,8 +1222,10 @@ local function runList(ctx, name, run)
         end
     end
 
-    for at, call in ipairs(calls) do
-        local line = lines[at]
+    local made = {}
+    for place = 1, #calls do
+        local at = isHold[place] and table.remove(holds) or place
+        local call, line = calls[at], lines[at]
         -- (code review 2026-12-15) a call no tactic may make never runs from a list, however it got there (a plan from a
         -- share code or a file is not typed through "add"): release, the ready check, reset all
         local barred = C.barred(call, name)
@@ -1231,7 +1255,7 @@ local function runList(ctx, name, run)
         elseif why ~= nil then
             problems[#problems + 1] = string.format('%s: %s', line, why)
         else
-            done[#done + 1] = line
+            made[#made + 1] = { at = at, line = line }
             kind = okK and kind or 'once'
             if kind == 'kill' then
                 for _, id in ipairs(run ~= nil and A.kill(ctx.player) or {}) do
@@ -1252,6 +1276,14 @@ local function runList(ctx, name, run)
                 C.dropOrders(A.record(ctx.player), { [kind] = reached })
             end
         end
+    end
+
+    table.sort(made, function(a, b)
+        return a.at < b.at
+    end)
+
+    for _, one in ipairs(made) do
+        done[#done + 1] = one.line
     end
 
     -- (review 2026-12-16) how close they follow: the first "follow <distance>" call that names each member, also one a call
@@ -1389,7 +1421,8 @@ end
 -- same in the plan's Defaults and in a tactic's list: the rows are read from the top, and for each member the FIRST row of a
 -- kind that names it decides that kind (C.firstFits). The base rows of the Defaults (one of each kind of C.BASE_KINDS, for
 -- everyone) are the fallback: read after the player's own rows, wherever they are stored (C.readOrder). A row a higher one
--- covers for everyone it names does nothing. Calls that happen once (attack, a two-hour, get up, a tank swap), the kill order
+-- covers for everyone it names does nothing. (2026-12-17) Hold is two things, melee and magic, each decided this way, so "hold
+-- melee" and "hold magic" add up (C.holdSum). Calls that happen once (attack, a two-hour, get up, a tank swap), the kill order
 -- and a tactic turned on from a list are no standing value: they are made in their listed order.
 -----------------------------------
 -- is this row one of the base rows (for everyone, of a kind of C.BASE_KINDS)?
@@ -1408,6 +1441,8 @@ function C.isBaseRow(text)
     return false
 end
 
+C.BRING_ONCE = 'bringing the enemy is done once, for one fight: give it as an order or put it in a tactic'
+
 -- (review 2026-12-16) why this row cannot be a row of the Defaults although its kind is a standing one, or nil: a member's
 -- Position (but front and side), Range and Attack are its own settings (Plan > Members), changed only by a tactic or an order
 function C.notDefault(text)
@@ -1416,6 +1451,9 @@ function C.notDefault(text)
         return nil
     elseif (name == 'setpos' and said ~= 'front' and said ~= 'side') or C.MEMBER_KINDS[kind or ''] then
         return string.format('%s is a member\'s own setting (Plan > Members): a tactic or an order changes it, not the Defaults', text)
+    elseif kind == 'bring' then
+        -- (2026-12-17, "plain meaning") it ended by itself 20 seconds after the plan was loaded, with nothing to bring
+        return C.BRING_ONCE
     end
 
     return nil
@@ -1504,8 +1542,8 @@ end
 
 -- (2026-12-16, F5) a list of a plan saved before 2026-12-16 (the narrowest who won, the later of equal ones), in the order that
 -- gives each member what it had: of each kind the narrowest first, the later of equal ones first, each in a place a row of
--- that kind had; rows of no standing kind, and the first `fixed` rows, stay where they are. (One thing no order can say: two
--- hold rows that both named a member added up before, "hold melee" and "mages hold magic"; now the first one holds.)
+-- that kind had; rows of no standing kind, and the first `fixed` rows, stay where they are. (Two hold rows that both name a
+-- member add up, as they did then: C.holdSum.)
 function C.byOldRule(list, fixed)
     local kindAt, ofKind = {}, {}
     for at = fixed + 1, #list do
@@ -1546,8 +1584,62 @@ end
 
 -- the words the plan's Defaults say for this member and kind (as C.rowKey spells a call, without the who): the first row of
 -- that kind that names it (C.readOrder, C.firstFits, as C.restore makes them); C.NONE[kind] or '' when no row does
+-- (2026-12-17, the owner: two rows "hold melee" and "hold magic" held melee only, the same two given as orders held both) The hold
+-- rows of a list that name a member add up: melee and magic each go by the first row that speaks of it ("mira hold off" above
+-- "hold": Mira holds nothing). said: the rows' words from the top (C.rowKey's spelling) -> the words they make together
+function C.holdSum(said)
+    local melee, magic = nil, nil
+    for _, text in ipairs(said) do
+        local value = string.match(text, ' off$') == nil
+        local what = string.match(text, '^hold (m%a+)')
+        if melee == nil and what ~= 'magic' then
+            melee = value
+        end
+
+        if magic == nil and what ~= 'melee' then
+            magic = value
+        end
+    end
+
+    if melee and magic then
+        return 'hold'
+    end
+
+    return (melee and 'hold melee') or (magic and 'hold magic') or C.NONE.hold
+end
+
+-- (2026-12-17) does this member hold more by these rows than the first of them says? A row of a plan from before such as "mira
+-- hold melee" above "hold" decided alone then. -> 'melee' or 'magic', what it holds too now, or nil
+function C.holdsGrew(player, rows, member)
+    local id, held = member:getID(), {}
+    for _, row in ipairs(rows or {}) do
+        local okR, _, kind, _, _, said = pcall(C.rowKey, row)
+        if okR and kind == 'hold' and reachOf(player, row, { [id] = true })[id] then
+            held[#held + 1] = said
+        end
+    end
+
+    if C.holdSum(held) ~= 'hold' then
+        return nil
+    end
+
+    return (held[1] == 'hold melee' and 'magic') or (held[1] == 'hold magic' and 'melee') or nil
+end
+
 function C.defaultSaid(player, c, kind, id)
     local rows = C.readOrder(type(c.plan.defaultCalls) == 'table' and c.plan.defaultCalls or {})
+    if kind == 'hold' then
+        local held = {}
+        for _, row in ipairs(rows) do
+            local okR, _, rowKind, _, _, rowSaid = pcall(C.rowKey, row)
+            if okR and rowKind == kind and reachOf(player, row, { [id] = true })[id] then
+                held[#held + 1] = rowSaid
+            end
+        end
+
+        return C.holdSum(held)
+    end
+
     local groups = C.firstFits(player, rows, { [id] = true }, function(row)
         local okR, _, rowKind = pcall(C.rowKey, row)
         return okR and rowKind == kind
@@ -1620,11 +1712,20 @@ function C.rowFor(player, kind, who)
         end
     end
 
+    local held, first, firstAt = {}, nil, nil
     for n, row in ipairs(rows) do
         if fits(row) then
             local _, _, _, _, _, said = pcall(C.rowKey, row)
-            return said, row, n
+            if kind ~= 'hold' then
+                return said, row, n
+            end
+
+            held[#held + 1], first, firstAt = said, first or row, firstAt or n
         end
+    end
+
+    if first ~= nil then
+        return C.holdSum(held), first, firstAt -- (2026-12-17: holds add up; the row: the first of them)
     end
 
     return C.NONE[kind] or '', nil, nil
@@ -1649,6 +1750,37 @@ local function holdsTogether(before, said)
     end
 
     return (a == b) and said or 'hold'
+end
+
+-- (2026-12-17) "follow" ends "stack up" also when a row of the Defaults or a tactic says it: did it for this member? The order
+-- "follow" is in force then, and cancelling it stacks them again (C.cancelOrder)
+local function stackEnded(player, c, id)
+    local calls = c.calls[id] or {}
+    local byHand = false
+    for _, order in pairs(c.orders or {}) do
+        byHand = byHand or (order.kind == 'spread' and order.ids[id] == true)
+    end
+
+    if byHand or calls.stack ~= nil or calls.spread ~= nil then
+        return false
+    end
+
+    local byTactic = false
+    for _, run in pairs(c.tacticRuns or {}) do
+        byTactic = byTactic or (run.kinds.spread ~= nil and run.kinds.spread[id] == true)
+    end
+
+    return byTactic or C.defaultSaid(player, c, 'spread', id) == 'stack'
+end
+
+-- "follow" for a member told by hand to stack or to bring a monster: that order is over
+local function endStacks(c, id)
+    for key, order in pairs(c.orders or {}) do
+        if order.ids[id] and (order.kind == 'bring' or (order.kind == 'spread' and order.said == 'stack')) then
+            order.ids[id] = nil
+            c.orders[key] = next(order.ids) ~= nil and order or nil
+        end
+    end
 end
 
 -- a line the player gave by hand (C.line) was taken: when it is a standing order of a kind the Defaults hold, and it is not
@@ -1697,6 +1829,11 @@ function C.handOrder(player, text, caught)
 
     local differs = next(took) ~= nil
     for id in pairs(ids) do
+        if kind == 'place' and string.match(said, '^follow') then
+            endStacks(c, id)
+            differs = differs or stackEnded(player, c, id)
+        end
+
         differs = differs or C.defaultSaid(player, c, kind, id) ~= said
     end
 
@@ -1732,7 +1869,8 @@ function C.pruneOrders(player)
                 tactic = tactic or set[id] ~= nil
             end
 
-            if not tactic and C.defaultSaid(player, c, order.kind, id) == order.said then
+            local stacks = order.kind == 'place' and string.match(order.said, '^follow') ~= nil and stackEnded(player, c, id)
+            if not tactic and not stacks and C.defaultSaid(player, c, order.kind, id) == order.said then
                 order.ids[id] = nil
             end
         end
@@ -1788,25 +1926,15 @@ function C.whoKey(who)
     return (string.gsub(said, ' ', '_'))
 end
 
--- "In force": the order by hand of this who and kind ends for the members it holds (nil: there is none): they go back into the
--- records of the tactics still on that it had taken them out of, and the kind goes back to the plan's Defaults and to what
--- those tactics say (C.restore). (2026-12-16, review) Only into the same run (its seq), and only for a member it is still on for
-function C.cancelOrder(player, who, kind)
-    who = C.whoKey(who)
-    local c = A.record(player)
-    local order = c ~= nil and c.orders ~= nil and c.orders[string.format('%s|%s', who, kind)] or nil
-    if order == nil then
-        return nil
-    end
-
-    local ids = order.ids
-    c.orders[string.format('%s|%s', who, kind)] = nil
+-- the members an order had taken out of the records of tactics still on go back into them (back = { [tactic] = { [member id] =
+-- the seq of its run } }). (2026-12-16, review) Only into the same run (its seq), and only for a member it is still on for
+local function giveBack(player, c, kind, back)
     local out = {}
     for _, member in ipairs(A.all(player) or {}) do
         out[member:getID()] = member
     end
 
-    for name, set in pairs(order.back) do
+    for name, set in pairs(back) do
         local run = c.tacticRuns ~= nil and c.tacticRuns[name] or nil
         for id, seq in pairs(run ~= nil and set or {}) do
             local member = out[id]
@@ -1820,8 +1948,74 @@ function C.cancelOrder(player, who, kind)
             end
         end
     end
+end
 
-    return C.restore(player, { [kind] = ids })
+-- (2026-12-17, "plain meaning": "pt2 to wall" in the Defaults held until the first change of area and never again) the player is in
+-- another area (alliance_marks.lua M.leftArea ended the calls that hold a place): the rows of the Defaults and the tactics still on
+-- say again where each member stands; a mark this area does not have sends nobody. An order that named a place of the last area is
+-- over, an order to follow stays
+function C.enteredArea(player)
+    local c = A.record(player)
+    if c == nil then
+        return
+    end
+
+    local ids, all = {}, {}
+    for _, member in ipairs(A.all(player) or {}) do
+        ids[member:getID()], all[member:getID()] = true, true
+    end
+
+    for _, order in pairs(c.orders or {}) do
+        for id in pairs((order.kind == 'place' and string.match(order.said, '^follow')) and order.ids or {}) do
+            ids[id] = nil
+        end
+    end
+
+    C.restore(player, { place = ids, bring = all })
+end
+
+-- "In force": the order by hand of this who and kind ends for the members it holds (nil: there is none): they go back into the
+-- records of the tactics still on that it had taken them out of, and the kind goes back to the plan's Defaults and to what
+-- those tactics say (C.restore). (2026-12-16, review) Only into the same run (its seq), and only for a member it is still on for
+function C.cancelOrder(player, who, kind)
+    who = C.whoKey(who)
+    local c = A.record(player)
+    local order = c ~= nil and c.orders ~= nil and c.orders[string.format('%s|%s', who, kind)] or nil
+    if order == nil then
+        return nil
+    end
+
+    local ids = order.ids
+    c.orders[string.format('%s|%s', who, kind)] = nil
+    giveBack(player, c, kind, order.back)
+
+    -- (2026-12-17) a "follow" that had ended a stack of the Defaults or a tactic: they stack again
+    local back, stacks = { [kind] = ids }, {}
+    for id in pairs((kind == 'place' and string.match(order.said, '^follow')) and ids or {}) do
+        stacks[id] = stackEnded(player, c, id) or nil
+    end
+
+    if next(stacks) ~= nil then
+        back.spread = stacks -- (a cancelled stack is of this kind itself: without one, what it gives back stays)
+    end
+
+    return C.restore(player, back)
+end
+
+-- (2026-12-17) "In force": the stop (field 'stopped') or the lifted holds ('lift') end for the members this who names ('all', 'pt2',
+-- 'koten_and_mira'). -> did it stand for one of them?
+function C.endFor(player, who, field)
+    local line = who == 'all' and 'follow' or string.format('%s follow', (string.gsub(who, '_', ' ')))
+    local ended = false
+    for id in pairs(reachOf(player, line)) do
+        local st = xi.bots.state(id)
+        if st ~= nil and st[field] ~= nil then
+            st[field], ended = nil, true
+        end
+    end
+
+    A.refresh(player)
+    return ended
 end
 
 -- (2026-12-16, review) a member moved to another party (alliance.lua A.register: 'member' 'registered' with another party):
@@ -1943,6 +2137,22 @@ function C.restore(player, back, late)
         end
     end
 
+    -- (2026-12-17) the hold rows of a list for these members, from the last to the first, so the upper one has the last word on
+    -- what both speak of (C.holdSum); said in the order of the list
+    local function holdRows(list, ids, byTactic)
+        local from = #done
+        for at = #list, 1, -1 do
+            local okR, _, rowKind = pcall(C.rowKey, list[at])
+            if okR and rowKind == 'hold' then
+                again(list[at], ids, byTactic)
+            end
+        end
+
+        for at = 1, math.floor((#done - from) / 2) do
+            done[from + at], done[#done + 1 - at] = done[#done + 1 - at], done[from + at]
+        end
+    end
+
     for _, kind in ipairs(C.KINDS) do
         local ids = back[kind]
         local members = {}
@@ -1968,8 +2178,13 @@ function C.restore(player, back, late)
 
             local groups = C.firstFits(player, C.readOrder(rows), want, function(row)
                 local okR, _, rowKind, _, _, _, name = pcall(C.rowKey, row)
-                return okR and rowKind == kind and not (C.PLANS_ONLY[name or ''] and not planned)
+                return kind ~= 'hold' and okR and rowKind == kind and not (C.PLANS_ONLY[name or ''] and not planned)
             end)
+
+            -- (2026-12-17) holds add up
+            if kind == 'hold' then
+                holdRows(C.readOrder(rows), want, nil)
+            end
 
             -- (how close they follow: the first follow row that names each, also below the row that sends it to a mark)
             if kind == 'place' then
@@ -1991,7 +2206,7 @@ function C.restore(player, back, late)
                     everyone and
                     (row == 'follow' or C.FOLLOW_DIST[dist or ''] ~= nil)
                 then
-                    -- ("follow" ends every position call: the other places the members hold are put back after it)
+                    -- ("follow" ends a stack and a bring too: what is not of this kind is put back after it)
                     local astray, kept = {}, {}
                     for _, member in ipairs(inGroup) do
                         local st = type(xi.bots.state) == 'function' and xi.bots.state(member:getID()) or nil
@@ -2036,9 +2251,13 @@ function C.restore(player, back, late)
                 -- (2026-12-16, F5) the first call of this kind in its list that names a member decides for it
                 local tactic = type(c.plan.tactics) == 'table' and c.plan.tactics[one.name] or nil
                 local list = next(both) ~= nil and type(tactic) == 'table' and tactic.on or {}
+                if kind == 'hold' then
+                    holdRows(list, both, one.name)
+                end
+
                 for _, group in ipairs(C.firstFits(player, list, both, function(call)
                     local okK, _, callKind = pcall(C.check, player, call, one.name)
-                    return okK and callKind == kind
+                    return kind ~= 'hold' and okK and callKind == kind
                 end)) do
                     again(group.text, group.ids, one.name)
                 end
@@ -3117,10 +3336,10 @@ function C.check(player, text, tactic)
         fits = count == 1 and (off or ELEMENTS[args[1]] ~= nil)
     elseif name == 'join' then
         fits = count == 1 and C.JOIN[args[1]] ~= nil
-    elseif name == 'defend' or name == 'rest' then
+    elseif name == 'defend' then
         fits = count == 1 and C.SWITCH[args[1]] == true
-    elseif name == 'restfight' then
-        fits = count == 1 and C.restFightValue(args[1]) ~= nil
+    elseif name == 'rest' or name == 'restfight' then
+        fits = count == 1 and C.restValue(args[1]) ~= nil
     elseif C.MEMBER_CALLS[name] ~= nil then
         fits = count == 1 and (C.MEMBER_CALLS[name].values[args[1]] ~= nil or (name == 'setpos' and (args[1] == 'front' or args[1] == 'side')))
     elseif name == 'afterraise' then
@@ -3233,6 +3452,8 @@ function C.rowKey(text, any)
         said = held == 'all' and 'hold' or string.format('hold %s', held)
     elseif name == 'reset' then
         said = 'follow'
+    elseif (name == 'rest' or name == 'restfight') and args[1] == 'on' then
+        said = string.format('%s %d', name, C.REST.high)
     elseif word == 'stand' then
         said = string.format('away %s', table.concat(args, ' '))
     elseif name == 'setpos' and (args[1] == 'front' or args[1] == 'side') then
@@ -3520,7 +3741,7 @@ local function partyLine(player, text, silent, front)
         return false -- (a who-word and then talk; "!p" takes calls only)
     end
 
-    -- "follow" ends every position call for the ones it reaches
+    -- "follow" ends what keeps the ones it reaches somewhere (A.follow)
     if
         read ~= nil and
         read.kind == 'order' and
@@ -3575,10 +3796,14 @@ end
 -- everyone, end the primary target an attack set (c.attackKill), never one the player set with "kill" (that one clears
 -- c.attackKill). An attack for a party, a role or a member sets nothing for everyone. Called by bots.lua's party order
 -- handler, which "/p" and "!p" both reach (C.scope.everyone while a line with a who in front runs; no scope: nobody named)
+-- (review: everyone means the line reaches everyone: no who-word, and no limit of a tactic run for some members)
+function C.forEveryone()
+    return C.limit == nil and (C.scope == nil or C.scope.everyone == true)
+end
+
 function C.attackPrimary(player, key, foe, members)
-    -- (review: everyone means the line reaches everyone: no who-word, and no limit of a tactic run for some members)
     local c = A.record(player)
-    if c == nil or C.limit ~= nil or (C.scope ~= nil and not C.scope.everyone) then
+    if c == nil or not C.forEveryone() then
         return
     end
 
@@ -4362,7 +4587,7 @@ C.ROW_WORDS =
     defend   = { kind = 'defend', on = 'defend on', ['1'] = 'defend on', off = 'defend off', ['0'] = 'defend off' },
     fighton  = { kind = 'defend', on = 'defend on', ['1'] = 'defend on', off = 'defend off', ['0'] = 'defend off' },
     follow   = { kind = 'place', normal = 'follow normal', close = 'follow close', near = 'follow close', far = 'follow far', loose = 'follow far' },
-    idlerest = { kind = 'rest', on = 'rest on', off = 'rest off' },
+    idlerest = { kind = 'rest', on = 'rest 100', off = 'rest off' },
 }
 
 function C.command(player, action, args, say)
@@ -4546,7 +4771,7 @@ A.describe.autoattack = function(value)
 end
 
 A.describe.restfight = function(value)
-    return value == 0 and 'no resting in fights' or string.format('rests in fights below %s%% MP', tostring(value))
+    return C.restWords(tonumber(value) or 0, 'restfight')
 end
 
 A.describe.defend = function(value)
@@ -4558,7 +4783,7 @@ A.describe.getup = function(value)
 end
 
 A.describe.rest = function(value)
-    return string.format('rest between fights %s', tostring(value))
+    return C.restWords(tonumber(value) or 0, 'rest')
 end
 
 A.describe.support = function(value)
@@ -4635,8 +4860,8 @@ C.ORDER_LIST =
     { id = 'join', label = 'Join fights', call = 'join {v}', values = 'engage,first,order', base = true },
     { id = 'defend', label = 'Defend the party', call = 'defend {v}', values = 'on,off', base = true },
     { id = 'getup', label = 'After a Raise', call = 'getup {v}', values = 'safe,now,call', base = true },
-    { id = 'rest', label = 'Rest between fights', call = 'rest {v}', values = 'on,off', base = true },
-    { id = 'restfight', label = 'Rest in fights', call = 'restfight {v}', values = 'off,10,20,30,40,50,60,70,80,90', base = true },
+    { id = 'rest', label = 'Rest between fights', call = 'rest {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },
+    { id = 'restfight', label = 'Rest in fights', call = 'restfight {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },
     { id = 'hold', label = 'Hold', call = 'hold {v}', values = 'all,melee,magic,off' },
     -- (2026-12-16, item 7) a member's own settings while a tactic or an order says so (front and side: the entries below)
     { id = 'position', label = 'Position', call = 'position {v}', values = 'normal,behind,ta,withyou,tank', row = false },
@@ -4648,7 +4873,7 @@ C.ORDER_LIST =
     { id = 'front', label = 'Front of the enemy', call = 'front' },
     { id = 'spread', label = 'Spread out', call = 'spread' },
     { id = 'stack', label = 'Stack up', call = 'stack' },
-    { id = 'bring', label = 'Bring the enemy to', call = 'bring to {v}', values = '<marks>' },
+    { id = 'bring', label = 'Bring the enemy to', call = 'bring to {v}', values = '<marks>', row = false },
     { id = 'support', label = 'Support a party', call = 'support {v}', values = 'pt1,pt2,pt3,off' },
     { id = 'mb', label = 'Burst element', call = 'mb {v}', values = 'fire,ice,wind,earth,thunder,water,light,dark,off' },
     { id = 'attack', label = 'Attack my target', call = 'attack' },
@@ -4697,8 +4922,8 @@ function C.orderOf(text)
         return nil
     elseif said == 'follow' then
         return 'follow', 'normal' -- (at your own distance, !squad follow: normal unless you chose another)
-    elseif string.match(said, '^restfight %d+$') then
-        return 'restfight', string.match(said, '^restfight (%d+)$') -- (any whole number from 10 to 90, not only the listed ones)
+    elseif string.match(said, '^rest %d+$') or string.match(said, '^restfight %d+$') then
+        return string.match(said, '^(%a+) (%d+)$') -- (any whole number from 10 to 100, not only the listed ones)
     end
 
     for _, entry in ipairs(C.ORDER_LIST) do

@@ -199,7 +199,7 @@ local function standIn(sent)
     return stand
 end
 
-local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest on', 'restfight off' }
+local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest 100', 'restfight off' }
 local function defaults(rows)
     local list = {}
     for _, row in ipairs(BASE) do list[#list + 1] = row end
@@ -249,15 +249,15 @@ end
 start(false)
 A.plan(you).roles.sleepers = { 'wabu' }
 local owner = rows({ [5] = 'rest off' }, { 'sleepers rest off', 'mages rest on' })
-check(A.call(m.Wabu, 'rest') == 'off', 'owner: the Black Mage sleeper: row 1 "sleepers rest off" fits it first: no resting: ' .. tostring(A.call(m.Wabu, 'rest')))
-check(A.call(m.Oriel, 'rest') == 'off', 'owner: a Paladin is neither: the base row "rest off" decides')
+check(A.call(m.Wabu, 'rest') == 0, 'owner: the Black Mage sleeper: row 1 "sleepers rest off" fits it first: no resting: ' .. tostring(A.call(m.Wabu, 'rest')))
+check(A.call(m.Oriel, 'rest') == 0, 'owner: a Paladin is neither: the base row "rest off" decides')
 check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest off', 'owner: C.defaultSaid says the same')
 -- moving "mages rest on" up changes the answer
 local moved = stored({ [5] = 'rest off' }, { 'mages rest on', 'sleepers rest off' })
 A.plan(you).defaultCalls = moved
 C.defaultsEdited(you, owner, moved)
-check(A.call(m.Wabu, 'rest') == 'on' and A.call(m.Oriel, 'rest') == 'off', 'owner: "mages rest on" moved to row 1: the Black Mage rests now, the Paladin does not')
-check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest on', 'owner: and C.defaultSaid follows the move')
+check(A.call(m.Wabu, 'rest') == 100 and A.call(m.Oriel, 'rest') == 0, 'owner: "mages rest on" moved to row 1: the Black Mage rests now, the Paladin does not')
+check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest 100', 'owner: and C.defaultSaid follows the move')
 -- the base row for everyone is read last, wherever it is stored
 check(table.concat(C.readOrder({ 'follow', 'mages rest on', 'rest off', 'sleepers rest off' }), ';') == 'mages rest on;sleepers rest off;follow;rest off',
     'C.readOrder: own rows from the top, then the base rows')
@@ -271,18 +271,24 @@ check(A.call(m.Wabu, 'defend') == 'off' and A.call(m.Oriel, 'defend') == 'off', 
 rows({}, { 'wabu defend on', 'pt1 defend off' })
 check(A.call(m.Wabu, 'defend') == 'on' and A.call(m.Oriel, 'defend') == 'off', 'the member row above it decides for the member')
 
--- holds no longer add up across rows: the first fitting row is the hold
+-- (2026-12-17) holds add up, melee and magic each by the first row that speaks of it
 start(false)
 rows({}, { 'wabu hold melee', 'hold magic' })
-check(held(m.Wabu) == 'm-' and held(m.Oriel) == '-g', 'holds: the first fitting row is the hold (Wabu melee only, the others magic): ' .. held(m.Wabu))
+check(held(m.Wabu) == 'mg' and held(m.Oriel) == '-g', 'holds add up: Wabu holds melee and magic, the others magic: ' .. held(m.Wabu))
+rows({}, { 'wabu hold off', 'hold magic' })
+check(held(m.Wabu) == '--' and held(m.Oriel) == '-g', '"wabu hold off" above "hold magic": Wabu holds nothing: ' .. held(m.Wabu))
+rows({}, { 'wabu hold melee off', 'hold' })
+check(held(m.Wabu) == '-g' and held(m.Oriel) == 'mg', '"wabu hold melee off" above "hold": Wabu holds magic only: ' .. held(m.Wabu))
+rows({}, { 'hold magic', 'wabu hold off' })
+check(held(m.Wabu) == '-g', '"hold magic" above "wabu hold off": it holds for Wabu too: ' .. held(m.Wabu))
 
 -- ================================================================ a tactic's list: read from the top too
 start(false)
 rows({}, {})
 tactic('t', { 'wabu hold melee', 'hold magic' })
-check(say('tactic t') and held(m.Wabu) == 'm-' and held(m.Oriel) == '-g' and held(m.Mira) == '-g', 'tactic: the first call that fits a member decides: ' ..
+check(say('tactic t') and held(m.Wabu) == 'mg' and held(m.Oriel) == '-g' and held(m.Mira) == '-g', 'tactic: its holds add up: ' ..
     held(m.Wabu) .. held(m.Oriel))
-check(say('reset') and held(m.Wabu) == 'm-' and held(m.Oriel) == '-g', 'tactic: made again after a bare reset (C.restore), by the same rule')
+check(say('reset') and held(m.Wabu) == 'mg' and held(m.Oriel) == '-g', 'tactic: made again after a bare reset (C.restore), by the same rule')
 check(say('tactic t off') and held(m.Wabu) == '--' and held(m.Oriel) == '--', 'tactic off: back to the Defaults (no hold)')
 tactic('u', { 'pt1 to ledge', 'wabu to camp' })
 check(say('tactic u') and at(m.Wabu) == 'ledge' and at(m.Oriel) == 'ledge', 'tactic: a call above covers Wabu: "wabu to camp" is not made for it')
@@ -318,15 +324,15 @@ check(A.call(m.Wabu, 'restfight') == 40 and A.call(m.Oriel, 'restfight') == 0, '
 check(C.planValue(m.Wabu, you, 'restfight') == 40 and C.planValue(m.Oriel, you, 'restfight') == 0, 'restfight: C.planValue, what bots.lua fightPause reads first')
 check(say('mira restfight 30') and A.call(m.Mira, 'restfight') == 30, 'restfight <n>: a call by hand')
 check(say('mira restfight off') and A.call(m.Mira, 'restfight') == 0, 'restfight off: by hand')
-check(C.check(you, 'restfight 95') ~= nil and C.check(you, 'restfight 5') ~= nil and C.check(you, 'restfight 45.5') ~= nil and C.check(you, 'restfight 50') == nil,
-    'restfight: 10 to 90 whole numbers, or off')
+check(C.check(you, 'restfight 101') ~= nil and C.check(you, 'restfight 5') ~= nil and C.check(you, 'restfight 45.5') ~= nil and C.check(you, 'restfight 50') == nil,
+    'restfight: 10 to 100 whole numbers, or off')
 check(C.orderOf('restfight 45') == 'restfight' and select(2, C.orderOf('restfight 45')) == '45' and select(2, C.orderOf('restfight off')) == 'off',
     'restfight: read back as the catalogue entry, any value')
 local entry = nil
 for _, e in ipairs(C.catalogue()) do
     entry = e.id == 'restfight' and e or entry
 end
-check(entry ~= nil and entry.base and entry.kind == 'restfight' and entry.row and entry.values == 'off,10,20,30,40,50,60,70,80,90', 'restfight: in the orders catalogue (aldw), a base entry')
+check(entry ~= nil and entry.base and entry.kind == 'restfight' and entry.row and entry.values == 'off,10,20,30,40,50,60,70,80,90,100', 'restfight: in the orders catalogue (aldw), a base entry')
 PLANS = false
 A.fire('plan', you)
 check(C.planValue(m.Wabu, you, 'restfight') == nil and not say('restfight 50'), 'without plans: no value read (the release\'s own setting), and the word is talk')
@@ -486,7 +492,7 @@ local errorsBefore = plans.errors or 0
 -- a plan saved before (no rowOrder): put in the order that gives every member what it had
 local old = plans.clean({ defaultCalls = { 'follow', 'assist on', 'sleep adds', 'mb thunder', 'pt2 mb ice', 'mages hold', 'wabu hold magic' },
     tactics = { x = { on = { 'hold', 'pt2 hold magic', 'attack' } } } }, true)
-check(table.concat(old.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest on;restfight off;pt2 mb ice;mb thunder;wabu hold magic;mages hold',
+check(table.concat(old.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off;pt2 mb ice;mb thunder;wabu hold magic;mages hold',
     'old plan: of each kind the narrowest first, in the places that kind had: ' .. table.concat(old.defaultCalls, ';'))
 check(table.concat(old.tactics.x.on, ';') == 'pt2 hold magic;hold;attack' and old.rowOrder == plans.ROW_ORDER, 'old plan: a tactic\'s list the same, the once call in its place; marked')
 local again = plans.clean(old, true)
@@ -963,6 +969,164 @@ end
 
 A.tick(1000, { you })
 check(A.records[you:getID()] == nil and next(A.records) == nil, 'rule builds and sweeps: no alliance record, so no plan and no example tactic added')
+
+-- (2026-12-17, the owner) Rest between fights and Rest in fights read alike: off, or below 10 to 100 %; "on" is 100
+start(false)
+rows({}, {})
+A.plan(you).name = 'general'
+check(C.restValue('off') == 0 and C.restValue('on') == 100 and C.restValue('10') == 10 and C.restValue('100') == 100 and C.restValue('9') == nil and C.restValue('101') == nil and
+    C.restValue('50.5') == nil and C.restValue(nil) == nil, 'one reader for both: off, on, 10 to 100')
+check(say('mira rest 80') and A.call(m.Mira, 'rest') == 80 and C.planValue(m.Mira, you, 'rest') == 80 and answered('rest between fights below 80% HP or MP'), 'rest 80: a command, and its answer')
+check(say('mira rest off') and A.call(m.Mira, 'rest') == 0 and answered('no rest between fights (only when you rest)'), 'rest off')
+check(say('mira restfight 100') and A.call(m.Mira, 'restfight') == 100 and answered('rest in fights below 100% MP'), 'restfight 100')
+check(not say('mira rest 5') or A.call(m.Mira, 'rest') == 0, 'rest 5: no call')
+check(select(5, C.rowKey('mira rest on')) == 'rest 100' and C.rowKey('rest on') == C.rowKey('rest 100') and C.rowKey('rest 80') == C.rowKey('rest off'), 'rest on and rest 100 are one row')
+check(C.orderOf('rest 85') == 'rest' and select(2, C.orderOf('rest 85')) == '85' and select(2, C.orderOf('rest on')) == '100' and select(2, C.orderOf('rest off')) == 'off', 'read back as the catalogue entry')
+for _, e in ipairs(C.catalogue()) do
+    if e.id == 'rest' or e.id == 'restfight' then
+        check(e.values == 'off,10,20,30,40,50,60,70,80,90,100' and e.base and e.row, string.format('the catalogue: %s, the same values', e.id))
+    end
+end
+check(A.describe.rest(80) == 'rest between fights below 80% HP or MP' and A.describe.restfight(40) == 'rest in fights below 40% MP' and A.describe.restfight(0) == 'no rest in fights', 'the status says it in the same words')
+check(table.concat(plans.cleanDefaults({ 'follow', 'rest on', 'mages rest on', 'pt2 rest off' }), ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off;mages rest 100;pt2 rest off' and
+    plans.cleanTactic({ on = { 'wabu rest on' } }).on[1] == 'wabu rest 100', 'a plan from before: "rest on" is "rest 100", in every row and list')
+-- the file of plans from before is written back once, at the log in
+plans.keep(you.id, 'general', plans.clean({ name = 'general', rowOrder = 1, defaultCalls = { 'rest 100', 'mages rest 100' } }, true))
+plans.keep(you.id, plans.WORKING, { inUse = 'general' })
+disk[plans.PATH] = string.gsub(disk[plans.PATH], 'rest 100', 'rest on')
+local writes, write = 0, plans.writeStore
+plans.writeStore = function(...) writes = writes + 1 return write(...) end
+local function logIn()
+    A.records = {}
+    for _, map in ipairs({ plans.looked, plans.unwritten, plans.written, plans.pointed, plans.unread }) do map[you.id] = nil end
+    writes = 0
+    return plans.restore(you)
+end
+check(disk[plans.PATH]:find('rest on', 1, true) ~= nil and logIn() == true and writes >= 1 and not disk[plans.PATH]:find('rest on', 1, true) and disk[plans.PATH]:find('mages rest 100', 1, true) ~= nil,
+    'written back once at the log in: ' .. writes)
+check(logIn() == true and writes == 0, '... and not again: ' .. writes)
+plans.writeStore = write
+
+-- ================================================================ (2026-12-17, the "plain meaning" audit) holds, attack, follow
+-- bots.lua's part of "attack": the order stands on the members the line reached, and lifts their holds
+local before = xi.bots.partyWords
+xi.bots.partyWords = function(player, line)
+    before(player, line)
+    local word = line:match('attack') or line:match('stop')
+    local reached = {}
+    for _, e in ipairs(word ~= nil and C.party(nil, 'act') or {}) do
+        local st = xi.bots.state(e:getID())
+        st.order, st.lift = word == 'attack' and you.target.id or nil, word == 'attack' and you.target.id or st.lift
+        reached[#reached + 1] = e
+    end
+
+    A.refresh(player, reached)
+end
+
+-- what the engine reads: the hold that counts against the monster the order names
+local function holds(e) return e.vars.ALLY_LIFT == tiamat.id and 'lifted' or held(e) end
+local function liftLine()
+    you.lines = {}
+    plans.chips(you, A.record(you), (plans.members(you)))
+    local found = {}
+    for _, line in ipairs(you.lines) do
+        found[#found + 1] = line:match('^squadpanel:alin|%-|(Holds lifted.*)|lift$')
+    end
+
+    return table.concat(found, ';')
+end
+
+start(true)
+plans.command(you, { 'inforce' }) -- (the first command of a session reads the saved plans)
+rows({}, { 'mages hold magic' })
+check(say('pt1 hold melee') and held(m.Wabu) == 'mg' and held(m.Oriel) == 'm-', 'my order "hold melee" adds to the mages\' row "hold magic"')
+check(say('kill tiamat') and holds(m.Wabu) == 'mg' and holds(m.Oriel) == 'm-', 'a primary target touches no hold, neither mine nor the row\'s')
+check(say('pt1 attack tiamat') and holds(m.Oriel) == 'lifted' and holds(m.Wabu) == 'lifted' and holds(m.Paku) == '-g',
+    'pt1 attack: the holds of pt1 are lifted, whatever made them; pt2 was not reached')
+check(m.Wabu.vars.ALLY_GATES == 3, '... for that monster: the engine still knows the hold (an add)')
+check(orders() == 'pt1|hold' and liftLine() == 'Holds lifted for the attack on Tiamat|pt1', 'In force: my hold, and that it is lifted: ' .. liftLine())
+xi.bots.state(m.Oriel.id).order, xi.bots.state(m.Mira.id).order, xi.bots.state(m.Wabu.id).order = nil, nil, nil -- (dead: bots.lua memberOrder)
+A.tickRecord(you, A.record(you), 1001)
+check(holds(m.Oriel) == 'm-' and holds(m.Wabu) == 'mg' and liftLine() == '', 'it is dead: they hold again by themselves')
+tactic('careful', { 'hold melee' })
+say('reset')
+say('tactic careful')
+say('attack tiamat')
+check(holds(m.Koten) == 'lifted' and held(m.Koten) == 'm-', 'a tactic\'s hold is lifted by an attack as well')
+say('pt2 hold magic')
+check(holds(m.Koten) == 'mg' and holds(m.Oriel) == 'lifted', '"pt2 hold magic" during the attack: pt2 holds, the later order counts')
+plans.command(you, { 'inforce', 'off', 'all', 'lift' })
+check(holds(m.Oriel) == 'm-' and liftLine() == '' and xi.bots.state(m.Oriel.id).order ~= nil, 'the x of that line: they hold again although the attack goes on')
+say('attack tiamat')
+check(holds(m.Oriel) == 'lifted', '(attack again)')
+say('stop')
+A.tickRecord(you, A.record(you), 1002)
+check(holds(m.Oriel) == 'm-', 'stop: they hold again')
+say('hold 2hr')
+say('attack tiamat')
+check(A.call(m.Oriel, 'hold2hr') == true and m.Oriel.vars.ALLY_GATES == 5, '"hold two-hours" is not lifted (the engine: squad_alliance.h LiftedGates)')
+say('stop')
+say('tactic careful off')
+say('reset')
+
+-- two rows
+start(false)
+local two = rows({}, { 'pt1 hold melee', 'mages hold magic' })
+check(held(m.Wabu) == 'mg' and held(m.Oriel) == 'm-', 'Defaults "pt1 hold melee" and "mages hold magic": the Black Mage of pt1 holds both')
+check(C.defaultSaid(you, A.record(you), 'hold', m.Wabu.id) == 'hold' and C.defaultSaid(you, A.record(you), 'hold', m.Oriel.id) == 'hold melee',
+    'and C.defaultSaid says the same')
+local said, row = C.rowFor(you, 'hold', { name = 'wabu', jobId = JOB.BLM, party = 1, id = m.Wabu.id })
+check(said == 'hold' and row == 'pt1 hold melee', 'C.rowFor, for a member at home: the sum, and the first row of it: ' .. tostring(said))
+check(say('wabu hold') and orders() == '', 'an order that says what the rows say together is no order')
+-- the plan check says who holds more since hold rows add up
+start(false)
+local function holdLine()
+    for _, line in ipairs((plans.check(you))) do
+        if line:find('rows add up now', 1, true) then
+            return line
+        end
+    end
+
+    return nil
+end
+
+rows({}, { 'mira hold melee', 'hold' })
+check(holdLine() == 'Mira holds magic too: rows add up now', 'Check: a row "mira hold melee" above "hold": ' .. tostring(holdLine()))
+rows({}, { 'hold', 'mira hold melee' })
+check(holdLine() == nil, 'Check: the other way round nothing changed')
+rows({}, { 'mira hold melee' })
+check(holdLine() == nil, 'Check: one row: no line')
+rows({}, {})
+tactic('both', { 'wabu hold magic', 'mira hold magic', 'hold melee' })
+check(holdLine() == 'Mira, Wabu hold melee too: rows add up now' or holdLine() == 'Wabu, Mira hold melee too: rows add up now', 'Check: a tactic\'s rows, one line for both: ' .. tostring(holdLine()))
+A.plan(you).tactics.both = nil
+
+-- follow
+start(true)
+rows({}, { 'mages away 20', 'pt2 stack' })
+tactic('wide', { 'pt1 spread 8', 'pt3 to camp' })
+say('tactic wide')
+check(say('follow') and A.call(m.Wabu, 'away') == '20' and A.call(m.Oriel, 'spread') == '8', 'follow: the Defaults\' "stand back 20" and the tactic\'s "spread" stay')
+check(at(m.Sten) == 'nil' and A.call(m.Koten, 'stack') == nil, 'follow: the mark and the stack end: they come to me')
+check(orders() == 'all|place', 'In force: follow')
+C.pruneOrders(you)
+check(orders() == 'all|place', '... for as long as it holds the stack or the mark off')
+C.cancelOrder(you, 'all', 'place')
+check(at(m.Sten) == 'camp' and A.call(m.Koten, 'stack') == true, 'follow taken out of In force: the tactic\'s mark and the Defaults\' stack are back')
+say('tactic wide off')
+start(true)
+check(say('stack') and orders() == 'all|spread' and say('follow') and A.call(m.Koten, 'stack') == nil and orders() == '',
+    'my own "stack up", then "follow": the stack is over and not in force any more: ' .. orders())
+-- (2026-12-17, soak: the line left the list and everybody stayed stacked)
+check(say('stack') and A.call(m.Koten, 'stack') == true and C.cancelOrder(you, 'all', 'spread') ~= nil and
+    A.call(m.Koten, 'stack') == nil and A.call(m.Wabu, 'stack') == nil and orders() == '', 'a stack taken out of In force ends for everyone')
+check(say('pt2 stack') and orders() == 'pt2|spread' and C.cancelOrder(you, 'pt2', 'spread') ~= nil and A.call(m.Koten, 'stack') == nil and
+    orders() == '', '... and one for a party')
+rows({}, { 'spread 8' })
+check(say('stack') and C.cancelOrder(you, 'all', 'spread') ~= nil and A.call(m.Koten, 'stack') == nil and A.call(m.Koten, 'spread') == '8',
+    '... and the Defaults\' "spread" is back: ' .. tostring(A.call(m.Koten, 'spread')))
+rows({}, {})
+xi.bots.partyWords = before
 
 print = realPrint
 print(string.format('test_alliance_row_order: %d passed, %d failed', passed, failed))

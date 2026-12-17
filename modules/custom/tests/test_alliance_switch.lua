@@ -190,7 +190,7 @@ assert(loadstring(cut(botsSrc, 'xi%.bots%.lineParty = function', '\nend\n', 'lin
 check(xi.bots.lineParty(player, 'act') == nil and xi.bots.lineParty(player, 'on') == nil, 'a party chat line reaches the party, as before (lineParty nil)')
 
 local attack = cut(botsSrc, '            elseif word == \'attack\' then', '\n                end\n            end\n', 'the attack word')
-check(attack:find('if xi%.v2%.party%.alliancesOn%(%) then\n%s*st%.order = t:getID%(%)\n%s*member:setLocalVar%(\'SQUAD_ORDER_TARGET\', t:getTargID%(%)%)\n%s*end') ~= nil,
+check(attack:find('if xi%.v2%.party%.alliancesOn%(%) then\n%s*st%.order = t:getID%(%)\n%s*member:setLocalVar%(\'SQUAD_ORDER_TARGET\', t:getTargID%(%)%)\n%s*st%.orderOn, st%.backFoe, st%.lift = [^\n]*\n%s*end') ~= nil,
     '"/p attack <t>": the order that holds (st.order, SQUAD_ORDER_TARGET) only with alliances on')
 check(botsSrc:find('local around = xi%.v2%.party%.alliancesOn%(%) and bot:getAlliance%(%) or bot:getParty%(%)') ~= nil,
     'a fallen bot counts the raisers of its party, as before')

@@ -708,6 +708,7 @@ function Pets.fight(bot, st, target)
         return
     end
 
+    st.petFightAt = now()
     -- (Gambits-only plan) its Rule Set decides the pet (Pets.byRules): nothing of its own here. With a set the built-in Rage
     -- choice is gone too, as for a mate (squad.lua SQUAD_HAS_SET): the set's Blood Pact rules decide the pacts.
     if Pets.byRules(bot) then
@@ -818,6 +819,10 @@ end
 -- (A) every think out of a fight while it plays with its player (bots.lua): the Summoner section's "between pulls" (release, or
 -- release when its MP is under half, a few seconds after the fight) and its avatar choice (smnSettle)
 function Pets.idle(bot, st)
+    if bot:getMainJob() == SMN and petOf(bot) == nil then
+        st.petNoneAt = now() -- (out of a fight with no avatar: one that is out later was called out of a fight, Pets.rest)
+    end
+
     if bot:getMainJob() ~= SMN or petOf(bot) == nil or Pets.byRules(bot) then
         return
     end
@@ -866,8 +871,18 @@ function Pets.keepsAvatarUp(bot)
     return bot:getMP() * 100 >= maxMp * line
 end
 
-function Pets.rest(bot, st)
+-- (2026-12-17, review) rulesFirst: its rules run while it sits (bots.lua xi.bots.restRules). With a rule that calls an avatar
+-- between fights it let the avatar go, sat, stood up to call it, sat again ...: an avatar its rules called since the last fight is
+-- kept, it sits with it (st.petKept)
+function Pets.rest(bot, st, rulesFirst)
+    st.petKept = nil
     if bot:getMainJob() == SMN and petOf(bot) then
+        local calledBetween = st.petNoneAt ~= nil and (st.petFightAt or 0) < st.petNoneAt
+        if rulesFirst and calledBetween and Pets.byRules(bot) then
+            st.petKept = true
+            return
+        end
+
         pcall(function()
             bot:despawnPet()
         end)

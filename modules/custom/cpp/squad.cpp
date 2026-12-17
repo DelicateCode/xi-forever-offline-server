@@ -2838,6 +2838,8 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
         // (2026-12-16, Discord mark devlin) the condition JA_READY: an ability whose recast is not running (gambits_container.h)
         ::lua.set_function("SquadJaReadyEngine", []() -> int32 { return 1; });
+        // (2026-12-17) a member that rests runs its rules too (gambit_char_controller.cpp; bots.lua xi.bots.restRules)
+        ::lua.set_function("SquadRestRulesEngine", []() -> int32 { return 1; });
         // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the
         // targets MAIN_TANK / OFF_TANK, the conditions ENEMY_WATCH, ENEMY_EFFECTS, ENEMY_KILL_NEXT and the
         // members' ALLY_* local vars (map/ai/helpers/squad_alliance.h)

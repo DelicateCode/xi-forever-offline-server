@@ -43,7 +43,8 @@ xi.v2.party = { alliancesOn = function() return true end }
 xi.v2.member = { cardOf = function() return nil end }
 
 local src = readAll(root .. '/modules/custom/lua/bots.lua')
-for _, name in ipairs({ 'stayOrFollow', 'fightsNow', 'orderProblem', 'memberOrder', 'killFirst', 'assists', 'defends', 'fightsBack', 'allyFight', 'fightOnTarget' }) do
+compile(cut(src, 'xi%.bots%.planned = function', '\n%-%- %(alliances, 2026%-12%-13, soak: "attack <t>" in party chat', 'plans: stop and the end of an attack'), 'bots.lua stop')()
+for _, name in ipairs({ 'stayOrFollow', 'fightsNow', 'orderProblem', 'memberOrder', 'killFirst', 'assists', 'defends', 'fightsBack', 'allyFight', 'awaitsHit', 'foeOnMembers', 'fightOnTarget' }) do
     compile(cut(src, string.format('xi%%.bots%%.%s = function', name), '\nend\n', name), 'bots.lua ' .. name)()
 end
 

@@ -1045,7 +1045,7 @@ end
 
 check(same, 'nothing the player had set changed (the char vars are as before)')
 check(value(oriel, 'followdist') == 1 and value(mira, 'engage') == 2 and value(koten, 'defend') == 'off' and value(oriel, 'getup') == 'now' and
-    value(kelin, 'rest') == 'off', 'what the readers get is what the player had: follow close, after the first hit, defend off, up at once, no rest')
+    value(kelin, 'rest') == 0, 'what the readers get is what the player had: follow close, after the first hit, defend off, up at once, no rest')
 check(R.choice(me, mira, miraRow.id, xi.job.WHM).num == 3, 'Mira still runs Heals')
 check(not A.assists or A.assists(mira, me) ~= false, 'they join fights by themselves, as before')
 

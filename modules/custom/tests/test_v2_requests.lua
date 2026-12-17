@@ -164,6 +164,8 @@ local state, talked = {}, 0
 -- (2026-12-15) an attack order that cannot be carried out is not given (bots.lua xi.bots.orderProblem, above the cut)
 local problemAt = assert(source:find('xi.bots.orderProblem = function', 1, true))
 assert(loadstring(source:sub(problemAt, select(2, source:find('\nend\n', problemAt, true)))))()
+local stopAt = assert(source:find('xi.bots.planned = function', 1, true)) -- (2026-12-17: Stop with plans; here there are none)
+assert(loadstring(source:sub(stopAt, assert(source:find('-- (alliances, 2026-12-13, soak: "attack <t>" in party chat', stopAt, true)) - 1)))()
 xi.bots.ORDER_LEASH = xi.bots.ORDER_LEASH or 60
 xi.bots.isCasting = function(b) return b.casting ~= nil end
 xi.bots.partyMember = function(_, id) return all[id] end
@@ -478,17 +480,37 @@ check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') == 0, 'and "attack" ends that')
 do
     local cleared = {}
     local keptAlliance = xi.alliance
-    xi.alliance = { record = function() return {} end, clearCall = function(_, members, key)
-        for _, member in ipairs(members) do cleared[#cleared + 1] = string.format('%s:%s', member.name, key) end
+    -- (2026-12-17) the attack marks the monster their holds are lifted for, and the alliance writes it at once (alliance.lua A.liftOf)
+    xi.alliance = { calls = { line = function() return false end, party = function() return nil end }, refresh = function(_, members)
+        for _, member in ipairs(members) do cleared[#cleared + 1] = string.format('%s:%s', member.name, state[member.id].lift == state[member.id].order and 'lift' or 'none') end
     end }
     fight() say('Sten attack crab') run(3)
-    check(#cleared == 1 and cleared[1] == 'Sten:hold', '"Sten attack crab" ends Sten\'s hold (and nobody else\'s)')
+    check(#cleared == 1 and cleared[1] == 'Sten:lift', '"Sten attack crab" lifts Sten\'s hold (and nobody else\'s)')
     cleared = {}
     fight() say('attack') run(3)
-    check(#cleared == 3, '"attack" ends the hold of everyone it reached')
+    check(#cleared == 3, '"attack" lifts the hold of everyone it reached')
     cleared = {}
     fight() say('follow') run(3)
     check(#cleared == 0, '"follow" ends no hold')
+
+    -- (2026-12-17, review) with plans "stop" for everyone ends a !squad attack as well
+    local everyone, on = true, true
+    local calls = xi.alliance.calls
+    calls.forEveryone, calls.plansOn, calls.plansFor = function() return everyone end, function() return on end, function() return on end
+    fight()
+    you:setLocalVar('SQUAD_ATTACK_TARGET', 7)
+    say('stop') run(3)
+    check(you:getLocalVar('SQUAD_ATTACK_TARGET') == 0 and state[sten.id].stopped ~= nil, '"stop" ends your !squad attack, and they are stopped')
+    fight()
+    you:setLocalVar('SQUAD_ATTACK_TARGET', 7)
+    everyone = false
+    say('stop') run(3)
+    check(you:getLocalVar('SQUAD_ATTACK_TARGET') == 7 and state[sten.id].leftOrder == 7, 'a stop for some: the order stands for the others, these left it')
+    everyone, on = true, false
+    fight()
+    you:setLocalVar('SQUAD_ATTACK_TARGET', 7)
+    say('stop') run(3)
+    check(you:getLocalVar('SQUAD_ATTACK_TARGET') == 7 and state[sten.id].stopped == nil, 'without plans: as before')
     xi.alliance = keptAlliance
 end
 

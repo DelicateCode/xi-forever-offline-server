@@ -199,7 +199,7 @@ local function standIn(sent)
     return stand
 end
 
-local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest on' }
+local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest 100' }
 local function defaults(rows)
     local list = {}
     for _, row in ipairs(BASE) do list[#list + 1] = row end
@@ -224,7 +224,7 @@ end
 
 -- ================================================================ the six kinds of the plan's Defaults, as standing values
 start(false)
-check(A.call(m.Oriel, 'defend') == 'on' and A.call(m.Mira, 'getup') == 'now' and A.call(m.Wabu, 'rest') == 'on' and A.call(m.Oriel, 'engage') == 1 and
+check(A.call(m.Oriel, 'defend') == 'on' and A.call(m.Mira, 'getup') == 'now' and A.call(m.Wabu, 'rest') == 100 and A.call(m.Oriel, 'engage') == 1 and
     A.assists(m.Oriel), 'a new plan\'s six rows are made for every member out: defend on, getup now, rest on, join engage')
 check(C.planValue(m.Oriel, you, 'defend') == 'on', 'C.planValue: what bots.lua reads first')
 check(say('defend off') and A.call(m.Oriel, 'defend') == 'off' and answered('not defending'), 'defend off: a call (one party too)')
@@ -232,7 +232,7 @@ check(say('join first') and A.call(m.Mira, 'engage') == 2 and A.assists(m.Mira),
 check(say('join order') and not A.assists(m.Mira) and A.call(m.Mira, 'engage') == nil, 'join order: only on your order (assist off)')
 check(say('assist on') and A.assists(m.Mira), 'assist on: the same kind')
 check(say('mira getup call') and A.call(m.Mira, 'getup') == 'call' and A.call(m.Oriel, 'getup') == 'now', 'getup call for one member')
-check(say('rest off') and A.call(m.Wabu, 'rest') == 'off', 'rest off')
+check(say('rest off') and A.call(m.Wabu, 'rest') == 0, 'rest off')
 check(say('follow far') and A.call(m.Wabu, 'followdist') == 2, 'follow far: the follow distance')
 check(say('wabu stand back 15') and A.call(m.Wabu, 'away') == '15', 'stand back 15: the release\'s Position "Away 15" as an order')
 local _, standKind = C.check(you, 'stand back 20')
@@ -259,9 +259,9 @@ check(A.call(m.Oriel, 'followdist') == 1 and A.call(m.Mira, 'getup') == 'call' a
     A.call(m.Oriel, 'defend') == 'on', 'per-party and per-member rows work in one party (no alliance formed)')
 start(true)
 defaults({ 'pt2 join order', 'pt3 rest off' })
-check(not A.assists(m.Koten) and A.assists(m.Oriel) and A.call(m.Sten, 'rest') == 'off' and A.call(m.Koten, 'rest') == 'on', 'and in a formed alliance')
+check(not A.assists(m.Koten) and A.assists(m.Oriel) and A.call(m.Sten, 'rest') == 0 and A.call(m.Koten, 'rest') == 100, 'and in a formed alliance')
 -- (2026-12-16, review) what bots.lua reads for a member of party 2 or 3: its leader there is the party's leader, not you
-check(C.planValue(m.Sten, m.Sten.party[1], 'rest') == 'off' and C.planValue(m.Paku, m.Koten, 'rest') == 'on',
+check(C.planValue(m.Sten, m.Sten.party[1], 'rest') == 0 and C.planValue(m.Paku, m.Koten, 'rest') == 100,
     'C.planValue for members of parties 2 and 3, asked with their own party leader: the plan\'s rows')
 
 -- ================================================================ item 3: an order given by hand
@@ -429,7 +429,7 @@ end
 
 check(C.command(you, 'engage', { 'normal' }, said) and C.command(you, 'follow', { 'far', 'pt2' }, said) and C.command(you, 'fighton', { 'off' }, said) and
     C.command(you, 'idlerest', { 'on' }, said) and C.command(you, 'defend', { 'default', 'pt3' }, said), 'engage, follow, fighton, idlerest, defend: row edits')
-check(table.concat(rowSet, ';') == '|join|join first;pt2|place|follow far;|defend|defend off;|rest|rest on;pt3|defend|nil', 'the rows: ' .. table.concat(rowSet, ';'))
+check(table.concat(rowSet, ';') == '|join|join first;pt2|place|follow far;|defend|defend off;|rest|rest 100;pt3|defend|nil', 'the rows: ' .. table.concat(rowSet, ';'))
 check(not C.command(you, 'engage', { 'sideways' }, said), 'a word with no such value: the release answers')
 PLANS = false
 check(not C.command(you, 'engage', { 'normal' }, said), 'without plans: the release command')
@@ -483,7 +483,7 @@ check(orders() ~= '', '5: "mira defend off" by hand differs from the row that de
 start(false)
 tactic('nn', { 'mira rest off', 'rest on' })
 say('tactic nn')
-check(A.call(m.Mira, 'rest') == 'off' and A.call(m.Oriel, 'rest') == 'on', '5: in a tactic\'s list too ("mira rest off" before "rest on")')
+check(A.call(m.Mira, 'rest') == 0 and A.call(m.Oriel, 'rest') == 100, '5: in a tactic\'s list too ("mira rest off" before "rest on")')
 check(type(C.whoStrength) == 'function' and C.whoStrength('') == 0 and C.whoStrength('pt2') == 1 and C.whoStrength('pt3 healers') == 2 and C.whoStrength('whm') == 2 and
     C.whoStrength('mira') == 3 and C.whoStrength('koten pt2') == 1, '5: the strength of a who: everyone, a party, a job or role, a name')
 
@@ -525,7 +525,7 @@ say('koten rest off')
 A.register(you, m.Koten, 3)
 check(held(m.Koten) == '--' and held(m.Paku) == '-g' and not A.record(you).orders['pt2|hold'].ids[m.Koten.id],
     '9c: Koten moved to pt3: pt2\'s hold no longer holds for it')
-check(A.call(m.Koten, 'defend') == 'off' and A.call(m.Koten, 'rest') == 'off' and orders() == 'koten|rest,pt2|hold',
+check(A.call(m.Koten, 'defend') == 'off' and A.call(m.Koten, 'rest') == 0 and orders() == 'koten|rest,pt2|hold',
     '9c: pt3\'s row holds for it now; its own order (by name) stays')
 
 -- 7: a tactic renamed or deleted while it is on
@@ -579,6 +579,49 @@ for _, entry in ipairs(C.catalogue()) do
 end
 check(offered.here == false and offered.tomarks == false and offered.kill == false and offered.keepasleep == false and offered.sleep == nil and offered.side == true and
     offered.hold2hr == true and offered.twohour == false and #refused == 0, '8: "off" offered only where it is a call: ' .. table.concat(refused, ','))
+
+-- ================================================================ (2026-12-17) Stop is in force until I attack or engage again
+do
+    local function stopChips()
+        you.lines = {}
+        plans.chips(you, A.record(you), (plans.members(you)))
+        local found = {}
+        for _, line in ipairs(you.lines) do
+            found[#found + 1] = line:match('^squadpanel:alin|(.*|stop)$')
+        end
+
+        return table.concat(found, ';')
+    end
+
+    plans.writeStore = function() return true end -- (no store here: the command saves the plan in use)
+    local TEXT = '-|Stopped: until you attack or engage again|'
+    start(true)
+    check(stopChips() == '', 'stop: nobody told to stop: nothing in force')
+    for _, name in ipairs({ 'Koten', 'Paku', 'Lina' }) do
+        xi.bots.state(m[name].id).stopped = { zone = 1 }
+    end
+
+    check(stopChips() == TEXT .. 'pt2|stop', 'stop: "pt2 stop": in force for pt2: ' .. stopChips())
+    xi.bots.state(m.Mira.id).stopped = { zone = 1 }
+    local field = stopChips():match('([^|]+)|stop$')
+    check(field:find('pt2', 1, true) ~= nil and field:lower():find('mira', 1, true) ~= nil, 'stop: and Mira: ' .. field)
+    you.lines = {}
+    plans.command(you, { 'inforce', 'off', 'pt2', 'stop' })
+    check(state[m.Koten.id].stopped == nil and state[m.Paku.id].stopped == nil and state[m.Mira.id].stopped ~= nil, 'stop: its x for pt2: pt2 fights again, Mira is still stopped')
+    plans.command(you, { 'inforce', 'off', 'mira', 'stop' })
+    check(stopChips() == '' and state[m.Mira.id].stopped == nil, 'stop: and Mira: nothing in force any more')
+    you.lines = {}
+    plans.command(you, { 'inforce', 'off', 'pt2', 'stop' })
+    check(table.concat(you.lines, ';'):find('None of them is stopped.', 1, true) ~= nil, 'stop: nobody is stopped: it says so: ' .. table.concat(you.lines, ';'))
+    for _, e in pairs(m) do
+        xi.bots.state(e.id).stopped = { zone = 1 }
+    end
+
+    check(stopChips():find(TEXT, 1, true) == 1, 'stop: for everyone')
+    local whoAll = stopChips():match('([^|]+)|stop$')
+    plans.command(you, { 'inforce', 'off', whoAll, 'stop' })
+    check(stopChips() == '', 'stop: the x of that line ends it for all (' .. whoAll .. ')')
+end
 
 realPrint(string.format('test_alliance_inforce: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

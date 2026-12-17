@@ -139,7 +139,7 @@ A.TURN_VARS =
 A.VARS =
 {
     'ALLY_PARTY', 'ALLY_GATES', 'ALLY_TANK', 'ALLY_TURN_STUN', 'ALLY_TURN_SLEEP', 'ALLY_TURN_RAISE', 'ALLY_TURN_2HR',
-    'ALLY_SUPPORT', 'ALLY_MB', 'ALLY_KILL', 'ALLY_SLEEP',
+    'ALLY_SUPPORT', 'ALLY_MB', 'ALLY_KILL', 'ALLY_SLEEP', 'ALLY_LIFT',
     -- (fix 10) the marker "this member's state is written" (A.tickRecord): no engine var, and not named ALLY_* so that a
     -- member of an ended alliance reads every ALLY_* var at 0 (as ALLY_SEEN, the tick wrote it back to 1)
     'ALLIANCE_SEEN',
@@ -1057,6 +1057,31 @@ function A.sweepSleep(player, now)
     A.sleepKept[pid] = { at = now + A.SLEEP_EVERY, ids = ids }
 end
 
+-- (2026-12-17, the owner) an attack order lifts the holds of the members it reaches, whatever made them (an order, a tactic, the
+-- Defaults; melee and magic, not the two-hours), for that monster and for as long as the order stands; then they hold again by
+-- themselves. st.lift is the monster (bots.lua partyOrder, xi.bots.newSquadAttack), a "hold" said after the attack ends it
+-- (alliance_calls.lua CALL.hold). -> the id of the monster a hold of this member is lifted for now, 0 for none
+function A.liftOf(member)
+    local st = type(xi.bots) == 'table' and type(xi.bots.state) == 'function' and xi.bots.state(member:getID()) or nil
+    if type(st) ~= 'table' or st.lift == nil or A.call(member, 'hold') == nil then
+        return 0
+    end
+
+    if st.order == st.lift then
+        return st.lift
+    end
+
+    -- (a !squad attack: the members of the other parties carry no order of their own)
+    local owner = A.controllerOf(member)
+    local targid = owner ~= nil and owner:getLocalVar('SQUAD_ATTACK_TARGET') or 0
+    if targid ~= 0 and targid ~= st.leftOrder and 0x1000000 + owner:getZoneID() * 4096 + targid == st.lift then
+        return st.lift
+    end
+
+    st.lift = nil
+    return 0
+end
+
 -- writes what the engine reads (interface section 4) on these members (nil: every member out)
 local function refresh(controller, members)
     local c = A.records[controller:getID()]
@@ -1099,6 +1124,7 @@ local function refresh(controller, members)
         c.wrote[id] = host and host.id or 0 -- (the formed alliance it was written in: A.tick lets go of it when it leaves that one)
         member:setLocalVar('ALLY_PARTY', numberOf(member) or 0)
         member:setLocalVar('ALLY_GATES', gates)
+        member:setLocalVar('ALLY_LIFT', A.liftOf(member))
         member:setLocalVar('ALLY_SUPPORT', tonumber(calls.support) or 0)
         member:setLocalVar('ALLY_MB', tonumber(calls.mb) or 0)
         member:setLocalVar('ALLY_SLEEP', asleep)
@@ -2092,9 +2118,12 @@ function A.endPlaces(controller)
     refresh(controller)
 end
 
--- "follow": ends every position call
+-- "follow": ends what keeps them somewhere: a mark, a layout, bringing a monster, stacking on one of them. (2026-12-17, "plain
+-- meaning") Not how they stand in a fight (away, side, front, spread): that is no place, and a "stand back" of the Defaults or
+-- of a tactic was gone, unseen, until "reset all"
+A.FOLLOW_ENDS = { to = true, layout = true, bring = true, stack = true }
 function A.follow(controller, members)
-    A.endCalls(controller, members, A.POSITION)
+    A.endCalls(controller, members, A.FOLLOW_ENDS)
 end
 
 -- "reset" in its three forms (fix 6; see the start of the function). Roles always stay. The 'reset' event
@@ -2171,7 +2200,7 @@ function A.reset(controller, members, actions)
         -- all" also calls them back)
         local state = (mode ~= 'tactics' and xi.bots and type(xi.bots.state) == 'function') and xi.bots.state(id) or nil
         if state then
-            state.order = nil
+            state.order, state.stopped, state.backFoe = nil, nil, nil
             member:setLocalVar('SQUAD_ORDER_TARGET', 0)
             if mode == 'all' then
                 state.mode = 'follow'
@@ -2729,6 +2758,12 @@ function A.tickRecord(controller, c, t)
             came[#came + 1] = member
         end
 
+        -- (an attack order that lifted its hold is over: it holds again)
+        local lift = A.liftOf(member)
+        if member:getLocalVar('ALLY_LIFT') ~= lift then
+            member:setLocalVar('ALLY_LIFT', lift)
+        end
+
         -- "keep asleep <t>" is over when that monster is dead: it would be put to sleep again, and so pulled, when it
         -- comes back with the same id
         local asleep = c.calls[id] and c.calls[id].keepasleep or nil
@@ -3173,6 +3208,10 @@ function A.status(controller, who)
         local ordered = (type(state) == 'table' and state.order ~= nil and GetMobByID ~= nil) and GetMobByID(state.order) or nil
         if ordered ~= nil then
             calls[#calls + 1] = string.format('attack %s', (string.gsub(tostring(ordered:getName()), '_', ' ')))
+        end
+
+        if type(state) == 'table' and state.stopped ~= nil then
+            calls[#calls + 1] = 'stopped'
         end
 
         table.sort(calls)
