@@ -44,10 +44,23 @@ end
 -- its engine runs now or not (its settings live under its character id, so they can be changed while it is away). A bot's
 -- slot is its character id: unique, never reused and the same in every session, so the editor's slot always names the
 -- same bot (a numbered slot moved when another bot zoned or joined, and a freed number could name a newcomer).
+-- (alliances, step A6) the characters of the player's party and, once an alliance is formed, the members the player
+-- controls in its other parties, with { [character id] = party number } (alliance_plans.lua). Without an alliance, or
+-- without that file: the party, as before.
+xi.squad.partyWalk = function(player)
+    local plans = type(rawget(xi, 'alliance')) == 'table' and xi.alliance.plans or nil
+    if type(plans) == 'table' and type(plans.walk) == 'function' then
+        return plans.walk(player)
+    end
+
+    return player:getParty() or {}, {}
+end
+
 xi.squad.extraMembers = function(player)
     local out = { xi.squad.memberRecord(player, xi.squad.MEMBER_SLOT_ME, true) }
     local bots = {}
-    for _, m in pairs(player:getParty() or {}) do
+    local walk, partyOf = xi.squad.partyWalk(player)
+    for _, m in pairs(walk) do
         -- (bots only: another real character's id could name a mate's settings, and its engine reads its own as "me")
         -- (Squadmates V2 step 3) not the body of one of the player's own squad mates: its card is listed already, and
         -- its settings live on the card (xi.v2.member.settingsId), so a second entry would edit nothing
@@ -62,12 +75,20 @@ xi.squad.extraMembers = function(player)
         end
     end
 
+    -- (alliances) party 1 first, then 2 and 3: the editor lists the members by party
     table.sort(bots, function(a, b)
+        local partyA, partyB = partyOf[a:getID()] or 1, partyOf[b:getID()] or 1
+        if partyA ~= partyB then
+            return partyA < partyB
+        end
+
         return a:getID() < b:getID()
     end)
 
     for _, m in ipairs(bots) do
-        out[#out + 1] = xi.squad.memberRecord(m, m:getID(), false)
+        local record = xi.squad.memberRecord(m, m:getID(), false)
+        record.party = partyOf[m:getID()] or 1
+        out[#out + 1] = record
     end
 
     return out
@@ -152,7 +173,9 @@ end
 
 function M.proxy(bot, leader)
     local id = M.memberId(bot, leader)
-    local proxy = { tuning = { mobMods = {} } }
+    -- (alliances, 2026-12-14) entity: the character itself, for what the stand-in does not forward (squad_rulesets.lua R.forMob
+    -- asks which alliance it stands in)
+    local proxy = { tuning = { mobMods = {} }, entity = bot }
     for _, name in ipairs(FORWARD) do
         proxy[name] = function(_, ...)
             return bot[name](bot, ...)
@@ -449,11 +472,21 @@ function M.settingsKey(leader, bot)
     local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
     R = okR and type(R) == 'table' and R or nil
     local rs = R and tonumber(leader:getCharVar(R.varName(id, bot:getMainJob()))) or 0
+    -- (alliances, 2026-12-14) which set it runs (R.choice: the plan's choice, the Stock Alliance set in a formed alliance): an
+    -- alliance formed or ended, or a plan loaded, puts its rules in again by itself
+    local pick = R and type(R.choice) == 'function' and R.choice(leader, bot, id, bot:getMainJob()) or nil
+    local chose = pick and string.format('%d/%d/%s/%s', pick.num, pick.hash, pick.kind, pick.plan and 'p' or '-') or '-'
     local vars = xi.squad.MEMBER_SETTING_VARS or {} -- (squad.lua: the list the rule build reads, kept next to it)
     -- (GAMBIT_REBUILD: !squad reapply / the editor's Apply now for this member)
-    local parts = { tostring(rs), tostring(bot:getLocalVar('GAMBIT_REBUILD')) }
+    local parts = { tostring(rs), chose, tostring(bot:getLocalVar('GAMBIT_REBUILD')) }
     for _, prefix in ipairs(vars) do
         parts[#parts + 1] = tostring(tonumber(leader:getCharVar(prefix .. id)) or 0)
+    end
+
+    -- (2026-12-16, plans) a Position, Range or Attack a tactic or an order holds for it now (squad.lua xi.squad.settingNow): its
+    -- rules go in again when one starts or ends
+    for _, key in ipairs(type(xi.squad.settingNow) == 'function' and { 'pos', 'range', 'autoattack' } or {}) do
+        parts[#parts + 1] = tostring(xi.squad.settingNow(leader, bot, key) or '-')
     end
 
     return table.concat(parts, ':')
@@ -470,7 +503,10 @@ function M.autoAttack(member, leader, tuned)
     local on = tuned ~= false
     local v2 = rawget(xi, 'v2')
     local card = type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.cardOf) == 'function' and v2.member.cardOf(member)
-    if not card and not on then
+    -- (2026-12-16, the plan menu: the same row for a bot player) with plans an invited bot follows Attack as a squadmate's
+    -- character does: auto by its job, on, off
+    local plansOn = type(xi.squad.plansOn) == 'function' and xi.squad.plansOn(leader)
+    if not card and not on and not plansOn then
         on = leader:getCharVar('SQUAD_AUTOATK_' .. M.memberId(member, leader)) ~= 2
     end
 
@@ -481,6 +517,16 @@ end
 -- (memberId = its own character id); the job profile alone when squad.lua is older (no spawnRules). Returns true when built.
 function M.install(member, leader)
     member:removeAllGambits()
+    -- (alliances) the bits of the tactics its old set named are forgotten: the build below notes the new set's
+    local okTac, RTac = pcall(require, 'modules/custom/lua/squad_rulesets')
+    if okTac and type(RTac) == 'table' and type(RTac.memberBits) == 'table' then
+        RTac.memberBits[member:getID()] = nil
+        -- (2026-12-14) and its rows are noted anew: the roles it can take follow its rules (M.canRole)
+        if type(RTac.memberRules) == 'table' then
+            RTac.memberRules[member:getID()] = {}
+        end
+    end
+
     member:setTrustTPSkillSettings(ai.tp.ASAP, ai.s.HIGHEST, 0) -- (a weapon skill at 1000 TP, as before, unless the rules say more)
     local ok, err = pcall(function()
         if type(xi.squad.spawnRules) == 'function' then
@@ -548,7 +594,321 @@ function M.install(member, leader)
         print(string.format('[gambits] rules for %s failed: %s', member:getName(), tostring(err)))
     end
 
+    -- (alliances) which tactics are on for the new rules, the plan's watchlists, and the sleep rows' report. (2026-12-14) Not
+    -- with alliances switched off (xi.squad.alliancesOn): no ALLY_ var is written and no listener put on the member
+    if xi.squad.alliancesOn() then
+        local okAlly, errAlly = pcall(M.allyApply, member, leader)
+        if not okAlly then
+            print(string.format('[gambits] alliance settings for %s failed: %s', member:getName(), tostring(errAlly)))
+        end
+    end
+
     return ok
+end
+
+-----------------------------------
+-- Alliances (2026-12-13; xi.alliance, modules/custom/lua/alliance.lua; the engine side is map/ai/helpers/squad_alliance.h)
+--
+-- A rule's tactics gate is two masks over the tactics its Rule Set names (squad_rulesets.lua R.tacticBits: bit numbers in
+-- the order the set first names them, noted per member while its rules are built). Which tactics are on is the alliance's
+-- state, by name; this file turns the names into the member's own bits and writes ALLY_TACTICS, whenever the rules are
+-- built again and whenever a tactic is called. The plan's watchlists reach the engine as one local var per name:
+-- "ALLY_WL_<hash of the watchlist's name>_<hash of the move's, spell's or ability's name>" (R.nameHash).
+-----------------------------------
+M.watchVars = M.watchVars or {} -- [member id] = { [local var] = true }: the watchlist vars written on it
+
+-- the tactics on for this member, as the bits of its Rule Set's names (the built-in one, alliance, too)
+function M.writeTactics(member)
+    local ally = rawget(xi, 'alliance')
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    local bits = okR and type(R) == 'table' and type(R.memberBits) == 'table' and R.memberBits[member:getID()] or nil
+    local mask = 0
+    if bits ~= nil and type(ally) == 'table' and type(ally.tacticsOf) == 'function' then
+        for name in pairs(ally.tacticsOf(member) or {}) do
+            if bits[name] ~= nil then
+                mask = mask + 2 ^ bits[name]
+            end
+        end
+    end
+
+    member:setLocalVar('ALLY_TACTICS', mask)
+    return mask
+end
+
+-- the watchlists of the controller's working plan, on this member
+function M.writeWatchlists(member, controller)
+    local ally = rawget(xi, 'alliance')
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    local record = type(ally) == 'table' and type(ally.record) == 'function' and controller ~= nil and ally.record(controller) or nil
+    local lists = record ~= nil and type(record.plan) == 'table' and type(record.plan.watchlists) == 'table' and record.plan.watchlists or {}
+    local wanted = {}
+    if okR and type(R) == 'table' then
+        for listName, names in pairs(lists) do
+            local listHash = R.nameHash(R.plainName(listName))
+            for _, name in ipairs(type(names) == 'table' and names or {}) do
+                local nameHash = R.nameHash(R.plainName(name))
+                if listHash ~= nil and nameHash ~= nil then
+                    wanted[string.format('ALLY_WL_%d_%d', listHash, nameHash)] = true
+                end
+            end
+        end
+    end
+
+    local id = member:getID()
+    for var in pairs(M.watchVars[id] or {}) do
+        if not wanted[var] then
+            member:setLocalVar(var, 0)
+        end
+    end
+
+    for var in pairs(wanted) do
+        member:setLocalVar(var, 1)
+    end
+
+    M.watchVars[id] = next(wanted) ~= nil and wanted or nil
+end
+
+-- does this member's Rule Set name the tactic in a gate? (xi.alliance.tacticUsed: "/p tactic air" answers "no rule uses air")
+function M.usesTactic(member, name)
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    local bits = okR and type(R) == 'table' and type(R.memberBits) == 'table' and R.memberBits[member:getID()] or nil
+    return bits ~= nil and bits[string.lower(tostring(name))] ~= nil
+end
+
+-- (2026-12-15) how many rows of this member's rules name the tactic: in play only while it is on, and not in play while it
+-- is on (the Squads menu's Tactics view: "used by 6 rows on 3 members"). nil when its rules were not noted here
+function M.tacticRows(member, name)
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    local rows = okR and type(R) == 'table' and type(R.memberRules) == 'table' and R.memberRules[member:getID()] or nil
+    if rows == nil then
+        return nil
+    end
+
+    local key = string.lower(tostring(name))
+    local counts = { tactics = 0, notTactics = 0 }
+    for _, rule in ipairs(rows) do
+        for field in pairs(counts) do
+            for _, named in ipairs(type(rule) == 'table' and type(rule[field]) == 'table' and rule[field] or {}) do
+                if string.lower(tostring(named)) == key then
+                    counts[field] = counts[field] + 1
+                end
+            end
+        end
+    end
+
+    return counts.tactics, counts.notTactics
+end
+
+-- (2026-12-14, the owner: roles follow the rows) can this member take the raid role (alliance.lua A.AUTO: sleepers, stunners,
+-- raisers) by its current rules: a row of one of the role's spells, spell families or abilities (a Raise row: any rule on a
+-- fallen member)? nil when its rules were not noted (it was not built here). given: other rows to ask instead (fix 10: a
+-- Stock Alliance set, alliance.lua A.noRuleLines)
+function M.canRole(member, role, auto, given)
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    local rows = okR and type(R) == 'table' and type(R.memberRules) == 'table' and R.memberRules[member:getID()] or nil
+    if given ~= nil then
+        rows = given
+    end
+
+    if rows == nil or type(auto) ~= 'table' then
+        return nil
+    end
+
+    local names = {}
+    for _, key in ipairs({ 'spells', 'families', 'abilities' }) do
+        for _, name in ipairs(auto[key] or {}) do
+            names[string.format('%s:%s', key, name)] = true
+        end
+    end
+
+    local kinds = { spell = 'spells', family = 'families', ja = 'abilities' }
+    for _, rule in ipairs(rows) do
+        local action = type(rule) == 'table' and rule.on ~= false and type(rule.action) == 'table' and rule.action or nil
+        local key = action ~= nil and kinds[action[1]] ~= nil and string.format('%s:%s', kinds[action[1]], tostring(action[2])) or ''
+        if names[key] then
+            return true
+        end
+
+        if action ~= nil and role == 'raisers' and rule.target == 'PARTY_FALLEN' then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- (fix 11, regression 4) the rows of the set this member is given now (R.choice: the plan in use first, then its own choice,
+-- then the built-in set), read from the store, not from the rules it runs: right after "plan load" those are still the
+-- rules from before (they are built anew on its next pass). nil when the set cannot be read.
+function M.chosenRules(member, controller)
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    if not okR or type(R) ~= 'table' or type(R.choice) ~= 'function' then
+        return nil
+    end
+
+    local jobId = member:getMainJob()
+    local pick = R.choice(controller, member, M.memberId(member, controller), jobId)
+    local set = R.findChosen(pick.num, pick.hash, jobId, nil, true)
+    if set == nil then
+        set = R.stockSet(jobId, pick.kind)
+    end
+
+    return set ~= nil and set.rules or nil
+end
+
+-- everything above for one member whose rules were just built, and this file's listeners on the alliance (once)
+function M.allyApply(member, leader)
+    local ally = rawget(xi, 'alliance')
+    if
+        type(ally) == 'table' and
+        type(ally.listen) == 'function' and
+        M.listensTo ~= ally
+    then
+        M.listensTo = ally
+        ally.tacticChecker = M.usesTactic
+        -- (2026-12-15) and how many of its rows name a tactic (alliance_plans.lua, the panel's altu line)
+        ally.tacticRows = M.tacticRows
+        -- (the built-in tactic alliance: alliance.lua writes the member's state, then this its bits)
+        ally.tacticWriter = M.writeTactics
+        -- (and the raid roles read from rules: a sleeper is a member with a sleep row, A.ableTo)
+        ally.roleChecker = M.canRole
+        -- (fix 11) and the rows of the set a member is given, for the lines after "plan load" (alliance.lua A.noRuleLines)
+        ally.chosenRules = M.chosenRules
+        -- a tactic was called (or the calls were reset, or the alliance ended): the members it reached get their bits anew
+        local onTactics = function(controller, members)
+            for _, m in ipairs(members or ally.all(controller)) do
+                M.writeTactics(m)
+            end
+        end
+
+        ally.listen('tactics', onTactics, 'gambits_member')
+        -- a member came out or was registered: its tactics (a default set before it came) and the watchlists
+        local onMember = function(controller, members, detail)
+            if detail == 'left' then
+                for _, m in ipairs(members or {}) do
+                    M.watchVars[m:getID()] = nil
+                end
+
+                return
+            end
+
+            for _, m in ipairs(members or {}) do
+                M.writeTactics(m)
+                M.writeWatchlists(m, controller)
+            end
+        end
+
+        ally.listen('member', onMember, 'gambits_member')
+        -- a watchlist changed, or another plan was loaded
+        local onLists = function(controller)
+            for _, m in ipairs(ally.all(controller)) do
+                M.writeWatchlists(m, controller)
+            end
+        end
+
+        ally.listen('watchlist', onLists, 'gambits_member')
+        ally.listen('plan', onLists, 'gambits_member')
+    end
+
+    M.writeTactics(member)
+    if type(ally) == 'table' and type(ally.readRolesAgain) == 'function' then
+        ally.readRolesAgain(member) -- (its rows changed: the roles read from them are read again at the next tick)
+    end
+
+    local controller = type(ally) == 'table' and type(ally.controllerOf) == 'function' and ally.controllerOf(member) or leader
+    M.writeWatchlists(member, controller)
+
+    -- (fix 5) every finished sleep cast on a monster is judged by its result: two that did not hold, and the monster carries
+    -- "cannot sleep it" for that kind of sleep (M.sleepResult). An immune add fails the row's NOT_IMMUNE_TO itself.
+    if type(BotIsBot) == 'function' and BotIsBot(member:getID()) then
+        member:removeListener('ALLY_MAGIC_USE')
+        member:addListener('MAGIC_USE', 'ALLY_MAGIC_USE', function(bot, target, spell, action)
+            M.sleepResult(bot, target, spell, os.time())
+        end)
+    end
+end
+
+-- (alliances fix 5, 2026-12-14) "cannot sleep it", learned from the results. The engine's first mark (decided at a cast) needed
+-- one caster's three tries within a minute; the rotating sleepers of an alliance each cast once or twice, so an undead add
+-- (dark sleep resist rank 11) took a dark Sleep every 15 s and was never marked. Here each finished sleep cast (MAGIC_USE:
+-- the spell script has run, an interrupted cast never comes here) is judged by whether the monster sleeps now. After
+-- SLEEP_FAILS failures of one kind (dark: Sleep, Sleepga; light: Repose, the Lullabies) from anyone within
+-- SLEEP_FAIL_WINDOW seconds, the monster carries the engine's mark of that kind (ALLY_NOSLEEP_DARK / _LIGHT, until when):
+-- every sleep row of that kind leaves it for NOSLEEP_SECONDS (gambits_container.cpp, the ENEMY_ADD targets). One that
+-- lands starts that kind's count over. Suppression only: nothing is cast here. A member with no alliance and no sleep safety
+-- (ALLY_PARTY and ALLY_SLEEP 0: a group with no sleeper, or plans off, alliance.lua refresh) counts nothing: a plain party
+-- that uses no sleep rule is unchanged.
+M.SLEEP_FAILS       = 2
+M.SLEEP_FAIL_WINDOW = 90
+M.NOSLEEP_SECONDS   = 180 -- (squad_alliance.h NoSleepSeconds)
+M.SLEEP_SAID_BIT    = { DARK = 1, LIGHT = 2 }
+M.SLEEP_LINE        = { DARK = 'Sleep will not hold the %s', LIGHT = 'Repose and Lullaby will not hold the %s' }
+
+-- spell id -> 'DARK' | 'LIGHT' (built at the first sleep cast: xi.magic is loaded by then)
+function M.sleepKinds()
+    if M.SLEEP_KINDS == nil then
+        local s = xi.magic.spell
+        M.SLEEP_KINDS = {
+            [s.SLEEP] = 'DARK', [s.SLEEP_II] = 'DARK', [s.SLEEPGA] = 'DARK', [s.SLEEPGA_II] = 'DARK',
+            [s.REPOSE] = 'LIGHT', [s.FOE_LULLABY] = 'LIGHT', [s.FOE_LULLABY_II] = 'LIGHT', [s.HORDE_LULLABY] = 'LIGHT',
+            [s.HORDE_LULLABY_II] = 'LIGHT',
+        }
+    end
+
+    return M.SLEEP_KINDS
+end
+
+-- -> 'landed' | 'failed' | 'marked' (this failure set the mark) | nil (not counted)
+function M.sleepResult(member, target, spell, now)
+    if spell == nil or target == nil or member == nil then
+        return nil
+    end
+
+    local kind = M.sleepKinds()[spell:getID()]
+    if kind == nil or not target:isMob() or not target:isAlive() then
+        return nil
+    end
+
+    if member:getLocalVar('ALLY_PARTY') == 0 and member:getLocalVar('ALLY_SLEEP') == 0 then
+        return nil
+    end
+
+    local countVar = string.format('ALLY_SLEEPFAIL_%s', kind)
+    local atVar    = string.format('ALLY_SLEEPFAIL_AT_%s', kind)
+    if
+        target:hasStatusEffect(xi.effect.SLEEP_I) or
+        target:hasStatusEffect(xi.effect.SLEEP_II) or
+        target:hasStatusEffect(xi.effect.LULLABY)
+    then
+        target:setLocalVar(countVar, 0)
+        return 'landed'
+    end
+
+    local count = target:getLocalVar(countVar)
+    if count == 0 or now - target:getLocalVar(atVar) > M.SLEEP_FAIL_WINDOW then
+        count = 0
+        target:setLocalVar(atVar, now)
+    end
+
+    count = count + 1
+    if count < M.SLEEP_FAILS then
+        target:setLocalVar(countVar, count)
+        return 'failed'
+    end
+
+    target:setLocalVar(countVar, 0)
+    target:setLocalVar(string.format('ALLY_NOSLEEP_%s', kind), now + M.NOSLEEP_SECONDS)
+    local said = target:getLocalVar('ALLY_NOSLEEP_SAID')
+    local bitOf = M.SLEEP_SAID_BIT[kind]
+    if math.floor(said / bitOf) % 2 == 0 then
+        target:setLocalVar('ALLY_NOSLEEP_SAID', said + bitOf)
+        local ally = rawget(xi, 'alliance')
+        if type(ally) == 'table' and type(ally.say) == 'function' then
+            ally.say(member, string.format(M.SLEEP_LINE[kind], (string.gsub(target:getPacketName(), '_', ' '))))
+        end
+    end
+
+    return 'marked'
 end
 
 -- (Squadmates V2, 2026-12-11, parity P2/P3) the mate-bodies in the player's party that play one of its squad mates' cards
@@ -560,7 +920,7 @@ function M.mateBodies(player)
         return out
     end
 
-    for _, m in pairs(player:getParty() or {}) do
+    for _, m in pairs(xi.squad.partyWalk(player)) do -- (alliances: its squad mates in the other parties too)
         if m:getID() ~= player:getID() and BotIsBot and BotIsBot(m:getID()) then
             local mateId, ownerId = v2.member.cardOf(m)
             if mateId and ownerId == player:getID() then
