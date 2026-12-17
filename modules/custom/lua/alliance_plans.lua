@@ -534,9 +534,9 @@ plans.BASE =
     -- (2026-12-16, glue: at once, as the release in a party; when safe is the release's default only in an alliance, and
     -- plans.check proposes it there)
     { new = 'getup now', kind = 'getup', about = 'After a Raise: getup now | safe | call' },
-    { new = 'rest on', kind = 'rest', about = 'Rest between fights: rest on or rest off' },
+    { new = 'rest 100', kind = 'rest', about = 'Rest between fights: rest off or rest <10-100> (below that HP or MP %)' },
     -- (2026-12-16, F5: the owner) Rest in fights is a row of the Defaults too (it was a member's own value): off, as the release
-    { new = 'restfight off', kind = 'restfight', about = 'Rest in fights: restfight off or restfight <10-90> (below that MP %)' },
+    { new = 'restfight off', kind = 'restfight', about = 'Rest in fights: restfight off or restfight <10-100> (below that MP %)' },
 }
 plans.NOTHING_ELSE = 'Nothing else is in force unless a row above says so: no holds, no primary target, no support, no burst element.'
 
@@ -549,9 +549,11 @@ plans.BASE_WORDS =
     ['join engage'] = 2, ['join first'] = 2, ['join order'] = 2, ['assist on'] = 2, ['assist off'] = 2,
     ['defend on'] = 3, ['defend off'] = 3,
     ['getup safe'] = 4, ['getup now'] = 4, ['getup call'] = 4,
-    ['rest on'] = 5, ['rest off'] = 5,
+    ['rest off'] = 5,
     ['restfight off'] = 6,
 }
+plans.REST_LOW, plans.REST_HIGH = 10, 100 -- (% of Rest between fights and Rest in fights: alliance_calls.lua C.REST)
+
 -- (2026-12-16) the place of the base row of this kind in a plan's Defaults (1 to 6), or nil
 plans.baseAt = function(kind)
     for n, row in ipairs(plans.BASE) do
@@ -570,10 +572,11 @@ plans.baseOf = function(call)
         return 1
     end
 
-    -- (2026-12-16, F5) "restfight 50": row 6, Rest in fights, from 10 to 90 % MP
-    local mp = tonumber(string.match(call, '^restfight (%d+)$'))
-    if mp ~= nil and mp >= 10 and mp <= 90 then
-        return 6
+    -- (2026-12-17) "rest 80", "restfight 50": rows 5 and 6, from 10 to 100 %
+    local word, below = string.match(call, '^(rest%a*) (%d+)$')
+    below = tonumber(below)
+    if below ~= nil and below >= plans.REST_LOW and below <= plans.REST_HIGH then
+        return ({ rest = 5, restfight = 6 })[word]
     end
 
     return plans.BASE_WORDS[call]
@@ -731,7 +734,7 @@ plans.restRows = function(plan, left, valueOf, notes)
                 rest = type(s) == 'table' and tonumber(s.rest) or 0
             end
 
-            rest = (rest >= 10 and rest <= 90) and math.floor(rest) or 0
+            rest = (rest >= plans.REST_LOW and rest <= plans.REST_HIGH) and math.floor(rest) or 0
             if name ~= nil and string.match(name, '^[a-z]+$') then
                 members[#members + 1] = { name = name, rest = rest }
                 count[rest] = (count[rest] or 0) + 1
@@ -810,6 +813,7 @@ end
 -- (2026-12-15) one call of a tactic's list: a party chat line as the player types it after "/p ", in lower case, of
 -- letters, digits, blanks and . ' - only (the panel's lines are cut at "|"); nil for anything else or over CALL_TEXT
 -- characters (left out, never cut: a call cut short is another call)
+plans.converted = plans.converted or 0
 plans.callText = function(v)
     if type(v) ~= 'string' or #v > plans.CALL_TEXT * 2 then
         return nil
@@ -822,6 +826,16 @@ plans.callText = function(v)
         not string.match(line, "^[a-z0-9 %.'%-]+$")
     then
         return nil
+    end
+
+    -- (2026-12-17) "rest on" of a plan from before is "rest 100" now: one spelling, so one row. plans.converted counts them: a
+    -- store that had some is written back once (plans.restore)
+    local now, n = string.gsub(line, '%f[%a](rest%a*) on$', function(word)
+        return (word == 'rest' or word == 'restfight') and string.format('%s %d', word, plans.REST_HIGH) or nil
+    end)
+    if n > 0 and now ~= line and #now <= plans.CALL_TEXT then
+        plans.converted = plans.converted + 1
+        return now
     end
 
     return line
@@ -2280,7 +2294,7 @@ plans.readStore = function(path, fs)
         return nil, string.format('cannot read %s: %s', path, tostring(err))
     end
 
-    local at = {}
+    local at, before = {}, plans.converted
     for line in string.gmatch(text, '[^\r\n]+') do
         local body = string.gsub(string.gsub(line, '^%s+', ''), '[%s,]+$', '')
         local unreadable = string.match(body, '^%-%- unreadable: (.+)$')
@@ -2318,6 +2332,7 @@ plans.readStore = function(path, fs)
         end
     end
 
+    store.converted = plans.converted > before or nil -- (it held a spelling from before: plans.callText)
     return store
 end
 
@@ -3052,6 +3067,14 @@ plans.restore = function(player)
         return false
     end
 
+    -- (2026-12-17) spellings from before ("rest on") are written back once, so the launcher reads what the game reads
+    if store.converted then
+        local okW, whyW = plans.writeStore(store)
+        if not okW then
+            print(string.format('[alliance] plans: the plans could not be written back in their new words: %s', tostring(whyW)))
+        end
+    end
+
     local late = plans.unread[id] ~= nil
     plans.looked[id], plans.unread[id] = true, nil
     local entry = plans.saved(store, id, plans.WORKING)
@@ -3103,7 +3126,7 @@ plans.baseFromSettings = function(player, plan)
         player:getCharVar('TrustEngageType') == 2 and 'join first' or 'join engage',
         (player:getCharVar('SQUAD_FIGHT_OFF') == 1 and player:getCharVar('SQUAD_FIGHT_ON') == 0) and 'defend off' or 'defend on',
         getup,
-        player:getCharVar('SQUAD_IDLEREST_OFF') == 1 and 'rest off' or 'rest on',
+        player:getCharVar('SQUAD_IDLEREST_OFF') == 1 and 'rest off' or 'rest 100',
     }
     for n, row in ipairs(plans.BASE) do
         if had[n] ~= nil and rows[n] == row.new then

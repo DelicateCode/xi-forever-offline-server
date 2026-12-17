@@ -199,7 +199,7 @@ local function standIn(sent)
     return stand
 end
 
-local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest on', 'restfight off' }
+local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest 100', 'restfight off' }
 local function defaults(rows)
     local list = {}
     for _, row in ipairs(BASE) do list[#list + 1] = row end
@@ -249,15 +249,15 @@ end
 start(false)
 A.plan(you).roles.sleepers = { 'wabu' }
 local owner = rows({ [5] = 'rest off' }, { 'sleepers rest off', 'mages rest on' })
-check(A.call(m.Wabu, 'rest') == 'off', 'owner: the Black Mage sleeper: row 1 "sleepers rest off" fits it first: no resting: ' .. tostring(A.call(m.Wabu, 'rest')))
-check(A.call(m.Oriel, 'rest') == 'off', 'owner: a Paladin is neither: the base row "rest off" decides')
+check(A.call(m.Wabu, 'rest') == 0, 'owner: the Black Mage sleeper: row 1 "sleepers rest off" fits it first: no resting: ' .. tostring(A.call(m.Wabu, 'rest')))
+check(A.call(m.Oriel, 'rest') == 0, 'owner: a Paladin is neither: the base row "rest off" decides')
 check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest off', 'owner: C.defaultSaid says the same')
 -- moving "mages rest on" up changes the answer
 local moved = stored({ [5] = 'rest off' }, { 'mages rest on', 'sleepers rest off' })
 A.plan(you).defaultCalls = moved
 C.defaultsEdited(you, owner, moved)
-check(A.call(m.Wabu, 'rest') == 'on' and A.call(m.Oriel, 'rest') == 'off', 'owner: "mages rest on" moved to row 1: the Black Mage rests now, the Paladin does not')
-check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest on', 'owner: and C.defaultSaid follows the move')
+check(A.call(m.Wabu, 'rest') == 100 and A.call(m.Oriel, 'rest') == 0, 'owner: "mages rest on" moved to row 1: the Black Mage rests now, the Paladin does not')
+check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest 100', 'owner: and C.defaultSaid follows the move')
 -- the base row for everyone is read last, wherever it is stored
 check(table.concat(C.readOrder({ 'follow', 'mages rest on', 'rest off', 'sleepers rest off' }), ';') == 'mages rest on;sleepers rest off;follow;rest off',
     'C.readOrder: own rows from the top, then the base rows')
@@ -318,15 +318,15 @@ check(A.call(m.Wabu, 'restfight') == 40 and A.call(m.Oriel, 'restfight') == 0, '
 check(C.planValue(m.Wabu, you, 'restfight') == 40 and C.planValue(m.Oriel, you, 'restfight') == 0, 'restfight: C.planValue, what bots.lua fightPause reads first')
 check(say('mira restfight 30') and A.call(m.Mira, 'restfight') == 30, 'restfight <n>: a call by hand')
 check(say('mira restfight off') and A.call(m.Mira, 'restfight') == 0, 'restfight off: by hand')
-check(C.check(you, 'restfight 95') ~= nil and C.check(you, 'restfight 5') ~= nil and C.check(you, 'restfight 45.5') ~= nil and C.check(you, 'restfight 50') == nil,
-    'restfight: 10 to 90 whole numbers, or off')
+check(C.check(you, 'restfight 101') ~= nil and C.check(you, 'restfight 5') ~= nil and C.check(you, 'restfight 45.5') ~= nil and C.check(you, 'restfight 50') == nil,
+    'restfight: 10 to 100 whole numbers, or off')
 check(C.orderOf('restfight 45') == 'restfight' and select(2, C.orderOf('restfight 45')) == '45' and select(2, C.orderOf('restfight off')) == 'off',
     'restfight: read back as the catalogue entry, any value')
 local entry = nil
 for _, e in ipairs(C.catalogue()) do
     entry = e.id == 'restfight' and e or entry
 end
-check(entry ~= nil and entry.base and entry.kind == 'restfight' and entry.row and entry.values == 'off,10,20,30,40,50,60,70,80,90', 'restfight: in the orders catalogue (aldw), a base entry')
+check(entry ~= nil and entry.base and entry.kind == 'restfight' and entry.row and entry.values == 'off,10,20,30,40,50,60,70,80,90,100', 'restfight: in the orders catalogue (aldw), a base entry')
 PLANS = false
 A.fire('plan', you)
 check(C.planValue(m.Wabu, you, 'restfight') == nil and not say('restfight 50'), 'without plans: no value read (the release\'s own setting), and the word is talk')
@@ -486,7 +486,7 @@ local errorsBefore = plans.errors or 0
 -- a plan saved before (no rowOrder): put in the order that gives every member what it had
 local old = plans.clean({ defaultCalls = { 'follow', 'assist on', 'sleep adds', 'mb thunder', 'pt2 mb ice', 'mages hold', 'wabu hold magic' },
     tactics = { x = { on = { 'hold', 'pt2 hold magic', 'attack' } } } }, true)
-check(table.concat(old.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest on;restfight off;pt2 mb ice;mb thunder;wabu hold magic;mages hold',
+check(table.concat(old.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off;pt2 mb ice;mb thunder;wabu hold magic;mages hold',
     'old plan: of each kind the narrowest first, in the places that kind had: ' .. table.concat(old.defaultCalls, ';'))
 check(table.concat(old.tactics.x.on, ';') == 'pt2 hold magic;hold;attack' and old.rowOrder == plans.ROW_ORDER, 'old plan: a tactic\'s list the same, the once call in its place; marked')
 local again = plans.clean(old, true)
@@ -963,6 +963,43 @@ end
 
 A.tick(1000, { you })
 check(A.records[you:getID()] == nil and next(A.records) == nil, 'rule builds and sweeps: no alliance record, so no plan and no example tactic added')
+
+-- (2026-12-17, the owner) Rest between fights and Rest in fights read alike: off, or below 10 to 100 %; "on" is 100
+start(false)
+rows({}, {})
+A.plan(you).name = 'general'
+check(C.restValue('off') == 0 and C.restValue('on') == 100 and C.restValue('10') == 10 and C.restValue('100') == 100 and C.restValue('9') == nil and C.restValue('101') == nil and
+    C.restValue('50.5') == nil and C.restValue(nil) == nil, 'one reader for both: off, on, 10 to 100')
+check(say('mira rest 80') and A.call(m.Mira, 'rest') == 80 and C.planValue(m.Mira, you, 'rest') == 80 and answered('rest between fights below 80% HP or MP'), 'rest 80: a command, and its answer')
+check(say('mira rest off') and A.call(m.Mira, 'rest') == 0 and answered('no rest between fights (only when you rest)'), 'rest off')
+check(say('mira restfight 100') and A.call(m.Mira, 'restfight') == 100 and answered('rest in fights below 100% MP'), 'restfight 100')
+check(not say('mira rest 5') or A.call(m.Mira, 'rest') == 0, 'rest 5: no call')
+check(select(5, C.rowKey('mira rest on')) == 'rest 100' and C.rowKey('rest on') == C.rowKey('rest 100') and C.rowKey('rest 80') == C.rowKey('rest off'), 'rest on and rest 100 are one row')
+check(C.orderOf('rest 85') == 'rest' and select(2, C.orderOf('rest 85')) == '85' and select(2, C.orderOf('rest on')) == '100' and select(2, C.orderOf('rest off')) == 'off', 'read back as the catalogue entry')
+for _, e in ipairs(C.catalogue()) do
+    if e.id == 'rest' or e.id == 'restfight' then
+        check(e.values == 'off,10,20,30,40,50,60,70,80,90,100' and e.base and e.row, string.format('the catalogue: %s, the same values', e.id))
+    end
+end
+check(A.describe.rest(80) == 'rest between fights below 80% HP or MP' and A.describe.restfight(40) == 'rest in fights below 40% MP' and A.describe.restfight(0) == 'no rest in fights', 'the status says it in the same words')
+check(table.concat(plans.cleanDefaults({ 'follow', 'rest on', 'mages rest on', 'pt2 rest off' }), ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off;mages rest 100;pt2 rest off' and
+    plans.cleanTactic({ on = { 'wabu rest on' } }).on[1] == 'wabu rest 100', 'a plan from before: "rest on" is "rest 100", in every row and list')
+-- the file of plans from before is written back once, at the log in
+plans.keep(you.id, 'general', plans.clean({ name = 'general', rowOrder = 1, defaultCalls = { 'rest 100', 'mages rest 100' } }, true))
+plans.keep(you.id, plans.WORKING, { inUse = 'general' })
+disk[plans.PATH] = string.gsub(disk[plans.PATH], 'rest 100', 'rest on')
+local writes, write = 0, plans.writeStore
+plans.writeStore = function(...) writes = writes + 1 return write(...) end
+local function logIn()
+    A.records = {}
+    for _, map in ipairs({ plans.looked, plans.unwritten, plans.written, plans.pointed, plans.unread }) do map[you.id] = nil end
+    writes = 0
+    return plans.restore(you)
+end
+check(disk[plans.PATH]:find('rest on', 1, true) ~= nil and logIn() == true and writes >= 1 and not disk[plans.PATH]:find('rest on', 1, true) and disk[plans.PATH]:find('mages rest 100', 1, true) ~= nil,
+    'written back once at the log in: ' .. writes)
+check(logIn() == true and writes == 0, '... and not again: ' .. writes)
+plans.writeStore = write
 
 print = realPrint
 print(string.format('test_alliance_row_order: %d passed, %d failed', passed, failed))

@@ -371,6 +371,25 @@ xi.bots.CASTER = { tolerance = 4, every = 3, cure = 17, stuck = 4, step = 3, ret
 --    hold ends it gets up, unless it is below its setting (then it rests to the setting + BAND as usual). Rest in fights off:
 --    no resting, as before.
 xi.bots.REST_FIGHT = { band = 20, cooldown = 15, resit = 3, away = 10, reach = 25, heldMagic = 2 }
+
+-- (2026-12-17, the owner: "if rest is on, and they aren't executing a gambit, they should rest") with a plan's row "Rest between
+-- fights" for this member, and a map server whose gambit engine runs the rules of a member that sits (SquadRestRulesEngine,
+-- gambit_char_controller.cpp: a rule that can act stands it up, one that cannot leaves it seated): it rests whenever it is not
+-- full and nothing else is to do, and its rules come first. The engine asks SQUAD_REST_RULES. Without plans, or on an older map
+-- server: false, and the numbers of before decide (low HP or MP), as a seated member's cures would wait until it is full.
+-- -> true or false, and the row: 0 off, else the % of HP or MP below which it rests; nil without plans
+xi.bots.REST_AGAIN = 4 -- seconds it stays up after a rule before it sits again
+xi.bots.restRules = function(bot, leader)
+    local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
+    local row = calls ~= nil and type(calls.planValue) == 'function' and calls.planValue(bot, leader, 'rest') or nil
+    local on = row ~= nil and type(rawget(_G, 'SquadRestRulesEngine')) == 'function' and bot:getGambitsEnabled()
+    if (bot:getLocalVar('SQUAD_REST_RULES') ~= 0) ~= on then
+        bot:setLocalVar('SQUAD_REST_RULES', on and 1 or 0)
+    end
+
+    return on, row
+end
+
 xi.bots.fightPause = function(bot, st, leader, target)
     if not bot:getGambitsEnabled() then
         return false
@@ -388,6 +407,7 @@ xi.bots.fightPause = function(bot, st, leader, target)
         end
     end
 
+    xi.bots.restRules(bot, leader) -- (its cures and Raises come before its rest in the fight too)
     local RF = xi.bots.REST_FIGHT
     local threshold = bot:getLocalVar('SQUAD_RESTFIGHT')
     -- (2026-12-16, plans: F5) before it: the plan's Defaults row "Rest in fights" (or an order, a tactic) for this member, the
@@ -2862,17 +2882,35 @@ think = function(bot, token)
             -- at full HP and MP, and gets up when you do; on its own it still only sits when it is low
             -- (2026-12-06, parity audit gap 9) !squad idlerest off (SQUAD_IDLEREST_OFF): it sits only when you /heal, as the mates
             -- (2026-12-16, plans) or the plan's Defaults row "Rest between fights" for this member
-            local plan = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
-            local restRow = plan ~= nil and type(plan.planValue) == 'function' and plan.planValue(bot, leader, 'rest') or nil
+            local rulesFirst, restRow = xi.bots.restRules(bot, leader)
             local idleRest = leader:getCharVar('SQUAD_IDLEREST_OFF') ~= 1
             if restRow ~= nil then
-                idleRest = restRow == 'on'
+                idleRest = restRow > 0
             end
 
             -- (2026-12-07 request matrix) not while it works on a party chat request: each cast took MP, it sat down for it,
             -- and the next cast of the request was refused while it stood up again
             local onRequest = (st.requestUntil or 0) > os.time()
-            local wantRest = not camp and not onRequest and (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
+            -- (2026-12-17) its rules come first (xi.bots.restRules): not while a rule of its acts or walks it in for an area
+            -- spell, nor in the seconds after; and the row's own % is the line, for HP and MP (100: whenever it is not full)
+            local busy = false
+            if rulesFirst then
+                if xi.bots.isCasting(bot) or (st.mode == 'follow' and not camp and xi.bots.steppingIn(bot)) then
+                    st.restAgain = os.time() + xi.bots.REST_AGAIN
+                elseif bot:getAnimation() == xi.animation.HEALING then
+                    st.restAgain = nil
+                end
+
+                busy = os.time() < (st.restAgain or 0)
+                hurt = idleRest and (bot:getHPP() < restRow or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < restRow))
+                if st.resting and not xi.bots.isCasting(bot) and st.mode == 'follow' and not camp and xi.bots.steppingIn(bot) then
+                    st.resting = nil
+                    BotHeal(id, false)
+                end
+            end
+
+            local wantRest = not camp and not onRequest and not busy and
+                (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
                 and bot:checkDistance(leader) < (xi.v2.party.alliancesOn() and xi.bots.REST_NEAR or 10) -- (off: the release's 10)
             -- (2026-12-08, items like mates) a juice first when its MP is low, as a mate drinks one; it sits once the drink is down
             if
@@ -2922,11 +2960,16 @@ think = function(bot, token)
                     -- little low (the same as away from camp); a last step towards the spot no longer keeps them up
                     local restOn = not (xi.v2.party and xi.v2.party.campRestOn) or xi.v2.party.campRestOn(leader)
                     local low = awaited or bot:getHPP() < 80 or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < 75)
+                    if rulesFirst then
+                        low = awaited or hurt -- (2026-12-17) the plan's row at camp too: one rule for the player
+                    end
+
                     -- (2026-11-22, K-Andy) with you at camp too: full or not, it sits while you /heal
                     if
                         restOn and
                         (leaderRests or (low and not full)) and
                         not st.resting and
+                        not busy and
                         (st.requestUntil or 0) <= os.time()
                     then
                         st.resting = true
@@ -2986,8 +3029,12 @@ think = function(bot, token)
             -- between fights: cures and buffs. While resting only a real emergency (someone under 50% HP) gets it up;
             -- a buff or top-up cure used to stand it up for good, so a white mage healed once and then stood
             -- there with no MP (Impending Descent, 2026-11-17)
+            -- (2026-12-17: with a plan's row its gambit engine does its cures and buffs from its seat, xi.bots.restRules; here only
+            -- its rules are kept up to date, for another Rule Set chosen while it sits)
             local emergency = false
-            if st.resting then
+            if st.resting and rulesFirst then
+                partyPlay.engineDrives(bot, leader)
+            elseif st.resting then
                 for _, m in pairs(bot:getParty() or {}) do
                     if m:isAlive() and m:getZoneID() == bot:getZoneID() and m:getHPP() < 50 and bot:checkDistance(m) < 20 then
                         emergency = true
@@ -3005,7 +3052,13 @@ think = function(bot, token)
             -- still meant to be resting but standing (a cast stood it up): sit back down once the spell is done
             if st.resting and not xi.bots.isCasting(bot) and os.time() >= (st.partyWait or 0)
                 and xi.animation and bot:getAnimation() ~= xi.animation.HEALING and not BotIsMoving(id) then
-                BotHeal(id, true)
+                -- (2026-12-17: stood up by a rule that is no spell: the same few seconds)
+                if rulesFirst and st.restAgain == nil then
+                    st.restAgain = os.time() + xi.bots.REST_AGAIN
+                elseif not busy then
+                    st.restAgain = nil
+                    BotHeal(id, true)
+                end
             end
         end
     elseif st.attacking then

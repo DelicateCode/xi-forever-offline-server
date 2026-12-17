@@ -10989,7 +10989,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- for one of its rules marked Wake to act. Stored as SQUAD_RESTFIGHT_<id> (0 = off, the default).
         local said = string.lower(arg2 or '')
         local n = tonumber(said)
-        if said ~= 'off' and (n == nil or n < 10 or n > 90) then
+        local most = xi.squad.plansOn(player) and 100 or 90 -- (2026-12-17: with plans the range of the Defaults row)
+        if said ~= 'off' and (n == nil or n < 10 or n > most) then
             -- (2026-12-16, plans) with plans the rows of the plan's Defaults decide it: the value in force, and which row
             local members = xi.squad.plansOn(player) and rawget(xi, 'alliance') and xi.alliance.memberSettings or nil
             local report = members ~= nil and type(members.restReport) == 'function' and members.restReport(player, mate) or nil

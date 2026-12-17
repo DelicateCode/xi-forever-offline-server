@@ -117,18 +117,21 @@ C.MEMBER_CALLS =
 }
 C.MEMBER_KINDS = set('range autoattack') -- (the kinds of a member's own settings that are no rows of the Defaults; 'pos' is kind 'side')
 
--- (2026-12-16, F5) Rest in fights, a row of the Defaults: off, or below this MP % (the release's !squad restfight range)
-C.REST_FIGHT  = { low = 10, high = 90 }
+-- (2026-12-17, the owner) Rest between fights ("rest") and Rest in fights ("restfight"), two rows of the Defaults that read alike:
+-- off, or below this %: between fights HP or MP, in a fight MP (HP is the healers' there). 100: whenever it is not full
+C.REST        = { low = 10, high = 100 }
 
--- the value of a Rest in fights word: 0 for off, the MP % for a whole number from 10 to 90, else nil
-function C.restFightValue(word)
+-- the value of a rest word: 0 for off, 100 for on (what plans from before say), a whole number from 10 to 100, else nil
+function C.restValue(word)
     if word == 'off' then
         return 0
+    elseif word == 'on' then
+        return C.REST.high
     elseif not string.match(tostring(word or ''), '^%d+$') then
         return nil
     end
 
-    return A.number(word, C.REST_FIGHT.low, C.REST_FIGHT.high)
+    return A.number(word, C.REST.low, C.REST.high)
 end
 
 -- (said for a call word with a who in front and words after it that do not fit)
@@ -149,10 +152,10 @@ local USAGE =
     assist     = 'assist off (they wait for your order) | assist on (they join fights by themselves)',
     join       = 'join engage (when you engage) | join first (after your first hit) | join order (only on your order)',
     defend     = 'defend on | defend off (fight what attacks the party)',
-    rest       = 'rest on | rest off (rest between fights)',
+    rest       = 'rest off | rest <10-100> (between fights, when HP or MP is below that %; 100 = whenever not full)',
     afterraise = 'getup safe | getup now | getup call (after a Raise); get up: up now',
     followdist = 'follow normal | follow close | follow far',
-    restfight  = 'restfight off | restfight <10-90> (rest in fights below that MP %)',
+    restfight  = 'restfight off | restfight <10-100> (in a fight, when MP is below that %; 100 = whenever not full)',
     setpos     = 'position normal | behind | ta | withyou | tank | front | side',
     setrange   = 'range auto | melee | close | near | mid | long | far',
     autoattack = 'autoattack auto | on | off (their normal attacks)',
@@ -831,8 +834,8 @@ CALL.join = function(ctx)
     return reply(ctx, members, value == 1 and 'joining fights when you engage' or 'joining fights after your first hit')
 end
 
--- (2026-12-16, plans; the Defaults rows "Defend the party" and "Rest between fights") "defend on | off", "rest on | off": a
--- standing value of the member, read by bots.lua before your own !squad defend and !squad idlerest
+-- (2026-12-16, plans; the Defaults row "Defend the party") "defend on | off": a standing value of the member, read by bots.lua
+-- before your own !squad defend
 CALL.defend = function(ctx)
     if #ctx.args ~= 1 or not C.SWITCH[ctx.args[1]] then
         return false
@@ -843,29 +846,30 @@ CALL.defend = function(ctx)
     return reply(ctx, members, ctx.args[1] == 'on' and 'defending the party' or 'not defending: only what you order')
 end
 
-CALL.rest = function(ctx)
-    if #ctx.args ~= 1 or not C.SWITCH[ctx.args[1]] then
-        return false
+-- (2026-12-17) a rest value in words, the same everywhere a player reads it
+function C.restWords(value, kind)
+    if value == 0 then
+        return kind == 'rest' and 'no rest between fights (only when you rest)' or 'no rest in fights'
     end
 
-    local members = reach(ctx, 'all')
-    A.setCall(ctx.player, members, 'rest', ctx.args[1])
-    return reply(ctx, members, ctx.args[1] == 'on' and 'resting between fights' or 'not resting between fights (only when you rest)')
+    return string.format(kind == 'rest' and 'rest between fights below %d%% HP or MP' or 'rest in fights below %d%% MP', value)
 end
 
--- (2026-12-16, F5: the owner, "it feels like it should just be a default") "restfight off | restfight <10-90>": the Defaults row
--- Rest in fights, a standing value of the member (0 off, else the MP % below which it rests in a fight), read by bots.lua
--- xi.bots.fightPause before the member's own !squad restfight setting
-CALL.restfight = function(ctx)
-    local value = C.restFightValue(ctx.args[1])
-    if #ctx.args ~= 1 or value == nil then
-        return false
-    end
+-- (2026-12-16, F5: the owner, "it feels like it should just be a default"; 2026-12-17: both alike) "rest off | <10-100>" and
+-- "restfight off | <10-100>": the Defaults rows Rest between fights and Rest in fights, standing values of the member (0 off, else
+-- the % below which it rests), read by bots.lua (xi.bots.restRules; xi.bots.fightPause) before your own !squad idlerest and
+-- !squad restfight
+for _, kind in ipairs({ 'rest', 'restfight' }) do
+    CALL[kind] = function(ctx)
+        local value = C.restValue(ctx.args[1])
+        if #ctx.args ~= 1 or value == nil then
+            return false
+        end
 
-    local members = reach(ctx, 'all')
-    A.setCall(ctx.player, members, 'restfight', value)
-    return reply(ctx, members, value == 0 and 'fighting through (no resting in fights)' or
-        string.format('resting in fights below %d%% MP', value))
+        local members = reach(ctx, 'all')
+        A.setCall(ctx.player, members, kind, value)
+        return reply(ctx, members, C.restWords(value, kind))
+    end
 end
 
 -- (2026-12-16, item 7) "position <v>", "range <v>", "autoattack <v>": the member's Position, Range or Attack while the call stands
@@ -3117,10 +3121,10 @@ function C.check(player, text, tactic)
         fits = count == 1 and (off or ELEMENTS[args[1]] ~= nil)
     elseif name == 'join' then
         fits = count == 1 and C.JOIN[args[1]] ~= nil
-    elseif name == 'defend' or name == 'rest' then
+    elseif name == 'defend' then
         fits = count == 1 and C.SWITCH[args[1]] == true
-    elseif name == 'restfight' then
-        fits = count == 1 and C.restFightValue(args[1]) ~= nil
+    elseif name == 'rest' or name == 'restfight' then
+        fits = count == 1 and C.restValue(args[1]) ~= nil
     elseif C.MEMBER_CALLS[name] ~= nil then
         fits = count == 1 and (C.MEMBER_CALLS[name].values[args[1]] ~= nil or (name == 'setpos' and (args[1] == 'front' or args[1] == 'side')))
     elseif name == 'afterraise' then
@@ -3233,6 +3237,8 @@ function C.rowKey(text, any)
         said = held == 'all' and 'hold' or string.format('hold %s', held)
     elseif name == 'reset' then
         said = 'follow'
+    elseif (name == 'rest' or name == 'restfight') and args[1] == 'on' then
+        said = string.format('%s %d', name, C.REST.high)
     elseif word == 'stand' then
         said = string.format('away %s', table.concat(args, ' '))
     elseif name == 'setpos' and (args[1] == 'front' or args[1] == 'side') then
@@ -4362,7 +4368,7 @@ C.ROW_WORDS =
     defend   = { kind = 'defend', on = 'defend on', ['1'] = 'defend on', off = 'defend off', ['0'] = 'defend off' },
     fighton  = { kind = 'defend', on = 'defend on', ['1'] = 'defend on', off = 'defend off', ['0'] = 'defend off' },
     follow   = { kind = 'place', normal = 'follow normal', close = 'follow close', near = 'follow close', far = 'follow far', loose = 'follow far' },
-    idlerest = { kind = 'rest', on = 'rest on', off = 'rest off' },
+    idlerest = { kind = 'rest', on = 'rest 100', off = 'rest off' },
 }
 
 function C.command(player, action, args, say)
@@ -4546,7 +4552,7 @@ A.describe.autoattack = function(value)
 end
 
 A.describe.restfight = function(value)
-    return value == 0 and 'no resting in fights' or string.format('rests in fights below %s%% MP', tostring(value))
+    return C.restWords(tonumber(value) or 0, 'restfight')
 end
 
 A.describe.defend = function(value)
@@ -4558,7 +4564,7 @@ A.describe.getup = function(value)
 end
 
 A.describe.rest = function(value)
-    return string.format('rest between fights %s', tostring(value))
+    return C.restWords(tonumber(value) or 0, 'rest')
 end
 
 A.describe.support = function(value)
@@ -4635,8 +4641,8 @@ C.ORDER_LIST =
     { id = 'join', label = 'Join fights', call = 'join {v}', values = 'engage,first,order', base = true },
     { id = 'defend', label = 'Defend the party', call = 'defend {v}', values = 'on,off', base = true },
     { id = 'getup', label = 'After a Raise', call = 'getup {v}', values = 'safe,now,call', base = true },
-    { id = 'rest', label = 'Rest between fights', call = 'rest {v}', values = 'on,off', base = true },
-    { id = 'restfight', label = 'Rest in fights', call = 'restfight {v}', values = 'off,10,20,30,40,50,60,70,80,90', base = true },
+    { id = 'rest', label = 'Rest between fights', call = 'rest {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },
+    { id = 'restfight', label = 'Rest in fights', call = 'restfight {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },
     { id = 'hold', label = 'Hold', call = 'hold {v}', values = 'all,melee,magic,off' },
     -- (2026-12-16, item 7) a member's own settings while a tactic or an order says so (front and side: the entries below)
     { id = 'position', label = 'Position', call = 'position {v}', values = 'normal,behind,ta,withyou,tank', row = false },
@@ -4697,8 +4703,8 @@ function C.orderOf(text)
         return nil
     elseif said == 'follow' then
         return 'follow', 'normal' -- (at your own distance, !squad follow: normal unless you chose another)
-    elseif string.match(said, '^restfight %d+$') then
-        return 'restfight', string.match(said, '^restfight (%d+)$') -- (any whole number from 10 to 90, not only the listed ones)
+    elseif string.match(said, '^rest %d+$') or string.match(said, '^restfight %d+$') then
+        return string.match(said, '^(%a+) (%d+)$') -- (any whole number from 10 to 100, not only the listed ones)
     end
 
     for _, entry in ipairs(C.ORDER_LIST) do
