@@ -561,6 +561,124 @@ local function dump(v, depth)
     return string.format('{%s}', table.concat(parts, ','))
 end
 
+-- (2026-12-17) The party Stock sets were corrected after the release, whatever the switch says. These rows are the whole
+-- difference, per job, each step { what, the release's row, our row or rows }: 'change' puts ours in its place, 'before' adds ours
+-- right above it. The release's sets with these steps must equal ours row by row and in order; any other difference fails.
+-- All jobs are compared as they are in the file: R.stockSet leaves out the rows this test's server has no engine for (weapon
+-- skills, pets, pacts, rolls, "or", conditions about itself ...), so it shows a change in some of these jobs only.
+-- (A release that has these rows itself: the steps no longer fit and say so. Take them out then.)
+local SELF_MP, ENEMY = { 'MPP_GTE', 30, of = 'SELF' }, 'ENEMY'
+local function blue(spell, level, wait, below)
+    return { on = true, target = 'TARGET', conds = { SELF_MP, below and { 'LVL_LT', below, of = 'SELF' } or nil },
+             action = { 'spell', spell }, retry = wait, level = level }
+end
+
+local CALL = { on = true, target = 'SELF', cond = { 'NOT_HAS_PET' }, action = { 'pet', 'CALL' }, retry = 120 }
+local CALL_IDLE = { on = true, target = 'SELF', cond = { 'NOT_HAS_PET' }, ooc = true, action = { 'pet', 'CALL' }, retry = 120 }
+local STOCK_CHANGES =
+{
+    WHM = { { 'before', { on = true, target = 'TARGET', conds = { { 'MPP_GTE', 40, of = 'SELF' }, { 'NOT_STATUS', 'DIA' } }, action = { 'family', 'DIA' }, retry = 60 },
+        { on = true, target = 'MELEE', include = { 'TANK' }, conds = { { 'NOT_STATUS', 'HASTE' }, { 'MPP_GTE', 50, of = 'SELF' } }, action = { 'family', 'HASTE' } } } },
+    BLM = { { 'change', { on = true, target = 'TARGET', cond = { 'NOT_SC_AVAILABLE' }, action = { 'nuke' }, retry = 12 },
+        { on = true, target = 'TARGET', cond = { 'ALWAYS' }, action = { 'nuke' }, retry = 12 } } },
+    RDM = { { 'before', { on = true, target = 'TARGET', cond = { 'NOT_STATUS', 'DIA' }, action = { 'family', 'DIA' }, retry = 15 },
+        { on = true, target = 'TARGET', conds = { { 'CASTING_MA' }, { 'NOT_STATUS', 'SILENCE' }, { 'NOT_IMMUNE_TO', { immunity = 'SILENCE' }, of = ENEMY } },
+          action = { 'spell', 'SILENCE' }, retry = 10 },
+        { on = true, target = 'TARGET', conds = { { 'DISPELLABLE' }, { 'NOT_IMMUNE_TO', { immunity = 'DISPEL' }, of = ENEMY } },
+          action = { 'spell', 'DISPEL' }, retry = 10 } } },
+    DRK = { { 'before', { on = true, target = 'SELF', cond = { 'NOT_STATUS', 'ARCANE_CIRCLE' }, action = { 'ja', 'ARCANE_CIRCLE' } },
+        { on = true, target = 'TARGET', conds = { { 'CASTING_MA' }, { 'NOT_IMMUNE_TO', { immunity = 'STUN' }, of = ENEMY } }, action = { 'spell', 'STUN' } } } },
+    BST = { { 'change', CALL, CALL_IDLE } },
+    RNG = { { 'before', { on = true, target = 'TARGET', cond = { 'ALWAYS' }, action = { 'ranged' }, retry = 3 },
+        { on = true, target = 'SELF', cond = { 'NOT_STATUS', 'BARRAGE' }, action = { 'ja', 'BARRAGE' } } } },
+    DRG = { { 'change', CALL, CALL_IDLE } },
+    SMN = { { 'change', { on = true, target = 'MASTER', cond = { 'NOT_STATUS', 'HASTE' }, action = { 'pact', 'HASTEGA' } },
+        { on = true, target = 'PARTY', cond = { 'NOT_STATUS', 'HASTE' }, action = { 'pact', 'HASTEGA' } } } },
+    BLU = {
+        { 'before', blue('JET_STREAM', 38, 20), blue('DISSEVERMENT', 72, 35), blue('HYSTERIC_BARRAGE', 69, 30), blue('FRENETIC_RIP', 63, 30, 72) },
+        { 'change', blue('JET_STREAM', 38, 20), blue('JET_STREAM', 38, 20, 69) },
+        { 'change', blue('UPPERCUT', 38, 35), blue('UPPERCUT', 38, 35, 63) },
+    },
+    COR = { { 'change', { on = true, target = 'SELF', cond = { 'ROLL_BELOW', 7 }, action = { 'ja', 'DOUBLE_UP' } },
+        { on = true, target = 'SELF', cond = { 'ROLL_BELOW', 7 }, cond2 = { 'ROLL_NOT_LUCKY' }, action = { 'ja', 'DOUBLE_UP' } } } },
+}
+
+local DEFAULTS = 'modules/custom/lua/squad_default_sets'
+local function stockData(read)
+    return assert(loadstring(read(string.format('%s.lua', DEFAULTS))))()
+end
+
+-- the ids are the places in the set (r1, r2 ...)
+local function numbered(rules)
+    for i, rule in ipairs(rules) do
+        rule.id = string.format('r%d', i)
+    end
+end
+
+-- a row of STOCK_CHANGES as a row of its own in a set (its number is written into it)
+local function rowCopy(row)
+    local copy = {}
+    for k, v in pairs(row) do
+        copy[k] = v
+    end
+
+    return copy
+end
+
+local expected, ours = stockData(gitRead), stockData(diskRead)
+for job, steps in pairs(STOCK_CHANGES) do
+    for n, step in ipairs(steps) do
+        local rules, at, found = expected.sets[job].rules, nil, 0
+        for i, rule in ipairs(rules) do
+            local id = rule.id
+            rule.id = nil
+            if dump(rule) == dump(step[2]) then
+                at, found = i, found + 1
+            end
+
+            rule.id = id
+        end
+
+        check(found == 1, string.format('the Stock set of %s, step %d: the release has the row it names (%d): %s', job, n, found, dump(step[2])))
+        if found == 1 then
+            if step[1] == 'change' then
+                table.remove(rules, at)
+            end
+
+            for i = 3, #step do
+                table.insert(rules, at + i - 3, rowCopy(step[i]))
+            end
+        end
+    end
+
+    numbered(expected.sets[job].rules)
+end
+
+local jobs = {}
+for _, sets in ipairs({ expected.sets, ours.sets }) do
+    for job in pairs(sets) do
+        jobs[job] = true
+    end
+end
+
+for job in pairs(jobs) do
+    local a, b = expected.sets[job] or { rules = {} }, ours.sets[job] or { rules = {} }
+    local wrong = {}
+    for i = 1, math.max(#a.rules, #b.rules) do
+        if dump(a.rules[i]) ~= dump(b.rules[i]) then
+            wrong[#wrong + 1] = string.format('\n    row %d expected: %s\n    row %d ours:     %s', i, dump(a.rules[i]), i, dump(b.rules[i]))
+        end
+    end
+
+    check(#wrong == 0, string.format('the Stock set of %s: the release\'s rows and the stated changes, nothing else%s', job, table.concat(wrong)))
+    check(a.name == b.name and dump(a.smnSettings) == dump(b.smnSettings), string.format('the Stock set of %s: the release\'s name and settings', job))
+end
+
+-- and what the server makes of them: the release's code on the release's sets with the stated changes
+rel.E.package.preload[DEFAULTS] = function()
+    return expected
+end
+
 for job = 1, 20 do
     compare(string.format('the Stock set of job %d', job), function(W)
         local R = W.E.require('modules/custom/lua/squad_rulesets')
