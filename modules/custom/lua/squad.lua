@@ -1306,6 +1306,25 @@ end
 -- (Squadmates V2, 2026-12-11, Discord bug reports) the character playing this mate's card (New): a member of the player's
 -- party in the player's zone whose card (xi.v2.member.cardOf) is this mate of this player. nil on Classic or when it is
 -- not out. summonedMate stays Trust-only for the V1 callers.
+-- (2026-12-17, soak: "!squad pull" did not find a member of party 2) the player's party and, in an alliance of his, his members in its
+-- other parties (alliance.lua A.all). Alliances off: the party alone
+local function partyAndMine(player)
+    local out, seen = {}, {}
+    for _, member in pairs(player:getParty() or {}) do
+        out[#out + 1], seen[member:getID()] = member, true
+    end
+
+    local alliance = rawget(xi, 'alliance')
+    local all = xi.squad.alliancesOn() and type(alliance) == 'table' and alliance.all or nil
+    for _, member in ipairs(type(all) == 'function' and all(player) or {}) do
+        if not seen[member:getID()] and member:getZoneID() == player:getZoneID() then
+            out[#out + 1], seen[member:getID()] = member, true
+        end
+    end
+
+    return out
+end
+
 local function mateBody(player, squadId)
     local v2 = rawget(xi, 'v2')
     if
@@ -1317,7 +1336,7 @@ local function mateBody(player, squadId)
     end
 
     local selfId, zoneId = player:getID(), player:getZoneID()
-    for _, member in pairs(player:getParty() or {}) do
+    for _, member in pairs(partyAndMine(player)) do
         if
             member:getID() ~= selfId and
             member:getObjType() ~= xi.objType.TRUST and
@@ -2155,7 +2174,7 @@ SQUAD_CAMPX.SPELL_KEEP = 20
 
 function SQUAD_CAMPX.bodyPullSpells(player, c)
     local body = nil
-    for _, member in pairs(player:getParty() or {}) do
+    for _, member in pairs(partyAndMine(player)) do
         if member:getID() == c.pullerBot then
             body = member
         end
@@ -8355,7 +8374,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (servermenu 1.17) the bot players in your party, for the Puller list: campbots|<names, comma list or ->|<pulling bot or ->
         if BotIsBot then
             local botNames, pullerName = {}, '-'
-            for _, member in pairs(player:getParty() or {}) do
+            for _, member in pairs(partyAndMine(player)) do
                 -- (V2, Discord bug reports 12-11) a squad mate's body is in the mate list already: listing it here too put it
                 -- in the Puller list twice (and gave the menu a duplicate ImGui id)
                 local heldHere = v2member and type(v2member.heldBy) == 'function' and v2member.heldBy(member) == charId
@@ -9021,7 +9040,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 sets = sets or (named and (mateBody(player, mate.id) ~= nil or isSummoned(player, mate.id)))
             end
 
-            for _, member in pairs(player:getParty() or {}) do
+            for _, member in pairs(partyAndMine(player)) do
                 sets = sets or (BotIsBot(member:getID()) and string.lower(member:getName()) == word)
             end
         end
@@ -9430,7 +9449,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- a bot player in your party can pull too (bots.lua runs it)
         local pullBot = nil
         if who ~= 'me' and who ~= 'off' and BotIsBot then
-            for _, member in pairs(player:getParty() or {}) do
+            for _, member in pairs(partyAndMine(player)) do
                 if BotIsBot(member:getID()) and string.lower(member:getName()) == who then
                     pullBot = member
                 end
@@ -13510,7 +13529,7 @@ function SQUAD_CAMPX.keepPuller(player, word)
 
     local key = string.lower(word or 'me')
     local name = (key == 'me' or key == 'off') and 'me' or nil
-    for _, member in pairs(player:getParty() or {}) do
+    for _, member in pairs(partyAndMine(player)) do
         if BotIsBot(member:getID()) and string.lower(member:getName()) == key then
             name = key
         end
@@ -13584,7 +13603,7 @@ function SQUAD_CAMPX.pullOrder(player)
         local key = type(plans) == 'table' and alliance.record(player) ~= nil and plans.working(player).campPuller or nil
         if type(key) == 'string' and key ~= 'me' then
             word = key
-            for _, member in pairs(player:getParty() or {}) do
+            for _, member in pairs(partyAndMine(player)) do
                 if member:getID() ~= charId and string.lower(member:getName()) == key then
                     puller = member
                 end
