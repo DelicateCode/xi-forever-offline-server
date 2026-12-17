@@ -378,12 +378,12 @@ M.BOT_LISTENERS =
 
     -- a Blood Pact rule: the bot's avatar uses the pact when it is the pact's avatar and the pact is ready. Another avatar
     -- out, or none: it calls the pact's avatar (as a squad Summoner borrows one for a rule, squad_summoner.lua), when it may
-    -- (its level; with "Spells from scrolls" on, only an avatar it has the pact of; the summon's MP; at most one switch per
-    -- S.SWAP_SECONDS: bots_pets.lua Pets.swapTo), and the pact goes on the next pass.
+    -- (its level; with "Spells from scrolls" on, only an avatar it has the pact of; the MP of the summon and the pact; the
+    -- pact's own timer: bots_pets.lua Pets.usePact), and the pact goes on the next pass.
     -- (2026-12-11, Gambits on bot bodies D) before, no avatar out made the rule wait for the bot's own call, which never came
     -- with avatar None; a Rage pact only in a fight, as for a mate. The avatar chosen in the Summoner section comes back
     -- after the pact (bots_pets.lua Pets.smnSettle, from BOT_PACT_AT).
-    SQUAD_PACT_REQUEST = function(bot, aim, abilityId)
+    SQUAD_PACT_REQUEST = function(bot, aim, abilityId, ruleIndex)
         local accepted = false
         pcall(function()
             if type(BotAbility) ~= 'function' then
@@ -400,8 +400,10 @@ M.BOT_LISTENERS =
                 return
             end
 
-            local avatar, kind = entry[1], entry[2]
-            abilityId = xi.jobAbility[name]
+            local kind = entry[2]
+            if kind == 'rage' and pets.astralPact(bot, aim) ~= nil then
+                return -- (Astral Flow is on: its pact comes first, Pets.fight; they share the timer)
+            end
 
             if kind == 'rage' and not bot:isEngaged() then
                 local leaderId = bot:getLocalVar('GAMBIT_LEADER')
@@ -411,21 +413,7 @@ M.BOT_LISTENERS =
                 end
             end
 
-            -- (2026-12-13) not ready yet: no avatar is called for it either (two rules for two avatars sent them back and forth)
-            if bot:hasRecast(xi.recast.ABILITY, GetAbility(abilityId):getRecastID()) then
-                return
-            end
-
-            local pet = bot:getPet()
-            if avatar and (pet == nil or string.upper(pet:getName()) ~= avatar) then
-                pets.swapTo(bot, avatar)
-                return
-            end
-
-            accepted = BotAbility(bot:getID(), abilityId, aim) == true
-            if accepted then
-                bot:setLocalVar('BOT_PACT_AT', os.time())
-            end
+            accepted = pets.usePact(bot, aim, name, ruleIndex or 0)
         end)
 
         bot:setLocalVar('SQUAD_PACT_ACCEPTED', accepted and 1 or 0)

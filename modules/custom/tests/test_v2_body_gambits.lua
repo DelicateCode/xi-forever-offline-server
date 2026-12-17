@@ -29,7 +29,7 @@ xi = {
     msg = { channel = { SYSTEM_3 = 29 } },
     settings = { main = {} },
     bots = { scrollsOn = function() return false end },
-    job_utils = { beastmaster = { petFoodData = { [17016] = {}, [17017] = {} } } },
+    job_utils = { summoner = { getBaseMPCost = function() return 10 end }, beastmaster = { petFoodData = { [17016] = {}, [17017] = {} } } },
     squad = {},
 }
 xi.v2 = { member = { settingsId = function(entity) return entity.card or entity:getID() end } }
@@ -243,12 +243,12 @@ do
     check(b.vars.SQUAD_PACT_ACCEPTED == 1 and #abilities == 1 and abilities[1].ability == xi.jobAbility.AERIAL_ARMOR, 'D: ... then the pact goes')
     check(b.vars.BOT_PACT_AT == clock, 'D: ... and the time of the pact is kept (the chosen avatar comes back after it)')
 
-    -- another avatar's pact within the switch hold: no switch
+    -- another avatar's pact: not while Garuda may still be using hers, then at once (no switch hold)
     pact(b, b, xi.jobAbility.HEALING_RUBY)
-    check(b.pet.name == 'GARUDA' and b.vars.SQUAD_PACT_ACCEPTED == 0, 'D: a second switch within the hold is refused (no swapping back and forth)')
-    clock = clock + S.SWAP_SECONDS + 1
+    check(b.pet.name == 'GARUDA' and b.vars.SQUAD_PACT_ACCEPTED == 0, 'D: a second switch while the first pact is on its way is refused')
+    clock = clock + S.PENDING_SECONDS
     pact(b, b, xi.jobAbility.HEALING_RUBY)
-    check(b.pet.name == 'CARBUNCLE', 'D: ... after the hold it switches')
+    check(b.pet.name == 'CARBUNCLE', 'D: ... then it switches')
 
     -- Rage only in a fight
     clock = clock + S.SWAP_SECONDS + 1
