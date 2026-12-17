@@ -110,7 +110,7 @@ local function request(bot, to, kind, text)
                 local squad  = rawget(xi, 'squad')
                 return (leader and squad and squad.storyField) and squad.storyField(leader) or ''
             end)
-            f:write(json({ id = nextId, t = now(), bot = bot:getName(), to = to, kind = kind, text = text, info = facts,
+            f:write(json({ id = nextId, t = now(), bot = bot:getName(), botId = bot:getID(), to = to, kind = kind, text = text, info = facts,
                 story = okS and story or '' }) .. '\n')
             f:close()
         end

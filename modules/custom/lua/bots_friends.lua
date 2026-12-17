@@ -26,6 +26,7 @@
 -- !bots friends shows your bot friends, the requests waiting and the bots that know you best.
 -----------------------------------
 local F = {}
+local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 
 local REFRESH_S        = 15                -- seconds between two looks at the friend list (BotFriendList)
 local POINT_CAP        = 1000
@@ -309,7 +310,7 @@ local function addPoints(bot, name, n)
 end
 
 local function nature(bot)
-    local h = hash(bot:getName()) % 100
+    local h = hash(okBorn and BORN.of(bot) or bot:getName()) % 100
     if h < NATURE_SHARE[1] then
         return 1
     elseif h < NATURE_SHARE[2] then
@@ -974,6 +975,16 @@ end
 -----------------------------------
 -- bots_life.lua: friends never stop playing, and log in more while you are on, at their usual hours
 -----------------------------------
+-- (2026-12-16, squad_recruits.lua: a friend that gives its name to a squad mate's character) the real players this bot is
+-- friends with (their names, read fresh), and the bots a player is friends with (ids)
+function F.friendsOf(id)
+    return refresh(true).byBot[id] or {}
+end
+
+function F.botsOf(name)
+    return refresh().byName[lower(tostring(name))] or {}
+end
+
 function F.isFriendBot(id)
     return refresh().byBot[id] ~= nil
 end
