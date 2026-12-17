@@ -2824,12 +2824,11 @@ think = function(bot, token)
         local wait = leader and (xi.bots.raiseWait(bot, leader) or (partyCanRaise(bot) and DEAD_WITH_YOU or DEAD_NO_RAISE)) or (st.deadWait or math.random(DEAD_ALONE[1], DEAD_ALONE[2]))
         -- (alliances, 2026-12-13, design 4.6) in an alliance, a battlefield or an instance it never goes home by itself: it
         -- could not come back. It waits for a Raise, for "release yes" (st.releaseNow) or for the end of the alliance.
-        if
-            xi.alliance and
-            type(xi.alliance.form) == 'table' and
-            xi.alliance.form.staysDown(bot, leader)
-        then
-            wait = math.huge
+        local since = st.deadAt
+        if xi.alliance and type(xi.alliance.form) == 'table' then
+            local stays = xi.alliance.form.staysDown(bot, leader)
+            wait = stays and math.huge or wait
+            since = xi.alliance.form.waitSince(bot, st, leader, stays, os.time())
         end
 
         if holding then
@@ -2844,7 +2843,7 @@ think = function(bot, token)
             wait, st.releaseNow = 0, nil -- (you said "release" in party chat)
         end
         st.deadWait = wait
-        if os.time() - st.deadAt >= wait and BotHomepoint then
+        if os.time() - since >= wait and BotHomepoint then
             st.deadAt, st.deadWait = nil, nil
             -- (2026-11-30, Discord SprinklesAK "dead bots come back at full HP after 30 s") with a leader it waits at its Home
             -- Point for the squad call timer (as a squad mate does) before it comes back to you
