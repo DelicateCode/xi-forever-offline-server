@@ -246,6 +246,17 @@ do
     local bash = { target = 'TARGET', cond = { 'CASTING_MA' }, action = { 'ja', 'SHIELD_BASH' } }
     check(rows(bash).any and rows(bash).turns == nil and rows(bash).loose == nil, 'Shield Bash on a casting enemy: no row that takes the monster')
     check(rows({ target = 'TARGET', cond = { 'NOT_HAS_TOP_ENMITY' }, action = { 'ja', 'SHIELD_BASH' } }).turns == 'Shield Bash', 'Shield Bash for hate: named as before')
+    -- (review) only what interrupts, and only a row that can run for nothing else
+    for _, name in ipairs({ 'PROVOKE', 'ANIMATED_FLOURISH', 'FLASH' }) do
+        local found = rows({ target = 'TARGET', cond = { 'CASTING_MA' }, action = { name == 'FLASH' and 'spell' or 'ja', name } })
+        check(found.turns ~= nil and found.loose ~= nil, string.format('%s on a casting enemy stops nothing: named', name))
+    end
+
+    local either = { target = 'TARGET', conds = { { 'CASTING_MA' }, { 'NOT_HAS_TOP_ENMITY', orPrev = true } }, action = { 'ja', 'SHIELD_BASH' } }
+    check(rows(either).turns == 'Shield Bash' and rows(either).loose == 'Shield Bash', 'Shield Bash "casting, or not the top of its hate": named')
+    local both = { target = 'TARGET', conds = { { 'CASTING_MA' }, { 'READYING_MS', orPrev = true }, { 'NOT_HAS_TOP_ENMITY' } }, action = { 'ja', 'SHIELD_BASH' } }
+    check(rows(both).turns == nil, 'Shield Bash "casting or readying a move", and more: not named')
+    check(rows({ target = 'TARGET', conds = { { 'CASTING_MA', of = 'SELF' } }, action = { 'ja', 'SHIELD_BASH' } }).turns ~= nil, 'its own casting is no reason to interrupt: named')
     local sets = dofile('../lua/squad_default_sets.lua')
     local seen = 0
     for job, set in pairs(sets.alliance) do

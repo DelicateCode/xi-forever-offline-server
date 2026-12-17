@@ -833,10 +833,32 @@ end
 -- not ask who the main tank is on }, nil when its rules are not known
 M.HATE_ACTIONS = { PROVOKE = 'Provoke', SHIELD_BASH = 'Shield Bash', ANIMATED_FLOURISH = 'Animated Flourish', FLASH = 'Flash' }
 M.HATE_ASKS    = { IN_ROLE_TANK = true, NOT_PT_HAS_TANK = true, MAIN_TANK_NOT_ON = true }
--- (2026-12-17, soak) a row that waits for the enemy's spell or move is there to stop it, not to take it (the Shield Bash on a casting
--- enemy of the Paladin sets): nobody needs to be told about it
+-- (2026-12-17, soak) a row that waits for the enemy's spell or move with an action that interrupts it is there to stop it, not to take the
+-- monster (the Shield Bash on a casting enemy of the Paladin sets): nobody needs to be told about it. (review) Only Shield Bash of
+-- the hate actions interrupts; and only when the row cannot run for anything else (joined by "or" with another condition it can)
+M.INTERRUPTS   = { SHIELD_BASH = true }
 M.STOPS_ENEMY  = { CASTING_MA = true, CASTING_MA_AOE = true, CASTING_DEBUFF = true, CASTING_ELEMENT_MA = true, CAST_ELE_MA_SELF = true, READYING_WS = true,
                    READYING_MS = true, READYING_MS_AOE = true, READYING_JA = true }
+function M.onlyInterrupts(R, rule, action)
+    if not M.INTERRUPTS[action] then
+        return false
+    end
+
+    for _, group in ipairs(R.condGroups(R.condList(rule))) do
+        local all = #group > 0
+        for _, cond in ipairs(group) do
+            local enemy = type(cond) == 'table' and (cond.of == nil or cond.of == 'TARGET' or cond.of == 'ENEMY')
+            all = all and enemy and M.STOPS_ENEMY[cond[1]] == true
+        end
+
+        if all then
+            return true
+        end
+    end
+
+    return false
+end
+
 function M.hateRows(member)
     local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
     local rows = okR and type(R) == 'table' and type(R.memberRules) == 'table' and R.memberRules[member:getID()] or nil
@@ -849,10 +871,9 @@ function M.hateRows(member)
         local action = type(rule) == 'table' and rule.on ~= false and type(rule.action) == 'table' and rule.action or {}
         local name = M.HATE_ACTIONS[action[2] or '']
         if name ~= nil then
-            local asks, asksMain = false, false
+            local stops = M.onlyInterrupts(R, rule, action[2])
+            local asks, asksMain = stops, stops
             for _, cond in ipairs(R.condList(rule)) do
-                local stops = type(cond) == 'table' and M.STOPS_ENEMY[cond[1]] == true
-                asks, asksMain = asks or stops, asksMain or stops
                 asks = asks or (type(cond) == 'table' and M.HATE_ASKS[cond[1]] == true)
                 asksMain = asksMain or (type(cond) == 'table' and cond[1] == 'MAIN_TANK_NOT_ON')
             end
