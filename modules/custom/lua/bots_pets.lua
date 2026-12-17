@@ -302,8 +302,8 @@ end
 
 -- (A, D) a Summoner bot sends its avatar away and calls name instead (or calls it when none is out): only an avatar its
 -- level allows (with "Spells from scrolls" on, one it has the pact of), paying the summon's MP, and at most one switch per
--- squad_summoner.lua S.SWAP_SECONDS (two pact rules for two avatars must not swap back and forth). force: not held by the
--- switch time (the first call of a fight). Returns true when name is out now.
+-- squad_summoner.lua S.SWAP_SECONDS. force: not held by the switch time (a Rule Set's pact, whose timer decides: Pets.usePact;
+-- back to the chosen avatar after one). Returns true when name is out now.
 function Pets.swapTo(bot, name, force)
     local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
     if not okS or type(S) ~= 'table' or name == nil then
@@ -339,6 +339,76 @@ function Pets.swapTo(bot, name, force)
     end
 
     return false
+end
+
+-- a pact is on its way: its avatar was called and the rule still asks for it (Pets.usePact). Nothing else switches then.
+function Pets.pactWaiting(bot, S)
+    local t = now()
+    return
+        bot:getLocalVar('BOT_PACT_WAIT') ~= 0 and
+        t < bot:getLocalVar('BOT_PACT_WAIT_AT') + S.PENDING_SECONDS and
+        t < bot:getLocalVar('BOT_PACT_WAIT_FROM') + S.INTENT_SECONDS
+end
+
+-- a Summoner bot uses the Blood Pact `name` on aim: at once when its avatar is out, else it calls that avatar and the pact goes
+-- on a later pass. The game's own Blood Pact timer says how often (no switch hold), so two pacts with two avatars must not swap
+-- back and forth: the avatar called for one pact stays until that pact has gone (ruleIndex: an earlier rule may take over), and
+-- a pact that cannot go in S.INTENT_SECONDS is left alone as long again. Returns true when the pact was used.
+function Pets.usePact(bot, aim, name, ruleIndex)
+    local S = require('modules/custom/lua/squad_summoner')
+    local id, avatar, t = xi.jobAbility[name], S.PACTS[name][1], now()
+    -- (2026-12-13) not ready yet: no avatar is called for it either (two rules for two avatars sent them back and forth)
+    if
+        bot:hasRecast(xi.recast.ABILITY, GetAbility(id):getRecastID()) or
+        (bot:getLocalVar('BOT_PACT_GAVEUP') == id and t < bot:getLocalVar('BOT_PACT_GAVEUP_UNTIL'))
+    then
+        return false
+    end
+
+    local waitsFor = bot:getLocalVar('BOT_PACT_WAIT')
+    if waitsFor == id then
+        bot:setLocalVar('BOT_PACT_WAIT_AT', t)
+        if t >= bot:getLocalVar('BOT_PACT_WAIT_FROM') + S.INTENT_SECONDS then
+            bot:setLocalVar('BOT_PACT_WAIT', 0)
+            bot:setLocalVar('BOT_PACT_GAVEUP', id)
+            bot:setLocalVar('BOT_PACT_GAVEUP_UNTIL', t + S.INTENT_SECONDS)
+            return false
+        end
+    elseif Pets.pactWaiting(bot, S) and ruleIndex >= bot:getLocalVar('BOT_PACT_WAIT_RULE') then
+        return false
+    end
+
+    local cost = S.pactCost(bot, name)
+    if avatarOut(bot) ~= avatar then
+        -- (the avatar that is out may still be on its way to use the last pact)
+        if
+            t >= bot:getLocalVar('BOT_PACT_SENT_AT') + S.PENDING_SECONDS and
+            bot:getMP() >= S.summonCost(avatar) + cost and
+            Pets.swapTo(bot, avatar, true)
+        then
+            bot:setLocalVar('BOT_PACT_WAIT', id)
+            bot:setLocalVar('BOT_PACT_WAIT_RULE', ruleIndex)
+            bot:setLocalVar('BOT_PACT_WAIT_FROM', t)
+            bot:setLocalVar('BOT_PACT_WAIT_AT', t)
+        end
+
+        return false
+    end
+
+    if bot:getMP() < cost or not BotAbility(bot:getID(), id, aim) then
+        return false
+    end
+
+    -- (asked again and again because the game refuses it, out of reach for example: only the first time counts as sent, so it
+    -- does not keep the other pacts waiting)
+    if bot:getLocalVar('BOT_PACT_SENT') ~= id or t >= bot:getLocalVar('BOT_PACT_AT') + S.PENDING_SECONDS then
+        bot:setLocalVar('BOT_PACT_SENT', id)
+        bot:setLocalVar('BOT_PACT_SENT_AT', t)
+    end
+
+    bot:setLocalVar('BOT_PACT_AT', t)
+    bot:setLocalVar('BOT_PACT_WAIT', 0)
+    return true
 end
 
 local function avatarFor(bot, which, target)
@@ -702,6 +772,28 @@ function Pets.command(bot, command)
     return false
 end
 
+-- Astral Flow is on and the avatar's Astral Flow pact can still be paid (it takes all MP, so it goes once): then it comes
+-- before every other pact on the enemy, as for a Classic Summoner (squad_summoner.lua plan). Returns the pact's name, or nil.
+function Pets.astralPact(bot, target)
+    if bot:getMainJob() ~= SMN or not bot:hasStatusEffect(xi.effect.ASTRAL_FLOW) then
+        return nil
+    end
+
+    local S = require('modules/custom/lua/squad_summoner')
+    local name = avatarOut(bot)
+    if S.ASTRAL[name or ''] == nil then
+        local _, wanted = avatarFor(bot, nil, target)
+        name = wanted
+    end
+
+    local pact = S.ASTRAL[name or '']
+    if pact == nil or bot:getMP() < S.pactCost(bot, pact) then
+        return nil
+    end
+
+    return pact
+end
+
 -- one fighting turn: the pet is out, it goes for the target, and the job's own pet actions
 function Pets.fight(bot, st, target)
     if not data or not Pets.hasPetJob(bot) or not target then
@@ -710,6 +802,11 @@ function Pets.fight(bot, st, target)
 
     -- (Gambits-only plan) its Rule Set decides the pet (Pets.byRules): nothing of its own here. With a set the built-in Rage
     -- choice is gone too, as for a mate (squad.lua SQUAD_HAS_SET): the set's Blood Pact rules decide the pacts.
+    -- Only the pact of an Astral Flow that is on goes in any case.
+    local astral = Pets.astralPact(bot, target)
+    if astral ~= nil and now() >= bot:getLocalVar('BOT_PACT_AT') + require('modules/custom/lua/squad_summoner').PENDING_SECONDS then
+        Pets.usePact(bot, target, astral, 0)
+    end
     if Pets.byRules(bot) then
         return
     end
@@ -783,8 +880,8 @@ Pets.PACT_GRACE = 8
 
 function Pets.smnSettle(bot, st, prefs, target)
     local S, current = prefs.S, avatarOut(bot)
-    if current == nil or now() - bot:getLocalVar('BOT_PACT_AT') < Pets.PACT_GRACE then
-        return false
+    if current == nil or now() - bot:getLocalVar('BOT_PACT_AT') < Pets.PACT_GRACE or Pets.pactWaiting(bot, S) then
+        return false -- (its last pact may still be going off, or the avatar was called for one that has not gone yet)
     end
 
     if prefs.choice == S.NONE then
@@ -794,7 +891,7 @@ function Pets.smnSettle(bot, st, prefs, target)
 
     local fixed = S.AVATARS[prefs.choice]
     if fixed ~= nil then
-        return fixed ~= current and Pets.swapTo(bot, fixed)
+        return fixed ~= current and Pets.swapTo(bot, fixed, true)
     end
 
     -- (2026-12-13, as squad_summoner.lua's plan) Auto looks at the enemy again after a rule borrowed another avatar, and not
@@ -829,7 +926,8 @@ function Pets.idle(bot, st)
 
     local between = prefs.settings.between
     local low = bot:getMaxMP() > 0 and bot:getMP() * 2 < bot:getMaxMP()
-    if (between == 1 or (between == 2 and low)) and now() - bot:getLocalVar('BOT_PACT_AT') >= Pets.PACT_GRACE then
+    local pactDone = now() - bot:getLocalVar('BOT_PACT_AT') >= Pets.PACT_GRACE and not Pets.pactWaiting(bot, prefs.S)
+    if (between == 1 or (between == 2 and low)) and pactDone then
         bot:despawnPet()
         st.petNext, st.petTarget = 0, nil
         return
