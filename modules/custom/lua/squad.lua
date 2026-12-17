@@ -1753,7 +1753,14 @@ function SQUAD_CAMPX.personHealerNeed(player, member)
         return nil
     end
 
-    if member:getMainJob() ~= xi.job.WHM or member:getMaxMP() <= 0 then
+    -- (2026-12-17) with plans by the tick Healer, as everywhere (a White Mage by its job until the player ticks)
+    local healer = member:getMainJob() == xi.job.WHM
+    if xi.squad.plansOn(player) then
+        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+        healer = (okJ and type(J) == 'table' and J.inRole(member, 5)) or (not okJ and healer)
+    end
+
+    if not healer or member:getMaxMP() <= 0 then
         return nil
     end
 
@@ -6703,6 +6710,15 @@ function SQUAD_DELAY.secs(player, mateId, job)
     if SQUAD_DELAY.chosen(player, mateId) then
         return player:getCharVar('SQUAD_DELAY_' .. mateId)
     end
+
+    -- (2026-12-17) with plans "the mages" are who has the role Mage, not a list of jobs of its own
+    if xi.squad.plansOn(player) then
+        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+        if okJ and type(J) == 'table' and type(J.rolesMask) == 'function' then
+            return J.hasBit(J.rolesMask(player:getCharVar(J.roleVar(mateId)), job or 0), J.ROLE_BIT[3]) and SQUAD_DELAY.MAGE_SECS or 0
+        end
+    end
+
     return SQUAD_DELAY.MAGE_JOBS[job or 0] and SQUAD_DELAY.MAGE_SECS or 0
 end
 

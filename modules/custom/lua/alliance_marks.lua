@@ -1625,8 +1625,9 @@ end
 -- a healer told to keep away: the member it must reach (the one the monster is on, or the most hurt of its party under
 -- 75% HP) when that one is out of a Cure's range from the spot it would stand on; nil when there is none
 M.cureNeed = function(bot, target, spot)
+    -- (2026-12-17: a healer is who has the tick, a White Mage by its job until the player ticks)
     local healer = bot:getMainJob() == xi.job.WHM
-    if not healer and type(xi.alliance.hasRole) == 'function' then
+    if type(xi.alliance.hasRole) == 'function' then
         healer = xi.alliance.hasRole(bot, 'healers') == true
     end
 
@@ -2570,7 +2571,7 @@ local function toMarks(controller, members, who, assign)
     end
 
     if #order == 0 then
-        return nil, 'no party has a mark here yet: Hold here on a party\'s menu (or /p pt2 stay) puts one where you stand'
+        return nil, 'no party has a mark here yet: Position here on a party\'s menu (or /p pt2 stay) puts one where you stand'
     end
 
     table.sort(order)
@@ -2613,7 +2614,7 @@ M.CALLS.to = function(controller, members, args, who)
     return string.format('to %s%s', M.shown(name), goneText(gone))
 end
 
--- (2026-12-14, the owner: one concept, marks) "Hold here" on a party's menu, and "stay" typed: a mark where you stand, and they
+-- (2026-12-14, the owner: one concept, marks) "Position here" ("Hold here" until 2026-12-17) on a party's menu, and "stay" or "position here" typed: a mark where you stand, and they
 -- go to it and hold it. (2026-12-15, the owner: Hold here must not breed marks) A party has one mark at a time:
 --   * a mark within M.SAME yalms of you: they join it (two parties on one spot);
 --   * else, a whole party whose mark here the game named and no other party holds: that mark moves here (same letter);
@@ -2636,7 +2637,7 @@ M.holdHere = function(controller, members, who)
     if near ~= nil then
         local gone = sendTo(controller, members, near.name, who)
 
-        return string.format('holding %s%s', M.shown(near.name), goneText(gone))
+        return string.format('position at %s%s', M.shown(near.name), goneText(gone))
     end
 
     local spot = M.snap(controller:getZone(), pos)
@@ -2677,7 +2678,7 @@ M.holdHere = function(controller, members, who)
         changed(controller)
         sendTo(controller, members, own, who)
 
-        return string.format('%s moved here, %s holding it', M.shown(own), partyName(controller, party))
+        return string.format('%s moved here, position for %s', M.shown(own), partyName(controller, party))
     end
 
     local count = 0
@@ -2702,7 +2703,7 @@ M.holdHere = function(controller, members, who)
     changed(controller)
     local gone = sendTo(controller, members, name, who)
 
-    return string.format('holding %s%s', M.shown(name), goneText(gone))
+    return string.format('position at %s%s', M.shown(name), goneText(gone))
 end
 
 -- "layout <name>" (typed; the menus no longer have layouts): the parties it names take those marks as their marks here, and go
@@ -3052,7 +3053,7 @@ M.readyLines = function(controller, members)
             end
 
             local roles = type(xi.alliance.hasRole) == 'function'
-            local healer = member:getMainJob() == xi.job.WHM or (roles and xi.alliance.hasRole(member, 'healers') == true)
+            local healer = (roles and xi.alliance.hasRole(member, 'healers') == true) or (not roles and member:getMainJob() == xi.job.WHM)
             local usesMp = healer or M.READY_MP_JOBS[(xi.alliance.JOBS or {})[member:getMainJob()] or ''] or (roles and xi.alliance.hasRole(member, 'mages') == true)
             local need = (healer and healerMp > 0) and healerMp or needMp
             if usesMp and member:getMaxMP() > 0 and member:getMPP() < need then
@@ -3355,8 +3356,7 @@ M.planCheck = function(controller)
     -- "away" beyond a Cure's range, for the healers
     for _, member in ipairs(call and all or {}) do
         local mode = M.modeOf(member)
-        local healer = member:getMainJob() == xi.job.WHM or
-            (type(xi.alliance.hasRole) == 'function' and xi.alliance.hasRole(member, 'healers') == true)
+        local healer = type(xi.alliance.hasRole) == 'function' and xi.alliance.hasRole(member, 'healers') == true
         if mode ~= nil and mode.away ~= nil and mode.away > M.CURE and healer then
             lines[#lines + 1] = string.format('%s (healer): away %d is beyond a Cure\'s range (%d yalms).', member:getName(), mode.away, M.CURE)
         end

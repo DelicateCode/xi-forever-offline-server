@@ -89,20 +89,20 @@ end
 -----------------------------------
 F.put(me, 40, 0)
 local said = M.holdHere(me, { koten, paku }, { { party = 2 } })
-check(said == 'holding mark A' and A.call(koten, 'to') == 'a' and A.call(paku, 'to') == 'a', 'Hold here: mark A where you stand (the first mark is A), pt2 goes to it: ' .. tostring(said))
+check(said == 'position at mark A' and A.call(koten, 'to') == 'a' and A.call(paku, 'to') == 'a', 'Hold here: mark A where you stand (the first mark is A), pt2 goes to it: ' .. tostring(said))
 local mark = M.get(me, 100, 'a')
 check(mark ~= nil and mark.x == 40 and mark.z == 0, 'mark A is where you stood')
 check(begin(koten).markCamp ~= nil and begin(koten).markCamp.x == 40, 'pt2 holds mark A (its camp this turn)')
 F.put(me, 41, 1)
 said = M.holdHere(me, { oriel, mira }, { { party = 1 } })
-check(said == 'holding mark A' and A.call(oriel, 'to') == 'a', 'Hold here within 3 yalms of mark A: pt1 joins it (everyone on one spot)')
+check(said == 'position at mark A' and A.call(oriel, 'to') == 'a', 'Hold here within 3 yalms of mark A: pt1 joins it (everyone on one spot)')
 F.put(me, 0, 40)
 said = M.holdHere(me, { oriel, mira }, { { party = 1 } })
-check(said == 'holding mark B' and A.call(oriel, 'to') == 'b' and M.get(me, 100, 'a') ~= nil, 'pt1 Hold here elsewhere: mark A is shared with pt2, so pt1 gets mark B; mark A stays (pt2 holds it)')
+check(said == 'position at mark B' and A.call(oriel, 'to') == 'b' and M.get(me, 100, 'a') ~= nil, 'pt1 Hold here elsewhere: mark A is shared with pt2, so pt1 gets mark B; mark A stays (pt2 holds it)')
 F.put(me, 0, 60)
 said = M.holdHere(me, { oriel, mira }, { { party = 1 } })
 local b = M.get(me, 100, 'b')
-check(said == 'mark B moved here, pt1 holding it' and b.z == 60 and M.get(me, 100, 'c') == nil, 'pt1 Hold here again: its own mark B moves here, no new mark: ' .. tostring(said))
+check(said == 'mark B moved here, position for pt1' and b.z == 60 and M.get(me, 100, 'c') == nil, 'pt1 Hold here again: its own mark B moves here, no new mark: ' .. tostring(said))
 said = M.CALLS.to(me, { koten, paku }, { 'b' }, { { party = 2 } })
 check(said == 'to mark B (mark A removed: nobody holds it)' and M.get(me, 100, 'a') == nil, 'pt2 to mark B: mark A, held by nobody now, is removed and the answer says so: ' .. tostring(said))
 -- the names after Z
@@ -129,7 +129,7 @@ check(A.call(oriel, 'to') == nil and A.call(koten, 'to') == nil and begin(koten)
 check(M.assigned(me, 100)[2] == 'b' and M.get(me, 100, 'b') ~= nil, 'and their marks are kept (follow removes no mark)')
 F.put(me, 40, 0)
 said = M.holdHere(me, { koten, paku }, { { party = 2 } })
-check(said == 'holding mark A' and M.get(me, 100, 'b') ~= nil, 'pt2 Hold here: mark B is shared with pt1, so a new mark A; B stays (pt1\'s mark)')
+check(said == 'position at mark A' and M.get(me, 100, 'b') ~= nil, 'pt2 Hold here: mark B is shared with pt1, so a new mark A; B stays (pt1\'s mark)')
 A.follow(me, { koten, paku })
 said = M.CALLS.to(me, { oriel, mira, koten, paku }, { 'marks' }, { { all = true } })
 check(said == 'to marks: pt1 mark B, pt2 mark A' and A.call(oriel, 'to') == 'b' and A.call(koten, 'to') == 'a', '"to marks": each party back to its mark: ' .. tostring(said))
@@ -137,7 +137,7 @@ local store = A.plan(me).zones[100]
 local keptAssign = store.assign
 store.assign = {}
 local none, why = M.CALLS.to(me, { oriel, koten }, { 'marks' }, { { all = true } })
-check(none == nil and why:find('no party has a mark here yet', 1, true) ~= nil and why:find('Hold here', 1, true) ~= nil, '"to marks" with no party\'s mark: says what to do')
+check(none == nil and why:find('no party has a mark here yet', 1, true) ~= nil and why:find('Position here', 1, true) ~= nil, '"to marks" with no party\'s mark: says what to do')
 store.assign = keptAssign
 
 -----------------------------------

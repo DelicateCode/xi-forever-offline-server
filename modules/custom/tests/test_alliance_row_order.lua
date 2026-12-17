@@ -1078,6 +1078,28 @@ check(C.defaultSaid(you, A.record(you), 'hold', m.Wabu.id) == 'hold' and C.defau
 local said, row = C.rowFor(you, 'hold', { name = 'wabu', jobId = JOB.BLM, party = 1, id = m.Wabu.id })
 check(said == 'hold' and row == 'pt1 hold melee', 'C.rowFor, for a member at home: the sum, and the first row of it: ' .. tostring(said))
 check(say('wabu hold') and orders() == '', 'an order that says what the rows say together is no order')
+-- (2026-12-17, the owner: one meaning) tanks, healers, melee, mages, ranged: the ticks of Plan > Roles, by job until I tick
+start(false)
+check(say('tanks hold') and held(m.Oriel) == 'mg' and held(m.Mira) == '--', 'nobody ticked: the tanks are the Paladin, by job')
+start(false)
+A.plan(you).roles.tanks = { 'oriel' }
+m.Mira.vars.SQUAD_ROLE = 16 + 1 + 16 -- (Tank and Healer ticked)
+check(say('tanks hold') and held(m.Oriel) == 'mg' and held(m.Mira) == 'mg', 'Mira ticked as a Tank as well: "tanks hold" reaches her, though the list names Oriel alone')
+check(A.role(you, 'tanks')[1] == m.Oriel, '... the list still says who goes first')
+say('reset')
+m.Oriel.vars.SQUAD_ROLE = 2
+check(say('tanks hold') and held(m.Oriel) == '--' and held(m.Mira) == 'mg', 'Oriel ticked Melee only: no tank any more, for an order as for a rule')
+rows({}, { 'mages hold magic' })
+check(held(m.Mira) ~= '-g' and held(m.Wabu) == '-g', 'a row too: Mira has no tick Mage now, Wabu is one by job')
+m.Oriel.vars.SQUAD_ROLE, m.Mira.vars.SQUAD_ROLE = nil, nil
+A.plan(you).roles.tanks = nil
+
+-- "position here" is what the menu says for "stay"
+start(true)
+passedOn = {}
+check(say('pt2 position here') and #passedOn == 1 and passedOn[1].line == 'stay' and orders() == 'pt2|place', 'pt2 position here: as "pt2 stay": ' .. tostring(passedOn[1] and passedOn[1].line))
+check(C.rowKey('position here') == C.rowKey('stay') and C.orderOf('position here') == 'here' and C.check(you, 'position behind') == nil, 'one order with two words; "position behind" is still the other')
+
 -- the plan check says who holds more since hold rows add up
 start(false)
 local function holdLine()

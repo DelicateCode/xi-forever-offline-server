@@ -6257,7 +6257,7 @@ xi.bots.partyOrder = function(player, text)
         end
 
         local okH, said, problem = pcall(marks.holdHere, player, list, nil)
-        local line = okH and (said or problem) or 'cannot hold here now'
+        local line = okH and (said or problem) or 'cannot take a position here now'
         list[1]:timer(math.random(500, 1500), function(b)
             answer(b, 4, line)
         end)

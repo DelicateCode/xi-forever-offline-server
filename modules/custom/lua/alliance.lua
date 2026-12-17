@@ -578,8 +578,25 @@ local function roleFrom(c, all, role)
             byName[member:getName():lower()] = member
         end
 
+        -- (2026-12-17, the owner: one meaning) a party role is who has its tick (Plan > Roles; by job until the player ticks), for an
+        -- order and a row as for a rule's target; the list of the plan only says who goes first. Before, a tank ticked after the
+        -- list was made was a tank for the rules and none for "tanks hold". A member it names that has no tick of its own yet
+        -- (not out, or just coming) counts; one that was given other roles does not
+        local ticked = A.PARTY_ROLES[role] ~= nil
+        local listed = {}
         for _, name in ipairs(names) do
-            out[#out + 1] = byName[name]
+            local member = byName[name]
+            local has = member ~= nil and (not ticked or derived(member, role) or member:getLocalVar('SQUAD_ROLE') == 0)
+            if has then
+                out[#out + 1] = member
+                listed[name] = true
+            end
+        end
+
+        for _, member in ipairs(ticked and all or {}) do
+            if not listed[member:getName():lower()] and member:getLocalVar('SQUAD_ROLE') ~= 0 and derived(member, role) then
+                out[#out + 1] = member
+            end
         end
 
         return out

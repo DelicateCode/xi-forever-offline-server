@@ -528,7 +528,7 @@ end
 -- the player's own setting (!squad follow, engage, defend, getup, idlerest: with plans those words change these rows)
 plans.BASE =
 {
-    { new = 'follow', kind = 'place', about = 'Follow me: follow, follow close | far, stay (hold here), to marks, to <mark> or layout <name>' },
+    { new = 'follow', kind = 'place', about = 'Follow me: follow, follow close | far, stay (position here), to marks, to <mark> or layout <name>' },
     -- (2026-12-17, the owner) one row with Defend the party in it; the third row says how far they go
     { new = 'join defend', kind = 'join', about = 'Join fights: join defend (with me, or if attacked) | join me (with me only) | join order (on my order)' },
     { new = 'engagedist 20', kind = 'engagedist', about = 'Engage distance: engage distance <5-60> (yalms from their mark, the camp, else me)' },

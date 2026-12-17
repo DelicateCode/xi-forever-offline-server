@@ -134,11 +134,21 @@ end
 
 -- the spot: group 0 = next to the fighters (the DDs and the tank): where she goes first and sings March and Minuet.
 --            group 1 = behind the casters: only while a caster is low on MP (Ballad), then she returns to the fighters.
+-- (2026-12-17) a bard of a player who uses plans goes by the party role Mage (Plan > Roles), as its song rules do; else by the job
+local function isMage(bard, p)
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+    if bard ~= nil and bard:getLocalVar('SQUAD_REST_RULES') ~= 0 and okJ and type(J) == 'table' and type(J.inRole) == 'function' then
+        return J.inRole(p, 3)
+    end
+
+    return MAGE_JOBS[p:getMainJob()] == true
+end
+
 function W.spot(bard, others, foe, group)
     if #others == 0 then return nil end
     local mages, fighters = {}, {}
     for _, p in ipairs(others) do
-        if MAGE_JOBS[p:getMainJob()] then mages[#mages + 1] = p else fighters[#fighters + 1] = p end
+        if isMage(bard, p) then mages[#mages + 1] = p else fighters[#fighters + 1] = p end
     end
 
     local pool = (group == 1 and #mages > 0) and mages or (#fighters > 0 and fighters or others)
@@ -210,7 +220,7 @@ local function pickGroup(bard, others)
     local grp = bard:getLocalVar('SQUAD_BW_GRP')
     local low, allOk = false, true
     for _, p in ipairs(others) do
-        if MAGE_JOBS[p:getMainJob()] then
+        if isMage(bard, p) then
             local mp = p:getMPP()
             if mp < 35 then low = true end
             if mp < 60 then allOk = false end

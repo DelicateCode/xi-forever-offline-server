@@ -81,7 +81,7 @@ local CALL_WORD = { hold = 'hold', go = 'go', tankswap = 'tankswap', tank = 'tan
     away = 'away', side = 'side', front = 'front', spread = 'spread', stack = 'stack', bring = 'bring', kite = 'kite', assist = 'assist',
     join = 'join', defend = 'defend', rest = 'rest', getup = 'afterraise', restfight = 'restfight', position = 'setpos', range = 'setrange',
     autoattack = 'autoattack', weakness = 'weakness', raisewait = 'raisewait', engagedist = 'engagedist' }
-local CALL_PAIR = { engage_distance = 'engagedist', keep_asleep = 'keepasleep', sleep_adds = 'sleepadds', ready_check = 'readycheck', go_to = 'to', move_to = 'to',
+local CALL_PAIR = { engage_distance = 'engagedist', position_here = 'here', keep_asleep = 'keepasleep', sleep_adds = 'sleepadds', ready_check = 'readycheck', go_to = 'to', move_to = 'to',
     tank_swap = 'tankswap', swap_tank = 'tankswap', get_up = 'getup', stand_back = 'away', follow_normal = 'followdist',
     follow_close = 'followdist', follow_near = 'followdist', follow_far = 'followdist', follow_loose = 'followdist' }
 
@@ -989,6 +989,16 @@ local function memberCall(ctx)
 
     A.setCall(ctx.player, members, spec.key, spec.values[word])
     return reply(ctx, members, string.format('%s %s (until the order or the tactic ends)', spec.key == 'pos' and 'position' or C.SAID[spec.key], word))
+end
+
+-- (2026-12-17, the owner) "position here": the name the menu gives "stay" (Hold here until then); the old words go on working
+CALL.here = function(ctx)
+    if #ctx.args > 0 then
+        return false
+    end
+
+    ctx.line = 'stay'
+    return 'old'
 end
 
 CALL.setpos = memberCall
@@ -3329,7 +3339,7 @@ local function kindOf(name, word, args)
         return 'join'
     elseif name == 'afterraise' then
         return #args == 0 and 'once' or 'getup'
-    elseif name == 'followdist' then
+    elseif name == 'followdist' or name == 'here' then
         return 'place'
     elseif name == 'setpos' then
         return 'side' -- (one kind with front and side: where it stands at the enemy)
@@ -3457,7 +3467,7 @@ function C.check(player, text, tactic)
         fits = count == 1 and (C.MEMBER_CALLS[name].values[args[1]] ~= nil or (name == 'setpos' and (args[1] == 'front' or args[1] == 'side')))
     elseif name == 'afterraise' then
         fits = count == 0 or (count == 1 and C.GETUP[args[1]] == true)
-    elseif name == 'followdist' then
+    elseif name == 'followdist' or name == 'here' then
         fits = count == 0
     elseif name == 'reset' then
         fits = count == 0 or (count == 1 and RESETS[args[1]] == true)
@@ -3561,6 +3571,8 @@ function C.rowKey(text, any)
         said = args[1] == 'off' and 'join me' or 'join defend'
     elseif name == 'join' and C.JOIN_OLD[args[1]] ~= nil then
         said = string.format('join %s', C.JOIN_OLD[args[1]])
+    elseif name == 'here' then
+        said = 'stay'
     elseif name == 'engagedist' then
         said = string.format('engagedist %s', args[1] or '')
     elseif name == 'go' then
@@ -4791,7 +4803,7 @@ C.HELP =
     '/p keep asleep <t>  the sleepers keep that one asleep, no other add  |  /p keep asleep off  (sleeping adds is the Gambits rules\' work)',
     '/p kill <t>  primary target: everyone fights it first, the others are adds  |  /p kill off  |  /p attack  also makes it primary',
     '/p 2hr  one two-hour  |  /p blm 2hr  |  /p all 2hr  |  /p hold 2hr  keep them back  |  /p readycheck  who is ready',
-    '/p stay  Hold here: a mark where you stand (A, B ...), they hold it  |  /p to <mark>  |  /p to marks  each party to its mark  |  /p follow',
+    '/p stay  Position here: a mark where you stand (A, B ...), they go there  |  /p to <mark>  |  /p to marks  each party to its mark  |  /p follow',
     '/p assist off  Auto-assist off: they wait for your order (attack, kill)  |  /p assist on  they join fights near them (the default)',
     '/p reset  ends holds, attacks, primary target  |  /p reset tactics  |  /p reset all  also positions, tactics, tank swap: all follow',
     '!squad status  what is in force  |  !squad role  who tanks, sleeps and stuns  |  more: !help raid more',
@@ -4985,7 +4997,7 @@ end
 C.ORDER_LIST =
 {
     { id = 'follow', label = 'Follow me', call = 'follow {v}', values = 'normal,close,far', base = true },
-    { id = 'here', label = 'Hold here', call = 'stay', base = true, off = false },
+    { id = 'here', label = 'Position here', call = 'stay', base = true, off = false },
     { id = 'tomarks', label = 'Back to marks', call = 'to marks', base = true, off = false },
     { id = 'tomark', label = 'Go to mark', call = 'to {v}', values = '<marks>', base = true },
     { id = 'join', label = 'Join fights', call = 'join {v}', values = 'defend,me,order', base = true },
