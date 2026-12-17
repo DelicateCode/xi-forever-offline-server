@@ -238,6 +238,30 @@ end
 
 local world = readLuaFile(WORLD_CFG) or {}
 H.hardcoreOnly = world.hardcore_only == true -- this world only lets hardcore visitors in
+-- (2026-12-17, the user: a switch for each kind of character) which kinds of characters may visit this world:
+-- [0] regular, [1] Iron, [2] Steel, [3] Silver, [4] Randomized, [6] Era. With no table (an older launcher), only
+-- hardcore_only counts: it turns away regular characters.
+H.visitors = type(world.visitors) == 'table' and world.visitors or nil
+
+H.visitorAllowed = function(mode)
+    if H.visitors then
+        return H.visitors[mode] == true
+    end
+
+    return not (mode == 0 and H.hardcoreOnly)
+end
+
+H.visitorKinds = function()
+    local names = {}
+    for _, mode in ipairs({ 0, 1, 2, 3, 4, H.ERA }) do
+        if H.visitorAllowed(mode) then
+            table.insert(names, mode == 0 and 'regular' or H.NAMES[mode])
+        end
+    end
+
+    return table.concat(names, ', ')
+end
+
 H.isHub = world.hub == true                   -- the hub shows other worlds' lines (hardcore_in.txt)
 H.visitorRates = world.visitor_rates == true -- (2026-11-25) The Hub: visitors play at the rates they bring from home
 H.shareOnline = world.share ~= false          -- write lines for the launcher to send online (hub, Stinkshell)
@@ -720,6 +744,19 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         end
         mode = 0
     end
+    -- a world that takes only some kinds of visitors (2026-12-17: one switch for each kind). Checked before the mods
+    -- stamp below, so a refused visitor never loses its shield in a world it was sent home from.
+    if not H.visitorAllowed(mode) and xi.coop and xi.coop.isGuest and xi.coop.isGuest(player) then
+        local kinds = H.visitorKinds()
+        tell(player, kinds ~= '' and string.format('This world only takes these visitors: %s characters. Taking you home...', kinds)
+            or 'This world takes no visitors right now. Taking you home...')
+        print(string.format('[hardcore] %s (mode %d) is not a kind of visitor this world takes', player:getName(), mode))
+        player:timer(8000, function(entity)
+            entity:leaveGame()
+        end)
+        return result
+    end
+
     -- (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
     -- character that logs in while a launcher mod is on (the launcher writes modules/custom/lua/mods_state.lua at PLAY,
     -- launcher_mods.py) keeps its mode, rates and rules, but loses its shield for good ([HC]Modded, hardcoreutils::modeMarks)
@@ -779,15 +816,6 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                 player:setNewPlayer(false)
             end
         end)
-    end
-
-    -- a world that only takes hardcore visitors
-    if mode == 0 and H.hardcoreOnly and xi.coop and xi.coop.isGuest and xi.coop.isGuest(player) then
-        tell(player, 'This world only takes hardcore and Randomized visitors (Iron, Steel, Silver and Randomized characters). Taking you home...')
-        player:timer(8000, function(entity)
-            entity:leaveGame()
-        end)
-        return result
     end
 
     if mode == 0 then
