@@ -3045,7 +3045,9 @@ local function each(player, word, what)
 end
 
 -- -> true when one is on its way; else false and why, in a few words for the plan's row (2026-12-16, plans: "in a Mog House")
-R.call = function(player, word)
+-- timed: the player called it (the squad's Call, a preset, the plan's form or add, !recruit call). A squadmate then waits for
+-- the squad's call timer and starts it, as a Classic one. Not timed: the game brings it back (a town's edge, off a mount).
+R.call = function(player, word, timed)
     if not canArrive(player) then
         tell(player, plansOn(player) and 'A squadmate cannot be called inside a Mog House.' or 'A recruit cannot be called inside a Mog House.')
         return false, 'in a Mog House'
@@ -3102,6 +3104,19 @@ R.call = function(player, word)
             tell(player, R.waitLine(wait, bot, player))
             why = 'it waits after a fall'
             return false
+        end
+
+        -- (a fallen one that rises has waited already; one that is out was let through when it was called)
+        if timed and (e.mate or 0) ~= 0 then
+            local left = (rose or e.out == 1) and 0 or xi.squad.callTimerLeft(player, { id = e.mate })
+            if left > 0 then
+                local line = string.format('%d min %02d s left', math.floor(left / 60), left % 60)
+                tell(player, string.format('%s is not ready to come out yet: %s.', e.name, line))
+                why = string.format('its call timer: %s', line)
+                return false
+            end
+
+            player:setCharVar(string.format('SQUAD_CALLED_%d', e.mate), os.time())
         end
 
         e.out, e.away = 1, nil
@@ -3362,7 +3377,8 @@ end
 
 
 -- the squad's Call for a mate (squad.lua callMate): true when the mate is enlisted, and its recruit was called instead
-R.callMate = function(player, mate)
+-- timed: by the player (R.call)
+R.callMate = function(player, mate, timed)
     if type(mate) ~= 'table' then
         return false
     end
@@ -3426,7 +3442,7 @@ R.callMate = function(player, mate)
         end
     end
 
-    R.call(player, tostring(id))
+    R.call(player, tostring(id), timed)
     return true
 end
 
@@ -4728,7 +4744,7 @@ R.command = function(player, action, a1, a2, a3, a4)
     if action == 'add' then
         R.add(player, a1)
     elseif action == 'call' then
-        R.call(player, a1)
+        R.call(player, a1, true)
     elseif action == 'dismiss' then
         R.dismiss(player, a1, nil, 'player')
     elseif action == 'release' or action == 'discharge' then
