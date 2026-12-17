@@ -228,6 +228,9 @@ static_assert(squad::reaction::IsReactionCondition(static_cast<uint16_t>(G_CONDI
 static_assert(gambits::support::ConditionStatus == static_cast<uint16_t>(G_CONDITION::STATUS) &&
               gambits::support::ConditionStatusFlag == static_cast<uint16_t>(G_CONDITION::STATUS_FLAG) &&
               gambits::support::ReactionMagic == static_cast<uint16_t>(G_REACTION::MA));
+static_assert(gambits::support::ConditionHppLt == static_cast<uint16_t>(G_CONDITION::HPP_LT) &&
+              gambits::support::ConditionHpMissing == static_cast<uint16_t>(G_CONDITION::HP_MISSING) &&
+              gambits::support::ConditionPartyCount == static_cast<uint16_t>(G_CONDITION::PARTY_COUNT));
 
 // XI: Forever Offline (F2): PARTY_COUNT counts the members within this reach of the mate (a party spell's casting range), and
 // the filter value that means "asleep" (Sleep, Sleep II or Lullaby)
@@ -235,6 +238,7 @@ constexpr float  PartyCountReach  = 20.0f;
 constexpr uint32 PartyCountAsleep = 0xFFFE;
 // (2026-11-29) the filter range "below N% HP": PartyCountHpBelow + N, N 1-99 (squad_rulesets.lua R.HP_BELOW_FILTER)
 constexpr uint32 PartyCountHpBelow = 0xF000;
+static_assert(gambits::support::CountHpBelow == PartyCountHpBelow);
 
 // XI: Forever Offline (F18): a rule marked "Wake to act" (it has the always-true WAKE condition)
 auto IsWakeGambit(const Gambit_t& gambit) -> bool
@@ -282,8 +286,21 @@ auto IsFallenGambit(const Gambit_t& gambit) -> bool
     return support::IsFallenRule(static_cast<uint16_t>(gambit.target_selector), static_cast<int>(gambit.actions.size()), static_cast<int>(magic));
 }
 
-auto IsSupportGambit(const Gambit_t& gambit) -> bool
+// XI: Forever Offline (2026-12-17, the owner: "a rule that fires wins") the one switch: does a spell rule on a party member set off by
+// low HP run for this member also while it sits, or stands without fighting itself (gambits_support.h IsHpCondition)? For a
+// member of a player who uses plans (bots.lua xi.bots.restRules sets SQUAD_REST_RULES on those alone). Everybody else as in the
+// release: its HP cures wait until it fights. "return true" here makes it the same for all
+auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool
 {
+    return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;
+}
+
+// hpRules: HpRulesAreSupport of the member whose rule it is
+auto IsSupportGambit(const Gambit_t& gambit, const bool hpRules) -> bool
+{
+    const auto ruleTarget = static_cast<uint16_t>(gambit.target_selector);
+    bool       anyHp      = false;
+
     bool anyStatus   = false;
     bool outOfCombat = false;
     for (const auto& group : gambit.predicate_groups)
@@ -297,6 +314,7 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
             outOfCombat = outOfCombat || base == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT) ||
                           base == static_cast<uint16_t>(G_CONDITION::ALSO_OUT_OF_COMBAT);
             anyStatus       = anyStatus || support::IsStatusCondition(base) || outOfCombat;
+            anyHp           = anyHp || support::IsHpCondition(static_cast<uint16_t>(predicate.condition), predicate.condition_arg, ruleTarget);
         }
     }
 
@@ -316,7 +334,7 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
     const auto actions = static_cast<int>(gambit.actions.size());
     // (2026-11-30, Discord Cove) an "Out of combat" rule may also use job abilities there (Phantom Roll): gambits_support.h
     // (alliances, 2026-12-14) a spell rule on an add that says "Also out of combat": a sleeper standing back sleeps the adds too
-    return support::IsFallenRule(target, actions, magic) || support::IsSupportRule(target, anyStatus, actions, magic) ||
+    return support::IsFallenRule(target, actions, magic) || support::IsSupportRule(target, anyStatus || (hpRules && anyHp), actions, magic) ||
            support::IsOutOfCombatRule(target, outOfCombat, actions, magic, abilities) ||
            // (2026-12-14, soak S) only a row gated on a tactic (the Stock sleep rows: sleepadds): a player's older saved "Enemy add"
            // row with "Also out of combat" runs only in a fight, as before
@@ -1317,6 +1335,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     const AllyState ally = ReadAlly();
 
     const bool restRules = wakeOnly && POwner->GetLocalVar("SQUAD_REST_RULES") != 0;
+    const bool hpRules   = HpRulesAreSupport(POwner); // (2026-12-17) its HP cures are support rules
 
     // Didn't WS/MS, go for other Gambits
     for (auto& gambit : gambits)
@@ -1356,8 +1375,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // rules only, whatever kind they are
         // (2026-12-13) a Raise rule too: a resting mate gets up for a fallen member (it stays seated when the spell cannot start)
         // (2026-12-17) with a plan's rest rows its cures, status cures and buffs too (SQUAD_REST_RULES: bots.lua xi.bots.restRules)
-        const bool seated = wakeOnly && !IsWakeGambit(gambit) && !IsFallenGambit(gambit) && !(restRules && IsSupportGambit(gambit));
-        if (seated || (supportOnly && !wakeOnly && !IsSupportGambit(gambit)))
+        const bool seated = wakeOnly && !IsWakeGambit(gambit) && !IsFallenGambit(gambit) && !(restRules && IsSupportGambit(gambit, hpRules));
+        if (seated || (supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)))
         {
             gambit.Note(wakeOnly ? note::Reason::Resting : note::Reason::OnlyFight, tick);
             continue;
@@ -1377,7 +1396,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust, then the next gambit") on its way to its
         // spot in a fight a squad mate only cures and fixes (the support rules); nukes, enfeebles and abilities wait until it is there
-        if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))
+        if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules))
         {
             gambit.Note(note::Reason::OutOfPlace, tick);
             continue;
