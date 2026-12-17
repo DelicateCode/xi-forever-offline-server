@@ -620,8 +620,8 @@ xi.bots.casterTurn = function(bot, st, target, keep)
         end
     end
 
-    -- (2026-12-17, soak) the walk to its spot was refused (it stands, as far off as before): nearer, as those up close go
-    if xi.bots.goNearer(bot, st, target, 0, sp.walking == true and not BotIsMoving(id)) then
+    -- (2026-12-17, soak) on its way nearer, as those up close go (the walk to its spot was refused, below)
+    if xi.bots.goNearer(bot, st, target, 0, false) then
         sp.walking = false
         return
     end
@@ -652,7 +652,10 @@ xi.bots.casterTurn = function(bot, st, target, keep)
 
         sp.walking = true
         local x, z = fp.x + dx / len * sp.want, fp.z + dz / len * sp.want;
-        (BotCombatMoveTo or BotMoveTo)(id, x, me.y, z)
+        if (BotCombatMoveTo or BotMoveTo)(id, x, me.y, z) == false then
+            sp.walking = false
+            xi.bots.goNearer(bot, st, target, 0, true)
+        end
     elseif not BotIsMoving(id) then
         face()
     end

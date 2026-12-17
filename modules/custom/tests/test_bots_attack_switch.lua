@@ -259,6 +259,24 @@ do
     play(bot, st, b, 12)
     check(bot.target == b, '... and goes on')
 
+    -- (review) the way is free and a spell stops it on the way: no refusal, it goes on to its place
+    local refuse = BotCombatMoveTo
+    BotCombatMoveTo = BotMoveTo
+    bot, st, _, b = scene('back', 32)
+    local follows, followBefore = 0, BotFollow
+    BotFollow = function(...)
+        follows = follows + 1
+        return followBefore(...)
+    end
+
+    play(bot, st, b, 1)
+    bot.casting = true
+    play(bot, st, b, 3)
+    bot.casting = false
+    play(bot, st, b, 12)
+    check(follows == 0 and math.abs(between(bot, b) - 15) < 0.5, string.format('a spell on a free way: then on to its place (%.0f yalms, %d follows)', between(bot, b), follows))
+    BotCombatMoveTo, BotFollow = refuse, followBefore
+
     -- held by a mark, a position or Stand back: it stays where that keeps it
     bot, st, _, b = scene('back', 45)
     rawset(xi, 'alliance', { marks = { turn = function() return true end } })
