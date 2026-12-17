@@ -125,6 +125,57 @@ Position followPosition(const FollowTrail<Position>& trail, int slot, bool narro
     return trail.behind(back, side);
 }
 
+// (alliances, 2026-12-14) a large following behind a leader who stands still: rows of FollowColumns, so the last of 17 stands
+// about 12 yalms back instead of 30 in single file. Slot 0 is the middle of the first row, then left and right of it.
+inline constexpr int   FollowColumns    = 3;
+inline constexpr int   FollowRowsAbove  = 6; // more followers than this stand in rows; this many or fewer as before
+inline constexpr float FollowRowSpacing = 1.9f;
+
+// (2026-12-15) rows only with alliances switched on, more than FollowRowsAbove following and the leader still; off, the
+// line of the release
+inline auto FollowInRows(const int following, const bool leaderStill, const bool on) -> bool
+{
+    if (!on || !leaderStill)
+    {
+        return false;
+    }
+
+    return following > FollowRowsAbove;
+}
+
+// the places in the line behind the leader: 18 with alliances (17 members and the leader), the release's 12 when off
+inline auto FollowLineSlots(const bool on) -> int
+{
+    if (on)
+    {
+        return 18;
+    }
+
+    return 12;
+}
+
+template <typename Position>
+auto followRowPosition(const FollowTrail<Position>& trail, const int slot, const float distance) -> Position
+{
+    const float back   = std::max(2.5f, distance) + static_cast<float>(slot / FollowColumns) * FollowRowSpacing;
+    const int   column = slot % FollowColumns; // 0 middle, 1 left, 2 right
+    const float side   = [&]
+    {
+        if (column == 1)
+        {
+            return -FollowRowSpacing;
+        }
+
+        if (column == 2)
+        {
+            return FollowRowSpacing;
+        }
+
+        return 0.0f;
+    }();
+    return trail.behind(back, side);
+}
+
 // A point on a nearby floor or across a wall is not a valid walking step.
 // A failed projection never falls back to the unchecked requested position.
 template <typename Position, typename Project>

@@ -93,6 +93,8 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_follow_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_position_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_pact_rule_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_alliance_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_alliance_off_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_reaction_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_ring_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_party_role_tests.cpp

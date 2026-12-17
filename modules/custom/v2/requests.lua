@@ -74,6 +74,18 @@ local function tierFor(bot, unit, E)
         return nil, 'unknown'
     elseif bot:checkDistance(unit.target) > Q.REACH then
         return nil, 'far'
+    elseif E.serves ~= nil and not E.serves(bot, unit) then
+        return nil, 'far' -- (alliances, 2026-12-13: that party has a caster of its own for it, alliance_calls.lua)
+    end
+
+    -- (alliances: a party-only spell stays in its caster's party, custom/lua/alliance_entry.lua)
+    local entry = xi.alliance and xi.alliance.entry
+    if
+        entry and
+        unit.tiers[1] and
+        not entry.reaches(bot, unit.target, unit.tiers[1].id)
+    then
+        return nil, 'party'
     end
 
     local later, why = nil, nil
@@ -214,7 +226,8 @@ Q.SAID =
     noneed   = function(player, s) return nameFor(player, s.target) .. (nameFor(player, s.target) == 'you' and " don't" or " doesn't") .. ' need ' .. string.lower(s.spell) end,
 }
 
-Q.CANNOT = { mp = 'not enough mp for %s', job = "can't cast %s on this job", far = 'too far away for %s', unknown = "don't have %s" }
+Q.CANNOT = { mp = 'not enough mp for %s', job = "can't cast %s on this job", far = 'too far away for %s', unknown = "don't have %s",
+    party = '%s only reaches my own party' }
 
 local function answer(bot, E, text)
     bot:timer(math.random(300, 700), function(b)
@@ -393,7 +406,8 @@ function Q.recasts(player, text, bots, E)
 end
 
 -- a line in party chat. -> true: a request (done or answered); false: not one; a spell name: ask for that one by its name
--- E = { canCast(bot, id) -> ok, why; busy(bot); say(bot, text); start(run, player): the runner of bots.lua }
+-- E = { canCast(bot, id) -> ok, why; busy(bot); say(bot, text); start(run, player): the runner of bots.lua;
+--       serves(bot, unit) -> bool, or nil: in an alliance, whether this caster may take this part of the request }
 function Q.spells(player, text, bots, E)
     local P = xi.v2.party
     if #bots == 0 or P == nil or P.requestRead == nil then
@@ -445,6 +459,11 @@ function Q.spells(player, text, bots, E)
 
     read.units = fresh
     local plan, left = share(read, read.asked and { read.asked } or bots, E)
+    -- (alliances: a member with no caster in its party uses its own Silent Oil or Prism Powder, custom/lua/alliance_entry.lua)
+    if #left > 0 and xi.alliance ~= nil and xi.alliance.entry ~= nil then
+        left = xi.alliance.entry.leftover(player, left)
+    end
+
     for _, part in ipairs(plan) do
         local waits = occupied(part.bot, E)
         Q.hold(part.bot)

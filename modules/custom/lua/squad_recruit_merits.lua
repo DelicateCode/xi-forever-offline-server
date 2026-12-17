@@ -715,7 +715,7 @@ M.command = function(player, action, words)
 
     if not id then
         tell(player, args[1] == nil and 'Usage: !recruit merits <Name>   !recruit merit <Name> <merit> [n]   !recruit merit <Name> <merit> down [n]'
-            or string.format('You have no recruit called %s.', args[1]))
+            or string.format((type(R.plansOn) == 'function' and R.plansOn(player)) and 'You have no recruited squadmate called %s.' or 'You have no recruit called %s.', args[1]))
         return false
     end
 

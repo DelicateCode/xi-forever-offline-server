@@ -3,7 +3,8 @@
 -- window with all currently available common and gm commands ... maybe highlight new commands")
 --
 --   !help                 the topics, and one line on how to read them
---   !help <topic>         squad, gear, fight, camp, chat, bots, me, addons, gm (GM characters), new
+--   !help <topic>         squad, gear, fight, camp, chat, raid, bots, me, addons, gm (GM characters), new
+--   !help raid more       the second page of a topic that has one
 --   !help hint off | on   the reminder line at log in
 --
 -- At log in (not when zoning) one line says that !help exists, until "!help hint off". The texts follow the
@@ -64,6 +65,16 @@ local TOPICS =
         'Summoners: /p Ifrit  |  /p all Shiva  |  /p release  |  /p avatar auto',
         '/p !note <text>  a memory for your mates\' journal  |  /p release  dead bot players go home',
     } },
+    -- (alliances, 2026-12-13) the raid calls, one line each: the lines are alliance_calls.lua's, read when asked.
+    -- (2026-12-14) Two pages: what a fight is led with (C.HELP), and "!help raid more" for the rest (C.HELP_MORE)
+    -- (2026-12-14) alliance = true: with alliances switched off (xi.squad.alliancesOn) the topic is not listed and answers
+    -- that they are off
+    { 'raid', 'leading an alliance, or one party (/p calls)', {
+        'The raid calls are not loaded on this server.',
+    }, alliance = true, lines = function(page)
+        local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or {}
+        return page == 'more' and calls.HELP_MORE or calls.HELP
+    end },
     { 'bots', 'bot players and the living world', {
         '!bots list  |  !bots online <n>  |  !bots on | off  |  !bots invites on | off  |  !bots story <Name>',
         '!bots party  |  !bots gambit <Name> <Rule Set | off>  |  !bots set <Name> role ... | range ...',
@@ -117,7 +128,10 @@ end
 local function topicList(player)
     local names = {}
     for _, t in ipairs(TOPICS) do
-        if not t.gmOnly or isGM(player) then
+        if
+            (not t.gmOnly or isGM(player)) and
+            not (t.alliance and not xi.squad.alliancesOn())
+        then
             names[#names + 1] = t[1]
         end
     end
@@ -148,9 +162,12 @@ command.onTrigger = function(player, word, arg)
 
     if word ~= '' then
         for _, t in ipairs(TOPICS) do
-            if t[1] == word and (not t.gmOnly or isGM(player)) then
+            if t[1] == word and t.alliance and not xi.squad.alliancesOn() then
+                say(player, string.format('[Help] %s', xi.squad.ALLIANCES_OFF))
+                return
+            elseif t[1] == word and (not t.gmOnly or isGM(player)) then
                 say(player, string.format('[Help] %s: %s', t[1], t[2]))
-                for _, line in ipairs(t[3]) do
+                for _, line in ipairs(t.lines ~= nil and t.lines(arg) or t[3]) do
                     say(player, '  ' .. line)
                 end
 

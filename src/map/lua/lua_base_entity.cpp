@@ -3069,6 +3069,8 @@ void CLuaBaseEntity::leaveGame()
         // Because we can't detect if this is happening in the middle of an effect wearing off or not,
         // this can be processed after player tick in CZoneEntities::ZoneServer
         PChar->status = xi::Status::Shutdown;
+        // (XI: Forever Offline) a session ended on purpose, not a lost connection: no party seat is kept (charutils)
+        PChar->SetLocalVar("[seat]leftGame", 1);
     }
 }
 

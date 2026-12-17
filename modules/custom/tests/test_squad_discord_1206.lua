@@ -86,6 +86,8 @@ check(has(squad, "applyRoles(mob, 'auto')"), 'the spawn passes no Squad Role any
 -- R2 ------------------------------------------------------------------------------------------------------------------
 -- (owner, 2026-12-07, the sweep) the built-in job lists are gone: these are rows of the Stock sets now
 local stockSets = readAll(SERVER .. '/modules/custom/lua/squad_default_sets.lua')
+-- (alliances) the Stock Alliance sets after `sets` are copies of the Stock sets: only the party Stock sets are counted
+stockSets = stockSets:sub(1, (stockSets:find('\n    alliance = {', 1, true)) or #stockSets)
 local nin = stockSets:sub(assert(stockSets:find('NIN = {', 1, true)), assert(stockSets:find('DRG = {', 1, true)))
 local _, kurayamiRows = stockSets:gsub("action = { 'family', 'KURAYAMI' }", '')
 check(has(nin, "action = { 'family', 'KURAYAMI' }") and kurayamiRows == 1, 'Kurayami only in the Stock Ninja')
