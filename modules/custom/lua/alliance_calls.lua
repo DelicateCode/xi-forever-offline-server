@@ -1550,7 +1550,9 @@ C.NONE = { hold = 'hold off', hold2hr = 'hold 2hr off', support = 'support off',
 --   c.orders[who|kind] = { who = the who-words as C.rowKey reads them, sorted, _ for blanks ('all', 'pt2', 'mira',
 --     'koten_mira'), kind = C.KINDS, line = the chat line(s), said = what it says (C.rowKey's spelling; two holds added up are
 --     "hold"), ids = { [member id] = true }, back = { [tactic] = { [member id] = the seq of its run } }: the records it took
---     them out of }
+--     them out of, under = { [member id] = the orders of this kind it was under before, the newest first } }
+-- (2026-12-17, soak: "mages hold", "healers hold", then the x on healers left the White Mages free) Ending one takes only that one
+-- away: a member goes back to the order it was under before, when that one is still in force (one that has nobody left is over).
 -- One per who and kind: the "In force" chips (alliance_plans.lua plans.panelState). Removing one (C.cancelOrder) puts them
 -- back into the records of the tactics still on and gives the kind back (C.restore). Only with plans (plansOn).
 -----------------------------------
@@ -1568,6 +1570,10 @@ function C.dropOrders(c, back)
                     took[name] = took[name] or {}
                     took[name][id] = set[id] or took[name][id]
                     set[id] = nil
+                end
+
+                if order.under ~= nil then
+                    order.under[id] = nil
                 end
             end
         end
@@ -2050,6 +2056,20 @@ function C.handOrder(player, text, caught)
         said = together
     end
 
+    local under = {}
+    for otherKey, other in pairs(c.orders or {}) do
+        for id in pairs(other.kind == kind and other.ids or {}) do
+            if ids[id] then
+                local list = otherKey ~= key and { other } or {}
+                for _, one in ipairs(other.under ~= nil and other.under[id] or {}) do
+                    list[#list + 1] = one ~= before and one or nil
+                end
+
+                under[id] = list
+            end
+        end
+    end
+
     local took = C.dropOrders(c, { [kind] = ids })
     for name, run in pairs(c.tacticRuns or {}) do
         for id in pairs(ids) do
@@ -2077,9 +2097,9 @@ function C.handOrder(player, text, caught)
 
     c.orders = c.orders or {}
     local order = c.orders[key] or { who = who, kind = kind, ids = {}, back = {} }
-    order.line, order.said = line, said
+    order.line, order.said, order.under = line, said, order.under or {}
     for id in pairs(ids) do
-        order.ids[id] = true
+        order.ids[id], order.under[id] = true, under[id]
     end
 
     for name, set in pairs(took) do
@@ -2208,9 +2228,70 @@ function C.enteredArea(player)
     C.restore(player, { place = ids, bring = all })
 end
 
+-- the order a member goes back to when this one is over for it: { order, under = what that one was over, back = the tactics' runs it was
+-- taken out of }, or nil. movedOut: it has left its party, an order that names a party is none of its own
+local function orderBelow(c, order, id, movedOut)
+    local list = order.under ~= nil and order.under[id] or {}
+    for n, other in ipairs(list) do
+        local key = string.format('%s|%s', other.who, other.kind)
+        if c.orders[key] == other and not (movedOut and string.find(string.format('_%s', other.who), '_pt%d') ~= nil) then
+            local back = {}
+            for name, set in pairs(order.back) do
+                back[name], set[id] = set[id], nil
+            end
+
+            return { order = other, under = { unpack(list, n + 1) }, back = back }
+        end
+    end
+
+    return nil
+end
+
+-- these members are under these orders again (takes = { [member id] = orderBelow's }), after C.restore gave them the rest: what each says
+-- is made again for them. Holds add up, so those of an order further down count too
+local function takeOrders(player, c, takes, done, problems)
+    local groups = {}
+    for id, take in pairs(takes) do
+        local order = take.order
+        order.ids[id], order.under = true, order.under or {}
+        order.under[id] = take.under
+        for name, seq in pairs(take.back) do
+            order.back[name] = order.back[name] or {}
+            order.back[name][id] = seq
+        end
+
+        c.orders = c.orders or {}
+        c.orders[string.format('%s|%s', order.who, order.kind)] = order
+        local lines = { order.line }
+        for _, other in ipairs(order.kind == 'hold' and take.under or {}) do
+            if c.orders[string.format('%s|%s', other.who, other.kind)] == other then
+                table.insert(lines, 1, other.line)
+            end
+        end
+
+        local key = table.concat(lines, '; ')
+        groups[key] = groups[key] or {}
+        groups[key][id] = true
+    end
+
+    local making, inTactic = C.making, C.inTactic
+    C.making, C.inTactic = true, nil
+    for lines, ids in pairs(groups) do
+        for line in string.gmatch(lines, '[^;]+') do -- (two holds that added up: "hold magic; hold melee")
+            local text = string.gsub(line, '^%s+', '')
+            local why = C.lineFor(player, text, ids)
+            done[#done + 1] = why == nil and text or nil
+            problems[#problems + 1] = why ~= nil and string.format('%s: %s', text, why) or nil
+        end
+    end
+
+    C.making, C.inTactic = making, inTactic
+    return done, problems
+end
+
 -- "In force": the order by hand of this who and kind ends for the members it holds (nil: there is none): they go back into the
 -- records of the tactics still on that it had taken them out of, and the kind goes back to the plan's Defaults and to what
--- those tactics say (C.restore). (2026-12-16, review) Only into the same run (its seq), and only for a member it is still on for
+-- those tactics say (C.restore), and an order they were under before it counts for them again. (2026-12-16, review) Only into the same run (its seq), and only for a member it is still on for
 function C.cancelOrder(player, who, kind)
     who = C.whoKey(who)
     local c = A.record(player)
@@ -2219,18 +2300,48 @@ function C.cancelOrder(player, who, kind)
         return nil
     end
 
-    local ids = order.ids
+    local ids, takes = order.ids, {}
     c.orders[string.format('%s|%s', who, kind)] = nil
+    for id in pairs(ids) do
+        takes[id] = orderBelow(c, order, id)
+    end
+
+    -- (holds add up: one that is under another hold by now lets go of what this one held alone)
+    local again = {}
+    for id in pairs(ids) do
+        again[id] = true
+    end
+
+    for _, other in pairs(kind == 'hold' and c.orders or {}) do
+        for id, list in pairs(other.kind == kind and other.under or {}) do
+            local rest, over = {}, false
+            for _, one in ipairs(list) do
+                over = over or one == order
+                rest[#rest + 1] = one ~= order and one or nil
+            end
+
+            if over and other.ids[id] then
+                local back = {}
+                for name, set in pairs(other.back) do
+                    back[name] = set[id]
+                end
+
+                takes[id], again[id] = { order = other, under = rest, back = back }, true
+            end
+        end
+    end
+
     giveBack(player, c, kind, order.back)
 
     -- (2026-12-17) a "follow" that had ended a stack of the Defaults or a tactic: they stack again
-    local back, stacks = { [kind] = ids }, {}
+    local back, stacks = { [kind] = again }, {}
     for id in pairs((kind == 'place' and string.match(order.said, '^follow')) and ids or {}) do
         stacks[id] = stackEnded(player, c, id) or nil
     end
 
     back.spread = next(stacks) ~= nil and stacks or nil
-    return C.restore(player, back)
+    local done, problems = C.restore(player, back)
+    return takeOrders(player, c, takes, done, problems)
 end
 
 -- (2026-12-17) "In force": the attack order ends for these members, and nothing else: they go by their rows again, which may mean
@@ -2287,7 +2398,7 @@ function C.moved(player, member)
         return
     end
 
-    local kept = {}
+    local kept, takes = {}, {}
     for key, order in pairs(c.orders or {}) do
         local party = false
         for word in string.gmatch(order.ids[id] and order.who or '', '[^_]+') do
@@ -2295,6 +2406,7 @@ function C.moved(player, member)
         end
 
         if party then
+            takes[order.kind] = orderBelow(c, order, id, true)
             order.ids[id] = nil
             for _, set in pairs(order.back) do
                 set[id] = nil
@@ -2318,7 +2430,12 @@ function C.moved(player, member)
         back[kind] = (kind ~= 'kill' and kind ~= 'tactic' and not kept[kind]) and { [id] = true } or nil
     end
 
-    return C.restore(player, back)
+    local done, problems = C.restore(player, back)
+    for _, take in pairs(takes) do
+        takeOrders(player, c, { [id] = take }, done, problems)
+    end
+
+    return done, problems
 end
 
 -- (2026-12-16) did an order by hand or a tactic still on set this kind for this member (not the plan's Defaults)?

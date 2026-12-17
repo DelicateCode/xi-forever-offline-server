@@ -547,6 +547,91 @@ check(held(m.Koten) == '--' and held(m.Paku) == '-g' and not A.record(you).order
 check(A.call(m.Koten, 'defend') == 'off' and A.call(m.Koten, 'rest') == 0 and orders() == 'koten|rest,pt2|hold',
     '9c: pt3\'s row holds for it now; its own order (by name) stays')
 
+-- (soak of round 2) orders over each other: ending one takes only that one away; what is still in force counts again
+start(true)
+say('mages hold')
+say('healers hold')
+check(held(m.Mira) == 'mg' and orders() == 'healers|hold,mages|hold', 'overlap: two orders in force: ' .. orders())
+local said = C.cancelOrder(you, 'healers', 'hold')
+check(held(m.Mira) == 'mg' and held(m.Lina) == 'mg' and held(m.Wabu) == 'mg' and held(m.Oriel) == '--' and orders() == 'mages|hold' and
+    said[#said] == 'mages hold', 'overlap: the x on healers: the White Mages hold as the mages do: ' .. held(m.Mira))
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == '--' and held(m.Wabu) == '--' and orders() == '', 'overlap: the x on mages: all free')
+start(true)
+say('mages hold')
+say('healers hold')
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == 'mg' and held(m.Wabu) == '--' and orders() == 'healers|hold', 'overlap: the x on the wider one: the healers go on holding')
+C.cancelOrder(you, 'healers', 'hold')
+check(held(m.Mira) == '--' and orders() == '', 'overlap: and then they are free')
+start(true)
+say('mages hold magic')
+say('healers hold melee')
+check(held(m.Mira) == 'mg', 'overlap: two kinds of hold add up')
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == 'm-' and held(m.Wabu) == '--', 'overlap: without the mages\' order she holds melee alone: ' .. held(m.Mira))
+start(true)
+say('mages hold magic')
+say('healers hold melee')
+say('mira hold off')
+check(held(m.Mira) == '--', 'overlap: Mira off')
+check(held(m.Lina) == 'mg', 'overlap: Lina on')
+C.cancelOrder(you, 'healers', 'hold')
+check(held(m.Lina) == '-g' and orders():find('mages|hold', 1, true) ~= nil, 'overlap: back to the mages\' hold of magic: ' .. held(m.Lina))
+-- three deep, the middle one ended first
+start(true)
+say('hold magic')
+say('mages hold melee')
+say('mira hold')
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == 'mg' and held(m.Wabu) == '-g', 'overlap: three orders, the middle one ends: ' .. held(m.Mira) .. held(m.Wabu))
+C.cancelOrder(you, 'mira', 'hold')
+check(held(m.Mira) == '-g' and orders() == 'all|hold', 'overlap: ... then hers: she holds as everyone')
+-- the other kinds
+for _, case in ipairs({ { 'mages range far', 'healers range mid', 'range' }, { 'mages position behind', 'healers position side', 'side' }, { 'mages support pt2', 'healers support pt3', 'support' },
+    { 'mages autoattack off', 'healers autoattack melee', 'autoattack' }, { 'mages away 20', 'healers away 12', 'away' }, { 'mages rest 50', 'healers rest 80', 'rest' }, { 'mages spacing 8', 'healers spacing 5', 'spacing' },
+    { 'mages to camp', 'healers to ledge', 'place' } }) do
+    start(true)
+    local function values(e)
+        local out = { tostring(xi.bots.state(e.id) and xi.bots.state(e.id).mode) }
+        for key, value in pairs(A.callsOf(e)) do
+            out[#out + 1] = string.format('%s=%s', key, tostring(value))
+        end
+
+        table.sort(out)
+        return table.concat(out, ' ')
+    end
+
+    local free = values(m.Mira)
+    say(case[1])
+    local one = values(m.Mira)
+    say(case[2])
+    local two, list = values(m.Mira), orders()
+    C.cancelOrder(you, 'healers', case[3])
+    check(one ~= free and two ~= one and values(m.Mira) == one and orders() == string.format('mages|%s', case[3]),
+        string.format('overlap, %s: %s | %s | %s | after the x %s (%s, %s)', case[3], free, one, two, values(m.Mira), list, orders()))
+    C.cancelOrder(you, 'mages', case[3])
+    check(values(m.Mira) == free and orders() == '', string.format('overlap, %s: and all over: %s (%s)', case[3], values(m.Mira), orders()))
+end
+
+-- a tactic below both: it counts again only when both are over
+start(true)
+tactic('ov', { 'hold magic' })
+say('tactic ov')
+say('mages hold off')
+say('healers hold melee')
+C.cancelOrder(you, 'healers', 'hold')
+check(held(m.Mira) == '--' and orders() == 'mages|hold', 'overlap over a tactic: back to the mages\' "hold off": ' .. held(m.Mira))
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == '-g' and orders() == '', 'overlap over a tactic: then to the tactic: ' .. held(m.Mira))
+say('tactic ov off')
+-- a party's order ends for a member that leaves it: what it was under counts again
+start(true)
+say('mages hold magic')
+say('pt2 hold')
+A.register(you, m.Lina, 3)
+check(held(m.Lina) == '-g' and held(m.Koten) == 'mg', 'overlap: Lina moved out of pt2: she holds as the mages do: ' .. held(m.Lina))
+
 -- 7: a tactic renamed or deleted while it is on
 start(true)
 tactic('old', { 'hold magic' })

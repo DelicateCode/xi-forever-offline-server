@@ -1478,6 +1478,32 @@ xi.bots.killFirst = function(bot, leader, camp)
     return mob
 end
 
+-- (2026-12-17, soak: a monster slept and woke, and a party jumped between two three times in 6 s) with plans a member that chose a monster
+-- by itself keeps to it for some seconds, as long as it is awake and on the party. Not asked for your own target, an attack order or
+-- the kill order
+xi.bots.CHOICE = 5
+xi.bots.keepChoice = function(bot, st, leader, target)
+    local pick = st.pick
+    if pick ~= nil and pick.id == target:getID() then
+        return target
+    end
+
+    local mob = (pick ~= nil and os.time() < pick.till) and GetMobByID(pick.id) or nil
+    if
+        mob ~= nil and
+        mob:isAlive() and
+        mob:getZoneID() == bot:getZoneID() and
+        mob:getTarget() ~= nil and
+        leader:checkDistance(mob) <= xi.bots.ORDER_LEASH and
+        xi.bots.awakeFoe(bot, leader, mob):getID() == pick.id
+    then
+        return mob
+    end
+
+    st.pick = { id = target:getID(), till = os.time() + xi.bots.CHOICE }
+    return target
+end
+
 -- (alliances, 2026-12-14, soak: with sleep rows and Defend the party, the members that were on an add kept hitting it
 -- after a sleeper had put it to sleep; it woke, was slept again, and so on) a member that defends the party leaves a
 -- monster a sleep rule put to sleep (ALLY_SLEPT on it: the engine marks it where the sleep safety holds, an alliance or a
@@ -3066,6 +3092,7 @@ think = function(bot, token)
                 target = first
             elseif not yours then
                 target = xi.bots.awakeFoe(bot, leader, target)
+                target = planned and xi.bots.keepChoice(bot, st, leader, target) or target
             end
         end
 
@@ -3201,12 +3228,17 @@ think = function(bot, token)
             end
 
             -- (casters sit for MP too, and stay down until full: 2026-11-17)
+            -- (2026-12-16, plans) or the plan's Defaults row "Rest between fights" for this member
+            local rulesFirst, restRow = xi.bots.restRules(bot, leader)
+
             -- (2026-12-11, A after v0.4.22) a Summoner keeping its avatar out does not sit for MP while its MP is above its
             -- "Between pulls" line, nor with you, as a squad-mate trust (bots_pets.lua Pets.keepsAvatarUp)
             local okKeep, keepUp = false, false
             if petsMod and petsMod.keepsAvatarUp then
                 okKeep, keepUp = pcall(petsMod.keepsAvatarUp, bot)
-                keepUp = okKeep and keepUp == true
+                -- (2026-12-17, soak) the plan's row wins over that line: it lets the avatar go and sits (Pets.rest: one its rules
+                -- call between fights it keeps, and sits with it). Row off: it stays up with it
+                keepUp = okKeep and keepUp == true and (restRow == nil or restRow == 0)
             end
 
             -- (2026-12-17, review) it sits with its avatar (bots_pets.lua Pets.rest, st.petKept): it stays down till it is full
@@ -3224,8 +3256,6 @@ think = function(bot, token)
             -- (2026-11-22, K-Andy: "when you sit down your group should also") when you /heal the bot sits with you even
             -- at full HP and MP, and gets up when you do; on its own it still only sits when it is low
             -- (2026-12-06, parity audit gap 9) !squad idlerest off (SQUAD_IDLEREST_OFF): it sits only when you /heal, as the mates
-            -- (2026-12-16, plans) or the plan's Defaults row "Rest between fights" for this member
-            local rulesFirst, restRow = xi.bots.restRules(bot, leader)
             local idleRest = leader:getCharVar('SQUAD_IDLEREST_OFF') ~= 1
             if restRow ~= nil then
                 idleRest = restRow > 0
