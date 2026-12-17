@@ -1067,7 +1067,7 @@ do
             local interrupt = r.cond ~= nil and r.cond[1] == 'CASTING_MA' -- (Shield Bash on a spell: no hate rule)
             if r.target == 'TARGET' and not interrupt and (name == 'PROVOKE' or name == 'FLASH' or name == 'SHIELD_BASH' or name == 'ANIMATED_FLOURISH') then
                 hateRows = hateRows + 1
-                for _, c in ipairs(r.conds or {}) do
+                for _, c in ipairs(r.conds or { r.cond, r.cond2 }) do
                     asking = asking + (c[1] == 'MAIN_TANK_NOT_ON' and 1 or 0)
                 end
             end
