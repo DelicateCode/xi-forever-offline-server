@@ -462,7 +462,7 @@ run(45)
 for n = 1, 5 do
     local took, worst, hop = swapOver({ x = 0, z = 0 })
     check(took <= 12 and worst <= 15 and hop < 0.3, string.format('swap %d on a mark: there after %d s, the front at most %d degrees off, no place in between (%.1f yalms)', n, took, worst, hop))
-    check(far(dragon.target, { x = 0, z = 0 }) <= 3.1, string.format('swap %d: it stands on the mark (%.1f yalms)', n, far(dragon.target, { x = 0, z = 0 })))
+    check(far(dragon.target, { x = 0, z = 0 }) <= 1.6, string.format('swap %d: it stands on the mark (%.1f yalms)', n, far(dragon.target, { x = 0, z = 0 })))
     run(70)
 end
 
@@ -538,6 +538,43 @@ check(dragon.target == koten and far(koten, dragon) <= dragon.hitbox + 2.4, stri
 dragon.still, dragon.effects[xi.effect.BIND] = nil, nil
 run(12)
 check(far(koten, { x = 0, z = 0 }) <= 3.1, string.format('free again: to the mark at once (%.1f yalms)', far(koten, { x = 0, z = 0 })))
+
+-- (soak) he gets it 2.9 yalms from the mark: he steps onto it. One who stood on it and is pushed that far does not walk for it
+start(koten)
+rows('tank', 'side', 'any', 4)
+F.put(koten, 0, 2.9)
+dragon.target = koten
+stand.seconds = {}
+states[koten.id].tankMark, states[koten.id].standRole = nil, nil
+run(8)
+check(far(koten, { x = 0, z = 0 }) <= 1.6, string.format('2.9 yalms from the mark: he steps onto it (%.1f yalms)', far(koten, { x = 0, z = 0 })))
+F.put(koten, 0, 2.5)
+check(stand.holdMark(koten, states[koten.id], me, dragon) and far(koten, { x = 0, z = 0 }) > 2.4 and states[koten.id].tankMark.there == true, 'pushed 2.5 yalms off it: he stays')
+
+-- (soak) his time for the mark is real time, also when his turns are four seconds apart; what the monster spent on somebody else does not count
+start(koten)
+rows('tank', 'side', 'any', 4)
+F.put(koten, 12, 0)
+F.put(dragon, 18, 0)
+dragon.target, dragon.still = koten, true
+states[koten.id].tankMark = nil
+local function held(gap)
+    F.clock = F.clock + gap
+    stand.seconds = {}
+    stand.holdMark(koten, states[koten.id], me, dragon)
+    return F.clock - states[koten.id].tankMark.since
+end
+
+held(1)
+local spent = 0
+for _ = 1, 5 do
+    F.put(koten, 12, 0)
+    spent = held(4)
+end
+
+check(spent == 20, string.format('five turns four seconds apart are 20 s: %d', spent))
+check(held(30) == 20, 'half a minute away from it does not count')
+dragon.still = nil
 
 -- no way to the mark: that stays, also at his second turn, and is said once
 start(koten)

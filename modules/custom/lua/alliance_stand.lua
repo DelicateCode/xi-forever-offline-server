@@ -62,7 +62,7 @@ S.TRIES     = 4                                        -- places refused, one af
 S.LONGEST   = 15                                       -- seconds for the way to a place
 S.SPELL     = 26                                       -- yalms from the edge of the monster: what a spell reaches (gambits_reach.h SquadSpellRange)
 S.SHOT      = 25                                       -- yalms from its middle: what a shot reaches
-S.MARK      = { at = 1.5, off = 3, lead = 6, wait = 6, giveUp = 60, again = 40, fails = 3, tries = 2 } -- the tank's mark: yalms, seconds, times
+S.MARK      = { at = 1.5, off = 3, lead = 6, wait = 6, giveUp = 60, again = 40, fails = 3, tries = 2, away = 10 } -- the tank's mark: yalms, seconds, times
 S.SWAP      = { beside = 2.5, most = 12, take = 6 }    -- a tank swap: yalms beside the old tank, the longest the new one may take (s), and how long it waits there for the hate
 S.MOMENT    = 3                                        -- seconds: a member that was not the active tank for longer begins anew
 S.HELD      = 3                                        -- seconds the monster must be on somebody before that counts as holding it
@@ -760,11 +760,13 @@ S.holdMark = function(bot, st, leader, target)
 
     if t.since == nil then
         t.since, t.failed, t.seen = now, 0, now
-        t.there = away <= K.off or nil -- (it took it over beside one that stood there: it stays)
+        t.there = away <= K.at or nil -- (it took it over beside one that stood there: it stays; from further off it steps onto the mark)
     end
 
-    -- (its time runs while the monster is on it: what it spent on somebody else does not count)
-    t.since, t.seen = t.since + math.max(0, now - t.seen - 1), now
+    -- (its time runs while the monster is on it: what it spent on somebody else, away seconds or more, does not count; its turns may be some
+    -- seconds apart)
+    local gap = now - t.seen
+    t.since, t.seen = t.since + (gap > K.away and gap or 0), now
     if t.noWay or now < (t.gaveUntil or 0) then
         return false
     end
