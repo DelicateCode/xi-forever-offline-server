@@ -1051,6 +1051,11 @@ S.back = function(bot, st, leader, target, r, camp)
         local reach = reachOf(bot, st, leader, target)
         r = math.min(r, reach - 1.5)
         low, high, cap = r - tolerance, math.min(r + tolerance, reach - 0.5), reach - 0.5
+        -- (no way to its places: on its way nearer, until its spells reach. Not one told to stand back)
+        st.backWay = st.backWay or {}
+        if xi.bots.goNearer(bot, st.backWay, target, edge, false) then
+            return true
+        end
     end
 
     local direction = camp == nil and S.position(bot, leader, 'back') or 'any'
@@ -1085,6 +1090,11 @@ S.back = function(bot, st, leader, target, r, camp)
     local spot = spotAt(m, angle, d < low and math.min(low + 1, r) or r, me.y)
     if GetSystemTime() >= (st.noWay or 0) and not walk(bot, st, groundAt(bot, spot) or spot, false) then
         st.noWay = GetSystemTime() + S.NO_ROOM / 2
+        if away == nil and xi.bots.goNearer(bot, st.backWay, target, edge, true) then
+            st.standStill, st.standWalk = nil, nil
+            return true
+        end
+
         bot:lookAt(m.pos)
     end
 

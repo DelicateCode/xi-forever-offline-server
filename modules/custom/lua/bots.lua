@@ -373,6 +373,38 @@ end
 xi.bots.CASTER = { tolerance = 4, every = 3, cure = 17, stuck = 4, step = 3, retry = 40,
                    rows = { [3] = { 15, 8 }, [4] = { 15, 8 }, [5] = { 9, 6 }, [11] = { 12, 7 }, [15] = { 15, 9 }, [17] = { 10, 6 },
                             [20] = { 14, 8 }, [21] = { 14, 8 } }, default = { 14, 8 } }
+-- (2026-12-17, soak) a member that stays back and has no way to its spot goes nearer to the monster, as those up close do (BotFollow finds
+-- a way where one fixed spot has none), until its spells reach, and stands there. Before, it stayed where it was, on the monster of
+-- before. One already within reach does not start. refused: the walk to its spot was refused; edge: yalms from the middle of a
+-- large monster to its edge; st.nearer: { foe, at }. -> true while it is on its way so
+xi.bots.CAST_NEAR = { plain = 19, squad = 24 } -- yalms: a little inside what a spell reaches, 20.4 and 26 (gambits_reach.h SquadSpellRange)
+xi.bots.goNearer = function(bot, st, target, edge, refused)
+    local id, foe, now = bot:getID(), target:getID(), os.time()
+    local way = st.nearer
+    if way ~= nil and now - way.at > 3 then
+        way, st.nearer = nil, nil -- (something else placed it since)
+    end
+
+    if way == nil and not refused then
+        return false
+    end
+
+    local squad = type(bot.playsBySquadRules) == 'function' and bot:playsBySquadRules() == true
+    local at, to = bot:getPos(), target:getPos()
+    local near = (at.x - to.x) ^ 2 + (at.z - to.z) ^ 2 <= (xi.bots.CAST_NEAR[squad and 'squad' or 'plain'] + edge) ^ 2
+    if way ~= nil and (near or way.foe ~= foe) then
+        st.nearer = nil
+        BotStop(id) -- (ends the follow)
+        return false
+    elseif near then
+        return false
+    end
+
+    st.nearer = { foe = foe, at = now }
+    BotFollow(id, target, 1.5)
+    return true
+end
+
 -- (unified gambits, 2026-12-05) a squad mate's engage delay (!squad delay) and Rest in fights (!squad restfight) for a bot the
 -- gambit engine runs, from the player's squad settings for it (SQUAD_ENGAGE_DELAY in ms and SQUAD_RESTFIGHT in % MP, put on it
 -- by the squad's rule build). True while it holds back from the fight:
@@ -578,6 +610,12 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
                 sp.want, sp.at = math.max(sp.low, sp.want - 2), now
             end
         end
+    end
+
+    -- (2026-12-17, soak) the walk to its spot was refused (it stands, as far off as before): nearer, as those up close go
+    if xi.bots.goNearer(bot, st, target, 0, sp.walking == true and not BotIsMoving(id)) then
+        sp.walking = false
+        return
     end
 
     -- cramped: it was walking in and got nowhere

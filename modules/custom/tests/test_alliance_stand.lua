@@ -1059,6 +1059,35 @@ check(A.mainTank(me) == oriel, 'the same swap ordered again and again: its twelv
 F.noWay[oriel.id] = nil
 
 -----------------------------------
+-- (soak of round 3) no way to a caster's places: it goes nearer until its spells reach, and stands there
+-----------------------------------
+start(koten)
+rows('front', 'any', 'behind', 3)
+F.put(paku, dragon.x + 45, dragon.z)
+F.put(mira, dragon.x + 16, dragon.z + 2)
+local mx = mira.x
+F.noWay[paku.id], F.noWay[mira.id] = true, true
+run(40)
+check(far(paku, dragon) <= 24 + 3.3 and far(paku, dragon) >= 15, string.format('no way to his places: he goes nearer until his spells reach (%.0f yalms)', far(paku, dragon)))
+check(mira.x == mx, string.format('one within reach does not start (%.0f yalms)', far(mira, dragon)))
+local px, pz = paku.x, paku.z
+run(60)
+check(far(paku, { x = px, z = pz }) < 0.1, 'and no walking back and forth')
+F.noWay[paku.id] = nil
+run(60)
+check(off(paku) >= 130 and far(paku, dragon) < 20, string.format('a way again: to his place (%d degrees, %.0f yalms)', off(paku), far(paku, dragon)))
+start(koten)
+rows('front', 'any', 'any', 3)
+F.put(paku, dragon.x + 45, dragon.z)
+F.noWay[paku.id] = true
+A.setCall(me, { paku }, 'away', '20')
+px = paku.x
+run(40)
+check(paku.x == px, 'told to stand back: he stays where he is')
+A.clearCall(me, { paku }, 'away')
+F.noWay[paku.id], F.noWay[mira.id] = nil, nil
+
+-----------------------------------
 -- without plans the release's ways
 -----------------------------------
 plans = false
