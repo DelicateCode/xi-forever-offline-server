@@ -2821,6 +2821,61 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
         // (2026-12-16, Discord mark devlin) the condition JA_READY: an ability whose recast is not running (gambits_container.h)
         ::lua.set_function("SquadJaReadyEngine", []() -> int32 { return 1; });
+        // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the
+        // targets MAIN_TANK / OFF_TANK, the conditions ENEMY_WATCH, ENEMY_EFFECTS, ENEMY_KILL_NEXT and the
+        // members' ALLY_* local vars (map/ai/helpers/squad_alliance.h)
+        ::lua.set_function("SquadAllianceEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (alliances, 2026-12-14) marker: the conditions NOT_FOUGHT, READYING_MS_AOE and CASTING_MA_AOE, the "keep asleep <t>"
+        // target of a sleep rule on adds, and add rules that run out of combat (the Stock sets' alliance rows; squad_alliance.h)
+        ::lua.set_function("SquadAllianceStockEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (alliances, 2026-12-14, the owner: the player gets the tool) marker: the condition HATE_LT_TANK, "my hate below N% of
+        // the tank's" (squad_alliance.h HateBelowTank)
+        ::lua.set_function("SquadAllianceHateTankEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // ... and what the game data lets an action reach (the bits of xi::TargetType: 8 = the alliance, 32 = the dead), so the
+        // Gambits editor can grey out a scope the engine would ignore. kind 0: a spell id, 1: an ability id, 2: a spell
+        // family (any spell of it: a family shares its targets). 0 = not known.
+        ::lua.set_function("SquadActionTargets", [](const uint8 kind, const uint16 id) -> uint16
+                           {
+                               if (kind == 1)
+                               {
+                                   if (const auto* PAbility = ability::GetAbility(id); PAbility != nullptr)
+                                   {
+                                       return static_cast<uint16>(PAbility->getValidTarget());
+                                   }
+
+                                   return 0;
+                               }
+
+                               if (kind == 0)
+                               {
+                                   if (const auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(id)); PSpell != nullptr)
+                                   {
+                                       return static_cast<uint16>(PSpell->getValidTarget());
+                                   }
+
+                                   return 0;
+                               }
+
+                               for (uint16 spellId = 1; spellId < MAX_SPELL_ID; ++spellId)
+                               {
+                                   auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(spellId));
+                                   if (PSpell != nullptr && static_cast<uint16>(PSpell->getSpellFamily()) == id)
+                                   {
+                                       return static_cast<uint16>(PSpell->getValidTarget());
+                                   }
+                               }
+
+                               return 0;
+                           });
         // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
         ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
         // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat
