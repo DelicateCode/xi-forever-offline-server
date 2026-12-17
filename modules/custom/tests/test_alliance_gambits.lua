@@ -449,7 +449,7 @@ check(R.scopeWide({ 'family', 'CURE' }) == nil, 'an older map server cannot say'
 SquadActionTargets = function(kind, id)
     if kind == 2 and id == xi.magic.spellFamily.CURE then return 1 + 2 + 4 + 8 + 16 end
     if kind == 0 and id == xi.magic.spell.RAISE then return 32 end
-    if kind == 1 and id == xi.ja.PROVOKE then return 4 end
+    if kind == 1 and id == xi.jobAbility.PROVOKE then return 4 end
     return 1 + 2
 end
 check(R.scopeWide({ 'family', 'CURE' }) == true and R.scopeWide({ 'spell', 'RAISE' }) == true, 'Cure reaches the alliance, Raise the dead')

@@ -8,8 +8,8 @@ local base = f:read('*a'):gsub('\r\n', '\n')
 f:close()
 local cut = assert(base:find('\n%-%- =+ 1%. a Stock set') or base:find('\n%-%- %-+ 1%. a Stock set'), 'test_squad_rule_notes.lua: the first section was not found')
 local body = [==[
-xi.ja = xi.ja or {}
-xi.ja.SNEAK_ATTACK, xi.ja.TRICK_ATTACK, xi.ja.BERSERK = xi.ja.SNEAK_ATTACK or 64, xi.ja.TRICK_ATTACK or 66, xi.ja.BERSERK or 15
+xi.jobAbility = xi.jobAbility or {}
+xi.jobAbility.SNEAK_ATTACK, xi.jobAbility.TRICK_ATTACK, xi.jobAbility.BERSERK = xi.jobAbility.SNEAK_ATTACK or 64, xi.jobAbility.TRICK_ATTACK or 66, xi.jobAbility.BERSERK or 15
 
 local function problems(rule, job)
     local list = R.setProblems({ format = R.SET_FORMAT, version = R.VERSION, id = 'x', name = 'X', job = job or 'WAR', num = 1, rules = { rule } })
@@ -65,7 +65,7 @@ check(ok, 'squadSpawn runs - ' .. tostring(err))
 local seen = {}
 local function walk(v) if type(v) == 'table' then if type(v[1]) == 'number' and type(v[2]) == 'number' then seen[v[1] .. '=' .. v[2]] = true end for _, x in pairs(v) do walk(x) end end end
 for _, g in ipairs(t.gambits or {}) do walk(g.condition) end
-check(seen[ai.c.JA_READY .. '=' .. xi.ja.BERSERK], 'JA_READY with the ability\'s id')
+check(seen[ai.c.JA_READY .. '=' .. xi.jobAbility.BERSERK], 'JA_READY with the ability\'s id')
 
 realPrint(string.format('%d checks passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

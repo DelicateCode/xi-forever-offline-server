@@ -481,7 +481,7 @@ end
 --                          only with the map server that reads tiers (R.tierReady)
 --   'flag'                 { flag = NAME } (xi.effectFlag)            STATUS_FLAG
 --   'ecosystem'            { ecosystem = NAME } (xi.ecosystem)        IS_ECOSYSTEM
---   'ja'                   a job ability name (xi.ja)                 JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running),
+--   'ja'                   a job ability name (xi.jobAbility)         JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running),
 --                                                                     JA_READY (2026-12-16: its recast is not running)
 -- A condition not listed here is not offered for Rule Sets (yet), so it fails clearly instead of being guessed at.
 -- (2026-11-20, Gambits WAR/PLD/RDM batch) HAS_MP, HAS_MP_MPP_LT/GTE (false for a target without MP), JA_ON_COOLDOWN (fixed
@@ -1761,10 +1761,10 @@ function R.reloadJaTable()
 end
 
 -- Returns info, id:  info = { job, level, sp, mainOnly, merit, pet } | false (no valid row for it) | nil (no table, or
--- the shared rules are missing)   id = the ability id from xi.ja, or nil for a name the server does not know
+-- the shared rules are missing)   id = the ability id from xi.jobAbility, or nil for a name the server does not know
 function R.jaInfo(name)
     local rules = abilityRules()
-    local jaIds = type(xi) == 'table' and rawget(xi, 'ja') or nil
+    local jaIds = type(xi) == 'table' and (rawget(xi, 'jobAbility') or rawget(xi, 'ja')) or nil
     local id = type(jaIds) == 'table' and jaIds[name] or nil
     if rules == nil or id == nil then
         return nil, id
@@ -2323,7 +2323,7 @@ end
 -- and ammunition modules (they keep their table across a reload: keyed by the functions and values they hold; "none" while
 -- they are not there yet) and the enum tables the checks look names up in (which table, and how many names it holds).
 -- (review 2026-12-16) -> a text
-R.KEY_ENUMS = { 'effect', 'effectFlag', 'ecosystem', 'immunity', 'ja', 'mobFamily', 'mod', 'weaponskill' }
+R.KEY_ENUMS = { 'effect', 'effectFlag', 'ecosystem', 'immunity', 'ja', 'jobAbility', 'mobFamily', 'mod', 'weaponskill' }
 
 -- a module table as the key reads it: each field that is a function, a text or a number, by name and value; "none" without it
 local function moduleKey(t)
