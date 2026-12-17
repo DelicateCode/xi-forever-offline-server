@@ -1055,8 +1055,78 @@ do
     away(20)
     st.markHold = true
     check(F.turn(dax, st, me) == true and follows == nil, 'one with a mark of its own stays there')
-    A.plan(me).zones = zonesBefore
     st.markHold = nil
+    -- (2026-12-17, soak) a recovery mark 34 yalms from me, alive and not fighting: it goes there, sits, and stays. A second a turn, 5 yalms each
+    do
+        local goal, orders, moveBefore, stopBefore, movingBefore = nil, 0, BotMoveTo, BotStop, BotIsMoving
+        BotMoveTo = function(_, x, y, z) goal, orders = { x = x, y = y, z = z, near = 0 }, orders + 1 return true end
+        BotFollow = function(_, whom, near) goal, orders = { whom = whom, near = near }, orders + 1 end
+        BotStop = function() goal = nil end
+        BotIsMoving = function() return goal ~= nil end
+        local function from(to) return math.sqrt((dax.pos.x - to.x) ^ 2 + (dax.pos.z - to.z) ^ 2) end
+        local function turns(n)
+            orders = 0
+            for _ = 1, n do
+                clock = clock + 1
+                F.turn(dax, st, me)
+                dax.animation = healing[dax.id] and xi.animation.HEALING or xi.animation.NONE
+                local to = goal ~= nil and (goal.whom ~= nil and goal.whom.pos or goal) or nil
+                local d = to ~= nil and from(to) or 0
+                if d > (goal ~= nil and goal.near or 0) then
+                    local step = math.min(5, d - goal.near) / d
+                    dax.pos = { x = dax.pos.x + (to.x - dax.pos.x) * step, y = 0, z = dax.pos.z + (to.z - dax.pos.z) * step, rot = 0 }
+                elseif goal ~= nil and goal.whom == nil then
+                    goal = nil
+                end
+            end
+        end
+
+        local mark = { x = at.x + 34, y = 0, z = at.z }
+        local function set(on)
+            A.plan(me).zones = on and { [dax:getZoneID()] = { marks = { recovery = mark }, routes = {}, layouts = {} } } or {}
+        end
+
+        st.allyComes = nil
+        healing[dax.id], dax.animation = false, xi.animation.NONE
+        away(10)
+        set(true)
+        turns(15)
+        check(from(mark) <= F.RECOVER_NEAR and healing[dax.id] == true, string.format('a mark 34 yalms from me: it arrives and sits (%.0f yalms from it)', from(mark)))
+        turns(150)
+        check(orders == 0 and healing[dax.id] == true and from(mark) <= F.RECOVER_NEAR, string.format('... and stays there, sitting, no walk ordered again (%d)', orders))
+        -- the mark goes while it sits there: it comes to me, as without one
+        set(false)
+        turns(20)
+        check(from(at) <= F.WEAK_NEAR + 1 and healing[dax.id] == true, string.format('the mark removed: it comes along and rests by me (%.0f yalms)', from(at)))
+        -- the mark is set while it is on its way to me
+        away(60)
+        turns(3)
+        check(st.allyComes == true and healing[dax.id] == false, '(on its way to me)')
+        set(true)
+        turns(15)
+        check(st.allyComes == nil and from(mark) <= F.RECOVER_NEAR and healing[dax.id] == true, 'the mark set on its way to me: it turns to the mark and rests there')
+        turns(60)
+        check(orders == 0, 'and stays')
+        -- and set where it passes by: it stops there, the follow ends
+        set(false)
+        turns(2)
+        check(st.allyComes == true, '(on its way again)')
+        mark = { x = dax.pos.x, y = 0, z = dax.pos.z }
+        set(true)
+        turns(30)
+        check(goal == nil and orders == 0 and from(mark) <= F.RECOVER_NEAR and healing[dax.id] == true, 'the mark set where it walks: it stops there and sits')
+        -- removed on its way to the mark
+        mark = { x = at.x + 34, y = 0, z = at.z }
+        away(14)
+        turns(2)
+        set(false)
+        turns(20)
+        check(from(at) <= F.WEAK_NEAR + 1 and healing[dax.id] == true, 'the mark removed on the way there: it comes along with me')
+        BotMoveTo, BotStop, BotIsMoving = moveBefore, stopBefore, movingBefore
+        st.allyComes = nil
+    end
+
+    A.plan(me).zones = zonesBefore
     dax.pos, me.pos, me.engaged, BotFollow = oldPos, myPos, engagedBefore, followBefore
     me.pos = myPlace
     xi.bots.restRules, xi.bots.isCasting = nil, castBefore

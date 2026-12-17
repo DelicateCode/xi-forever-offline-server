@@ -929,7 +929,15 @@ F.turn = function(bot, st, leader)
     local zones = A.plan(leader).zones or {}
     local marks = zones[bot:getZoneID()] and zones[bot:getZoneID()].marks or {}
     local mark = marks.recovery
-    if type(mark) == 'table' and mark.x and mark.z then
+    local marked = type(mark) == 'table' and mark.x ~= nil and mark.z ~= nil
+    if marked then
+        -- (2026-12-17, soak: it paced between the mark and its player for minutes and never sat) the mark decides: it comes along with
+        -- nobody, also one that was on its way to its player when the mark was set (that follow ends)
+        if st.allyComes then
+            st.allyComes = nil
+            BotStop(id)
+        end
+
         local pos = bot:getPos()
         local far = math.sqrt((pos.x - mark.x) ^ 2 + (pos.z - mark.z) ^ 2)
         if far > F.RECOVER_NEAR then
@@ -945,7 +953,7 @@ F.turn = function(bot, st, leader)
 
     -- (2026-12-17, with plans, no recovery mark and no camp) you walk on: it gets up, comes along, and rests again where you stop. Not
     -- while you fight: it stays out of that
-    if rulesFirst and F.comesAlong(bot, st, leader) then
+    if rulesFirst and not marked and F.comesAlong(bot, st, leader) then
         if bot:getAnimation() == xi.animation.HEALING then
             BotHeal(id, false)
         end
