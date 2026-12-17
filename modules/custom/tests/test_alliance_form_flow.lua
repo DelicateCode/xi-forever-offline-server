@@ -1407,6 +1407,53 @@ told(me)
 F.command(me, { 'form' })
 ticks(4)
 check(A.formed(me) and b2.party.leader == b1, 'a second alliance forms after the first ended: ' .. told(me))
+do
+    -- (review) from when that wait counts: the dead branch of bots.lua, a second a turn. It fell 300 s ago; its wait is 180
+    local branch = cut(botsSrc, '        local wait = leader and %(xi%.bots%.raiseWait', '            st%.deadAt, st%.deadWait = nil, nil\n', 'the dead branch')
+    local turn = assert((loadstring or load)(string.format([[
+        local os, partyCanRaise, DEAD_WITH_YOU, DEAD_NO_RAISE, BotHomepoint, okR, offered, holding = ...
+        return function(bot, st, leader)
+        %s
+                return 'home'
+            end
+            return 'waits'
+        end
+    ]], branch)))({ time = function() return clock end }, function() return true end, 180, 30, function() end, true, false, false)
+    local waitBefore, nearBefore, plans = xi.bots.raiseWait, xi.bots.raiseNear, false
+    local zone, plannedBefore = me.zone, xi.bots.planned
+    xi.bots.planned = function() return plans end
+    xi.bots.raiseWait = function() return plans and 180 or nil end
+    xi.bots.raiseNear = function() return false end
+    local down = {}
+    local function lies(seconds)
+        for n = 1, seconds do
+            clock = clock + 1
+            if turn(b2, down, me) == 'home' then
+                return n
+            end
+        end
+
+        return nil
+    end
+
+    down.deadAt = clock
+    check(lies(300) == nil, 'no plans, its player in the area: it lies there')
+    me.zone = zone + 1
+    check(lies(10) == nil, 'he crosses the zone line for 10 seconds: it lies on, though it fell 310 seconds ago')
+    me.zone = zone
+    check(lies(60) == nil, 'he is back')
+    me.zone = zone + 1
+    check(lies(170) == nil, 'he left again: the wait starts anew')
+    local n = lies(30)
+    check(n ~= nil and n <= 11, 'and ends 180 seconds after he left')
+    me.zone = zone
+    plans, down = true, { deadAt = clock }
+    n = lies(400)
+    check(n == 180, 'with plans: Wait for Raise, from its fall: ' .. tostring(n))
+    xi.bots.raiseWait, xi.bots.raiseNear = waitBefore, nearBefore
+    xi.bots.planned = plannedBefore
+end
+
 local found = realLeader(b2)
 check(found ~= nil and found:getID() == me.id, 'bots.lua realLeader: a bot of party 2 finds its player across the alliance')
 local far = recruit('Far', true, 9)

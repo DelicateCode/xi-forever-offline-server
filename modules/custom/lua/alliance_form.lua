@@ -704,6 +704,18 @@ F.staysDown = function(bot, leader)
     return false
 end
 
+-- (bots.lua, the dead branch; 2026-12-17, review) from when its wait for a Raise counts. Without plans one that staysDown held has no wait
+-- of its own: it counts from when its player left, not from its fall (he crossed a zone line for a few seconds, and all who lay
+-- there for longer went home), and again from the beginning each time he comes back. With plans from its fall: "Wait for Raise"
+F.waitSince = function(bot, st, leader, stays, now)
+    local planned = leader ~= nil and type(xi.bots) == 'table' and type(xi.bots.planned) == 'function' and xi.bots.planned(bot, leader)
+    if stays and not planned then
+        st.heldAt = now
+    end
+
+    return (planned or st.heldAt == nil) and st.deadAt or math.max(st.deadAt, st.heldAt)
+end
+
 -- (bots.lua, the dead branch) it was raised in an alliance: weak, it does not go back into the fight by itself
 -- (2026-12-17, the owner) 'rest' or 'act': what a raised member does while it is weakened, by the row "Weakness" of the Defaults, a
 -- tactic or an order, the same in a plain party and in an alliance. Without plans as before: it rests in a formed alliance

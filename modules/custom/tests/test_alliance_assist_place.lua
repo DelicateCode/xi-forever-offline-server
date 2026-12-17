@@ -294,6 +294,7 @@ check(M.assigned(me, 100)[2] == 'pillar', 'each party\'s mark is the plan\'s: To
 local dead = cut(src, '        if st%.releaseNow then\n', '            BotHomepoint%(id%)\n', 'dead branch')
 local release = compile(string.format([[
 local bot, st, leader, id, wait = ...
+local since = st.deadAt
 %s
             return 'home'
         end
