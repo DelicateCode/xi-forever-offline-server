@@ -4526,7 +4526,7 @@ plans.KIND_WORDS =
     place = 'where they are', away = 'stand back', side = 'position', spread = 'spread out or stack up',
     bring = 'bring the enemy', hold = 'hold', hold2hr = 'hold two-hours', join = 'join fights',
     support = 'support a party', mb = 'burst element', defend = 'defend the party', getup = 'after a Raise',
-    rest = 'rest between fights', restfight = 'rest in fights', keepasleep = 'keep asleep', range = 'range',
+    weakness = 'weakness', raisewait = 'wait for Raise', rest = 'rest between fights', restfight = 'rest in fights', keepasleep = 'keep asleep', range = 'range',
     autoattack = 'attack', kite = 'kite', kill = 'primary target',
 }
 

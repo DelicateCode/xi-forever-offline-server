@@ -963,6 +963,40 @@ do
 end
 
 check(F.turn(dax, st, me) == true and healing[dax.id] == true, 'nobody down: it sits down')
+-- (2026-12-17, the owner) the row "Weakness": rest or act, an order, a tactic or the Defaults; with no row as before
+do
+    local callsBefore, said = A.calls, nil
+    A.calls = setmetatable({ planValue = function(_, _, key) return key == 'weakness' and said or nil end }, { __index = callsBefore or {} })
+    check(F.weakness(dax, me) == 'rest', 'Weakness, no row: it rests in an alliance')
+    said = 'act'
+    check(F.turn(dax, st, me) == false and st.allyRecover == nil and healing[dax.id] == false, 'Weakness "act": it gets up and fights on')
+    F.raised(dax, st, me)
+    check(st.allyRecover == nil, '... and does not rest when it is raised')
+    local formed = A.formed
+    A.formed = function() return false end
+    said = nil
+    check(F.weakness(dax, me) == 'act', 'Weakness, no row, in a plain party: it acts, as before')
+    said = 'rest'
+    F.raised(dax, st, me)
+    check(st.allyRecover ~= nil and F.turn(dax, st, me) == true and healing[dax.id] == true, 'Weakness "rest" in a plain party: it rests too')
+    -- its rules run while it sits: it is marked for the engine, not disturbed in a cast, and sits again a moment after
+    local marked, casting, castBefore = 0, false, xi.bots.isCasting
+    xi.bots.restRules = function() marked = marked + 1 return true end
+    xi.bots.REST_AGAIN = 4
+    xi.bots.isCasting = function() return casting end
+    casting, healing[dax.id], dax.animation = true, false, xi.animation.NONE
+    check(F.turn(dax, st, me) == true and healing[dax.id] == false and marked == 1, 'it cures somebody: it is left to it')
+    casting = false
+    F.turn(dax, st, me)
+    check(healing[dax.id] == false, '... stays up a moment')
+    clock = clock + 5
+    F.turn(dax, st, me)
+    check(healing[dax.id] == true, '... and sits down again')
+    xi.bots.restRules, xi.bots.isCasting = nil, castBefore
+    A.calls, A.formed = callsBefore, formed
+    F.raised(dax, st, me)
+end
+
 dax.mp = 0
 F.callIn(dax)
 F.turn(dax, st, me)

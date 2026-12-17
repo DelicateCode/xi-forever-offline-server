@@ -41,6 +41,7 @@ local code = table.concat({
     part('local CAMP_FIGHT = 20', '-- what to fight at camp'),
     part('xi.bots.ORDER_LEASH, xi.bots.ORDER_STALE', '-- (2026-12-06, parity audit gap 5) its gambit engine holds'),
     part('local function campTarget(', '-- its own spot around the camp'),
+    part('xi.bots.raiseWait = function', '-- a member of the player\'s party (a character or a squad mate) by id'),
     part('xi.bots.stayOrFollow = function', '-- (2026-12-14, the owner: each "pt2 stay"'),
     'return function(bot, leader, camp, st)\n',
     part('        local target = xi.bots.orderedTarget(leader)', '        -- (2026-12-06, parity audit) the squad\'s skillchain wait'),
@@ -384,9 +385,19 @@ onParty = { bat }
 check(bothFight(nil), '... and no further')
 
 -----------------------------------
+-- how long a fallen member waits
+-----------------------------------
+fresh()
+xi.alliance.calls.RAISE_WAIT = { default = 3 }
+check(xi.bots.raiseWait(oriel, me) == 180, 'no row: 3 minutes for a Raise, also when nobody near can cast one')
+A.setCall(me, { oriel }, 'raisewait', 10)
+check(xi.bots.raiseWait(oriel, me) == 600 and xi.bots.raiseWait(mira, me) == 180, 'Wait for Raise 10 for Oriel: ten minutes')
+
+-----------------------------------
 -- without plans: the release's way
 -----------------------------------
 plans = false
+check(xi.bots.raiseWait(oriel, me) == nil, 'no plans: the times of the release (180 and 30 seconds)')
 fresh()
 F.put(orc, 8, 0)
 F.put(mira, 0, 0)

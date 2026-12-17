@@ -1755,6 +1755,18 @@ xi.bots.rideAlong = function(bot, leader)
     end
 end
 
+-- (2026-12-17, the owner) how long a fallen member of a player with plans waits for a Raise before it goes to its Home Point, in
+-- seconds: the minutes of "Wait for Raise" (an order, a tactic, a row of the Defaults), else 3. The 30 seconds when nobody near
+-- can raise are gone there: someone may come. nil without plans
+xi.bots.raiseWait = function(bot, leader)
+    if not xi.bots.planned(bot, leader) then
+        return nil
+    end
+
+    local calls = xi.alliance.calls
+    return (calls.planValue(bot, leader, 'raisewait') or calls.RAISE_WAIT.default) * 60
+end
+
 -- a member of the player's party (a character or a squad mate) by id, looked up now; nil when gone
 xi.bots.partyMember = function(playerId, memberId)
     local player = GetPlayerByID(playerId)
@@ -2667,7 +2679,7 @@ think = function(bot, token)
             st.raiseSeen = nil
         end
 
-        local wait = leader and (partyCanRaise(bot) and DEAD_WITH_YOU or DEAD_NO_RAISE) or (st.deadWait or math.random(DEAD_ALONE[1], DEAD_ALONE[2]))
+        local wait = leader and (xi.bots.raiseWait(bot, leader) or (partyCanRaise(bot) and DEAD_WITH_YOU or DEAD_NO_RAISE)) or (st.deadWait or math.random(DEAD_ALONE[1], DEAD_ALONE[2]))
         -- (alliances, 2026-12-13, design 4.6) in an alliance, a battlefield or an instance it never goes home by itself: it
         -- could not come back. It waits for a Raise, for "release yes" (st.releaseNow) or for the end of the alliance.
         if

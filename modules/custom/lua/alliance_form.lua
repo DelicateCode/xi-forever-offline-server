@@ -672,8 +672,16 @@ F.staysDown = function(bot, leader)
 end
 
 -- (bots.lua, the dead branch) it was raised in an alliance: weak, it does not go back into the fight by itself
+-- (2026-12-17, the owner) 'rest' or 'act': what a raised member does while it is weakened. An order, a tactic or a row of the
+-- Defaults ("weakness rest | act"), else as before: it rests in a formed alliance, and acts as always in a plain party
+F.weakness = function(bot, leader)
+    local calls = rawget(A, 'calls')
+    local said = type(calls) == 'table' and type(calls.planValue) == 'function' and calls.planValue(bot, leader, 'weakness') or nil
+    return said or (type(A.formed) == 'function' and A.formed(leader) and 'rest' or 'act')
+end
+
 F.raised = function(bot, st, leader)
-    if leader ~= nil and type(A.formed) == 'function' and A.formed(leader) then
+    if leader ~= nil and F.weakness(bot, leader) == 'rest' then
         st.allyRecover = GetSystemTime()
     end
 end
@@ -775,7 +783,7 @@ F.turn = function(bot, st, leader)
         st.allyCalled or
         not weak or
         leader == nil or
-        not A.formed(leader) or
+        F.weakness(bot, leader) ~= 'rest' or
         leader:getZoneID() ~= bot:getZoneID()
     then
         st.allyRecover, st.allyCalled = nil, nil
@@ -789,6 +797,15 @@ F.turn = function(bot, st, leader)
 
     if bot:isEngaged() then
         BotAttackOff(id)
+    end
+
+    -- (2026-12-17) resting is no reason to let somebody die: its cures, status cures and Raises run while it sits, with plans (the
+    -- engine's support rules, bots.lua xi.bots.restRules). It does not walk or sit down in the middle of one
+    local rulesFirst = type(xi.bots.restRules) == 'function' and xi.bots.restRules(bot, leader) or false
+    if rulesFirst and xi.bots.isCasting(bot) then
+        st.restAgain = GetSystemTime() + xi.bots.REST_AGAIN
+        st.resting = nil
+        return true
     end
 
     -- (soak 2026-12-14) one that knows Raise and has the MP for it does not walk off to the recovery mark nor sit down
@@ -873,7 +890,8 @@ F.turn = function(bot, st, leader)
 
     if
         bot:getAnimation() ~= xi.animation.HEALING and
-        not xi.bots.isCasting(bot)
+        not xi.bots.isCasting(bot) and
+        GetSystemTime() >= (rulesFirst and st.restAgain or 0)
     then
         BotHeal(id, true)
         st.resting = true

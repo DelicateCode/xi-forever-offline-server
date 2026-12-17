@@ -80,14 +80,14 @@ local CALL_WORD = { hold = 'hold', go = 'go', tankswap = 'tankswap', tank = 'tan
     tactics = 'tactic', primary = 'kill', reset = 'reset', back = 'back', release = 'release', readycheck = 'readycheck', to = 'to', layout = 'layout',
     away = 'away', side = 'side', front = 'front', spread = 'spread', stack = 'stack', bring = 'bring', kite = 'kite', assist = 'assist',
     join = 'join', defend = 'defend', rest = 'rest', getup = 'afterraise', restfight = 'restfight', position = 'setpos', range = 'setrange',
-    autoattack = 'autoattack' }
+    autoattack = 'autoattack', weakness = 'weakness', raisewait = 'raisewait' }
 local CALL_PAIR = { keep_asleep = 'keepasleep', sleep_adds = 'sleepadds', ready_check = 'readycheck', go_to = 'to', move_to = 'to',
     tank_swap = 'tankswap', swap_tank = 'tankswap', get_up = 'getup', stand_back = 'away', follow_normal = 'followdist',
     follow_close = 'followdist', follow_near = 'followdist', follow_far = 'followdist', follow_loose = 'followdist' }
 
 -- (2026-12-16, plans1) the calls of the plan's Defaults kinds (design "The owner's changes of 2026-12-16"): only for a player
 -- with plans (xi.squad.plansOn); for anyone else they are talk, as before. Their values, as the words say them
-C.PLANS_ONLY  = set('join defend rest afterraise followdist restfight setpos setrange autoattack')
+C.PLANS_ONLY  = set('join defend rest afterraise followdist restfight setpos setrange autoattack weakness raisewait')
 -- (2026-12-16, the owner with wildthing) "sleep adds" was a switch (a built-in tactic the Stock sets' sleep rows were gated on):
 -- it is gone, with plans and without. The words get this one answer, and are no call in a tactic's list or the Defaults
 C.SLEEP_GONE  = 'Sleep adds is no switch now: Gambits rules sleep adds. To stop it, edit those rules or tie them to a tactic.'
@@ -96,7 +96,7 @@ C.JOIN        = { engage = 1, first = 2, order = 0 }                     -- (Tru
                                                                          -- hit; order: assist off)
 C.GETUP       = set('safe now call')
 C.SWITCH      = set('on off')
-C.KEPT        = set('followdist engage defend getup rest restfight pos range autoattack') -- (their standing values: a bare reset keeps them)
+C.KEPT        = set('followdist engage defend getup rest restfight pos range autoattack weakness raisewait') -- (their standing values: a bare reset keeps them)
 -----------------------------------
 -- (2026-12-16, the owner: "when you pick a specific party member for a tactic, you should be able to set the member specific
 -- settings such as position, range and attack") Position, Range and Attack as calls: "mira position ta", "mira range melee",
@@ -121,6 +121,13 @@ C.MEMBER_KINDS = set('range autoattack') -- (the kinds of a member's own setting
 -- off, or below this %: between fights HP or MP, in a fight MP (HP is the healers' there). 100: whenever it is not full
 C.REST        = { low = 10, high = 100 }
 
+-- (2026-12-17, the owner) two more rows about a fallen member, no base rows: "weakness rest | act" (once raised, until the weakness
+-- is over: it stays out of the fight and sits, its cures and Raises go on; or it acts as always) and "raisewait <minutes>" (how
+-- long it waits for a Raise before it goes to its Home Point). With no row: rest in an alliance and act in a plain party, as
+-- before; 3 minutes (alliance_form.lua F.weakness, bots.lua xi.bots.raiseWait)
+C.WEAKNESS    = { rest = 'rests until the weakness is over', act = 'acts normally while weakened' }
+C.RAISE_WAIT  = { low = 1, high = 999, default = 3 }
+
 -- the value of a rest word: 0 for off, 100 for on (what plans from before say), a whole number from 10 to 100, else nil
 function C.restValue(word)
     if word == 'off' then
@@ -132,6 +139,10 @@ function C.restValue(word)
     end
 
     return A.number(word, C.REST.low, C.REST.high)
+end
+
+function C.raiseMinutes(word)
+    return string.match(tostring(word or ''), '^%d+$') ~= nil and A.number(word, C.RAISE_WAIT.low, C.RAISE_WAIT.high) or nil
 end
 
 -- (said for a call word with a who in front and words after it that do not fit)
@@ -156,6 +167,8 @@ local USAGE =
     afterraise = 'getup safe | getup now | getup call (after a Raise); get up: up now',
     followdist = 'follow normal | follow close | follow far',
     restfight  = 'restfight off | restfight <10-100> (in a fight, when MP is below that %; 100 = whenever not full)',
+    weakness   = 'weakness rest | weakness act (after a Raise, until the weakness is over)',
+    raisewait  = 'raisewait <minutes> (with no Raise after this long: to its Home Point)',
     setpos     = 'position normal | behind | ta | withyou | tank | front | side',
     setrange   = 'range auto | melee | close | near | mid | long | far',
     autoattack = 'autoattack auto | on | off (their normal attacks)',
@@ -886,6 +899,28 @@ for _, kind in ipairs({ 'rest', 'restfight' }) do
     end
 end
 
+CALL.weakness = function(ctx)
+    local value = ctx.args[1]
+    if #ctx.args ~= 1 or C.WEAKNESS[value] == nil then
+        return false
+    end
+
+    local members = reach(ctx, 'all')
+    A.setCall(ctx.player, members, 'weakness', value)
+    return reply(ctx, members, A.describe.weakness(value))
+end
+
+CALL.raisewait = function(ctx)
+    local minutes = C.raiseMinutes(ctx.args[1])
+    if #ctx.args ~= 1 or minutes == nil then
+        return false
+    end
+
+    local members = reach(ctx, 'all')
+    A.setCall(ctx.player, members, 'raisewait', minutes)
+    return reply(ctx, members, A.describe.raisewait(minutes))
+end
+
 -- (2026-12-16, item 7) "position <v>", "range <v>", "autoattack <v>": the member's Position, Range or Attack while the call stands
 -- (C.MEMBER_CALLS); "position front | side" is the call "front" | "side"
 local function memberCall(ctx)
@@ -1017,11 +1052,12 @@ C.inTactic = nil
 -- (keyed: a standing call; duty: a 'calls' event with a default, none since the sleep duty is gone) and the old words' scope
 C.capture = nil
 C.KEY     = { hold = 'hold', hold2hr = 'hold2hr', kite = 'kite', support = 'support', mb = 'mb', defend = 'defend', getup = 'getup',
-    rest = 'rest', restfight = 'restfight', range = 'range', autoattack = 'autoattack', keepasleep = 'keepasleep' }
+    rest = 'rest', restfight = 'restfight', range = 'range', autoattack = 'autoattack', keepasleep = 'keepasleep',
+    weakness = 'weakness', raisewait = 'raisewait' }
 C.SAID    = { place = 'positions', away = 'positions', side = 'positions', spread = 'positions', bring = 'positions', kite = 'kiting',
     hold = 'holds', hold2hr = '2hr hold', join = 'join fights', keepasleep = 'keep asleep', support = 'support', mb = 'burst element',
     defend = 'defend the party', getup = 'after a Raise', rest = 'rest between fights', restfight = 'rest in fights', kill = 'primary target',
-    tactic = 'tactics', range = 'range', autoattack = 'attack' }
+    tactic = 'tactics', range = 'range', autoattack = 'attack', weakness = 'weakness', raisewait = 'wait for Raise' }
 
 -- (code review 2026-12-15) a call no tactic may make, told from its words alone (a plan from a share code or a file is
 -- vetted with it before any member is known, and a list is asked again when it runs): the first call word of the line
@@ -2272,7 +2308,7 @@ end
 -- (2026-12-15) the kind of a row of the plan's Defaults, or nil for a row that cannot stand there (what happens once, a
 -- tactic, a monster of the fight: kill, kite, keep asleep; alliance_plans.lua plans.defaultProblem refuses them when typed,
 -- and a plan made outside the game may still hold one: it is never made)
-C.DEFAULT_KINDS = set('place away side spread bring hold hold2hr join support mb defend getup rest restfight')
+C.DEFAULT_KINDS = set('place away side spread bring hold hold2hr join support mb defend getup weakness raisewait rest restfight')
 -- (2026-12-16) kinds an order by hand may hold besides those of the Defaults and a member's own settings: "keep asleep <t>"
 C.HAND_KINDS = set('keepasleep')
 function C.defaultKind(player, row)
@@ -3198,7 +3234,7 @@ C.ORDERS = set('follow stay attack stop 2hr')
 -- (C.rowKey): "stand back 15" by hand does not end a tactic's "pt2 to ledge"
 C.ONCE = set('tankswap swap tank getup')
 C.KINDS = { 'place', 'away', 'side', 'spread', 'bring', 'kite', 'hold', 'hold2hr', 'join', 'keepasleep', 'support', 'mb', 'defend', 'getup',
-    'rest', 'restfight', 'range', 'autoattack', 'kill', 'tactic' } -- (the order they go back in)
+    'weakness', 'raisewait', 'rest', 'restfight', 'range', 'autoattack', 'kill', 'tactic' } -- (the order they go back in)
 -- (2026-12-16) the standing calls of each kind of where they stand (the follow distance goes with the place: row 1)
 C.PLACE_KEYS = { place = { to = true, layout = true, followdist = true }, away = { away = true }, side = { side = true, front = true, pos = true },
     spread = { spread = true, stack = true }, bring = { bring = true } }
@@ -3337,6 +3373,10 @@ function C.check(player, text, tactic)
         fits = count == 1 and C.SWITCH[args[1]] == true
     elseif name == 'rest' or name == 'restfight' then
         fits = count == 1 and C.restValue(args[1]) ~= nil
+    elseif name == 'weakness' then
+        fits = count == 1 and C.WEAKNESS[args[1]] ~= nil
+    elseif name == 'raisewait' then
+        fits = count == 1 and C.raiseMinutes(args[1]) ~= nil
     elseif C.MEMBER_CALLS[name] ~= nil then
         fits = count == 1 and (C.MEMBER_CALLS[name].values[args[1]] ~= nil or (name == 'setpos' and (args[1] == 'front' or args[1] == 'side')))
     elseif name == 'afterraise' then
@@ -4779,6 +4819,14 @@ A.describe.getup = function(value)
     return string.format('after a Raise: %s', xi.bots.GETUP_WORDS ~= nil and xi.bots.GETUP_WORDS[value] or tostring(value))
 end
 
+A.describe.weakness = function(value)
+    return C.WEAKNESS[value] or tostring(value)
+end
+
+A.describe.raisewait = function(value)
+    return string.format('waits %d minute%s for a Raise, then goes to its Home Point', tonumber(value) or 0, value == 1 and '' or 's')
+end
+
 A.describe.rest = function(value)
     return C.restWords(tonumber(value) or 0, 'rest')
 end
@@ -4857,6 +4905,8 @@ C.ORDER_LIST =
     { id = 'join', label = 'Join fights', call = 'join {v}', values = 'engage,first,order', base = true },
     { id = 'defend', label = 'Defend the party', call = 'defend {v}', values = 'on,off', base = true },
     { id = 'getup', label = 'After a Raise', call = 'getup {v}', values = 'safe,now,call', base = true },
+    { id = 'weakness', label = 'Weakness', call = 'weakness {v}', values = 'rest,act' },
+    { id = 'raisewait', label = 'Wait for Raise', call = 'raisewait {v}', values = '1,3,5,10,30,60' },
     { id = 'rest', label = 'Rest between fights', call = 'rest {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },
     { id = 'restfight', label = 'Rest in fights', call = 'restfight {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },
     { id = 'hold', label = 'Hold', call = 'hold {v}', values = 'all,melee,magic,off' },
@@ -4919,8 +4969,8 @@ function C.orderOf(text)
         return nil
     elseif said == 'follow' then
         return 'follow', 'normal' -- (at your own distance, !squad follow: normal unless you chose another)
-    elseif string.match(said, '^rest %d+$') or string.match(said, '^restfight %d+$') then
-        return string.match(said, '^(%a+) (%d+)$') -- (any whole number from 10 to 100, not only the listed ones)
+    elseif string.match(said, '^rest %d+$') or string.match(said, '^restfight %d+$') or string.match(said, '^raisewait %d+$') then
+        return string.match(said, '^(%a+) (%d+)$') -- (any whole number the row takes, not only the listed ones)
     end
 
     for _, entry in ipairs(C.ORDER_LIST) do

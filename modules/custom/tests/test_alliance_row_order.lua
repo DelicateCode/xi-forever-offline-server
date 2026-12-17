@@ -1101,6 +1101,16 @@ tactic('both', { 'wabu hold magic', 'mira hold magic', 'hold melee' })
 check(holdLine() == 'Mira, Wabu hold melee too: rows add up now' or holdLine() == 'Wabu, Mira hold melee too: rows add up now', 'Check: a tactic\'s rows, one line for both: ' .. tostring(holdLine()))
 A.plan(you).tactics.both = nil
 
+-- (2026-12-17) the rows about a fallen member
+start(true)
+rows({}, { 'mages weakness act', 'weakness rest', 'pt2 raisewait 10' })
+check(A.call(m.Wabu, 'weakness') == 'act' and A.call(m.Oriel, 'weakness') == 'rest', 'Weakness: the mages act, everyone else rests')
+check(A.call(m.Koten, 'raisewait') == 10 and A.call(m.Oriel, 'raisewait') == nil, 'Wait for Raise: 10 minutes for pt2, the others have no row (3)')
+check(say('raisewait 7') and A.call(m.Koten, 'raisewait') == 7 and orders() == 'all|raisewait', 'any whole number, as an order too')
+check(C.check(you, 'raisewait 0') ~= nil and C.check(you, 'raisewait 2000') ~= nil and C.check(you, 'weakness sit') ~= nil, 'not 0 minutes, not a word it does not know')
+check(select(1, C.orderOf('raisewait 7')) == 'raisewait' and select(2, C.orderOf('raisewait 7')) == '7' and select(2, C.orderOf('pt2 weakness rest')) == 'rest',
+    'the menu reads them back')
+
 -- follow
 start(true)
 rows({}, { 'mages away 20', 'pt2 stack' })
