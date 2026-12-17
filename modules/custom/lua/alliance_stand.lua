@@ -14,8 +14,9 @@
 --
 -- Nobody dances: a member that has its place keeps it while the monster turns a little or for a moment, and walks again only
 -- when it has stood clearly on the wrong side for some seconds (S.WRONG) and the monster's front has come to rest (S.REST). It
--- walks round the monster, never past its front to get behind. One that casts stands still. With no room in that direction (a
--- wall, a ledge, no sight of the monster) it takes the nearest place that is good, else it stands as with "any".
+-- walks round the monster, past its front only when there is no ground the other way. One that casts stands still. When a
+-- direction is full those up close stand in a second row, then further round, in front last of all. With no room in that
+-- direction (a wall, a ledge, no sight of the monster) it stands as with "any".
 -- Directions are told from where the monster looks: at the one it attacks. Distances are the Range, counted
 -- from the edge of a large monster (its hitbox), not from its middle: a dragon is stood beside, not inside.
 -----------------------------------
@@ -36,20 +37,32 @@ end
 local TURN  = 2 * math.pi
 S.POS       = { [1] = 'behind', [5] = 'front', [6] = 'side', [7] = 'any' } -- "position <v>" of a tactic or an order (2 ta, 3 withyou, 4 tank are places of their own)
 S.CENTRE    = { behind = { math.pi }, side = { math.pi / 2, 3 * math.pi / 2 }, front = { 0 } } -- from the monster's front
-S.HALF      = math.rad(35)                             -- the places of a direction lie this far on both sides of its middle
-S.LOOSE     = math.rad(25)                             -- and one that has its place keeps it this much further out
-S.WRONG     = { melee = 2, back = 3 }                  -- seconds on the wrong side before it walks round
+S.ARC       =                                          -- the places of a direction lie this far on both sides of its middle
+{
+    melee = { behind = math.rad(55), side = math.rad(32), front = math.rad(45) },
+    back  = { behind = math.rad(45), side = math.rad(32), front = math.rad(45) },
+}
+S.FRONT_CONE = math.rad(50)                            -- this far on both sides of where it looks is "in front": the last place to stand
+S.LOOSE     = math.rad(8)                              -- one that has its place keeps it this much further out
+S.WRONG     = { melee = 3, back = 4 }                  -- seconds on the wrong side before it walks round
+S.AGAIN     = 8                                        -- and seconds after such a walk before the next one
 S.REST      = 2                                        -- seconds the monster's front must have been at rest for that
 S.FRONT_OFF = math.rad(25)                             -- a turn of more than this is a new front
 S.MOVED     = 1.5                                      -- yalms: the monster moved (it is being fought where it goes: nobody walks round)
 S.STEP      = math.rad(45)                             -- round the monster in steps of this
-S.MELEE_GAP = 1.6                                      -- yalms between two that fight up close
-S.NEAR      = { melee = 0.8, back = 1.5 }              -- yalms from its place: it is there
+S.GAP       = 1.3                                      -- yalms between any two (bots.cpp lets nobody stand closer than 1.25)
+S.NEAR      = { melee = 1, back = 1.2 }                -- yalms from its place, standing still: it is there
 S.CROWDED   = 0.6                                      -- of the spacing: closer than this is too close
-S.GATHERED  = 3                                        -- yalms: close together enough (spacing 0)
+S.TOGETHER  = 2.6                                      -- yalms from the next one: close together enough (spacing 0)
+S.GATHERED  = 3.2                                      -- yalms from the tank: gathered on it
+S.CLAIM     = 5                                        -- seconds a place is kept for one that does not ask any more
 S.NO_ROOM   = 20                                       -- seconds it stands as with "any" when there is no room
-S.PROBES    = 8                                        -- places looked at for room, at most, each time it needs one
-S.MARK      = { at = 1.5, off = 3, lead = 10, wait = 8, giveUp = 60, again = 30, fails = 3 } -- the tank's mark: yalms and seconds
+S.PROBES    = 16                                       -- places looked at for room, at most, each time it needs one
+S.TRIES     = 4                                        -- places refused, one after the other, before it stands as with "any"
+S.LONGEST   = 15                                       -- seconds for the way to a place
+S.SPELL     = 26                                       -- yalms from the edge of the monster: what a spell reaches (gambits_reach.h SquadSpellRange)
+S.SHOT      = 25                                       -- yalms from its middle: what a shot reaches
+S.MARK      = { at = 1.5, off = 3, lead = 6, wait = 6, giveUp = 60, again = 40, fails = 3, tries = 2 } -- the tank's mark: yalms, seconds, times
 S.SWAP      = { beside = 2.5, most = 12 }              -- a tank swap: yalms beside the old tank, and the longest the new one may take (s)
 S.HELD      = 3                                        -- seconds the monster must be on somebody before that counts as holding it
 S.KEEP      = 60                                       -- seconds a monster nobody asks about is remembered
@@ -95,10 +108,13 @@ S.byPlayer = function(leader)
     end
 
     local h = S.held[id]
-    if h == nil or h.mob ~= mob:getID() then
+    -- (a fight ends when he puts his weapon away, and when nobody asked for a while: the same monster again is a new fight)
+    if h == nil or h.mob ~= mob:getID() or now - h.seen > S.CLAIM then
         h = { mob = mob:getID() }
         S.held[id] = h
     end
+
+    h.seen = now
 
     local hated = mob:getTarget()
     local on = hated ~= nil and hated:getID() or 0
@@ -183,10 +199,53 @@ S.publish = function(controller)
     end
 end
 
+-- the id of the active tank of this monster (0: none). The monster the player fights: S.now. Another one (a second party, an add): the main
+-- tank when it fights it, else the first of the Tanks order that does; and one of them that has had it for S.HELD seconds
+S.tankOn = function(leader, target)
+    local now, mob = S.now(leader), target:getID()
+    if mob == now.mob then
+        return now.tank
+    end
+
+    local m = S.watch(leader, target)
+    if m.tankAt == now.at then
+        return m.tank
+    end
+
+    local hated = target:getTarget()
+    local on = hated ~= nil and hated:getID() or 0
+    if on ~= m.on then
+        m.on, m.onSince = on, now.at
+    end
+
+    m.tankAt, m.tank = now.at, 0
+    for _, member in ipairs(A.role(leader, 'tanks')) do
+        local fights = member:isAlive() and member:isEngaged() and member:getTarget() ~= nil and member:getTarget():getID() == mob
+        if fights and (m.tank == 0 or member:getID() == now.main) then
+            m.tank = member:getID()
+        end
+    end
+
+    if hated ~= nil and on ~= m.tank and now.at - m.onSince >= S.HELD and hated:isAlive() and on ~= leader:getID() and A.hasRole(hated, 'tanks') then
+        m.tank = on
+    end
+
+    return m.tank
+end
+
+-- the active tank of this monster as a character: the player when he tanks it, else a member; nil when there is none
+S.activeTank = function(leader, target)
+    if target:getID() == S.now(leader).mob and S.byPlayer(leader) then
+        return leader
+    end
+
+    local id = S.tankOn(leader, target)
+    return (id ~= 0 and GetPlayerByID(id)) or A.mainTank(leader)
+end
+
 -- -> 'tank', 'melee' or 'back', on this monster. back: its Range is not Melee (bots_party.lua P.stayBack)
 S.of = function(bot, leader, back, target)
-    local now = S.now(leader)
-    if (target:getID() == now.mob and now.tank or now.main) == bot:getID() then
+    if S.tankOn(leader, target) == bot:getID() then
         return 'tank'
     end
 
@@ -240,6 +299,7 @@ S.watch = function(leader, target)
             end
         end
 
+        -- (places: [member id] = { x, z, a = its angle from the front, side, at, back, party, direction }, the place each has now)
         m = { places = {}, restFront = front, frontAt = now, x = pos.x, z = pos.z, movedAt = now - S.REST }
         S.mobs[key] = m
     end
@@ -271,38 +331,76 @@ end
 
 -- the way from one angle to another, round the monster: never across its front, but to stand there
 local function way(direction, from, to)
-    if direction == 'front' then
+    if direction == 'front' or direction == 'any' then
         return turned(to - from)
     end
 
     return norm(to) - norm(from)
 end
 
--- who else has a place of this direction: the ones that asked in the last seconds
-local function taken(list, id, now)
+-- everybody of the alliance in this area, once a second: { id, x, z, walks, back }
+local function crowd(leader)
+    local kept = S.now(leader)
+    if kept.crowd == nil then
+        kept.crowd = {}
+        for _, e in pairs(leader:getAlliance() or {}) do
+            if e:isAlive() and e:getZoneID() == leader:getZoneID() then
+                local pos, id = e:getPos(), e:getID()
+                local bot = id ~= leader:getID() and BotIsBot(id)
+                kept.crowd[#kept.crowd + 1] = { id = id, x = pos.x, z = pos.z, walks = bot and BotIsMoving(id),
+                    back = bot and partyPlay ~= nil and partyPlay.stayBack(e) == true }
+            end
+        end
+    end
+
+    return kept.crowd
+end
+
+-- the spots that are taken: the places given in the last seconds, and where everybody else stands
+local function taken(leader, m, id, now)
     local out = {}
-    for memberId, place in pairs(list) do
-        if now - place.at > 5 then
-            list[memberId] = nil
-        elseif memberId ~= id then
+    for _, e in ipairs(crowd(leader)) do
+        local place = m.places[e.id]
+        if e.id ~= id and place ~= nil and now - place.at <= S.CLAIM then
             out[#out + 1] = place
+        elseif e.id ~= id and not e.walks then
+            out[#out + 1] = e
         end
     end
 
     return out
 end
 
--- the places of a direction, the ones this member comes to first at the front of the list: { a = angle from the front, r = yalms }
-S.places = function(direction, rel, r, gap, who)
-    local step = math.max(2 * math.asin(math.min(1, gap / (2 * math.max(r, 0.5)))), math.rad(1))
-    local count = math.floor(S.HALF / step)
+-- the places round the monster in the order this member takes them: { a = angle from its front, r = yalms }. First the direction, row
+-- by row (rows: yalms from its middle), the nearest on the way round; then outward from it; in front of the monster last of all (a
+-- member that stands back never: it stands as with "any" then). side: the side the others of its party took; together: the angle they
+-- stand at with spacing 0
+S.places = function(direction, rel, rows, gap, who, side, together)
     local out = {}
-    for ring = 0, who == 'back' and 1 or 0 do
-        for _, centre in ipairs(S.CENTRE[direction]) do
-            for k = -count, count do
+    local arc = direction == 'any' and math.pi or S.ARC[who][direction]
+    for n, r in ipairs(rows) do
+        local step = 2 * math.asin(math.min(1, math.max(gap, S.GAP) / (2 * math.max(r, 0.5))))
+        local centres = direction == 'any' and { rel } or S.CENTRE[direction]
+        local most = math.floor(math.pi / #centres / step)
+        for at, centre in ipairs(centres) do
+            for k = -most, most do
                 local a = norm(centre + k * step)
-                -- (a second row behind the first, when the first is full; the middle of a side before its ends when the way is the same)
-                out[#out + 1] = { a = a, r = r + ring * math.max(gap, 1.5), cost = math.abs(way(direction, rel, a)) + ring * 100 + math.abs(k) * 0.01 }
+                local off = math.abs(k * step)
+                local inFront = direction ~= 'front' and direction ~= 'any' and math.abs(turned(a)) < S.FRONT_CONE
+                local cost = math.abs(way(direction, rel, a)) + off * 0.01
+                if together ~= nil then
+                    cost = math.abs(turned(a - together)) * 20 + n * 0.1
+                end
+
+                if off <= arc then
+                    cost = cost + n * 100 + ((side ~= nil and side ~= at) and 400 or 0)
+                else
+                    cost = 1000 + (off - arc) * 30 + n * 5 + cost * 0.1
+                end
+
+                if not inFront or who == 'melee' then
+                    out[#out + 1] = { a = a, r = r, side = at, cost = cost + (inFront and 1000 or 0) }
+                end
             end
         end
     end
@@ -314,16 +412,26 @@ S.places = function(direction, rel, r, gap, who)
     return out
 end
 
--- can it stand there: ground near that spot, a way to it, and the monster in sight. -> the ground, or nil
-S.room = function(bot, m, spot)
+local function spotAt(m, angle, r, y)
+    return { x = m.pos.x + math.cos(angle) * r, y = y, z = m.pos.z + math.sin(angle) * r }
+end
+
+-- the ground at that spot, or nil. An area without a walking map: the spot itself
+local function groundAt(bot, spot)
     local zone = bot:getZone()
     if zone == nil or type(zone.findClosestNavPoint) ~= 'function' then
         return spot
     end
 
     local ground = A.marks.snap(zone, spot)
-    if ground == nil or apart(ground, spot) > 1.5 then
-        return nil
+    return ground ~= nil and apart(ground, spot) <= 1.5 and ground or nil
+end
+
+-- can it stand there: ground near that spot, a way to it, and the monster in sight. -> the ground, or nil
+S.room = function(bot, m, spot)
+    local zone, ground = bot:getZone(), groundAt(bot, spot)
+    if ground == nil or zone == nil or type(zone.canReach) ~= 'function' then
+        return ground
     end
 
     local okR, reach = pcall(zone.canReach, zone, bot:getPos(), ground)
@@ -341,32 +449,74 @@ S.room = function(bot, m, spot)
     return ground
 end
 
-local function spotAt(m, angle, r, y)
-    return { x = m.pos.x + math.cos(angle) * r, y = y, z = m.pos.z + math.sin(angle) * r }
+-- which way round it goes: the one that does not pass the front when there is ground all along, else the other one, else straight (its
+-- route finds the way). -> the angle to walk, with its sign; 0 for straight
+S.round = function(bot, m, direction, rel, d, place)
+    local first = way(direction, rel, place.a)
+    if math.abs(first) <= S.STEP * 1.2 then
+        return 0
+    end
+
+    local other = first > 0 and first - TURN or first + TURN
+    for _, turn in ipairs({ first, other }) do
+        local wide, clear = math.max(place.r, math.min(d, place.r + 4)), true
+        for n = 1, math.floor(math.abs(turn) / S.STEP) do
+            local a = m.front + rel + (turn > 0 and S.STEP or -S.STEP) * n
+            clear = clear and groundAt(bot, spotAt(m, a, wide, m.pos.y)) ~= nil
+        end
+
+        if clear then
+            return turn
+        end
+    end
+
+    return 0
 end
 
--- a free place with room in that direction, the nearest on its way round; nil when there is none. low: the least yalms
-S.choose = function(bot, m, direction, rel, r, gap, who, low)
-    local id, y = bot:getID(), m.pos.y
-    local list = m.places[direction] or {}
-    m.places[direction] = list
-    local others = taken(list, id, GetSystemTime())
-    local tried = 0
-    for _, closer in ipairs(who == 'back' and { 0, 3, 6 } or { 0 }) do
-        for _, place in ipairs(r - closer >= low and S.places(direction, rel, r - closer, gap, who) or {}) do
-            local spot, free = spotAt(m, m.front + place.a, place.r, y), true
-            for _, other in ipairs(others) do
-                free = free and apart(spot, other) >= gap * 0.9
+-- a free place with room, the first in the order of S.places; nil when there is none. s: the member's own state (the spots that were
+-- refused)
+S.choose = function(bot, leader, m, s, rel, d, rows, gap, who)
+    local id, now = bot:getID(), GetSystemTime()
+    local side, together = nil, nil
+    local party = A.partyOf(bot)
+    for _, place in pairs(who == 'back' and s.direction ~= 'any' and m.places or {}) do
+        if place.id ~= id and place.back and place.direction == s.direction and place.party == party and now - place.at <= S.CLAIM then
+            side = side or place.side
+            together = together or (gap < S.GAP and place.a or nil)
+        end
+    end
+
+    if s.direction == 'any' and gap < S.GAP and s.anchor ~= nil then
+        together = norm(math.atan2(s.anchor.z - m.pos.z, s.anchor.x - m.pos.x) - m.front)
+    end
+
+    local others, full, tried = taken(leader, m, id, now), {}, 0
+    for _, place in ipairs(S.places(s.direction, rel, rows, gap, who, side, together)) do
+        local spot = spotAt(m, m.front + place.a, place.r, m.pos.y)
+        local free = tried < S.PROBES
+        for _, other in ipairs(free and others or {}) do
+            local room = (who == 'back' and other.back) and math.max(gap, S.GAP) or S.GAP
+            free = free and apart(spot, other) >= room - 0.03
+        end
+
+        for _, bad in ipairs(free and s.refused or {}) do
+            free = free and (now >= bad.till or apart(spot, bad) > 0.7)
+        end
+
+        -- (one probe for the ground round a spot without room: the next one is looked for further away)
+        for _, bad in ipairs(free and full or {}) do
+            free = free and apart(spot, bad) > (who == 'melee' and 1 or 2.5)
+        end
+
+        if free then
+            tried = tried + 1
+            local ground = S.room(bot, m, spot)
+            if ground ~= nil then
+                m.places[id] = { id = id, x = spot.x, z = spot.z, a = place.a, side = place.side, at = now, back = who == 'back', party = party, direction = s.direction }
+                return { a = place.a, ground = ground, front = m.restFront, since = now, turn = S.round(bot, m, s.direction, rel, d, place), r = place.r }
             end
 
-            if free and tried < S.PROBES then
-                tried = tried + 1
-                local ground = S.room(bot, m, spot)
-                if ground ~= nil then
-                    list[id] = { x = spot.x, z = spot.z, at = GetSystemTime() }
-                    return place, ground
-                end
-            end
+            full[#full + 1] = spot
         end
     end
 
@@ -385,114 +535,167 @@ local function hold(bot, st)
     end
 end
 
--- a walk to this point; a new order only when the point moved, or it stands still short of it (every 2 s). -> false when there is
--- no way for the third time
+local function stay(bot, st, target)
+    hold(bot, st)
+    bot:lookAt(target:getPos())
+    return true
+end
+
+-- a walk to this point; a new order only when the point moved, or it stands still short of it (every 2 s). exact: the very point, on
+-- the way round or at a mark; else a place of its own (bots.cpp keeps it free for it). -> did it go?
 local function walk(bot, st, point, exact)
     local id, now = bot:getID(), GetSystemTime()
     local last = st.standWalk
     st.standStill = nil
-    if last ~= nil and apart(last, point) <= 1 and (BotIsMoving(id) or now < last.at + 2) then
-        return true
+    if last ~= nil and apart(last, point) <= 0.5 and (BotIsMoving(id) or now < last.at + 2) then
+        return last.ok
     end
 
     local go = exact and BotMoveTo or BotCombatMoveTo or BotMoveTo
-    local ok = go(id, point.x, point.y, point.z)
-    st.standWalk = { x = point.x, z = point.z, at = now, fails = ok and 0 or (last ~= nil and last.fails or 0) + 1 }
-    return st.standWalk.fails < S.MARK.fails
+    local ok = go(id, point.x, point.y, point.z) == true
+    st.standWalk = { x = point.x, z = point.z, at = now, ok = ok, fails = ok and 0 or (last ~= nil and last.fails or 0) + 1 }
+    return ok
 end
 
--- its place at this moment. who: 'melee' or 'back'; r: its yalms from the middle of the monster; low, high: how much closer or
--- further is still right; least: the closest it may be sent when there is no room. -> 'stay' (it stands right), a point to walk
--- to, or nil (as usual: no direction counts for it now)
-S.aim = function(bot, st, m, mobId, who, direction, r, low, high, least, gap)
-    local now, me = GetSystemTime(), bot:getPos()
+-- its place at this moment. who: 'melee' or 'back'; rows: the yalms from the middle of the monster it may stand at, the best first;
+-- low, high: between these yalms it stands right; crowded: it has too little room where it is. -> 'stay' (it stands right), a point to
+-- walk to and whether that is a step on the way round, or nil (as usual: no direction counts for it now)
+S.aim = function(bot, st, leader, m, mobId, who, direction, rows, low, high, gap, crowded)
+    local now, me, id = GetSystemTime(), bot:getPos(), bot:getID()
     local s = st.stand
     if s == nil or s.mob ~= mobId or s.direction ~= direction or s.who ~= who then
-        s = { mob = mobId, direction = direction, who = who }
+        s = { mob = mobId, direction = direction, who = who, refused = {}, tries = 0 }
         st.stand = s
-    end
-
-    if now < (s.anyUntil or 0) then
-        return nil
+        m.places[id] = nil
     end
 
     local d, rel = apart(me, m.pos), norm(math.atan2(me.z - m.pos.z, me.x - m.pos.x) - m.front)
-    local far = d < r - low or d > r + high
+    for _, r in ipairs((who == 'back' and s.settled) and rows or {}) do
+        if math.abs(r - s.r) < 0.1 then
+            low, high = math.min(low, r - 1), math.max(high, r + 1) -- (a row of its own: closer, or behind the first)
+        end
+    end
+
+    local far = d < low or d > high
     if now - m.movedAt < S.REST then
         s.goal, s.wrong = nil, nil
         return (not far) and 'stay' or nil -- (it is led somewhere: they keep their distance and wait for it to stand)
     end
 
-    local off = offFrom(direction, rel)
-    local rests = now - m.frontAt >= S.REST
-    if s.goal ~= nil and s.goal.front ~= m.restFront then
+    if now < (s.restUntil or 0) then
+        -- (one up close goes on from where it is, when that is not in front of the monster)
+        return (who == 'melee' and not far and math.abs(turned(rel)) > S.FRONT_CONE) and 'stay' or nil
+    end
+
+    local mine = m.places[id]
+    if mine ~= nil then
+        mine.at = now
+    end
+
+    if s.goal ~= nil and s.goal.front ~= m.restFront and direction ~= 'any' then
         s.goal = nil -- (it turned while this one walked)
     end
 
     if s.goal == nil then
-        local right = off <= S.HALF + (s.settled and S.LOOSE or 0)
-        local mine = m.places[direction] ~= nil and m.places[direction][bot:getID()] or nil
-        if right and not far and s.settled then
+        -- (a place further out, taken when the direction was full, is right as long as the monster has not turned)
+        local right = direction == 'any' or offFrom(direction, rel) <= S.ARC[who][direction] + (s.settled and S.LOOSE or 0) or
+            (s.settled and s.a ~= nil and math.abs(turned(rel - s.a)) <= S.LOOSE)
+        right = right and not crowded
+        if right and not far and (s.settled or direction == 'any') then
             s.wrong = nil
-            if mine ~= nil then
-                mine.at = now
-            end
-
             return 'stay'
         end
 
-        s.wrong = s.wrong or now
-        local wait = (s.settled and not right) and S.WRONG[who] or 0
-        if not rests or now - s.wrong < wait then
+        -- (a monster that looks about starts the time again: only a front that stays counts)
+        s.wrong = math.max(s.wrong or now, direction ~= 'any' and m.frontAt or 0)
+        local wait = ((s.settled or direction == 'any') and not far) and S.WRONG[who] or 0
+        local rests = direction == 'any' or now - m.frontAt >= S.REST
+        if not rests or now - s.wrong < wait or (not far and now < (s.again or 0)) then
             return (not far) and 'stay' or nil
         end
 
-        local place, ground = S.choose(bot, m, direction, rel, r, gap, who, least)
-        if place == nil then
-            s.anyUntil, s.wrong, s.settled = now + S.NO_ROOM, nil, nil
+        s.goal = S.choose(bot, leader, m, s, rel, d, rows, gap, who)
+        if s.goal == nil or s.tries >= S.TRIES then
+            -- no room, or every place was taken before it came: as with "any" for a while
+            s.restUntil, s.wrong, s.settled, s.goal, s.tries, m.places[id] = now + S.NO_ROOM, nil, nil, nil, 0, nil
+            st.noRoom = { mob = mobId, direction = direction, till = now + S.NO_ROOM }
             return nil
         end
 
-        s.goal = { a = place.a, r = place.r, ground = ground, front = m.restFront, since = now }
+        s.turned, s.settled = s.settled and not far, nil -- (on its way: it does not stop half way between two others)
     end
 
     local goal = s.goal
-    local list = m.places[direction]
-    if list ~= nil and list[bot:getID()] ~= nil then
-        list[bot:getID()].at = now
-    end
-
+    local left = apart(me, goal.ground)
     -- (as near as its place was free: bots.cpp puts two that would stand on one spot side by side)
-    if apart(me, goal.ground) <= S.NEAR[who] or (now - goal.since >= 4 and not BotIsMoving(bot:getID()) and apart(me, goal.ground) <= 2.5) then
-        s.goal, s.wrong, s.settled = nil, nil, true
+    local inFront = direction ~= 'front' and direction ~= 'any' and math.abs(turned(rel)) < S.FRONT_CONE and math.abs(turned(goal.a)) >= S.FRONT_CONE
+    if not BotIsMoving(id) and (left <= 0.3 or (left <= S.NEAR[who] and not far and not inFront)) then
+        local out = direction ~= 'any' and offFrom(direction, goal.a) > S.ARC[who][direction] + 0.01
+        s.goal, s.wrong, s.settled, s.a, s.r, s.tries = nil, nil, true, out and goal.a or nil, goal.r, 0
+        s.again = s.turned and now + S.AGAIN or nil
+        if mine ~= nil then
+            mine.x, mine.z = me.x, me.z -- (what the others keep free is where it stands, not where it was sent)
+        end
+
         return 'stay'
+    elseif now - goal.since > S.LONGEST or (not BotIsMoving(id) and left <= S.NEAR[who]) then
+        S.refuse(st, m, id)
+        return (not far) and 'stay' or nil
     end
 
-    local left = way(direction, rel, goal.a)
-    if math.abs(left) > S.STEP * 1.2 then
+    local rest = turned(goal.a - rel)
+    if goal.turn ~= 0 and math.abs(rest) > S.STEP * 1.2 then
         local wide = math.max(goal.r, math.min(d, goal.r + 4))
-        local point = spotAt(m, m.front + rel + (left > 0 and S.STEP or -S.STEP), wide, m.pos.y)
-        return A.marks.snap(bot:getZone(), point) or point
+        local point = spotAt(m, m.front + rel + (goal.turn > 0 and S.STEP or -S.STEP), wide, m.pos.y)
+        return groundAt(bot, point) or point, true
     end
 
-    return goal.ground
+    return goal.ground, false
+end
+
+-- this place cannot be had (somebody stands there, no route): another one next time
+S.refuse = function(st, m, id)
+    local s = st.stand
+    if s ~= nil and s.goal ~= nil then
+        table.insert(s.refused, { x = s.goal.ground.x, z = s.goal.ground.z, till = GetSystemTime() + S.NO_ROOM })
+        s.refused[S.TRIES * 2 + 1] = nil
+        s.goal, s.tries = nil, s.tries + 1
+    end
+
+    st.standWalk, m.places[id] = nil, nil
 end
 
 -----------------------------------
 -- The active tank
 -----------------------------------
--- the mark of its row in this area, or nil ("front", or a mark this area does not have)
+-- the mark of its row in this area, or nil ("front", or a mark this area does not have). A tank that holds another monster than the main
+-- tank goes to a mark of its own only ("pt2 tankpos b"): two monsters are not brought to one mark
 S.tankMark = function(bot, leader)
     local name = S.value(bot, leader, 'tankpos')
-    if name == nil or name == 'front' then
+    local main = A.mainTank(leader)
+    if name == nil or name == 'front' or (main ~= nil and main:getID() ~= bot:getID() and S.value(main, leader, 'tankpos') == name and
+        bot:getTarget() ~= nil and main:getTarget() ~= nil and bot:getTarget():getID() ~= main:getTarget():getID())
+    then
         return nil
     end
 
     return A.marks.get(leader, bot:getZoneID(), name), name
 end
 
--- the monster is on it and its row names a mark: it walks there with the monster after it, and stands there. -> true while the
--- mark decides where it is
+-- can this monster come along now? Not asleep, bound or held otherwise
+local function canFollow(target)
+    for _, name in ipairs({ 'BIND', 'SLEEP_I', 'SLEEP_II', 'LULLABY', 'PETRIFICATION', 'TERROR', 'STUN' }) do
+        if xi.effect[name] ~= nil and target:hasStatusEffect(xi.effect[name]) then
+            return false
+        end
+    end
+
+    return type(target.getSpeed) ~= 'function' or target:getSpeed() > 0
+end
+
+-- the monster is on it and its row names a mark: it walks there with the monster after it, and stands there. A monster that does not
+-- come (bound, asleep, rooted, it fights from afar) is not left for long: the tank goes back to it, tries again after a while, longer
+-- each time, and after S.MARK.tries it holds it where the fight is and says so. -> true while the mark decides where it is
 S.holdMark = function(bot, st, leader, target)
     local K, now = S.MARK, GetSystemTime()
     local mark, name = S.tankMark(bot, leader)
@@ -503,7 +706,7 @@ S.holdMark = function(bot, st, leader, target)
 
     local t = st.tankMark
     if t == nil or t.mob ~= target:getID() or t.name ~= name then
-        t = { mob = target:getID(), name = name, since = now }
+        t = { mob = target:getID(), name = name, since = now, failed = 0 }
         st.tankMark = t
     end
 
@@ -513,33 +716,38 @@ S.holdMark = function(bot, st, leader, target)
 
     local away, dist = apart(bot:getPos(), mark), bot:checkDistance(target)
     local reach = math.max(bot:getMeleeRange(target), target:getHitboxSize() + 1)
-    if away <= (t.there and K.off or K.at) then
-        t.there, t.since = true, now
-        -- (one that casts or shoots and does not come: it is fought where it stands for a while)
-        t.outAt = dist > reach and (t.outAt or now) or nil
-        if t.outAt ~= nil and now - t.outAt >= K.wait then
-            t.gaveUntil, t.outAt, t.there = now + K.again, nil, nil
-            return false
+    local out = dist > reach
+    if not out and not canFollow(target) and away > K.at then
+        return false -- (it fights on beside it until it can come along)
+    end
+
+    -- (the clock runs while the monster is out of its reach and stands still, on the way as at the mark)
+    local comes = now - S.watch(leader, target).movedAt < 2
+    t.outAt = (out and not comes) and (t.outAt or now) or nil
+    local there = away <= (t.there and K.off or K.at)
+    if (t.outAt ~= nil and now - t.outAt >= K.wait) or (not there and now - t.since > K.giveUp) then
+        t.failed, t.outAt, t.there = t.failed + 1, nil, nil
+        t.gaveUntil = now + K.again * t.failed
+        t.since = t.gaveUntil
+        if t.failed >= K.tries then
+            t.gaveUntil = now + 3600 -- (this monster)
+            A.say(bot, string.format('it does not come to %s: I hold it here', A.marks.shown(name)))
         end
 
-        hold(bot, st)
-        bot:lookAt(target:getPos())
-        return true
-    end
-
-    t.there = nil
-    if now - t.since > K.giveUp then
-        t.gaveUntil, t.since = now + K.again, now + K.again
         return false
-    elseif dist > reach + K.lead then
-        hold(bot, st) -- (not away from a monster that stopped coming after it)
-        bot:lookAt(target:getPos())
-        return true
     end
 
-    if not walk(bot, st, mark, true) then
+    t.there = there or nil
+    if there then
+        t.since = now
+        return stay(bot, st, target)
+    elseif dist > reach + K.lead then
+        return stay(bot, st, target) -- (not away from a monster that stopped coming after it)
+    end
+
+    if not walk(bot, st, mark, true) and st.standWalk.fails >= K.fails then
         A.say(bot, string.format('no way to %s: I hold it here', A.marks.shown(name)))
-        t.gaveUntil = now + 3600 -- (this monster)
+        t.gaveUntil = now + 3600
         return false
     end
 
@@ -552,6 +760,7 @@ end
 -- -> true when the swap waits for the new tank to be there. At once (false): the old tank is down, the monster is not on it, or the
 -- new tank stands beside it already
 S.startSwap = function(controller, old, new)
+    local before = S.swaps[controller:getID()]
     S.swaps[controller:getID()] = nil
     if not xi.bots.planned(new, controller) or old == nil or not old:isAlive() or old:getZoneID() ~= new:getZoneID() then
         return false
@@ -565,7 +774,9 @@ S.startSwap = function(controller, old, new)
         return false
     end
 
-    S.swaps[controller:getID()] = { new = new:getID(), old = old:getID(), mob = mob:getID(), at = GetSystemTime() }
+    -- (the same order once more does not start its time again)
+    local same = before ~= nil and before.new == new:getID() and before.old == old:getID() and before.mob == mob:getID()
+    S.swaps[controller:getID()] = { new = new:getID(), old = old:getID(), mob = mob:getID(), at = same and before.at or GetSystemTime() }
     return true
 end
 
@@ -640,14 +851,64 @@ local function holdGround(bot, st, target)
         return false
     end
 
-    hold(bot, st)
-    bot:lookAt(target:getPos())
-    return true
+    return stay(bot, st, target)
 end
 
 local function onIt(bot, target)
     local hated = target:getTarget()
     return hated ~= nil and hated:getID() == bot:getID()
+end
+
+-- "Gather on the tank": everybody close to the active tank of this monster, the player when he tanks. One that fights up close stands
+-- there where it still reaches the monster, when there is such a spot. -> true: it is placed
+S.gather = function(bot, st, leader, target, back)
+    local tank = S.activeTank(leader, target)
+    if tank == nil or tank:getID() == bot:getID() or tank:getZoneID() ~= bot:getZoneID() or onIt(bot, target) then
+        return false
+    elseif xi.bots.isCasting(bot) then
+        return true
+    end
+
+    local now, me, at, mob = GetSystemTime(), bot:getPos(), tank:getPos(), target:getPos()
+    local reach = bot:getMeleeRange(target) - 0.3
+    local g = st.gather
+    local close = apart(me, at) <= S.GATHERED
+    if close and (back or apart(me, mob) <= reach or (g ~= nil and g.done and apart(g, at) <= 1)) then
+        st.gather = { x = at.x, z = at.z, done = true }
+        return stay(bot, st, target)
+    end
+
+    if g == nil or g.done or apart(g, at) > 1 or (not BotIsMoving(bot:getID()) and now >= g.at + 2) then
+        local m, best = S.watch(leader, target), nil
+        local others = taken(leader, m, bot:getID(), now)
+        for n, r in ipairs({ S.GAP, S.GAP * 2 }) do
+            for k = 0, n * 6 - 1 do
+                local a = k * TURN / (n * 6)
+                local spot, free = { x = at.x + math.cos(a) * r, y = at.y, z = at.z + math.sin(a) * r }, true
+                for _, other in ipairs(others) do
+                    free = free and apart(spot, other) >= S.GAP * 0.95
+                end
+
+                local cost = apart(me, spot) * 0.1 + n + ((not back and apart(spot, mob) > reach) and 100 or 0)
+                if free and (best == nil or cost < best.cost) and groundAt(bot, spot) ~= nil then
+                    best = { spot = spot, cost = cost }
+                end
+            end
+        end
+
+        st.gather = { x = at.x, z = at.z, at = now, spot = best ~= nil and best.spot or at }
+        m.places[bot:getID()] = { id = bot:getID(), x = st.gather.spot.x, z = st.gather.spot.z, at = now }
+        g = st.gather
+    end
+
+    st.stand = nil
+    if apart(me, g.spot) <= 0.6 then
+        g.done = true
+        return stay(bot, st, target)
+    end
+
+    walk(bot, st, g.spot, false)
+    return true
 end
 
 -- first in its turn, also before the camp's own ways: a tank swap, the tank's mark, a mark of its own, gathered on the tank.
@@ -658,38 +919,32 @@ S.first = function(bot, st, leader, target, back)
     end
 
     if S.of(bot, leader, back, target) == 'tank' then
-        if onIt(bot, target) and not xi.bots.isCasting(bot) and S.holdMark(bot, st, leader, target) then
-            return true
-        end
-
-        return false
-    end
-
-    if st.markCamp ~= nil or S.value(bot, leader, 'stack') ~= nil then
+        return onIt(bot, target) and not xi.bots.isCasting(bot) and S.holdMark(bot, st, leader, target)
+    elseif st.markCamp ~= nil then
         return A.marks.turn(bot, st, leader, target, back)
+    elseif S.value(bot, leader, 'stack') ~= nil then
+        return S.gather(bot, st, leader, target, back)
     end
 
+    st.gather = nil
     return false
 end
 
 -- what S.aim said, done. -> true: it is placed
-local function act(bot, st, target, aim)
+local function act(bot, st, m, target, aim, onWay)
     if aim == nil then
         st.standStill, st.standWalk = nil, nil
         return false
     elseif aim == 'stay' then
-        hold(bot, st)
-        bot:lookAt(target:getPos())
-        return true
+        return stay(bot, st, target)
     end
 
-    if not walk(bot, st, aim, false) then
-        if st.stand ~= nil then
-            st.stand.anyUntil, st.stand.goal = GetSystemTime() + S.NO_ROOM, nil
+    if not walk(bot, st, aim, onWay) then
+        if onWay and st.stand ~= nil and st.stand.goal ~= nil then
+            st.stand.goal.turn = 0 -- (no ground there: straight to its place, its route finds the way)
+        else
+            S.refuse(st, m, bot:getID())
         end
-
-        st.spaced, st.crowdNext, st.standWalk = nil, GetSystemTime() + S.NO_ROOM, nil
-        return false
     end
 
     return true
@@ -699,180 +954,141 @@ end
 -- placed; false: it goes to the monster as usual
 S.melee = function(bot, st, leader, target)
     if onIt(bot, target) then
-        st.stand = nil
         return holdGround(bot, st, target)
     elseif xi.bots.isCasting(bot) then
         return true -- (a step would break the spell)
     end
 
-    local direction = S.position(bot, leader, 'melee')
-    if S.of(bot, leader, false, target) == 'tank' or (S.CENTRE[direction or ''] == nil and S.away(bot, leader) == nil) then
-        st.stand = nil
-        return act(bot, st, target, nil)
-    end
-
-    local away = S.away(bot, leader)
-    if away ~= nil then
-        if not S.back(bot, st, leader, target, away, nil) then
-            hold(bot, st)
-            bot:lookAt(target:getPos())
-        end
-
-        return true
-    end
-
-    local edge, reach = target:getHitboxSize() + 0.8, bot:getMeleeRange(target) - 0.4
-    local r = math.max(1.8, math.min(edge, reach))
+    local direction, away = S.position(bot, leader, 'melee'), S.away(bot, leader)
     local m = S.watch(leader, target)
-    return act(bot, st, target, S.aim(bot, st, m, target:getID(), 'melee', direction, r, 1.2, math.max(0.4, reach - r), r, S.MELEE_GAP))
-end
-
--- the others on this monster that stand back and were there before it: { x, z } of each
-local function before(bot, leader, target)
-    local kept = S.now(leader)
-    local list = kept.back[target:getID()]
-    if list == nil then
-        list = {}
-        kept.back[target:getID()] = list
-        for _, member in ipairs(A.all(leader)) do
-            if
-                member:isAlive() and
-                member:getZoneID() == target:getZoneID() and
-                member:isEngaged() and
-                member:getTarget() ~= nil and
-                member:getTarget():getID() == target:getID() and
-                A.call(member, 'to') == nil and
-                A.call(member, 'layout') == nil and
-                partyPlay ~= nil and
-                partyPlay.stayBack(member)
-            then
-                list[#list + 1] = { id = member:getID(), pos = member:getPos() }
-            end
-        end
+    if S.of(bot, leader, false, target) == 'tank' or (away == nil and (direction == nil or direction == 'any')) then
+        st.stand, m.places[bot:getID()] = nil, nil
+        return act(bot, st, m, target, nil)
+    elseif away ~= nil then
+        return S.back(bot, st, leader, target, away, nil)
     end
 
-    local out = {}
-    for _, one in ipairs(list) do
-        if one.id == bot:getID() then
+    -- two rows: next to it, and the furthest its swings still reach
+    local reach = bot:getMeleeRange(target)
+    local second = reach - 0.3
+    local first = math.max(1.8, math.min(target:getHitboxSize() + 0.8, second - S.GAP))
+    return act(bot, st, m, target, S.aim(bot, st, leader, m, target:getID(), 'melee', direction, { first, second }, first - 1.2, reach - 0.1, S.GAP, false))
+end
+
+-- "any": has this member too little room where it stands? The others on this monster that stand back and come before it in the order
+-- count: the first stays, a later one steps aside. With spacing 0 the other way round: it stands too far from all of them
+local function crowdedNow(bot, leader, target, m, gap, s)
+    local least, first = nil, nil
+    local me = bot:getPos()
+    for _, member in ipairs(A.all(leader)) do
+        local id = member:getID()
+        if id == bot:getID() then
             break
-        end
-
-        local st = xi.bots.state(one.id)
-        out[#out + 1] = st ~= nil and st.spaced or one.pos
-    end
-
-    return out
-end
-
--- "any": it stands as it stands, as long as the others have their room (the first in the order stays, a later one steps aside on
--- its own distance). -> 'stay', a point, or nil (as usual)
-S.spread = function(bot, st, leader, target, r, low, high, gap)
-    local m, me, now = S.watch(leader, target), bot:getPos(), GetSystemTime()
-    local d = apart(me, m.pos)
-    local far = d < r - low or d > r + high
-    local goal = st.spaced
-    if far or now - m.movedAt < S.REST then
-        st.spaced, st.crowdAt = nil, nil
-        return nil
-    elseif goal ~= nil and apart(me, goal) > S.NEAR.back and now - goal.since < 8 then
-        return goal
-    end
-
-    local others, least = before(bot, leader, target), nil
-    for _, other in ipairs(others) do
-        least = math.min(least or math.huge, apart(me, other))
-    end
-
-    local right = least == nil or (gap > 0 and least >= gap * S.CROWDED) or (gap == 0 and apart(me, others[1]) <= S.GATHERED)
-    if right then
-        st.crowdAt = nil
-        return nil
-    end
-
-    st.crowdAt = st.crowdAt or now
-    if now - st.crowdAt < S.REST or now < (st.crowdNext or 0) then
-        return nil
-    end
-
-    local mine = math.atan2(me.z - m.pos.z, me.x - m.pos.x)
-    if gap == 0 then
-        mine = math.atan2(others[1].z - m.pos.z, others[1].x - m.pos.x)
-    end
-
-    local step = 2 * math.asin(math.min(1, math.max(gap, 1.2) / (2 * d)))
-    local tried = 0
-    for k = gap == 0 and 0 or 1, 12 do
-        for _, sign in ipairs({ 1, -1 }) do
-            local spot, free = spotAt(m, mine + sign * k * step, d, m.pos.y), true
-            for _, other in ipairs(others) do
-                free = free and apart(spot, other) >= math.max(gap, 1) * 0.95
-            end
-
-            if free and tried < S.PROBES then
-                tried = tried + 1
-                local ground = S.room(bot, m, spot)
-                if ground ~= nil then
-                    st.spaced, st.crowdAt = { x = ground.x, y = ground.y, z = ground.z, since = now }, nil
-                    return st.spaced
-                end
-            end
+        elseif
+            member:isAlive() and
+            member:getZoneID() == bot:getZoneID() and
+            member:getTarget() ~= nil and
+            member:getTarget():getID() == target:getID() and
+            A.call(member, 'to') == nil and
+            A.call(member, 'layout') == nil and
+            partyPlay ~= nil and
+            partyPlay.stayBack(member)
+        then
+            local place = m.places[id]
+            local at = (place ~= nil and GetSystemTime() - place.at <= S.CLAIM) and place or member:getPos()
+            first = first or at
+            least = math.min(least or math.huge, apart(me, at))
         end
     end
 
-    st.crowdNext = now + S.NO_ROOM
-    return nil
+    s.anchor = first
+    if least == nil then
+        return false
+    elseif gap < S.GAP then
+        return least > S.TOGETHER
+    end
+
+    return least < gap * S.CROWDED
 end
 
--- one that stands back: r its yalms from the middle of the monster (its Range, or what its job keeps now: bots.lua casterTurn). camp: it holds a camp, whose place
--- wins over a direction. -> true: placed; false: as usual
+-- how far its spells or its shots go, in yalms from the middle of the monster (gambits_reach.h SquadSpellRange; a shot: 25)
+local function reachOf(bot, st, leader, target)
+    local now = GetSystemTime()
+    if st.reach == nil or now >= st.reach.till then
+        local attack = type(A.attackNow) == 'function' and A.attackNow(bot, leader) or nil
+        st.reach = { till = now + 5, shoots = attack ~= nil and attack.mode == 'ranged' }
+    end
+
+    return st.reach.shoots and S.SHOT or S.SPELL + target:getHitboxSize()
+end
+
+-- one that stands back: r its yalms from the middle of the monster (its Range, or what its job keeps now: bots.lua casterTurn). camp: it
+-- holds a camp, whose place wins over a direction. -> true: placed; false: as usual (the monster is on it, or it casts)
 S.back = function(bot, st, leader, target, r, camp)
     if onIt(bot, target) or xi.bots.isCasting(bot) then
-        return false -- (it stands and casts: bots.lua casterTurn)
+        return false
     end
 
+    local m, me, id = S.watch(leader, target), bot:getPos(), bot:getID()
+    local d = apart(me, m.pos)
     local tolerance = xi.bots.CASTER.tolerance
-    local low, away = tolerance, S.away(bot, leader)
-    away = away ~= nil and away + math.max(0, target:getHitboxSize() - 1) or nil
-    if away ~= nil and away >= r then
-        r, low = away, 0.5
-        -- "stand back" never wins over reaching the member a healer must cure: it steps in as far as it needs, and back after
-        local need = A.marks.cureNeed(bot, target, bot:getPos())
+    local edge, away = math.max(0, target:getHitboxSize() - 1), S.away(bot, leader)
+    local low, high, cap = r - tolerance, r + tolerance, r + tolerance
+    if away ~= nil and away + edge >= r then
+        -- "stand back <n>": at least that far, and further is right too. It never wins over reaching the member a healer must cure: it
+        -- steps in as far as it needs, and goes back after
+        r = away + edge
+        low, high, cap = r - 0.5, r + tolerance, r + tolerance
+        local need = A.marks.cureNeed(bot, target, me)
         if need ~= nil then
-            local me = bot:getPos()
-            local d = apart(me, need)
-            local k = (A.marks.CURE - 2) / d
-            return act(bot, st, target, { x = need.x + (me.x - need.x) * k, y = me.y, z = need.z + (me.z - need.z) * k })
+            local k = (A.marks.CURE - 2) / apart(me, need)
+            m.places[id] = nil
+            walk(bot, st, { x = need.x + (me.x - need.x) * k, y = me.y, z = need.z + (me.z - need.z) * k }, false)
+            return true
         end
+    else
+        -- (never so far that its spells or shots do not reach, however the monster drifts)
+        local reach = reachOf(bot, st, leader, target)
+        r = math.min(r, reach - 1.5)
+        low, high, cap = r - tolerance, math.min(r + tolerance, reach - 0.5), reach - 0.5
     end
 
     local direction = camp == nil and S.position(bot, leader, 'back') or 'any'
-    local gap = S.spacing(bot, leader)
-    if S.of(bot, leader, true, target) == 'tank' then
+    local none = st.noRoom
+    if
+        S.of(bot, leader, true, target) == 'tank' or
+        (none ~= nil and none.mob == target:getID() and none.direction == direction and GetSystemTime() < none.till)
+    then
         direction = 'any'
     end
 
-    if S.CENTRE[direction] ~= nil then
-        st.spaced = nil
-        local m = S.watch(leader, target)
-        local aim = S.aim(bot, st, m, target:getID(), 'back', direction, r, low, tolerance, math.min(r, 6), gap)
-        if aim ~= nil then
-            return act(bot, st, target, aim)
-        end
-    else
-        st.stand = nil
-    end
-
-    local aim = S.spread(bot, st, leader, target, r, low, tolerance, gap)
-    if aim == nil and away == r then
-        -- ("stand back": at least that far, straight away from the monster)
-        local m, me = S.watch(leader, target), bot:getPos()
-        if apart(me, m.pos) < r - low then
-            local spot = spotAt(m, math.atan2(me.z - m.pos.z, me.x - m.pos.x), r, me.y)
-            aim = A.marks.snap(bot:getZone(), spot) or spot
+    local gap = S.spacing(bot, leader)
+    local rows = { r }
+    for _, step in ipairs({ math.max(gap, S.GAP), -3, -6 }) do
+        local yalms = r + step
+        if yalms >= math.max(6, away ~= nil and low or 0) and yalms <= cap then
+            rows[#rows + 1] = yalms
         end
     end
 
-    return act(bot, st, target, aim)
+    local s = st.stand
+    local crowded = direction == 'any' and s ~= nil and s.direction == 'any' and crowdedNow(bot, leader, target, m, gap, s)
+    local aim, onWay = S.aim(bot, st, leader, m, target:getID(), 'back', direction, rows, low, high, gap, crowded)
+    if aim ~= nil then
+        return act(bot, st, m, target, aim, onWay)
+    elseif d >= low and d <= high then
+        return stay(bot, st, target)
+    end
+
+    -- no place of its own now (the monster is led about, or there is no room): its distance, on the side it is on
+    local angle = math.atan2(me.z - m.pos.z, me.x - m.pos.x)
+    local spot = spotAt(m, angle, d < low and math.min(low + 1, r) or r, me.y)
+    if GetSystemTime() >= (st.noWay or 0) and not walk(bot, st, groundAt(bot, spot) or spot, false) then
+        st.noWay = GetSystemTime() + S.NO_ROOM / 2
+        bot:lookAt(m.pos)
+    end
+
+    return true
 end
 
 A.stand = S

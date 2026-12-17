@@ -1621,7 +1621,7 @@ M.stackAnchor = function(bot, leader)
     -- (2026-12-17) with plans the player himself while he tanks
     local stand = rawget(xi.alliance, 'stand')
     if stand ~= nil and xi.bots.planned(bot, leader) and stand.byPlayer(leader) then
-        tank = leader
+        tank = leader -- (between fights; in one: alliance_stand.lua S.gather)
     end
 
     local first, melee = nil, nil
@@ -2827,13 +2827,20 @@ M.CALLS.away = function(controller, members, args, who)
     end
 
     set(controller, go, 'away', n)
+    -- (2026-12-17, review) it wins over a mark for as long as it lasts; a mark wins over a Position only. Said when it moves somebody
+    local offMark = false
+    for _, member in ipairs(go) do
+        offMark = offMark or xi.alliance.call(member, 'to') ~= nil
+    end
+
+    local marked = offMark and ', off their marks until this ends' or ''
     if #go < #members then
         clear(controller, { tank }, { 'away' })
 
-        return string.format('in fights, at least %d yalms from the monster (%s keeps it)', n, tank:getName())
+        return string.format('in fights, at least %d yalms from the monster%s (%s keeps it)', n, marked, tank:getName())
     end
 
-    return string.format('in fights, at least %d yalms from the monster', n)
+    return string.format('in fights, at least %d yalms from the monster%s', n, marked)
 end
 
 M.CALLS.side = function(controller, members, args, who)
