@@ -344,6 +344,7 @@ CCharStatusPacket::CCharStatusPacket(CCharEntity* PChar)
         flags3.MentorFlag      = marks.mentor;
         flags3.LfgMasterFlag   = marks.recruit;
         flags0.AwayFlag = marks.away; // (2026-12-01) Randomized with permadeath: its own shield
+        flags0.LinkDeadFlag = marks.linkDead; // (2026-12-15) Era: its own shield
         if (marks.mode != 0)
         {
             flags3.NewCharacterFlag = false;

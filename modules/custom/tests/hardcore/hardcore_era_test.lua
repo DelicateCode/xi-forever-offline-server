@@ -1,5 +1,5 @@
 -- (2026-12-14, Era mode step P1) an Era character ([HC]Mode 6, "Era rules (self-reported)"): 1x rates in every world,
--- level cap 75, no Trust magic, no milestone rewards, no shield for the hcicons add-on. Stand-ins only: nothing here
+-- level cap 75, no Trust magic, no milestone rewards, its shield for the hcicons add-on. Stand-ins only: nothing here
 -- was run in the game. Run from a folder holding hardcore.lua and the harness (see run.sh):  luajit hardcore_era_test.lua
 dofile('hardcore_harness.lua')
 bit = bit or require('bit')
@@ -24,9 +24,10 @@ xi.player.onGameIn(era, true, false)
 runTimers()
 check(H.mode(era) == 6 and not kicked[1], 'a waiting character becomes Era at its first log in, in an Era session')
 local said = table.concat(era.msgs, '\n')
-check(said:find('Era rules (self-reported)', 1, true) and not said:lower():find('verified', 1, true) and not said:find('title', 1, true),
-    'it is told "Era rules (self-reported)", never "verified", and gets no title')
-check(era:getTitle() == 0 and #sent == 0, 'no title and nothing in the delivery box')
+check(said:find('Era rules (self-reported)', 1, true) and not said:lower():find('verified', 1, true) and
+    said:find('Keeper of the Bygone Age', 1, true),
+    'it is told "Era rules (self-reported)", never "verified", and its title (2026-12-15)')
+check(era:getTitle() == 1082 and #sent == 0, 'the Era title on and nothing in the delivery box')
 check(H.rateFor(era, 'map.EXP_RATE') == 1 and H.rateFor(era, 'main.HOMEPOINT_TELEPORT') == nil and not H.noFastTravel(era),
     'its own 1x rates; Home Points follow the world')
 xi.settings.main.GIL_RATE = 5
@@ -61,7 +62,8 @@ check(era.vars['[HC]Deaths'] == 1 and (era.vars['[HC]Dead'] or 0) == 0 and (era.
 local looker = newPlayer(4, 'Looker')
 function looker:getZone() return { getPlayers = function() return { era, looker } end } end
 xi.module.commands.hcicons.onTrigger(looker)
-check(looker.msgs[#looker.msgs] == '[HC-ICONS] !', 'the hcicons add-on is told of no shield for an Era character')
+check(looker.msgs[#looker.msgs] == '[HC-ICONS] !Eraline=6', 'the hcicons add-on is told of the Era shield')
+check(H.TITLES[H.ERA] == 1082 and H.TITLE_NAMES[H.ERA] == 'Keeper of the Bygone Age', 'Era has its own title')
 era.msgs = {}
 xi.module.commands.hardcore.onTrigger(era, '', nil)
 check(era.msgs[1]:find('Era rules (self-reported) for', 1, true) ~= nil, '!hardcore names the mode by its label')
