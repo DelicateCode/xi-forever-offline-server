@@ -728,12 +728,19 @@ H.levelRange = levelRange
 -- most) by a party of LINK_SIZE+ whose members all stand at LINK_HP+ HP, a healer with LINK_MP+ MP, when the monster
 -- that would come along is one it would pull anyway (fits). Two or more links, adds from elsewhere, no way: never.
 H.LINK_CHANCE, H.LINK_EVERY, H.LINK_SIZE, H.LINK_HP, H.LINK_MP = 0.15, 600, 5, 85, 60
+-- (2026-12-16, the 18:09 session: parties gave a camp up 480 times because every pull there would link - Yagudo,
+-- sheep, bats, goblins - and moved camp every 7 minutes, 61% of camps after 2 pulls or fewer. Meli: "Yes, go ahead"
+-- to "a full, healthy party pulls a monster that brings one more of the same kind, if that one is its level or
+-- lower") a link at or under the party's highest level: taken every time, once per LINK_EVERY_EASY s at most (the
+-- party fights two, rests, pulls again), as the era's parties did; a stronger link: the old chance above.
+H.LINK_EVERY_EASY = 120
+H.NEW_CAMP_WAIT, H.RISKY_WATCH = 300, 300
 function H.takesChance(bot, h, party, link, t, fits)
-    if #party < H.LINK_SIZE or t - (h.chanceAt or -1e9) < H.LINK_EVERY or not fits(link) then
+    if #party < H.LINK_SIZE or not fits(link) then
         return false
     end
 
-    local healer = false
+    local healer, high = false, 0
     for _, m in ipairs(party) do
         if not m:isAlive() or m:getHPP() < H.LINK_HP then
             return false
@@ -742,9 +749,19 @@ function H.takesChance(bot, h, party, link, t, fits)
         if HEAL_JOBS[jobOf(m)] and m:getMPP() >= H.LINK_MP then
             healer = true
         end
+
+        high = math.max(high, m:getMainLvl() or 0)
     end
 
-    if not healer or math.random() >= H.LINK_CHANCE then
+    local okL, ll = pcall(function()
+        return link:getMainLvl()
+    end)
+    local easy = okL and type(ll) == 'number' and ll <= high
+    if not healer or t - (h.chanceAt or -1e9) < (easy and H.LINK_EVERY_EASY or H.LINK_EVERY) then
+        return false
+    end
+
+    if not easy and math.random() >= H.LINK_CHANCE then
         return false
     end
 
@@ -4678,16 +4695,33 @@ function H.think(bot, st)
     -- (2026-12-06) a party that pulled here in the last 4 minutes waits for its monsters to come back (they respawn
     -- where they were) instead of walking off through other monsters to a camp it knows nothing about. Not when every
     -- monster here would link or bring adds: that camp is no good.
-    local waits = #party > 1 and (h.risky or 0) == 0 and h.campOf == h.camp and t - (h.campPullAt or -1e9) < H.campWait(h, party, probe, lvl, t)
+    -- (2026-12-16, the 18:09 session: 393 times a party left a camp it had just come to, "nothing to pull here",
+    -- without a kill there) a camp the party has not pulled at yet: it waits too, from when it first found nothing
+    -- there, for the monsters around it that are down to come back, NEW_CAMP_WAIT s at most (none down: it moves on)
+    if h.arrivedOf ~= h.camp then
+        h.arrivedOf, h.arrivedAt = h.camp, t
+    end
+
+    local waits = false
+    if #party > 1 and (h.risky or 0) == 0 then
+        if h.campOf == h.camp then
+            waits = t - (h.campPullAt or -1e9) < H.campWait(h, party, probe, lvl, t)
+        else
+            waits = h.camp ~= nil and t - (h.arrivedAt or t) < math.min(H.NEW_CAMP_WAIT, H.campWait(h, party, probe, lvl, t))
+        end
+    end
     -- (2026-12-06: "a lot of monsters in this game chains and links. That is normal stuff") monsters that would
-    -- link or bring adds right now roam: a party watches its camp up to 2 minutes for one to come clear (each is looked
-    -- at again after RISKY_KEEP s) before it gives the camp up
-    local watches = #party > 1 and (h.risky or 0) > 0 and h.riskyOf == h.camp and t - (h.riskySince or t) < 120
+    -- link or bring adds right now roam: a party watches its camp up to RISKY_WATCH s for one to come clear (each is
+    -- looked at again after RISKY_KEEP s) before it gives the camp up (2026-12-16: was 2 minutes, see LINK_EVERY_EASY)
+    local watches = #party > 1 and (h.risky or 0) > 0 and h.riskyOf == h.camp and t - (h.riskySince or t) < H.RISKY_WATCH
     if h.empty >= 6 and (waits or watches) then
         h.empty = 3 -- (keeps looking at the wider reach)
         if not h.waitSaid then
             h.waitSaid = true
-            if waits then
+            if waits and h.campOf ~= h.camp then
+                print(string.format("[bots] %s's party waits at its new camp for the monsters to come back (no pull here yet; %s)",
+                    bot:getName(), h.respawnWhy or 'its monsters respawn here'))
+            elseif waits then
                 print(string.format("[bots] %s's party waits at its camp for the monsters to come back (last pull %d s ago; %s)",
                     bot:getName(), t - h.campPullAt, h.respawnWhy or 'its monsters respawn here'))
             else
