@@ -1457,7 +1457,7 @@ constexpr uint16 AbilityProvoke = 35;
 
 auto knowsProvoke(const CTrustEntity* PTrust) -> bool
 {
-    auto* PAbility = ability::GetAbility(AbilityProvoke);
+    auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(AbilityProvoke));
     if (PAbility == nullptr)
     {
         return false;
@@ -1520,7 +1520,7 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
         {
             if (useProvoke)
             {
-                auto* PProvoke = ability::GetAbility(AbilityProvoke);
+                auto* PProvoke = ability::GetAbility(static_cast<xi::JobAbility>(AbilityProvoke));
                 if (PProvoke != nullptr && away <= PProvoke->getRange() - 1.0f && Ability(EntityId(PMob), AbilityProvoke))
                 {
                     PTrust->PAI->PathFind->Clear();
@@ -2014,7 +2014,7 @@ auto CTrustController::Ability(const EntityId target, uint16 abilityid) -> bool
     TracyZoneScoped;
 
     // (XI: Forever Offline, squad audit N5) the ability-id recast, and for a squad mate a player's shared recast and charges
-    auto* PAbility = ability::GetAbility(abilityid);
+    auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityid));
     if (PAbility != nullptr ? POwner->IsAbilityOnRecast(PAbility) : POwner->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(abilityid), 0s))
     {
         return false;

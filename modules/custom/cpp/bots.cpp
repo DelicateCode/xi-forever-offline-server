@@ -2386,7 +2386,7 @@ class BotsModule : public CPPModule
         // (2026-12-12) does this ability only go on an enemy (BotAbility then needs the bot to fight one)?
         ::lua.set_function("BotAbilityNeedsEnemy", [](uint32 abilityId) -> bool
                            {
-                               const CAbility* PAbility = ability::GetAbility(static_cast<uint16>(abilityId));
+                               const CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId));
                                if (PAbility == nullptr)
                                {
                                    return false;
@@ -2402,7 +2402,7 @@ class BotsModule : public CPPModule
                                // at its battle target by itself); a bot sent them at itself and the server refused, so WAR bots
                                // never provoked (2026-11-18). An enemy-only ability goes to the monster it is fighting.
                                CBaseEntity* PTarget = targetOf(target);
-                               if (CAbility* PAbility = ability::GetAbility(static_cast<uint16>(abilityId)))
+                               if (CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId)))
                                {
                                    const uint16 valid = static_cast<uint16>(PAbility->getValidTarget());
                                    if ((valid & static_cast<uint16>(xi::TargetType::Enemy)) && !(valid & static_cast<uint16>(xi::TargetType::Self)) && (!PTarget || PTarget->objtype != TYPE_MOB))

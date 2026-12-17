@@ -169,7 +169,7 @@ public:
 
     auto Ability(const EntityId target, const uint16 abilityid) -> bool override
     {
-        CAbility*   PAbility = ability::GetAbility(abilityid);
+        CAbility*   PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityid));
         const char* why      = [&]() -> const char*
         {
             if (PAbility == nullptr)
@@ -437,7 +437,7 @@ public:
 
     auto HasAbilityRecast(const uint16 abilityId) const -> bool override
     {
-        CAbility* PAbility = ability::GetAbility(abilityId);
+        CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId));
         return PAbility != nullptr && IsAbilityOnRecast(PAbility);
     }
 

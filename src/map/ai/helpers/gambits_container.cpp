@@ -370,8 +370,8 @@ auto SquadRollRadius(const CBattleEntity* PCaster, const CAbility* PAbility) -> 
         return radius;
     }
 
-    const auto* PRoll    = ability::GetAbility(ABILITY_PHANTOM_ROLL);
-    const auto* PDoubleUp = ability::GetAbility(ABILITY_DOUBLE_UP);
+    const auto* PRoll    = ability::GetAbility(xi::JobAbility::PhantomRoll);
+    const auto* PDoubleUp = ability::GetAbility(xi::JobAbility::DoubleUp);
     const auto  recast   = PAbility->getRecastId();
     if ((PRoll != nullptr && recast == PRoll->getRecastId()) || (PDoubleUp != nullptr && recast == PDoubleUp->getRecastId()))
     {
@@ -418,7 +418,7 @@ auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gam
             return std::nullopt;
         }
 
-        const auto* PAbility = ability::GetAbility(first->select_arg);
+        const auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(first->select_arg));
         return PAbility != nullptr ? reach::FromAbilityData(static_cast<uint16_t>(PAbility->getValidTarget()), SquadRollRadius(POwner, PAbility)) : std::nullopt;
     }
 
@@ -653,7 +653,7 @@ auto CGambitsContainer::NoteDetail(const Gambit_t& gambit) -> note::Detail
             return note::Detail::Recast;
         }
 
-        const bool sata = abilityId == ABILITY_SNEAK_ATTACK || abilityId == ABILITY_TRICK_ATTACK;
+        const bool sata = abilityId == std::to_underlying(xi::JobAbility::SneakAttack) || abilityId == std::to_underlying(xi::JobAbility::TrickAttack);
         return sata && POwner->GetLocalVar("SQUAD_SATA_MANAGED") != 0 ? note::Detail::Prepare : note::Detail::None;
     }
 
@@ -1189,11 +1189,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             if (!ruleSpell.has_value() && !gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::JA &&
                 gambit.actions.front().select == G_SELECT::SPECIFIC)
             {
-                if (const auto* PRuleAbility = ability::GetAbility(static_cast<uint16>(gambit.actions.front().select_arg));
+                if (const auto* PRuleAbility = ability::GetAbility(static_cast<xi::JobAbility>(gambit.actions.front().select_arg));
                     PRuleAbility != nullptr)
                 {
                     abilityRule  = true;
-                    sleepingOkay = PRuleAbility->getID() == ABILITY_PROVOKE || PRuleAbility->getID() == ABILITY_ANIMATED_FLOURISH;
+                    sleepingOkay = PRuleAbility->getID() == xi::JobAbility::Provoke || PRuleAbility->getID() == xi::JobAbility::AnimatedFlourish;
                     if (PRuleAbility->getRange() > 0.0f)
                     {
                         reachYalms = PRuleAbility->getRange() + POwner->modelHitboxSize + 1.0f;
@@ -1446,7 +1446,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 // Basic validation: SPECIFIC must exist
                 if (action.select == G_SELECT::SPECIFIC)
                 {
-                    if (ability::GetAbility(action.select_arg) == nullptr)
+                    if (ability::GetAbility(static_cast<xi::JobAbility>(action.select_arg)) == nullptr)
                     {
                         canExecute[i] = false;
                     }
@@ -1456,7 +1456,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 // ability that can go on an enemy (Provoke, Steal ...): there is no fight to use it in
                 if (supportOnlyIn && !wakeOnly)
                 {
-                    const auto* PSupportAbility = ability::GetAbility(action.select_arg);
+                    const auto* PSupportAbility = ability::GetAbility(static_cast<xi::JobAbility>(action.select_arg));
                     if (PSupportAbility == nullptr || (PSupportAbility->getValidTarget() & xi::TargetType::Enemy) != xi::TargetType::None)
                     {
                         canExecute[i] = false;
@@ -1744,7 +1744,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else if (action.reaction == G_REACTION::JA)
             {
-                auto* PAbility = ability::GetAbility(action.select_arg);
+                auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(action.select_arg));
                 if (PAbility == nullptr)
                 {
                     // If SPECIFIC was validated earlier this shouldn't happen; skip this action.
@@ -1758,19 +1758,19 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     auto currentTP = POwner->health.tp;
 
                     // clang-format off
-                        ABILITY wlist[5] =
+                        xi::JobAbility wlist[5] =
                         {
-                            ABILITY_CURING_WALTZ_V,
-                            ABILITY_CURING_WALTZ_IV,
-                            ABILITY_CURING_WALTZ_III,
-                            ABILITY_CURING_WALTZ_II,
-                            ABILITY_CURING_WALTZ,
+                            xi::JobAbility::CuringWaltzV,
+                            xi::JobAbility::CuringWaltzIv,
+                            xi::JobAbility::CuringWaltzIii,
+                            xi::JobAbility::CuringWaltzIi,
+                            xi::JobAbility::CuringWaltz,
                         };
                     // clang-format on
 
                     for (const auto& waltzId : wlist)
                     {
-                        auto* PWaltzAbility = ability::GetAbility(waltzId);
+                        auto* PWaltzAbility = ability::GetAbility(static_cast<xi::JobAbility>(waltzId));
                         if (PWaltzAbility == nullptr)
                         {
                             continue;
@@ -1783,19 +1783,19 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         {
                             switch (PWaltzAbility->getID())
                             {
-                                case ABILITY_CURING_WALTZ_V:
+                                case xi::JobAbility::CuringWaltzV:
                                     tpCost = 800;
                                     break;
-                                case ABILITY_CURING_WALTZ_IV:
+                                case xi::JobAbility::CuringWaltzIv:
                                     tpCost = 650;
                                     break;
-                                case ABILITY_CURING_WALTZ_III:
+                                case xi::JobAbility::CuringWaltzIii:
                                     tpCost = 500;
                                     break;
-                                case ABILITY_CURING_WALTZ_II:
+                                case xi::JobAbility::CuringWaltzIi:
                                     tpCost = 350;
                                     break;
-                                case ABILITY_CURING_WALTZ:
+                                case xi::JobAbility::CuringWaltz:
                                     tpCost = 200;
                                     break;
                                 default:
@@ -1805,7 +1805,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                             if (tpCost != 0 && currentTP >= tpCost)
                             {
                                 PAbility = PWaltzAbility;
-                                executedAnyAction = controller->Ability(target->entityId(), PAbility->getID()) || executedAnyAction;
+                                executedAnyAction = controller->Ability(target->entityId(), std::to_underlying(PAbility->getID())) || executedAnyAction;
                             }
                         }
                     }
@@ -1842,14 +1842,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     // (squad.lua sets SQUAD_SATA_MANAGED). The rule decides WHEN; the squad moves the thief into place
                     // (squadThiefTick -> SQUAD_FLANK) and says when the position is right (SQUAD_SATA_READY = the ability).
                     // Until then the ability is only requested, not used (not executed: no retry timer).
-                    const auto abilityId = PAbility->getID();
+                    const auto abilityId = std::to_underlying(PAbility->getID());
                     // (2026-11-23, gambits_sata.h) paired with the weapon skill (the rule needs TP): neither asked for nor
                     // used while that weapon skill could not go now - a closer waiting for a window, an opener waiting
                     // for a partner, a higher TP threshold, out of range. A request already made is withdrawn (no back-off),
                     // so the thief stops moving for it and the weapon skill hold ends as before.
                     // Below 1000 TP no weapon skill is possible at all, so a rule that asks for less TP (TP >= 500) keeps
                     // using its ability on its own there, as before.
-                    const bool paired = (abilityId == ABILITY_SNEAK_ATTACK || abilityId == ABILITY_TRICK_ATTACK) && POwner->health.tp >= 1000 &&
+                    const bool paired = (abilityId == std::to_underlying(xi::JobAbility::SneakAttack) || abilityId == std::to_underlying(xi::JobAbility::TrickAttack)) && POwner->health.tp >= 1000 &&
                                         POwner->GetLocalVar("SQUAD_SATA_WSHOLD") != 0 && POwner->GetLocalVar("SQUAD_SATA_MANAGED") != 0;
                     // (option B) a closer facing an opening it closes: asked for from the moment the opening lands, used only
                     // when it ends about as the window opens or later and the close still lands with the safety margin;
@@ -1861,7 +1861,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         const auto opening = CloserOpening(POwner->GetBattleTarget());
                         if (opening.has_value())
                         {
-                            const auto step = sata::CloserSaStep(opening->first, opening->second, timer::count_milliseconds(PAbility->getAnimationTime()));
+                            const auto step = sata::CloserSaStep(opening->first, opening->second, timer::count_milliseconds(battleutils::GetAnimationLock(PAbility->getActionType(), std::to_underlying(PAbility->getAnimationID())).value_or(0ms)));
                             allowed = POwner->GetLocalVar("SQUAD_SATA_READY") == abilityId ? step == sata::CloseSa::Use : step != sata::CloseSa::TooLate;
                             closerOpeningStart = SataOpeningStart(POwner->GetBattleTarget());
                         }
@@ -1882,7 +1882,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         continue;
                     }
 
-                    if ((abilityId == ABILITY_SNEAK_ATTACK || abilityId == ABILITY_TRICK_ATTACK) && POwner->GetLocalVar("SQUAD_SATA_MANAGED") != 0 &&
+                    if ((abilityId == std::to_underlying(xi::JobAbility::SneakAttack) || abilityId == std::to_underlying(xi::JobAbility::TrickAttack)) && POwner->GetLocalVar("SQUAD_SATA_MANAGED") != 0 &&
                         POwner->GetLocalVar("SQUAD_SATA_READY") != abilityId)
                     {
                         // (on recast: nothing to prepare - no request, so the thief does not move for it. Trust recasts are
@@ -1909,7 +1909,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
                     if (target != nullptr)
                     {
-                        const bool used   = controller->Ability(target->entityId(), PAbility->getID());
+                        const bool used   = controller->Ability(target->entityId(), std::to_underlying(PAbility->getID()));
                         executedAnyAction = used || executedAnyAction;
                         if (used && paired)
                         {
@@ -1936,7 +1936,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         {
                             if (PartyHasHealer())
                             {
-                                if (auto* PSambaAbility = ability::GetAbility(ABILITY_HASTE_SAMBA))
+                                if (auto* PSambaAbility = ability::GetAbility(xi::JobAbility::HasteSamba))
                                 {
                                     PAbility = PSambaAbility;
                                     tpCost   = 350;
@@ -1944,7 +1944,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                             }
                             else
                             {
-                                if (auto* PSambaAbility = ability::GetAbility(ABILITY_DRAIN_SAMBA_III))
+                                if (auto* PSambaAbility = ability::GetAbility(xi::JobAbility::DrainSambaIii))
                                 {
                                     PAbility = PSambaAbility;
                                     tpCost   = 400;
@@ -1955,7 +1955,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         {
                             if (PartyHasHealer())
                             {
-                                if (auto* PSambaAbility = ability::GetAbility(ABILITY_HASTE_SAMBA))
+                                if (auto* PSambaAbility = ability::GetAbility(xi::JobAbility::HasteSamba))
                                 {
                                     PAbility = PSambaAbility;
                                     tpCost   = 350;
@@ -1963,7 +1963,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                             }
                             else
                             {
-                                if (auto* PSambaAbility = ability::GetAbility(ABILITY_DRAIN_SAMBA_II))
+                                if (auto* PSambaAbility = ability::GetAbility(xi::JobAbility::DrainSambaIi))
                                 {
                                     PAbility = PSambaAbility;
                                     tpCost   = 250;
@@ -1972,7 +1972,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         }
                         else if (mLevel < 45 && mLevel > 35)
                         {
-                            if (auto* PSambaAbility = ability::GetAbility(ABILITY_DRAIN_SAMBA_II))
+                            if (auto* PSambaAbility = ability::GetAbility(xi::JobAbility::DrainSambaIi))
                             {
                                 PAbility = PSambaAbility;
                                 tpCost   = 250;
@@ -1980,7 +1980,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         }
                         else
                         {
-                            if (auto* PSambaAbility = ability::GetAbility(ABILITY_DRAIN_SAMBA))
+                            if (auto* PSambaAbility = ability::GetAbility(xi::JobAbility::DrainSamba))
                             {
                                 PAbility = PSambaAbility;
                                 tpCost   = 100;
@@ -1990,14 +1990,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
                     if (tpCost != 0 && (currentTP >= tpCost))
                     {
-                        executedAnyAction = controller->Ability(target->entityId(), PAbility->getID()) || executedAnyAction;
+                        executedAnyAction = controller->Ability(target->entityId(), std::to_underlying(PAbility->getID())) || executedAnyAction;
                     }
                 }
                 else if (action.select == G_SELECT::RUNE_DAY)
                 {
                     uint32 localVarElement = POwner->GetLocalVar("[Gambit]CastElement");
                     uint32 element         = std::to_underlying(battleutils::GetDayElement());
-                    auto   ability         = ABILITY_IGNIS;
+                    auto   ability         = xi::JobAbility::Ignis;
 
                     if (localVarElement > 0)
                     {
@@ -2007,34 +2007,34 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     switch (static_cast<xi::Element>(element))
                     {
                         case xi::Element::Fire:
-                            ability = ABILITY_UNDA;
+                            ability = xi::JobAbility::Unda;
                             break;
                         case xi::Element::Ice:
-                            ability = ABILITY_IGNIS;
+                            ability = xi::JobAbility::Ignis;
                             break;
                         case xi::Element::Wind:
-                            ability = ABILITY_GELUS;
+                            ability = xi::JobAbility::Gelus;
                             break;
                         case xi::Element::Earth:
-                            ability = ABILITY_FLABRA;
+                            ability = xi::JobAbility::Flabra;
                             break;
                         case xi::Element::Thunder:
-                            ability = ABILITY_TELLUS;
+                            ability = xi::JobAbility::Tellus;
                             break;
                         case xi::Element::Water:
-                            ability = ABILITY_SULPOR;
+                            ability = xi::JobAbility::Sulpor;
                             break;
                         case xi::Element::Light:
-                            ability = ABILITY_TENEBRAE;
+                            ability = xi::JobAbility::Tenebrae;
                             break;
                         case xi::Element::Dark:
-                            ability = ABILITY_LUX;
+                            ability = xi::JobAbility::Lux;
                             break;
                         default:
-                            ability = ABILITY_IGNIS;
+                            ability = xi::JobAbility::Ignis;
                             break;
                     }
-                    executedAnyAction = controller->Ability(target->entityId(), ability) || executedAnyAction;
+                    executedAnyAction = controller->Ability(target->entityId(), std::to_underlying(ability)) || executedAnyAction;
                 }
             }
             else if (action.reaction == G_REACTION::PACT)
@@ -2416,7 +2416,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // unknown id. (squad audit N5) It asks IsAbilityOnRecast, the check CTrustController::Ability uses: the
                 // ability's own recast for every trust and, for a squad mate, also a player's shared recast group and
                 // charges (one Phantom Roll puts every roll on cooldown; Quick Draw only with no charge left).
-                const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<ABILITY>(predicate.condition_arg)) : nullptr;
+                const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<xi::JobAbility>(predicate.condition_arg)) : nullptr;
                 predicateResults.push_back(PAbility != nullptr && POwner->PRecastContainer != nullptr &&
                                            m_Host->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
                 continue;
@@ -2426,7 +2426,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // XI: Forever Offline (2026-12-16) JA_ON_COOLDOWN turned round: the ability's recast (its own, or a player's shared
                 // group or charges for a squad mate) is not running. False for an unknown id. An ability the mate does not have is
                 // "ready" here: the rule's own action is still checked when it is used.
-                const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<ABILITY>(predicate.condition_arg)) : nullptr;
+                const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<xi::JobAbility>(predicate.condition_arg)) : nullptr;
                 predicateResults.push_back(PAbility != nullptr && POwner->PRecastContainer != nullptr &&
                                            !m_Host->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
                 continue;
@@ -4303,9 +4303,9 @@ auto CGambitsContainer::TpRuleReady(const timer::time_point tick) -> bool
         {
             continue;
         }
-        const auto id = static_cast<ABILITY>(action.select_arg);
-        if (ability::GetAbility(id) == nullptr || !ability::CanLearnAbility(POwner, id) ||
-            m_Host->HasAbilityRecast(id))
+        const auto id = static_cast<xi::JobAbility>(action.select_arg);
+        if (ability::GetAbility(id) == nullptr || !ability::CanLearnAbility(POwner, std::to_underlying(id)) ||
+            m_Host->HasAbilityRecast(std::to_underlying(id)))
         {
             continue;
         }
@@ -4919,10 +4919,10 @@ auto CGambitsContainer::HoldWeaponSkill(CBattleEntity* target) -> bool
         // exception: the thief already stands in position for its ability (READY) and the close still lands with the safety
         // margin even a whole rules pass later - then this one pass waits so the ability goes first. Once per opening.
         const uint32 readyAbility = POwner->GetLocalVar("SQUAD_SATA_READY");
-        auto*        PReady       = readyAbility != 0 ? ability::GetAbility(static_cast<uint16>(readyAbility)) : nullptr;
+        auto*        PReady       = readyAbility != 0 ? ability::GetAbility(static_cast<xi::JobAbility>(readyAbility)) : nullptr;
         const auto   opening      = CloserOpening(target);
         if (PReady != nullptr && opening.has_value() && m_sataHeldOpening != PSCEffect->GetStartTime() &&
-            sata::MayHoldOpenWindow(opening->first, opening->second, timer::count_milliseconds(PReady->getAnimationTime())))
+            sata::MayHoldOpenWindow(opening->first, opening->second, timer::count_milliseconds(battleutils::GetAnimationLock(PReady->getActionType(), std::to_underlying(PReady->getAnimationID())).value_or(0ms))))
         {
             m_sataHeldOpening = PSCEffect->GetStartTime();
             if (WeaponSkillsByRules())
@@ -4935,11 +4935,11 @@ auto CGambitsContainer::HoldWeaponSkill(CBattleEntity* target) -> bool
 
         // (2026-12-14, Discord Jaymz) weapon skills by rules: the rule asked for its ability for this opening, so the close waits
         // for it while there is time (gambits_sata.h RuleCloseWaits)
-        auto*       PAsked    = m_sataReqAbility != 0 ? ability::GetAbility(m_sataReqAbility) : nullptr;
+        auto*       PAsked    = m_sataReqAbility != 0 ? ability::GetAbility(static_cast<xi::JobAbility>(m_sataReqAbility)) : nullptr;
         const bool  requested = PAsked != nullptr && m_sataReqOpening == PSCEffect->GetStartTime() && POwner->GetLocalVar("SQUAD_SATA_REQ") == m_sataReqAbility;
         if (requested && opening.has_value() &&
             sata::RuleCloseWaits(WeaponSkillsByRules(), requested, POwner->GetLocalVar("SQUAD_SATA_BLOCK") > nowSeconds(), opening->first, opening->second,
-                                 timer::count_milliseconds(PAsked->getAnimationTime())))
+                                 timer::count_milliseconds(battleutils::GetAnimationLock(PAsked->getActionType(), std::to_underlying(PAsked->getAnimationID())).value_or(0ms))))
         {
             m_sataHeldPassAt = timer::now() + std::chrono::milliseconds(sata::RuleHoldPassMs);
             return true;
@@ -4955,18 +4955,18 @@ auto CGambitsContainer::HoldWeaponSkill(CBattleEntity* target) -> bool
         return now < until;
     }
 
-    auto ready = [&](ABILITY id)
+    auto ready = [&](xi::JobAbility id)
     {
         const auto* PAbility = ability::GetAbility(id);
         // (owner, 2026-12-07) weapon skills by rules: only an ability a rule could use now is waited for (a Trick Attack
         // rule that needs a tank in the party does not hold the weapon skill 8 s when there is none)
-        return PAbility != nullptr && ability::CanLearnAbility(POwner, id) &&
-               !m_Host->HasAbilityRecast(id) && (!WeaponSkillsByRules() || AbilityRuleHolds(static_cast<uint16>(id)));
+        return PAbility != nullptr && ability::CanLearnAbility(POwner, std::to_underlying(id)) &&
+               !m_Host->HasAbilityRecast(std::to_underlying(id)) && (!WeaponSkillsByRules() || AbilityRuleHolds(static_cast<uint16>(id)));
     };
 
     // (2026-11-23) only when the weapon skill would really go now: a closer still waiting for its window or its TP, or an
     // opener waiting for a partner, does not use up the hold (or ask for Sneak/Trick Attack) before its weapon skill is due
-    if ((ready(ABILITY_SNEAK_ATTACK) || ready(ABILITY_TRICK_ATTACK)) && WeaponSkillWouldFire())
+    if ((ready(xi::JobAbility::SneakAttack) || ready(xi::JobAbility::TrickAttack)) && WeaponSkillWouldFire())
     {
         POwner->SetLocalVar("SQUAD_WS_HOLD_UNTIL", now + 8);
         return true;
@@ -5017,20 +5017,20 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
     const auto start    = SataOpeningStart(target);
     const auto opening  = CloserOpening(target);
     const auto ability  = static_cast<uint16>(pending);
-    auto*      PAbility = ability::GetAbility(ability);
+    auto*      PAbility = ability::GetAbility(static_cast<xi::JobAbility>(ability));
     if (PAbility == nullptr || !opening.has_value() || !start.has_value())
     {
         return false; // (the opening is gone: the request is not used for anything else)
     }
 
     const bool authorized = *start == m_sataReqOpening && m_sataReqClean;
-    const bool eligible   = (ability == ABILITY_SNEAK_ATTACK || ability == ABILITY_TRICK_ATTACK) && POwner->GetLocalVar("SQUAD_SATA_MANAGED") != 0 &&
+    const bool eligible   = (ability == std::to_underlying(xi::JobAbility::SneakAttack) || ability == std::to_underlying(xi::JobAbility::TrickAttack)) && POwner->GetLocalVar("SQUAD_SATA_MANAGED") != 0 &&
                           POwner->GetLocalVar("SQUAD_SATA_WSHOLD") != 0 && POwner->health.tp >= 1000 && target->isAlive() &&
-                          POwner->GetLocalVar("SQUAD_SATA_TGT") == target->id && ability::CanLearnAbility(POwner, static_cast<ABILITY>(ability));
+                          POwner->GetLocalVar("SQUAD_SATA_TGT") == target->id && ability::CanLearnAbility(POwner, static_cast<uint16>(ability));
     const bool effectOn = POwner->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SneakAttack, xi::StatusEffect::TrickAttack });
     const bool onRecast = m_Host->HasAbilityRecast(ability);
     const bool locked   = busy || POwner->PAI->IsCurrentState<CInactiveState>();
-    const auto step     = sata::CloserSaStep(opening->first, opening->second, timer::count_milliseconds(PAbility->getAnimationTime()));
+    const auto step     = sata::CloserSaStep(opening->first, opening->second, timer::count_milliseconds(battleutils::GetAnimationLock(PAbility->getActionType(), std::to_underlying(PAbility->getAnimationID())).value_or(0ms)));
     if (!sata::UseWhenReady(authorized, POwner->GetLocalVar("SQUAD_SATA_READY") == pending, eligible, effectOn, onRecast, locked, m_sataFollowUp, step))
     {
         return false;
@@ -5092,24 +5092,24 @@ auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) 
 auto CGambitsContainer::TryStackSata(const timer::time_point tick) -> bool
 {
     auto* target = POwner->GetBattleTarget();
-    if (m_sataStackTried || target == nullptr || (m_sataUsedAbility != ABILITY_SNEAK_ATTACK && m_sataUsedAbility != ABILITY_TRICK_ATTACK))
+    if (m_sataStackTried || target == nullptr || (m_sataUsedAbility != std::to_underlying(xi::JobAbility::SneakAttack) && m_sataUsedAbility != std::to_underlying(xi::JobAbility::TrickAttack)))
     {
         return false;
     }
 
-    const uint16 other       = m_sataUsedAbility == ABILITY_SNEAK_ATTACK ? ABILITY_TRICK_ATTACK : ABILITY_SNEAK_ATTACK;
-    const auto   otherEffect = other == ABILITY_SNEAK_ATTACK ? xi::StatusEffect::SneakAttack : xi::StatusEffect::TrickAttack;
-    auto*        PAbility    = ability::GetAbility(other);
+    const uint16 other       = m_sataUsedAbility == std::to_underlying(xi::JobAbility::SneakAttack) ? std::to_underlying(xi::JobAbility::TrickAttack) : std::to_underlying(xi::JobAbility::SneakAttack);
+    const auto   otherEffect = other == std::to_underlying(xi::JobAbility::SneakAttack) ? xi::StatusEffect::SneakAttack : xi::StatusEffect::TrickAttack;
+    auto*        PAbility    = ability::GetAbility(static_cast<xi::JobAbility>(other));
     // (as squad_jobs.lua J.thiefManaged for a position-free mate: melee reach; Trick Attack needs the enemy to fight someone)
     const bool inReach = sata::InSwingReach(distance(POwner->loc.p, target->loc.p), POwner->GetMeleeRange(target)) &&
-                         (other != ABILITY_TRICK_ATTACK || target->GetBattleTarget() != nullptr);
+                         (other != std::to_underlying(xi::JobAbility::TrickAttack) || target->GetBattleTarget() != nullptr);
     // (2026-12-14) an opening to close: one ability at most, except by the rules while the second one still fits before the close
     const auto opening       = CloserOpening(target);
     const bool closeInTheWay = opening.has_value() && PAbility != nullptr &&
-                               !sata::StackLeavesClose(WeaponSkillsByRules(), opening->first, opening->second, timer::count_milliseconds(PAbility->getAnimationTime()));
+                               !sata::StackLeavesClose(WeaponSkillsByRules(), opening->first, opening->second, timer::count_milliseconds(battleutils::GetAnimationLock(PAbility->getActionType(), std::to_underlying(PAbility->getAnimationID())).value_or(0ms)));
     if (PAbility == nullptr ||
         !sata::MayStack(battleutils::IsSquadPositionFree(POwner), false, closeInTheWay,
-                        POwner->StatusEffectContainer->HasStatusEffect(otherEffect), ability::CanLearnAbility(POwner, static_cast<ABILITY>(other)),
+                        POwner->StatusEffectContainer->HasStatusEffect(otherEffect), ability::CanLearnAbility(POwner, other),
                         m_Host->HasAbilityRecast(other), AbilityRuleHolds(other), inReach, static_cast<uint16>(POwner->health.tp)))
     {
         return false;
@@ -5173,7 +5173,7 @@ auto CGambitsContainer::SataStackDue() const -> bool
 
     auto*       state    = static_cast<CAbilityState*>(POwner->PAI->GetCurrentState());
     const auto* PAbility = state->GetAbility();
-    const bool  paired   = PAbility != nullptr && PAbility->getID() == m_sataUsedAbility;
+    const bool  paired   = PAbility != nullptr && std::to_underlying(PAbility->getID()) == m_sataUsedAbility;
     const bool  effectOn = POwner->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SneakAttack, xi::StatusEffect::TrickAttack });
     return sata::StackDue(POwner->objtype == TYPE_PC, paired, state->IsCompleted(), effectOn, timer::count_milliseconds(timer::now() - m_sataUsedAt));
 }
@@ -5189,14 +5189,14 @@ auto CGambitsContainer::SataAbilityEndsThisTick(const timer::time_point tick) co
 
     auto* state    = static_cast<CAbilityState*>(POwner->PAI->GetCurrentState());
     auto* PAbility = state->GetAbility();
-    if (PAbility == nullptr || PAbility->getID() != m_sataUsedAbility)
+    if (PAbility == nullptr || std::to_underlying(PAbility->getID()) != m_sataUsedAbility)
     {
         return false;
     }
 
     const bool effectOn = POwner->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SneakAttack, xi::StatusEffect::TrickAttack });
     return sata::AbilityEndsThisTick(true, state->IsCompleted(), effectOn, timer::count_milliseconds(tick - m_sataUsedAt),
-                                     timer::count_milliseconds(PAbility->getCastTime()), timer::count_milliseconds(PAbility->getAnimationTime()));
+                                     timer::count_milliseconds(PAbility->getCastTime()), timer::count_milliseconds(battleutils::GetAnimationLock(PAbility->getActionType(), std::to_underlying(PAbility->getAnimationID())).value_or(0ms)));
 }
 
 // XI: Forever Offline (2026-11-23, final batch R, gambits_sata.h WithdrawAfterWeaponSkill): a weapon skill just went. If it was
