@@ -1287,9 +1287,6 @@ local function isSummoned(player, squadId)
     return summonedMate(player, squadId) ~= nil
 end
 
--- (Squadmates V2, 2026-12-11, Discord bug reports) the character playing this mate's card (New): a member of the player's
--- party in the player's zone whose card (xi.v2.member.cardOf) is this mate of this player. nil on Classic or when it is
--- not out. summonedMate stays Trust-only for the V1 callers.
 -- (2026-12-17, soak: "!squad pull" did not find a member of party 2) the player's party and, in an alliance of his, his members in its
 -- other parties (alliance.lua A.all). Alliances off: the party alone
 local function partyAndMine(player)
@@ -1309,6 +1306,9 @@ local function partyAndMine(player)
     return out
 end
 
+-- (Squadmates V2, 2026-12-11, Discord bug reports) the character playing this mate's card (New): a member of the player's
+-- party, or of his in the rest of his alliance, in the player's zone whose card (xi.v2.member.cardOf) is this mate of this player. nil on Classic or when it is
+-- not out. summonedMate stays Trust-only for the V1 callers.
 local function mateBody(player, squadId)
     local v2 = rawget(xi, 'v2')
     if
@@ -2141,6 +2141,29 @@ end
 -- (2026-12-06) squadpanel:campothersmp|<MP % the mates that are not healers need, 0 = no wait>|<1 = set by you, 0 = the default>
 function SQUAD_CAMPX.othersMpLine(player)
     return string.format('squadpanel:campothersmp|%d|%d', SQUAD_CAMPX.othersMp(player), player:getCharVar('SQUAD_CAMP_OTHERS_MP') ~= 0 and 1 or 0)
+end
+
+-- (2026-12-17) the bot players that can pull, for the menu's Puller list: campbots|<as many names as fit, party 1 first, or ->|<the one that
+-- pulls, or ->, then campbotsmore|<names> for the rest. The menu empties its list at campbots and adds at campbotsmore (an older one
+-- leaves that line out). BOTS_LINE: the game cuts a chat line after 150 bytes, and with "d|" in front (squad_panel_diff.lua) it
+-- must not be longer than 140
+SQUAD_CAMPX.BOTS_LINE = 138
+
+function SQUAD_CAMPX.botLines(names, puller)
+    local lines, at = {}, 1
+    repeat
+        local head = at == 1 and 'squadpanel:campbots|' or 'squadpanel:campbotsmore|'
+        local tail = at == 1 and string.format('|%s', puller) or ''
+        local part, used = {}, #head + #tail
+        while names[at] ~= nil and (#part == 0 or used + 1 + #names[at] <= SQUAD_CAMPX.BOTS_LINE) do
+            used = used + #names[at] + (#part > 0 and 1 or 0)
+            part[#part + 1], at = names[at], at + 1
+        end
+
+        lines[#lines + 1] = string.format('%s%s%s', head, #part > 0 and table.concat(part, ',') or '-', tail)
+    until names[at] == nil
+
+    return lines
 end
 
 function SQUAD_CAMPX.pullSpellLine(player)
@@ -8356,6 +8379,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         SQUAD_CAMPX.lastOpener[player:getID()] = SQUAD_CAMPX.openerLine(player)
 
         -- (servermenu 1.17) the bot players in your party, for the Puller list: campbots|<names, comma list or ->|<pulling bot or ->
+        -- (2026-12-17) and campbotsmore|<names> for those that do not fit: SQUAD_CAMPX.botLines
         if BotIsBot then
             local botNames, pullerName = {}, '-'
             for _, member in pairs(partyAndMine(player)) do
@@ -8374,7 +8398,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 end
             end
 
-            say(player, string.format('squadpanel:campbots|%s|%s', #botNames > 0 and table.concat(botNames, ',') or '-', pullerName))
+            for _, line in ipairs(SQUAD_CAMPX.botLines(botNames, pullerName)) do
+                say(player, line)
+            end
         end
 
         -- (servermenu 1.10) engage timing, and per mate: opt|<slot>|<size 0-3>|<ws TP, 0 = chain>|<chosen WS or ->|<range 0-3>|<usable WS, comma list or ->
