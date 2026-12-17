@@ -1435,6 +1435,8 @@ function C.isBaseRow(text)
     return false
 end
 
+C.BRING_ONCE = 'bringing the enemy is done once, for one fight: give it as an order or put it in a tactic'
+
 -- (review 2026-12-16) why this row cannot be a row of the Defaults although its kind is a standing one, or nil: a member's
 -- Position (but front and side), Range and Attack are its own settings (Plan > Members), changed only by a tactic or an order
 function C.notDefault(text)
@@ -1443,6 +1445,9 @@ function C.notDefault(text)
         return nil
     elseif (name == 'setpos' and said ~= 'front' and said ~= 'side') or C.MEMBER_KINDS[kind or ''] then
         return string.format('%s is a member\'s own setting (Plan > Members): a tactic or an order changes it, not the Defaults', text)
+    elseif kind == 'bring' then
+        -- (2026-12-17, "plain meaning") it ended by itself 20 seconds after the plan was loaded, with nothing to bring
+        return C.BRING_ONCE
     end
 
     return nil
@@ -1919,6 +1924,30 @@ local function giveBack(player, c, kind, back)
             end
         end
     end
+end
+
+-- (2026-12-17, "plain meaning": "pt2 to wall" in the Defaults held until the first change of area and never again) the player is in
+-- another area (alliance_marks.lua M.leftArea ended the calls that hold a place): the rows of the Defaults and the tactics still on
+-- say again where each member stands; a mark this area does not have sends nobody. An order that named a place of the last area is
+-- over, an order to follow stays
+function C.enteredArea(player)
+    local c = A.record(player)
+    if c == nil then
+        return
+    end
+
+    local ids, all = {}, {}
+    for _, member in ipairs(A.all(player) or {}) do
+        ids[member:getID()], all[member:getID()] = true, true
+    end
+
+    for _, order in pairs(c.orders or {}) do
+        for id in pairs((order.kind == 'place' and string.match(order.said, '^follow')) and order.ids or {}) do
+            ids[id] = nil
+        end
+    end
+
+    C.restore(player, { place = ids, bring = all })
 end
 
 -- "In force": the order by hand of this who and kind ends for the members it holds (nil: there is none): they go back into the
@@ -4831,7 +4860,7 @@ C.ORDER_LIST =
     { id = 'front', label = 'Front of the enemy', call = 'front' },
     { id = 'spread', label = 'Spread out', call = 'spread' },
     { id = 'stack', label = 'Stack up', call = 'stack' },
-    { id = 'bring', label = 'Bring the enemy to', call = 'bring to {v}', values = '<marks>' },
+    { id = 'bring', label = 'Bring the enemy to', call = 'bring to {v}', values = '<marks>', row = false },
     { id = 'support', label = 'Support a party', call = 'support {v}', values = 'pt1,pt2,pt3,off' },
     { id = 'mb', label = 'Burst element', call = 'mb {v}', values = 'fire,ice,wind,earth,thunder,water,light,dark,off' },
     { id = 'attack', label = 'Attack my target', call = 'attack' },

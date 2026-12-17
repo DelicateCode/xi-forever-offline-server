@@ -670,7 +670,7 @@ plans.cleanDefaults = function(raw, left, notes, gone)
             if gone ~= nil then
                 gone[#gone + 1] = call
             end
-        elseif why ~= nil then
+        elseif why ~= nil and why ~= calls.BRING_ONCE then -- (2026-12-17: a bring row of a plan from before stays, shown with the reason)
             -- (review 2026-12-16) a member's own setting in the Defaults (a plan from a file, a share code, the launcher)
             drop(call, 'a member\'s own setting: a tactic or an order changes it')
             if notes ~= nil then
@@ -4477,13 +4477,15 @@ end
 plans.ROW_RULE = 'Read from the top: for each member the first row that fits it decides. Hold rows add up. The rows for everyone come last.'
 
 -- the rows of the plan's Defaults in the order they are read, numbered as the player reads them (plans.rowNumbers):
--- { { n, call, base = true for a base row, at = its place in the list } }
+-- { { n, call, base = true for a base row, at = its place in the list, why = why it does nothing, or nil } }
 plans.readRows = function(defaultCalls)
+    local calls = rawget(xi.alliance, 'calls')
     local list = plans.cleanDefaults(defaultCalls)
     local numbers = plans.rowNumbers(list)
     local out = {}
     for at = #plans.BASE + 1, #list do
-        out[#out + 1] = { n = numbers.shown(at), call = list[at], at = at }
+        local why = type(calls) == 'table' and type(calls.notDefault) == 'function' and calls.notDefault(list[at]) or nil
+        out[#out + 1] = { n = numbers.shown(at), call = list[at], at = at, why = why }
     end
 
     for at = 1, math.min(#plans.BASE, #list) do
@@ -4542,6 +4544,8 @@ commands.default = function(player, words)
         local note = ''
         if row.base then
             note = '  (for everyone)'
+        elseif row.why ~= nil then
+            note = string.format('  (does nothing: %s)', row.why)
         end
 
         tell(player, string.format('  %d %s%s', row.n, row.call, note))
@@ -6399,8 +6403,9 @@ end
 -- (n k + 1 to k + 7, base 1); n is what !squad plan default set | up | down | remove takes
 plans.sayDefaults = function(player, plan)
     for _, row in ipairs(plans.readRows(plan.defaultCalls)) do
-        tell(player, string.sub(string.format('squadpanel:aldf|%d|%d|%s|%s', row.n, row.base and 1 or 0, row.call, plans.rowFields(row.call)), 1,
-            plans.LINE))
+        -- (2026-12-17) and a 1 at the end of a row that does nothing (a bring row of a plan from before)
+        tell(player, string.sub(string.format('squadpanel:aldf|%d|%d|%s|%s%s', row.n, row.base and 1 or 0, row.call, plans.rowFields(row.call),
+            row.why ~= nil and '|1' or ''), 1, plans.LINE))
     end
 end
 
