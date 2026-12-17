@@ -30,9 +30,24 @@ namespace hardcoreutils
     inline const std::string ModdedVar = "[HC]Modded"; // (2026-12-14, Hurami) played with launcher mods on: no shield, for good
     inline const std::string PermaVar = "[HC]Perma"; // (2026-11-25) a Randomized character made with permadeath
 
+    // (2026-12-14, Era mode step P1) Era = 6; 5 is the rates row of a Randomized permadeath character (see rate below).
+    // Not hardcore: normal deaths, any party, no shield and no title yet. Its own rules: 1x rates (xi.hardcore.rates[6]),
+    // and noTrading below. Nobody checks them at this step ("Era rules (self-reported)").
+    inline constexpr int32 EraMode = 6;
+
+    inline auto isEra(int32 mode) -> bool
+    {
+        return mode == EraMode;
+    }
+
     inline auto cleanMode(int32 value) -> int32
     {
-        return (value >= 1 && value <= 4) ? value : 0;
+        if ((value >= 1 && value <= 4) || value == EraMode)
+        {
+            return value;
+        }
+
+        return 0;
     }
 
     // Iron, Steel and Silver are hardcore (no auction house or trades); 4 = Randomized is not
@@ -41,7 +56,13 @@ namespace hardcoreutils
         return mode >= 1 && mode <= 3;
     }
 
-    // 0 = a normal character, 1 = Iron, 2 = Steel, 3 = Silver, 4 = Randomized
+    // no auction house, bazaars, trades or delivery box: Iron, Steel, Silver and Era
+    inline auto noTrading(int32 mode) -> bool
+    {
+        return isHardcore(mode) || isEra(mode);
+    }
+
+    // 0 = a normal character, 1 = Iron, 2 = Steel, 3 = Silver, 4 = Randomized, 6 = Era
     inline auto mode(const CCharEntity* PChar) -> int32
     {
         if (PChar == nullptr)
@@ -85,7 +106,8 @@ namespace hardcoreutils
     {
         // (2026-12-10, Hurami: "a bug, Randomized can party with anyone") 4 = Randomized is not a hardcore mode. The
         // Steel and Silver rule below caught it too (4 >= 2) and kept it away from normal characters.
-        if (a == 4 || b == 4)
+        // Era is not a hardcore mode either, and 6 >= 2 would catch it the same way.
+        if (a == 4 || b == 4 || isEra(a) || isEra(b))
         {
             return true;
         }

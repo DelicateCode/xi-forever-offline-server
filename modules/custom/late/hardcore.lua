@@ -35,7 +35,15 @@ xi.hardcore = xi.hardcore or {}
 local H = xi.hardcore
 
 H.IRON, H.STEEL, H.SILVER, H.RANDOM = 1, 2, 3, 4
-H.NAMES = { [1] = 'Iron', [2] = 'Steel', [3] = 'Silver', [4] = 'Randomized' }
+-- (2026-12-14, Era mode step P1) Era = 6 (5 is the rates row of a Randomized permadeath character). Not hardcore: normal
+-- deaths, no shield, no title, no milestone rewards. Its rules: level cap 75, 1x rates in every world, no Trust magic,
+-- no auction house, bazaars, trades or delivery box (hardcore.cpp), and bot players pay it nothing. Nobody checks them
+-- at this step, so every line that names the mode says H.ERA_LABEL, never "verified".
+-- NOT TESTED IN THE GAME YET: only by modules/custom/tests/hardcore/hardcore_era_test.lua.
+H.ERA = 6
+H.ERA_LABEL = 'Era rules (self-reported)'
+H.ERA_LEVEL_CAP = 75
+H.NAMES = { [1] = 'Iron', [2] = 'Steel', [3] = 'Silver', [4] = 'Randomized', [6] = 'Era' }
 H.GIFTS = { [1] = 1, [2] = 2, [3] = 3, [4] = 3 } -- cosmetics per milestone (Randomized: 3, the user, 2026-11-24)
 -- each mode's own title, always worn (the C++ side keeps it on: charutils::setTitle, hardcoreutils::modeTitle). The
 -- client's title list has empty slots 1078 - 1115; the launcher writes these names into the game's title file.
@@ -127,6 +135,13 @@ local DEFAULT_RATES =
         ['main.GIL_RATE'] = 4, ['main.TABS_RATE'] = 3, ['main.BOOK_EXP_RATE'] = 2, ['main.CASKET_DROP_RATE'] = 0.35,
         ['main.HOMEPOINT_TELEPORT'] = 1, ['main.ENABLE_SURVIVAL_GUIDE'] = 1,
     },
+    [6] = -- Era: every rate 1x (Home Points and Survival Guides are left to the world's own setting)
+    {
+        ['map.EXP_RATE'] = 1, ['map.DROP_RATE_MULTIPLIER'] = 1, ['map.MOB_GIL_MULTIPLIER'] = 1,
+        ['map.ALL_MOBS_GIL_BONUS'] = 0, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 1, ['map.BLUE_LEARN_MULTIPLIER'] = 1,
+        ['map.CRAFT_CHANCE_MULTIPLIER'] = 1, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1,
+        ['map.FISHING_SKILL_MULTIPLIER'] = 1, ['main.GIL_RATE'] = 1, ['main.TABS_RATE'] = 1,
+    },
 }
 
 -- these always hold, whatever a profile file says (the user's rules, not rates)
@@ -134,6 +149,7 @@ local FIXED =
 {
     [2] = { ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0 },
     [3] = { ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0 },
+    [6] = DEFAULT_RATES[6], -- Era is 1x, whatever the profile file says
 }
 
 local function readLuaFile(path)
@@ -153,7 +169,7 @@ end
 local function loadRates()
     local rates = {}
     local file = readLuaFile(PROFILES) or {}
-    for mode = 1, 5 do
+    for mode = 1, 6 do
         local row = {}
         for key, value in pairs(DEFAULT_RATES[mode]) do
             row[key] = value
@@ -209,7 +225,7 @@ end
 -- row here, hardcoreutils::rate, H.withRates, H.noFastTravel and the squad's exp all fall back to the world's settings.
 -- (2026-12-04, Hurami: hardcore and randomized characters "should be unable to change rates, they're locked in") every
 -- mode now carries its own profile everywhere, at home and visiting; [5] is the row of a Randomized permadeath character.
-H.OWN_RATES = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true }
+H.OWN_RATES = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true }
 for mode in pairs(H.rates) do
     if not H.OWN_RATES[mode] then
         H.rates[mode] = nil
@@ -252,7 +268,7 @@ H.mode = function(player)
     end
 
     local mode = player:getCharVar(VAR_MODE)
-    if mode >= 1 and mode <= 4 then
+    if (mode >= 1 and mode <= 4) or mode == H.ERA then
         return mode
     end
 
@@ -414,6 +430,17 @@ wrap('xi.survivalGuide.onEventUpdate')
 wrap('xi.survivalGuide.onEventFinish')
 
 -----------------------------------
+-- Era: no Trust magic. Squad mates are not called through this check (squad.lua), so it stops only the Trust spells.
+-----------------------------------
+m:addOverride('xi.trust.canCast', function(caster, spell, notAllowedTrustIds)
+    if H.mode(caster) == H.ERA then
+        return xi.msg.basic.TRUST_NO_CAST_TRUST
+    end
+
+    return super(caster, spell, notAllowedTrustIds)
+end)
+
+-----------------------------------
 -- announcements: the whole world now; the launcher sends hardcore_out.txt lines on to the hub and Stinkshell
 -----------------------------------
 local function writeOut(kind, player, mode, job, level, extra)
@@ -465,7 +492,7 @@ local function pendingFor(player)
     for _, entry in ipairs(list) do
         if type(entry) == 'table' and type(entry.name) == 'string' and string.lower(entry.name) == name then
             local mode = tonumber(entry.mode) or 0
-            if mode >= 1 and mode <= 4 then
+            if (mode >= 1 and mode <= 4) or mode == H.ERA then
                 return mode, entry
             end
         end
@@ -505,7 +532,11 @@ local function becomeHardcore(player, mode, entry)
         [3] = 'No auction house, trades or teleports. When you are knocked out, this character is gone. For good.',
         [4] = 'Fate picks your looks and your jobs; every drop, chest and casket is a surprise. Your squad can still learn any job. Your auction house is your own: its stock changes every 6 hours and its prices swing up to 20% more.',
     }
-    if mode == H.RANDOM then
+    if mode == H.ERA then
+        tell(player, string.format('You are now an Era character. %s: level cap %d, 1x rates, no Trusts, no auction house, bazaars, trades or delivery box, and bot players give you nothing.',
+            H.ERA_LABEL, H.ERA_LEVEL_CAP))
+        announce(player, string.format('%s has begun an Era journey (%s).', player:getName(), H.ERA_LABEL))
+    elseif mode == H.RANDOM then
         tell(player, 'You are now a Randomized character. ' .. rules[mode])
         if perma then
             tell(player, 'Permadeath: when you are knocked out, this character is gone. For good.')
@@ -533,7 +564,10 @@ local function becomeHardcore(player, mode, entry)
         -- only sends when the costume really changes), so the shield used to show only after the next zone
         player:recalculateStats()
     end)
-    tell(player, string.format('Your title is now "%s". It stays on as long as you play this mode.', H.TITLE_NAMES[mode]))
+    if H.TITLE_NAMES[mode] ~= nil then
+        tell(player, string.format('Your title is now "%s". It stays on as long as you play this mode.', H.TITLE_NAMES[mode]))
+    end
+
     print(string.format('[hardcore] %s is now %s', player:getName(), H.modeName(mode)))
 end
 
@@ -667,13 +701,18 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     -- character editor marks a hardcore character it changed with [HC]Edited (the launcher also finds the editor's
     -- backups at PLAY). Iron, Steel and Silver then become a regular character: shield and title off, regular rules.
     -- The launcher's next PLAY moves its own XITrove items into the account's trove. A fallen Silver stays fallen;
-    -- Randomized is not a hardcore mode and is left alone.
-    if mode >= 1 and mode <= 3 and player:getCharVar('[HC]Edited') > 0
+    -- Randomized is not a hardcore mode and is left alone. (2026-12-15) An edited Era character becomes a regular one too:
+    -- "Era rules" is only a claim, and an edited character can't make it. Not tested in the game.
+    if ((mode >= 1 and mode <= 3) or mode == H.ERA) and player:getCharVar('[HC]Edited') > 0
         and not (mode == 3 and player:getCharVar(VAR_DEAD) > 0) then
         player:setCharVar(VAR_MODE, 0)
         player:setCharVar(VAR_RESET, 0)
         print(string.format('[hardcore] %s was changed with the character editor: no longer %s', player:getName(), H.modeName(mode)))
-        tell(player, 'This character was changed with the character editor, so it is a regular character now (no hardcore shield).')
+        if mode == H.ERA then
+            tell(player, string.format('This character was changed with the character editor, so it no longer plays by %s.', H.ERA_LABEL))
+        else
+            tell(player, 'This character was changed with the character editor, so it is a regular character now (no hardcore shield).')
+        end
         mode = 0
     end
     -- (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
@@ -800,6 +839,20 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         player:timer(4000, function(entity)
             pcall(H.tellIcons, entity)
         end)
+        return result
+    end
+
+    if mode == H.ERA then
+        -- the era's level cap, in every world: a limit break above it (a world with a higher MAX_LEVEL) is taken back
+        -- at the next log in or area change. Not closed: a whole level gained before that (see the pull request).
+        if player:getLevelCap() > H.ERA_LEVEL_CAP then
+            player:setLevelCap(H.ERA_LEVEL_CAP)
+        end
+
+        if not zoning then
+            tell(player, string.format('%s. Deaths: %d. Era for %s.', H.ERA_LABEL, player:getCharVar(VAR_DEATHS), H.survivalText(survived(player))))
+        end
+
         return result
     end
 
@@ -2329,6 +2382,10 @@ m:addOverride('xi.player.onPlayerLevelUp', function(player)
         return
     end
 
+    if mode == H.ERA then
+        return                                  -- no milestone rewards: an Era character is sent nothing
+    end
+
     if mode == H.RANDOM then
         pcall(H.randomGrants, player)          -- (and its milestones below, like the hardcore modes: round 4)
     end
@@ -2593,7 +2650,7 @@ iconsCommand.onTrigger = function(player)
     local parts = {}
     for _, other in pairs(zonePlayers(player)) do
         local mode = H.mode(other)
-        if mode > 0 and other:getCharVar(VAR_DEAD) == 0 and other:getCharVar('[HC]Modded') == 0 then
+        if mode > 0 and mode ~= H.ERA and other:getCharVar(VAR_DEAD) == 0 and other:getCharVar('[HC]Modded') == 0 then
             parts[#parts + 1] = other:getName() .. '=' .. mode
         end
     end
@@ -2605,7 +2662,8 @@ xi.module.registerCommand('hcicons', iconsCommand)
 
 H.tellIcons = function(player)
     local mode = H.mode(player)
-    if mode == 0 or player:getCharVar('[HC]Modded') > 0 then   -- (2026-12-14) played with mods on: no badge either
+    -- (2026-12-14) played with mods on: no badge either; Era has no badge yet
+    if mode == 0 or mode == H.ERA or player:getCharVar('[HC]Modded') > 0 then
         return
     end
 
@@ -2653,6 +2711,11 @@ command.onTrigger = function(player, action, name)
         if ms > 0 then
             parts[#parts + 1] = jobName(job) .. ' ' .. ms
         end
+    end
+
+    if mode == H.ERA then
+        tell(player, string.format('%s for %s. Deaths: %d.', H.ERA_LABEL, H.survivalText(survived(player)), player:getCharVar(VAR_DEATHS)))
+        return
     end
 
     tell(player, string.format('%s hardcore for %s. Deaths: %d.%s Milestones: %s.', H.modeName(mode), H.survivalText(survived(player)),

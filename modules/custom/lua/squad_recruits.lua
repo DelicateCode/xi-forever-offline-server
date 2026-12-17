@@ -1862,6 +1862,12 @@ R.handOver = function(id, bot, owner, r, gilSeen)
         return false
     end
 
+    -- (2026-12-14, Era mode step P1) bot players hand an Era character nothing: its squad mate keeps its share of the
+    -- gil and takes part in the loot as any bot player, as with "Gil and drops" off. Not tested in the game.
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(owner) == xi.hardcore.ERA then
+        return false
+    end
+
     pcall(passLoot, id, bot, owner)
     r.gil = gilSeen
     local ok, gave = pcall(handGil, bot, owner, r)
@@ -1906,6 +1912,11 @@ R.lootOwner = function(bot)
 
     local owner = GetPlayerByID(ownerId)
     if owner == nil or owner:getZoneID() ~= bot:getZoneID() or not inParty(bot, owner) then
+        return nil
+    end
+
+    -- (2026-12-14, Era mode step P1) what it steals is its own when its owner is an Era character
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(owner) == xi.hardcore.ERA then
         return nil
     end
 
@@ -2978,6 +2989,12 @@ end
 
 -- -> 'classic' | 'new', true when the player chose it
 R.bodyMode = function(player)
+    -- (2026-12-14, Era mode step P1, the user: "New only") an Era character's squad always comes as characters: Era has
+    -- no Trusts. Not tested in the game.
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(player) == xi.hardcore.ERA then
+        return 'new', true
+    end
+
     local v = bodyVar(player)
     if v == 1 then
         return 'classic', true
@@ -3030,6 +3047,11 @@ R.setBodyMode = function(player, want)
         return true
     end
 
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(player) == xi.hardcore.ERA then
+        tell(player, string.format('%s: an Era squad always comes as characters (New), never as Trusts.', xi.hardcore.ERA_LABEL))
+        return false
+    end
+
     local out = anyoneOut(player)
     if #out > 0 then
         tell(player, string.format('Dismiss your squad first (%s %s out): the switch changes how they come, not who is with you now.',
@@ -3047,7 +3069,20 @@ end
 
 -- the squad's Call for a mate (squad.lua callMate): true when the mate is enlisted, and its recruit was called instead
 R.callMate = function(player, mate)
-    if type(mate) ~= 'table' or not ready() then
+    if type(mate) ~= 'table' then
+        return false
+    end
+
+    -- (2026-12-14, Era mode step P1) an Era squad mate never falls back to a Trust: when it can't come as a character,
+    -- it does not come
+    local era = xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(player) == xi.hardcore.ERA
+    if not ready() then
+        if era then
+            tell(player, string.format('%s: an Era squad comes only as characters, and this world has no bot players running, so %s can\'t be called.',
+                xi.hardcore.ERA_LABEL, tostring(mate.name)))
+            return true
+        end
+
         return false
     end
 
@@ -3072,6 +3107,12 @@ R.callMate = function(player, mate)
     end
 
     if not id then
+        if era then
+            tell(player, string.format('%s: an Era squad comes only as characters, so %s stays home until it can be enlisted.',
+                xi.hardcore.ERA_LABEL, tostring(mate.name)))
+            return true
+        end
+
         return false
     end
 
