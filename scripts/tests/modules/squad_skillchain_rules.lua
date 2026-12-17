@@ -1,7 +1,7 @@
 -----------------------------------
 -- XI: Forever Offline: "a skillchain is open" and "a partner is ready to close" in a Rule Set look at the weapon skills.
 -- The mates are level 5 Monks with Cesti: their one weapon skill is Combo (impaction). Combo closes liquefaction (fusion), not
--- another Combo. The rule under test uses Boost, so its effect shows whether the condition held.
+-- another Combo. The rule under test uses Boost: the use itself is counted, as the effect is gone with the mate's next swing.
 -----------------------------------
 describe('Squad skillchain conditions', function()
     local player
@@ -23,6 +23,11 @@ describe('Squad skillchain conditions', function()
 
     -- the mate fights for a few seconds with that one rule: did it act?
     local function acts(mate, condition)
+        local used = 0
+        mate:addListener('ABILITY_USE', 'TEST_ABILITY', function()
+            used = used + 1
+        end)
+
         mate:addGambit(ai.t.SELF, { condition, 0 }, { ai.r.JA, ai.s.SPECIFIC, xi.jobAbility.BOOST })
         player:setCharVar('TrustEngageType', 1)
         mob:updateEnmity(player)
@@ -35,7 +40,7 @@ describe('Squad skillchain conditions', function()
 
         assert(mate:isEngaged(), 'precondition: the mate engaged')
 
-        return mate:hasStatusEffect(xi.effect.BOOST)
+        return used > 0
     end
 
     local function open(property)
