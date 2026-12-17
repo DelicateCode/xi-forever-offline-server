@@ -735,7 +735,8 @@ private:
     auto CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto RuleCloses(const std::list<xi::SkillchainType>& resonance, bool windowOpen) -> bool;  // (2026-12-14) by the rules
     auto SataClosePassDue(bool busy) -> bool;                                                  // (2026-12-14)
-    auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
+    auto PotentialCloserReady(const CBattleEntity* target, uint32 opener) const -> bool;       // opener: the weapon skill a rule names, 0 = the opening pick
+    auto ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, uint32 only) const -> bool; // only: 0 = any
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     auto ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool;
     // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by

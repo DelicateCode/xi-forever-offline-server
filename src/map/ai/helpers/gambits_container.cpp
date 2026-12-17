@@ -202,6 +202,35 @@ auto resonanceOf(CStatusEffect* PSCEffect) -> std::list<xi::SkillchainType>
     return out;
 }
 
+auto propertiesOf(const TrustSkill_t& skill) -> std::list<xi::SkillchainType>
+{
+    return { static_cast<xi::SkillchainType>(skill.primary), static_cast<xi::SkillchainType>(skill.secondary), static_cast<xi::SkillchainType>(skill.tertiary) };
+}
+
+// the one weapon skill a rule names; 0 = the rule leaves the choice to the member ("Best"), or its action is none
+auto ruleWeaponSkill(const Gambit_t& gambit) -> uint32
+{
+    if (gambit.actions.empty() || gambit.actions.front().reaction != G_REACTION::WS || gambit.actions.front().select != G_SELECT::SPECIFIC)
+    {
+        return 0;
+    }
+
+    return gambit.actions.front().select_arg;
+}
+
+// a row that closes: its first action is a weapon skill and it asks for an open skillchain, on any subject
+auto ruleAsksToClose(const Gambit_t& gambit) -> bool
+{
+    return !gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::WS &&
+           std::ranges::any_of(gambit.predicate_groups, [](const PredicateGroup_t& group)
+                               {
+                                   return std::ranges::any_of(group.predicates, [](const Predicate_t& predicate)
+                                                              {
+                                                                  return squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::SC_AVAILABLE);
+                                                              });
+                               });
+}
+
 // XI: Forever Offline (job expansion): how long after a skillchain forms a mate reacts to it with a magic burst. A burst
 // lands whenever the effect is still on the target (xi.combat.magicBurst.getMagicBurstTier); the old 3 s came from the
 // weapon skill chaining rule (GetSkillChainEffect), which stays 3 s for SC_AVAILABLE and the weapon skill triggers. With the
@@ -3489,7 +3518,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::SC_PARTNER_READY:
             {
                 // (Gambits-only plan, phase 2b) another party member is ready to close what this member opens now
-                predicateResults.push_back(PotentialCloserReady(POwner->GetBattleTarget()));
+                predicateResults.push_back(PotentialCloserReady(POwner->GetBattleTarget(), ruleWeaponSkill(gambit)));
                 continue;
             }
             case G_CONDITION::NOT_IN_MELEE_REACH:
@@ -3516,23 +3545,11 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // XI: Forever Offline (2026-12-09, Discord Jaymz "squad ws to fast", the owner: continue formed chains) an opening
                 // (tier 0) or a formed level 1-2 skillchain that a weapon skill can still continue, once it is 3 s old (the
                 // server's own rule, battleutils.cpp: earlier, a weapon skill only opens anew). Light / Darkness (tier 3+) end it.
-                // A formed chain counts only when one of the owner's weapon skills continues it: a weapon skill that does not would
-                // replace it with a new opening and take the Magic Burst window away from the mages.
-                auto* PSCEffect = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
-                bool  open      = PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() <= 2;
-                if (open && PSCEffect->GetTier() > 0)
-                {
-                    const std::list<xi::SkillchainType> resonance = resonanceOf(PSCEffect);
-                    open = std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
-                                               {
-                                                   const std::list<xi::SkillchainType> properties = { static_cast<xi::SkillchainType>(skill.primary),
-                                                                                                      static_cast<xi::SkillchainType>(skill.secondary),
-                                                                                                      static_cast<xi::SkillchainType>(skill.tertiary) };
-                                                   return skill.skill_type == G_REACTION::WS &&
-                                                          battleutils::FormSkillchain(resonance, properties) != xi::SkillchainType::None;
-                                               });
-                }
-
+                // Either counts only when one of the owner's weapon skills (the one the rule names, if it names one) closes it: any
+                // other would replace it with a new opening, and the Magic Burst window of a formed one would be lost to the mages.
+                auto*      PSCEffect = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
+                const bool open      = PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() <= 2 &&
+                                       ClosesWith(resonanceOf(PSCEffect), triggerTarget, ruleWeaponSkill(gambit));
                 predicateResults.push_back(open);
                 continue;
             }
@@ -4639,6 +4656,28 @@ auto CGambitsContainer::OpeningWeaponSkill(const CBattleEntity* target) const ->
     return std::nullopt;
 }
 
+// Does one of this member's weapon skills form a skillchain with these properties? `only` = that weapon skill alone (a rule that
+// names it); 0 = any that the closing choice may take (TryRuleWeaponSkill), so not an area one that is never chosen by itself.
+auto CGambitsContainer::ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, const uint32 only) const -> bool
+{
+    const bool byRules = WeaponSkillsByRules(); // (a rule uses weapon skills only, no monster-style skill of a Trust)
+    return std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
+                               {
+                                   if (byRules && skill.skill_type != G_REACTION::WS)
+                                   {
+                                       return false;
+                                   }
+
+                                   const bool allowed = skill.skill_id == only || (only == 0 && AreaWeaponSkillOk(skill, target));
+                                   if (!allowed)
+                                   {
+                                       return false;
+                                   }
+
+                                   return battleutils::FormSkillchain(resonance, propertiesOf(skill)) != xi::SkillchainType::None;
+                               });
+}
+
 // XI: Forever Offline (beta polish): the range test CTrustEntity::OnWeaponSkillFinished applies after the TP is spent, used
 // before the weapon skill starts so an out-of-range attempt keeps the TP instead of wasting it.
 auto CGambitsContainer::InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool
@@ -4672,14 +4711,32 @@ auto CGambitsContainer::ReachesWithWeaponSkill(const CBattleEntity* target) cons
 // XI: Forever Offline (Gambits weapon skill settings): is another party member ready to follow an opening weapon skill?
 // Alive, in the same zone, within 20 yalms of the enemy, with at least 1000 TP, and - for a Trust or squad mate - with
 // a weapon skill that reaches the enemy and a TP setting that closes (not an opener: OPENER / OPEN_AT_TP; AT_TP only once its own threshold is
-// reached). Players (and bots) count when they have the TP: they choose their own weapon skills.
-auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const -> bool
+// reached). Its weapon skill must also form a skillchain with the one this member opens with: `opener`, or 0 = the opening
+// pick. Players (and bots) count when they have the TP: they choose their own weapon skills.
+auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target, const uint32 opener) const -> bool
 {
     auto* PMaster = Master();
     if (PMaster == nullptr || target == nullptr)
     {
         return false;
     }
+
+    Maybe<TrustSkill_t> opening = std::nullopt;
+    if (opener == 0)
+    {
+        opening = OpeningWeaponSkill(target);
+    }
+    else if (const auto it = std::ranges::find(tp_skills, opener, &TrustSkill_t::skill_id); it != tp_skills.end())
+    {
+        opening = *it;
+    }
+
+    if (!opening)
+    {
+        return false; // (this member has nothing to open with)
+    }
+
+    const std::list<xi::SkillchainType> resonance = propertiesOf(*opening);
 
     bool ready = false;
     // XI: Forever Offline (alliances, 2026-12-13): any member of the alliance can close (design 6.1), not only the own party
@@ -4709,7 +4766,11 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             {
                 // (2026-12-08, the owner) and only with a row that closes ("a skillchain is open"): a member that uses its
                 // weapon skill by itself is not a partner
-                ready = other.HasClosingWeaponSkillRule() && other.ReachesWithWeaponSkill(target);
+                ready = other.HasClosingWeaponSkillRule() && other.ReachesWithWeaponSkill(target) &&
+                        std::ranges::any_of(other.gambits, [&](const Gambit_t& gambit)
+                        {
+                            return ruleAsksToClose(gambit) && other.ClosesWith(resonance, target, ruleWeaponSkill(gambit));
+                        });
                 return;
             }
 
@@ -4723,7 +4784,7 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
                 return;
             }
 
-            if (!other.ReachesWithWeaponSkill(target))
+            if (!other.ReachesWithWeaponSkill(target) || !other.ClosesWith(resonance, target, 0))
             {
                 return;
             }
@@ -4755,7 +4816,7 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
     const bool  window    = PSCEffect != nullptr && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() == 0;
     const auto  canOpen   = [&]()
     {
-        return PSCEffect == nullptr && tp >= threshold && PotentialCloserReady(target);
+        return PSCEffect == nullptr && tp >= threshold && PotentialCloserReady(target, 0);
     };
 
     bool fire          = false;
@@ -4884,19 +4945,9 @@ auto CGambitsContainer::WsRuleFlags() const -> int8
             }
         }
 
-        // (a row that closes: its first action is a weapon skill and it asks for an open skillchain, on any subject)
-        if (!gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::WS)
+        if (ruleAsksToClose(gambit))
         {
-            for (const auto& group : gambit.predicate_groups)
-            {
-                for (const auto& predicate : group.predicates)
-                {
-                    if (squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::SC_AVAILABLE))
-                    {
-                        flags |= 2;
-                    }
-                }
-            }
+            flags |= 2;
         }
     }
 
