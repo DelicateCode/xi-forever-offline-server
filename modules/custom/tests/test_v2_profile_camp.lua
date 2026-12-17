@@ -156,6 +156,27 @@ do
     t = run(p, 'pull', 'zed')
     check(has(t, 'Zed pulls'), 'pull zed: an invited bot still pulls by name')
 end
+
+section('Camp puller (soak 12-17): a member of party 2 or 3 of my alliance pulls too')
+do
+    local mira, zed, away = character(BODY_ID, 'Mira'), character(OTHER_BOT, 'Zed'), character(21000003, 'Far')
+    function away:getZoneID() return 117 end
+    local p = world({})
+    local before, on = rawget(xi, 'alliance'), xi.squad.alliancesOn
+    rawset(xi, 'alliance', { all = function() return { mira, zed, away } end })
+    xi.squad.alliancesOn = function() return true end
+    local t = run(p, 'pull', '1')
+    check(has(t, 'Mira pulls') and not has(t, 'Call that mate first'), 'pull 1: Mira in party 2 pulls: ' .. t)
+    check(has(run(p, 'pull', 'mira'), 'Mira pulls'), 'pull mira, by name')
+    check(has(run(p, 'pull', 'zed'), 'Zed pulls'), 'pull zed: a bot player in party 3')
+    t = run(p, 'panel')
+    check(has(t, 'squadpanel:campbots|Zed|Zed'), 'the menu lists Zed, and as the puller: ' .. (t:match('squadpanel:campbots|[^\n]*') or 'none'))
+    check(has(run(p, 'pull', 'far'), 'Call that mate first'), 'one in another area: the old answer')
+    xi.squad.alliancesOn = function() return false end
+    check(has(run(p, 'pull', '1'), 'Call that mate first'), 'alliances off: the party alone, as the release')
+    rawset(xi, 'alliance', before)
+    xi.squad.alliancesOn = on
+end
 end
 
 io.write(string.format('\npassed %d, failed %d\n', passed, failed))
