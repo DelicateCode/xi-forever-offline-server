@@ -1149,6 +1149,15 @@ say('tactic wide off')
 start(true)
 check(say('stack') and orders() == 'all|spread' and say('follow') and A.call(m.Koten, 'stack') == nil and orders() == '',
     'my own "stack up", then "follow": the stack is over and not in force any more: ' .. orders())
+-- (2026-12-17, soak: the line left the list and everybody stayed stacked)
+check(say('stack') and A.call(m.Koten, 'stack') == true and C.cancelOrder(you, 'all', 'spread') ~= nil and
+    A.call(m.Koten, 'stack') == nil and A.call(m.Wabu, 'stack') == nil and orders() == '', 'a stack taken out of In force ends for everyone')
+check(say('pt2 stack') and orders() == 'pt2|spread' and C.cancelOrder(you, 'pt2', 'spread') ~= nil and A.call(m.Koten, 'stack') == nil and
+    orders() == '', '... and one for a party')
+rows({}, { 'spread 8' })
+check(say('stack') and C.cancelOrder(you, 'all', 'spread') ~= nil and A.call(m.Koten, 'stack') == nil and A.call(m.Koten, 'spread') == '8',
+    '... and the Defaults\' "spread" is back: ' .. tostring(A.call(m.Koten, 'spread')))
+rows({}, {})
 xi.bots.partyWords = before
 
 print = realPrint
