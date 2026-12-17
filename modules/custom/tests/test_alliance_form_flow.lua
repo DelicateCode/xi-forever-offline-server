@@ -930,6 +930,26 @@ end
 local st = states[dax.id]
 dax.alive = false
 check(F.staysDown(dax, me) == true, 'a dead member of the alliance waits')
+-- (2026-12-17, soak) its player is in another area: it does not lie there for good
+do
+    local zone, planned = me.zone, xi.bots.planned
+    me.zone = zone + 1
+    check(F.staysDown(dax, me) == false, 'its player left the area: its wait ends at its Home Point, and it comes to him')
+    dax.battlefield = {}
+    check(F.staysDown(dax, me) == false, 'also out of a battlefield he has left')
+    me.zone = zone
+    check(F.staysDown(dax, me) == true, 'he is in the area, the alliance stands: it waits')
+    xi.bots.planned = function() return true end
+    check(F.staysDown(dax, me) == false, 'with plans: he is out of the battlefield: Wait for Raise')
+    me.battlefield = {}
+    check(F.staysDown(dax, me) == true, 'with plans: he is in there too, it could not come back: it waits')
+    me.zone = zone + 1
+    check(F.staysDown(dax, me) == false, 'with plans: he left: Wait for Raise')
+    me.zone, me.battlefield, dax.battlefield = zone, nil, nil
+    check(F.staysDown(dax, me) == false, 'with plans in the open: Wait for Raise, in an alliance too')
+    xi.bots.planned = planned
+end
+
 dax.alive = true
 F.raised(dax, st, me)
 dax.effects[xi.effect.WEAKNESS] = true
@@ -1069,9 +1089,9 @@ check(F.turn(dax, st, me) == false and st.allyRecover == nil, 'so does the end o
 local solo = character(2, 'Visitor', false)
 local pal = bot('Pal', true)
 BotJoinParty(pal.id, solo.id)
-pal.battlefield = {}
+pal.battlefield, solo.battlefield = {}, {}
 check(F.staysDown(pal, solo) == true, 'in a battlefield a fallen bot of a single party waits too')
-pal.battlefield = nil
+pal.battlefield, solo.battlefield = nil, nil
 check(F.staysDown(pal, solo) == false, 'outside one, today\'s timers')
 F.raised(pal, states[pal.id], solo)
 check(states[pal.id].allyRecover == nil, 'raised in a single party: no recovery')

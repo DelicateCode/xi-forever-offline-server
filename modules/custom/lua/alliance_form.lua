@@ -667,9 +667,25 @@ end
 -----------------------------------
 -- (bots.lua, the dead branch) it does not go to its Home Point by itself: in an alliance that stands, and in a
 -- battlefield or an instance (it could not come back in). Only "release yes" sends it (st.releaseNow).
+-- (2026-12-17, soak: seven lay for ten minutes in the area their player had left) Only where its player still is: once he is in another
+-- area it goes to its Home Point after its wait and comes to him from there. And with plans the row "Wait for Raise" is the wait
+-- in an alliance too: it stays only in a battlefield or an instance its player is in, where it could not come back to him
 F.staysDown = function(bot, leader)
-    if leader == nil then
+    if leader == nil or leader:getZoneID() ~= bot:getZoneID() then
         return false
+    end
+
+    local function shutIn(e)
+        local ok, inside = pcall(function()
+            return e:getBattlefield() ~= nil or e:getInstance() ~= nil
+        end)
+
+        return ok and inside
+    end
+
+    local inside = shutIn(bot) and shutIn(leader)
+    if inside or (type(xi.bots) == 'table' and type(xi.bots.planned) == 'function' and xi.bots.planned(bot, leader)) then
+        return inside
     end
 
     local r = F.runs[leader:getID()]
@@ -685,11 +701,7 @@ F.staysDown = function(bot, leader)
         return true
     end
 
-    local ok, inside = pcall(function()
-        return bot:getBattlefield() ~= nil or bot:getInstance() ~= nil
-    end)
-
-    return ok and inside
+    return false
 end
 
 -- (bots.lua, the dead branch) it was raised in an alliance: weak, it does not go back into the fight by itself
