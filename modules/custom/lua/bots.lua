@@ -1726,9 +1726,11 @@ end
 -- (2026-12-17, the owner) with plans a Range the player chose stands, and for a spell that does not reach from there the member steps
 -- in: its engine says where to (gambit_char_controller.cpp WalkToCast: GAMBIT_CAST_TO / _AT every pass, _NEAR = how close, in
 -- tenths of a yalm), casts, and it goes back to its Range as after any step (xi.bots.casterTurn). castSteps marks it for the
--- engine; castWalk: true = this turn was the walk
-xi.bots.castSteps = function(bot, leader)
-    local chosen = partyPlay ~= nil and type(partyPlay.standOff) == 'function' and xi.bots.planned(bot, leader) and partyPlay.standOff(bot) ~= nil
+-- engine; castWalk: true = this turn was the walk. The same for one that stands back on a mark of its own (st.markCamp), at any Range
+xi.bots.castSteps = function(bot, leader, st)
+    local chosen = partyPlay ~= nil and type(partyPlay.standOff) == 'function' and xi.bots.planned(bot, leader) and
+        (partyPlay.standOff(bot) ~= nil or (st ~= nil and st.markCamp ~= nil and partyPlay.stayBack(bot)))
+    chosen = chosen == true
     if (bot:getLocalVar('GAMBIT_CAST_STEPS') ~= 0) ~= chosen then
         bot:setLocalVar('GAMBIT_CAST_STEPS', chosen and 1 or 0)
     end
@@ -1742,7 +1744,7 @@ xi.bots.castWalk = function(bot, st, leader)
     end
 
     local to = bot:getLocalVar('GAMBIT_CAST_TO')
-    if not xi.bots.castSteps(bot, leader) or to == 0 or os.time() - bot:getLocalVar('GAMBIT_CAST_AT') > 4 then
+    if not xi.bots.castSteps(bot, leader, st) or to == 0 or os.time() - bot:getLocalVar('GAMBIT_CAST_AT') > 4 then
         return false
     end
 

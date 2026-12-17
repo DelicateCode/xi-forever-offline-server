@@ -64,6 +64,8 @@ M.GAP         = 2.5  -- yalms between members standing at one mark
 M.STACK_GAP   = 0.9  -- the same under "stack"
 M.MELEE_REACH = 8    -- yalms from the mark: a melee member sent there attacks what comes this close
 M.CAST_REACH  = 21   -- yalms from the mark: one that stays back casts on what the group fights this close
+M.STEP_REACH  = 40   -- yalms from the mark: what a spell reaches with the steps a member takes for it (gambit_char_controller.cpp CastSteps), from a monster's edge
+M.SHOT_REACH  = 25   -- the same for a shot: nobody steps in for one
 M.ARRIVE      = 3    -- yalms from its spot: it has arrived
 M.ARRIVE_WAIT = 45   -- seconds before a group says who is not there yet
 M.CURE        = 20   -- yalms: a Cure's range (the plan check warns about "away" beyond it)
@@ -91,6 +93,7 @@ M.pending  = M.pending or {}  -- [controller id] = { group, ... }: groups on the
 M.zoneOf   = M.zoneOf or {}   -- [controller id] = the area its position calls belong to
 M.kiters   = M.kiters or {}   -- [member id] = its kite
 M.bringers = M.bringers or {} -- [member id] = its walk with a monster
+M.toldFar  = M.toldFar or {}  -- [player, monster, mark, reach] = said already (M.staysFar)
 M.regions  = M.regions or {}  -- [zone name] = Draw In regions read from the monsters' scripts
 
 local function tell(player, text)
@@ -1703,6 +1706,27 @@ M.idlePlace = function(bot, leader, mode)
     return true
 end
 
+-- (2026-12-17, the owner) one that stands back on a mark more than CAST_REACH from the monster: with plans it stays there, and for a spell
+-- that does not reach it steps in, casts and goes back (bots.lua xi.bots.castWalk). Not for the monster of an attack order: it goes to
+-- that one wherever it is, and comes back to its mark after it. Too far even for that: one line says so, once for a mark and monster
+M.staysFar = function(bot, st, leader, target, spot)
+    if rawget(xi.alliance, 'stand') == nil or not xi.bots.planned(bot, leader) or st.order == target:getID() then
+        return false
+    end
+
+    local tp = target:getPos()
+    local attack = type(xi.alliance.attackNow) == 'function' and xi.alliance.attackNow(bot, leader) or nil
+    local far = math.sqrt((tp.x - spot.x) ^ 2 + (tp.z - spot.z) ^ 2) - target:getHitboxSize()
+    local reach = (attack ~= nil and attack.mode == 'ranged') and M.SHOT_REACH or M.STEP_REACH
+    local key = string.format('%d:%d:%s:%d', leader:getID(), target:getID(), st.markCamp.mark, reach)
+    if far > reach and not M.toldFar[key] then
+        M.toldFar[key] = true
+        say(bot, string.format('my mark %s is %d yalms from it: out of reach', M.shown(st.markCamp.mark), math.floor(far)))
+    end
+
+    return true
+end
+
 M.place = function(bot, st, leader, target, back)
     local id = bot:getID()
     if target ~= nil and st.markCamp ~= nil then
@@ -1730,6 +1754,8 @@ M.place = function(bot, st, leader, target, back)
             st.markFormation = st.markFormation or {}
             st.markFormation.mode = st.mode
             return M.place(bot, st.markFormation, leader, target, back)
+        elseif back and outOfRange and M.staysFar(bot, st, leader, target, spot) then
+            -- (2026-12-17, the owner: the mark wins) with plans it stays on its mark at any distance, below
         elseif not back or outOfRange then
             return false
         end
@@ -3323,6 +3349,29 @@ M.planCheck = function(controller)
         local kite = call(member, 'kite')
         if type(kite) == 'table' and kite.around ~= nil then
             need(kite.around, member:getName())
+        end
+    end
+
+    -- (2026-12-17) with plans: a mark further from the tank's mark than its members fight, or than their spells reach with a step in
+    local calls = rawget(xi.alliance, 'calls')
+    local said = {}
+    for _, member in ipairs((call and type(calls) == 'table' and type(calls.planValue) == 'function') and all or {}) do
+        local tankpos = calls.planValue(member, controller, 'tankpos')
+        local name = call(member, 'to')
+        local tankAt = (tankpos ~= nil and tankpos ~= 'front') and M.get(controller, zoneId, tankpos) or nil
+        local at = name ~= nil and M.get(controller, zoneId, name) or nil
+        local far = (tankAt ~= nil and at ~= nil) and math.sqrt((tankAt.x - at.x) ^ 2 + (tankAt.z - at.z) ^ 2) or 0
+        local fights = tonumber(calls.planValue(member, controller, 'engagedist')) or 20
+        local line = nil
+        if far > M.STEP_REACH then
+            line = string.format('The mark %s is %d yalms from the tank\'s mark %s: out of reach of their spells.', M.shown(name), math.floor(far), M.shown(tankpos))
+        elseif far > fights then
+            line = string.format('The mark %s is %d yalms from the tank\'s mark %s, and they fight %d yalms from their mark: raise the Engage distance.',
+                M.shown(name), math.floor(far), M.shown(tankpos), fights)
+        end
+
+        if line ~= nil and not said[line] then
+            said[line], lines[#lines + 1] = true, line
         end
     end
 

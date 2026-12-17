@@ -1875,6 +1875,14 @@ function A.swap(controller, name, now)
 
     local tanks = A.role(controller, 'tanks')
     local current = A.mainTank(controller)
+    -- (2026-12-17) the player holds it himself: the swap takes it from him, so the first of the order may take it
+    local stand = rawget(A, 'stand')
+    stand = type(stand) == 'table' and type(stand.startSwap) == 'function' and stand or nil
+    local byPlayer = not now and stand ~= nil and xi.squad.plansOn(controller) and stand.byPlayer(controller)
+    if byPlayer then
+        current = nil
+    end
+
     local key = name and (type(name) == 'string' and name or name:getName()):lower() or nil
     local new = nil
     local at = 0
@@ -1918,9 +1926,17 @@ function A.swap(controller, name, now)
         return nil, string.format('%s is not in this area', new:getName())
     end
 
-    local stand = rawget(A, 'stand')
-    if not now and type(stand) == 'table' and type(stand.startSwap) == 'function' and stand.startSwap(controller, current, new) then
+    if not now and stand ~= nil and stand.startSwap(controller, byPlayer and controller or current, new) then
         return new, 'coming'
+    elseif stand ~= nil then
+        stand.handOver(controller)
+    end
+
+    if byPlayer then
+        current = A.mainTank(controller)
+        if current ~= nil and new:getID() == current:getID() then
+            return new
+        end
     end
 
     -- (2026-12-14) no list named and the new main tank is a tank by its job or its Gambits party role: the order read

@@ -3,7 +3,8 @@
 -- xi.alliance.stand; bots.lua asks it in a member's turn.
 --
 -- What a member does at this moment decides, not its job nor a role tick:
---   tank    the active tank: the first that stands of the Tanks order, or the one a tank swap named (alliance.lua A.mainTank)
+--   tank    the active tank: the first that stands of the Tanks order, or the one a tank swap named (alliance.lua A.mainTank). While
+--           the player holds the monster himself he is it, and no member is (S.byPlayer)
 --   melee   everybody else whose Range is Melee, whether it hits or not (Attack)
 --   back    everybody with another Range
 -- Three questions, each a choice of its own: how far (Range), in which direction of the monster (Position: any, behind, side,
@@ -50,10 +51,12 @@ S.NO_ROOM   = 20                                       -- seconds it stands as w
 S.PROBES    = 8                                        -- places looked at for room, at most, each time it needs one
 S.MARK      = { at = 1.5, off = 3, lead = 10, wait = 8, giveUp = 60, again = 30, fails = 3 } -- the tank's mark: yalms and seconds
 S.SWAP      = { beside = 2.5, most = 12 }              -- a tank swap: yalms beside the old tank, and the longest the new one may take (s)
+S.HELD      = 3                                        -- seconds the monster must be on somebody before that counts as holding it
 S.KEEP      = 60                                       -- seconds a monster nobody asks about is remembered
 
 S.seconds = S.seconds or {} -- [player id] = { at, tank, back }: worked out once a second for all the members of a player
 S.mobs    = S.mobs or {}    -- [player id .. monster id] = what the monster does (S.watch)
+S.held    = S.held or {}    -- [player id] = who holds the player's monster (S.byPlayer)
 S.swaps   = S.swaps or {}   -- [player id] = { new, old, mob, at }: a tank swap whose new tank is on its way
 
 -- an angle from 0 to a full turn; the shortest way between two, -pi to pi
@@ -77,7 +80,61 @@ end
 -----------------------------------
 -- Which of the three it is
 -----------------------------------
--- the active tank of this player, and who stands back on what
+-- (2026-12-17, the owner: the player may tank himself) does the player hold the monster he fights? Then he is the active tank, and every
+-- member goes by the Melee or Ranged position. He is it once the monster has been on him for S.HELD seconds (at once when he has the role
+-- Tank and nobody of the Tanks order has it), and stays it when it looks elsewhere for a moment or runs loose. A member of the Tanks order
+-- is it again when it had the monster for S.HELD seconds (its own rules took it), when a tank swap gave it to it (S.handOver), and
+-- when the player falls or fights another monster. After a swap only a player with the role Tank gets it back, by holding it.
+-- -> true, or false and the member of the Tanks order that took it from him (nil: alliance.lua A.mainTank decides)
+S.byPlayer = function(leader)
+    local id, now = leader:getID(), GetSystemTime()
+    local mob = leader:isAlive() and leader:isEngaged() and leader:getTarget() or nil
+    if mob == nil or not mob:isAlive() or mob:getObjType() ~= xi.objType.MOB then
+        S.held[id] = nil
+        return false
+    end
+
+    local h = S.held[id]
+    if h == nil or h.mob ~= mob:getID() then
+        h = { mob = mob:getID() }
+        S.held[id] = h
+    end
+
+    local hated = mob:getTarget()
+    local on = hated ~= nil and hated:getID() or 0
+    if on ~= h.on then
+        h.on, h.since = on, now
+    end
+
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+    local ticked = okJ and type(J) == 'table' and type(J.inRole) == 'function' and J.inRole(leader, A.PARTY_ROLES.tanks)
+    local long = now - h.since >= S.HELD
+    local byTank = on ~= id and hated ~= nil and A.hasRole(hated, 'tanks')
+    if byTank and long then
+        h.player, h.member, h.had = false, on, true
+    elseif h.told and not (ticked and h.had) then
+        h.player = false -- (a member was told to take it)
+    elseif on == id and (long or (ticked and not h.told)) then
+        h.player, h.member = true, nil
+    elseif ticked and not byTank and h.member == nil and not h.told then
+        h.player = true -- (he is about to take it: nobody has it yet)
+    end
+
+    return h.player == true, h.member
+end
+
+-- a tank swap: from now on it is the member's, also while the monster still looks at the player
+S.handOver = function(leader)
+    local h = S.held[leader:getID()]
+    if h ~= nil then
+        h.told, h.had, h.player, h.member = true, nil, false, nil
+    end
+
+    S.seconds[leader:getID()] = nil
+end
+
+-- main: the active tank; tank: the same for the monster the player fights (mob), 0 while he holds that one himself; back: who stands
+-- back on what
 S.now = function(leader)
     local id, now = leader:getID(), GetSystemTime()
     local kept = S.seconds[id]
@@ -85,15 +142,20 @@ S.now = function(leader)
         return kept
     end
 
-    local tank = A.mainTank(leader)
-    kept = { at = now, tank = tank ~= nil and tank:getID() or 0, back = {} }
+    local player, member = S.byPlayer(leader)
+    local tank = (member ~= nil and GetPlayerByID(member)) or A.mainTank(leader)
+    tank = (member ~= nil and tank ~= nil and not tank:isAlive()) and A.mainTank(leader) or tank
+    local mob = S.held[id] ~= nil and S.held[id].mob or 0
+    local main = A.mainTank(leader)
+    kept = { at = now, mob = mob, main = main ~= nil and main:getID() or 0, tank = (not player and tank ~= nil) and tank:getID() or 0, back = {} }
     S.seconds[id] = kept
     return kept
 end
 
--- -> 'tank', 'melee' or 'back'. back: its Range is not Melee (bots_party.lua P.stayBack)
-S.of = function(bot, leader, back)
-    if S.now(leader).tank == bot:getID() then
+-- -> 'tank', 'melee' or 'back', on this monster. back: its Range is not Melee (bots_party.lua P.stayBack)
+S.of = function(bot, leader, back, target)
+    local now = S.now(leader)
+    if (target:getID() == now.mob and now.tank or now.main) == bot:getID() then
         return 'tank'
     end
 
@@ -466,7 +528,9 @@ S.startSwap = function(controller, old, new)
 
     local mob = old:isEngaged() and old:getTarget() or nil
     local on = mob ~= nil and mob:isAlive() and mob:getTarget() or nil
-    if on == nil or on:getID() ~= old:getID() or new:checkDistance(old) <= S.SWAP.beside then
+    -- (one that fights another monster does not walk off with it: it takes over where it stands, as before)
+    local other = new:isEngaged() and new:getTarget() ~= nil and mob ~= nil and new:getTarget():getID() ~= mob:getID()
+    if on == nil or other or on:getID() ~= old:getID() or new:checkDistance(old) <= S.SWAP.beside then
         return false
     end
 
@@ -511,6 +575,7 @@ S.swapTick = function(controller)
     S.swaps[controller:getID()] = nil
     local new = GetPlayerByID(w.new)
     if state == 'go' then
+        S.handOver(controller)
         A.swap(controller, new, true)
         S.seconds[controller:getID()] = nil
     elseif new ~= nil then
@@ -561,7 +626,7 @@ S.first = function(bot, st, leader, target, back)
         return true
     end
 
-    if S.of(bot, leader, back) == 'tank' then
+    if S.of(bot, leader, back, target) == 'tank' then
         if onIt(bot, target) and not xi.bots.isCasting(bot) and S.holdMark(bot, st, leader, target) then
             return true
         end
@@ -610,7 +675,7 @@ S.melee = function(bot, st, leader, target)
     end
 
     local direction = S.position(bot, leader, 'melee')
-    if S.of(bot, leader, false) == 'tank' or (S.CENTRE[direction or ''] == nil and S.away(bot, leader) == nil) then
+    if S.of(bot, leader, false, target) == 'tank' or (S.CENTRE[direction or ''] == nil and S.away(bot, leader) == nil) then
         st.stand = nil
         return act(bot, st, target, nil)
     end
@@ -751,7 +816,7 @@ S.back = function(bot, st, leader, target, r, camp)
 
     local direction = camp == nil and S.position(bot, leader, 'back') or 'any'
     local gap = S.spacing(bot, leader)
-    if S.of(bot, leader, true) == 'tank' then
+    if S.of(bot, leader, true, target) == 'tank' then
         direction = 'any'
     end
 

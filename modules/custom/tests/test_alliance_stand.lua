@@ -32,6 +32,7 @@ xi.v2 = { party = { alliancesOn = function() return true end, campInfo = functio
 xi.bots.state = function(id) return states[id] end
 xi.bots.planned = function() return plans end
 xi.bots.steppingIn = function() return false end
+xi.squad.plansOn = function() return plans end
 xi.alliance.calls =
 {
     plansFor = function() return plans end,
@@ -135,7 +136,9 @@ end
 local inCone, most, hate = {}, 0, nil -- seconds in a cone, the most the monster turned in a second
 local CONE = 45
 local lastFront = nil
-local function second()
+local second -- (each member fights e.mob, the dragon unless a test says another)
+local others = {}
+second = function()
     F.clock = F.clock + 1
     for _, c in pairs(A.records) do
         A.tickRecord(me, c, F.clock)
@@ -148,6 +151,7 @@ local function second()
     for _, e in ipairs(all) do
         if e.alive then
             local st = states[e.id]
+            local dragon = e.mob or dragon
             e.target = dragon
             M.begin(e, st, me)
             if st.markRun then
@@ -168,12 +172,17 @@ local function second()
                     F.moving[e.id] = false
                 end
             elseif f ~= nil and not F.casting[e.id] then
-                F.moving[e.id] = not step(e, f.target, f.dist + (f.target == dragon and dragon.hitbox or 0), SPEED / 4)
+                F.moving[e.id] = not step(e, f.target, f.dist + (f.target.hitbox or 0), SPEED / 4)
             end
         end
 
         if dragon.target ~= nil and not dragon.still then
             step(dragon, dragon.target, dragon.hitbox + 2, SPEED / 4)
+        end
+
+        for _, mob in ipairs(others) do
+            step(mob, mob.target, mob.hitbox + 2, SPEED / 4)
+            mob.rot = (-math.atan2(mob.target.z - mob.z, mob.target.x - mob.x) / (2 * math.pi) * 256) % 256
         end
     end
 
@@ -183,7 +192,7 @@ local function second()
         lastFront = front()
         for _, e in ipairs(all) do
             local angle = off(e)
-            if e.alive and e ~= dragon.target and far(e, dragon) < 30 and (angle < CONE or angle > 180 - CONE) then
+            if e.alive and (e.mob or dragon) == dragon and e ~= dragon.target and far(e, dragon) < 30 and (angle < CONE or angle > 180 - CONE) then
                 inCone[e.name] = (inCone[e.name] or 0) + 1
             end
         end
@@ -229,13 +238,14 @@ local function start(tank)
     end
 
     for n, e in ipairs(all) do
-        e.alive, e.effects = true, {}
+        e.alive, e.effects, e.mob = true, {}, nil
         F.put(e, 30 + n * 1.2, -12 - n)
         states[e.id] = { mode = 'follow' }
         F.moves[e.id], F.follows[e.id], F.moving[e.id], F.casting[e.id] = nil, nil, false, nil
     end
 
-    stand.mobs, stand.seconds, stand.swaps, M.cache = {}, {}, {}, {}
+    stand.mobs, stand.seconds, stand.swaps, stand.held, M.cache, M.toldFar, others = {}, {}, {}, {}, {}, {}, {}
+    me.engaged, me.target, me.alive, me.vars.SQUAD_ROLE = false, nil, true, 2
     A.setRole(me, 'tanks', { 'Koten', 'Oriel' })
     camp, F.said, lastFront = nil, {}, nil
     F.blocked, F.walkable = function() return false end, function() return true end
@@ -495,7 +505,178 @@ check(F.heard('no way to') and far(koten, dragon) <= dragon.hitbox + 12, 'no way
 F.noWay[koten.id] = nil
 
 -----------------------------------
--- two monsters; a small one; stand back
+-- I tank it myself
+-----------------------------------
+local function iTank(role)
+    start(me)
+    rows('tank', 'side', 'side', 4)
+    F.put(me, 30, 0)
+    me.engaged, me.target, me.vars.SQUAD_ROLE = true, dragon, role
+end
+
+for role, text in pairs({ [1] = 'I have the role Tank', [2] = 'no role Tank, but nobody was told to take it' }) do
+    iTank(role)
+    run(40)
+    check(select(1, stand.byPlayer(me)) and stand.of(koten, me, false, dragon) == 'melee', string.format('%s: I am the active tank', text))
+    for _, e in ipairs({ koten, oriel, sten, wabu, mira, paku }) do
+        check(off(e) > CONE and off(e) < 180 - CONE, string.format('%s: %s stands at its side, told from where it looks at me (%d degrees)', text, e.name, off(e)))
+    end
+
+    check(far(koten, { x = 0, z = 0 }) > 10, text .. ': Tank position moves nobody')
+    run(30)
+    check(cones() == '' and moved() == 0, string.format('%s: nobody in a cone, nobody walks (%s %d)', text, cones(), moved()))
+    -- for a moment it looks at Koten, then at Mira
+    dragon.still, dragon.target = true, koten
+    run(2)
+    dragon.target = mira
+    run(2)
+    dragon.target, dragon.still = me, nil
+    run(6)
+    check(select(1, stand.byPlayer(me)) and moved() == 0, text .. ': it looks at Koten and Mira for two seconds each: I still tank, nobody walks')
+end
+
+-- a swap
+iTank(1)
+run(40)
+hate = function()
+    local h = stand.held[me.id]
+    if h ~= nil and h.told and dragon.target == me then
+        dragon.target = koten
+    end
+end
+check(select(2, A.swap(me)) == 'coming' and select(1, stand.byPlayer(me)), 'tank swap while I tank: the first of the order comes to me first, I tank until then')
+run(8)
+check(dragon.target == koten and not select(1, stand.byPlayer(me)) and stand.of(koten, me, false, dragon) == 'tank', 'then Koten is the active tank')
+run(25)
+check(far(koten, { x = 0, z = 0 }) <= 1.6, 'and takes it to the tank\'s mark')
+hate = nil
+dragon.target = me
+run(5)
+check(select(1, stand.byPlayer(me)), 'I have the role Tank and take it back for some seconds: I tank again')
+iTank(2)
+run(20)
+A.swap(me)
+hate = function()
+    local h = stand.held[me.id]
+    dragon.target = h ~= nil and h.told and koten or me
+end
+run(20)
+hate = nil
+dragon.target = me
+run(10)
+check(not select(1, stand.byPlayer(me)), 'without the role Tank it stays Koten\'s after the swap: I only drew it for a while')
+
+-- its own rules take it
+iTank(2)
+run(20)
+dragon.target = koten
+run(2)
+check(select(1, stand.byPlayer(me)), 'Koten\'s Provoke: two seconds are no change yet')
+run(30)
+check(not select(1, stand.byPlayer(me)) and far(koten, { x = 0, z = 0 }) <= 1.6, 'he keeps it: he is the active tank and takes it to the mark')
+dragon.target = oriel
+run(5)
+check(stand.of(oriel, me, false, dragon) == 'tank', 'the second tank took it and holds it: it is he')
+
+-- I fall
+iTank(1)
+run(20)
+me.alive, me.engaged, dragon.target = false, false, oriel
+run(3)
+check(not select(1, stand.byPlayer(me)) and stand.of(koten, me, false, dragon) == 'tank', 'I fall: the first of the Tanks order at once')
+me.alive = true
+
+-----------------------------------
+-- a mark far from the monster
+-----------------------------------
+local marks = store.zones[100].marks
+marks.hill = { x = 4, y = 0, z = 30 }
+marks.gate = { x = 4, y = 0, z = 70 }
+start(koten)
+rows('tank', 'side', 'any', 4)
+A.setCall(me, { mira, paku }, 'to', 'hill')
+run(40)
+check(far(mira, marks.hill) <= 5 and far(paku, marks.hill) <= 5, string.format('a mark 30 yalms from the monster: Mira and Paku stand on it (%.0f and %.0f from it)', far(mira, dragon), far(paku, dragon)))
+run(20)
+check(moved() == 0 and not F.heard('out of reach'), 'they stay, nothing to say: their spells get there with a step in')
+-- the engine asks for a step in (Cure on Koten): in, the cast, back
+local castWalk = assert((loadstring or load)(table.concat({ 'local partyPlay = ...\n', part('xi.bots.castSteps = function', '-- (2026-12-06, the user: "are bots dying a lot'), '\nreturn xi.bots.castWalk' }),
+    '=bots.lua (castWalk)'))(partyPlay)
+xi.animation = xi.animation or { HEALING = 33 }
+mira.getAnimation = function() return 0 end
+mira.standOff = nil
+check(castWalk(mira, states[mira.id], me) == false and mira.vars.GAMBIT_CAST_STEPS == 1, 'Mira, Range by job, on her mark: the engine is told that she may step in')
+mira.vars.GAMBIT_CAST_TO, mira.vars.GAMBIT_CAST_AT, mira.vars.GAMBIT_CAST_NEAR = koten.id, F.clock, 180
+for _ = 1, 4 do
+    castWalk(mira, states[mira.id], me)
+    for _ = 1, 4 do
+        local f = F.follows[mira.id]
+        if f ~= nil then step(mira, f.target, f.dist, SPEED / 4) end
+    end
+end
+check(far(mira, koten) <= 18.1, string.format('she goes in as far as the Cure needs (%.1f)', far(mira, koten)))
+mira.vars.GAMBIT_CAST_TO = 0
+run(8)
+check(far(mira, marks.hill) <= 5, 'and back to her mark')
+mira.standOff = 15
+-- an attack order
+states[paku.id].order = dragon.id
+run(8)
+check(far(paku, dragon) <= 25 and far(mira, marks.hill) <= 5, 'an attack order for Paku: he leaves the mark for it, Mira stays')
+states[paku.id].order = nil
+run(12)
+check(far(paku, marks.hill) <= 5, 'it is over: back to the mark')
+A.setCall(me, { mira, paku }, 'to', 'gate')
+F.said = {}
+run(40)
+local lines = 0
+for _, line in ipairs(F.said) do
+    lines = lines + (line.text:find('out of reach', 1, true) and 1 or 0)
+end
+
+check(far(mira, marks.gate) <= 5 and lines == 1, string.format('70 yalms: they stay there too, and one of them says once that it is out of reach (%d)', lines))
+check(table.concat(M.planCheck(me), ';'):find('The mark gate is 70 yalms from the tank\'s mark tank: out of reach of their spells', 1, true) ~= nil, 'and the check says it before the fight')
+A.setCall(me, { mira, paku }, 'to', 'hill')
+check(table.concat(M.planCheck(me), ';'):find('The mark hill is 30 yalms from the tank\'s mark tank, and they fight 20 yalms from their mark: raise the Engage distance', 1, true) ~= nil,
+    'a mark further away than they fight: the check names the Engage distance')
+
+-----------------------------------
+-- two parties on two monsters
+-----------------------------------
+start(koten)
+rows('tank', 'side', 'side', 4)
+local wyrm = F.monster(0x1000000 + 100 * 4096 + 2, 'Wyrm')
+wyrm.hitbox, wyrm.target = 2, oriel
+F.put(wyrm, 60, -40)
+others = { wyrm }
+for n, e in ipairs({ oriel, wabu, paku }) do
+    e.mob = wyrm
+    F.put(e, 64 + n, -40 - n)
+end
+
+local function wyrmOff(e)
+    return math.deg(turned(math.atan2(e.z - wyrm.z, e.x - wyrm.x), math.atan2(oriel.z - wyrm.z, oriel.x - wyrm.x)))
+end
+
+run(45)
+check(far(koten, { x = 0, z = 0 }) <= 1.6 and off(sten) > CONE and off(sten) < 180 - CONE and off(mira) > CONE and off(mira) < 180 - CONE, 'party 1: Koten on the mark, Sten and Mira at the side of the dragon')
+check(wyrmOff(wabu) > CONE and wyrmOff(wabu) < 180 - CONE and wyrmOff(paku) > CONE and wyrmOff(paku) < 180 - CONE and far(wabu, wyrm) <= 5 and math.abs(far(paku, wyrm) - 16) <= 4,
+    string.format('party 2: Wabu and Paku at the side of the wyrm (%d, %d degrees; %.1f, %.1f yalms)', wyrmOff(wabu), wyrmOff(paku), far(wabu, wyrm), far(paku, wyrm)))
+local ox, oz = oriel.x, oriel.z
+run(30)
+check(far(oriel, { x = ox, z = oz }) < 0.1 and moved() == 0, 'Oriel holds the wyrm where it is: the tank\'s mark is for the active tank; nobody walks')
+check(select(2, A.swap(me)) == nil and A.mainTank(me) == oriel and stand.swaps[me.id] == nil, 'a tank swap then is at once: Oriel does not walk off with the wyrm')
+-- I hold the wyrm myself: Koten is the active tank of the dragon all the same
+A.setRole(me, 'tanks', { 'Koten', 'Oriel' })
+F.put(me, oriel.x, oriel.z)
+wyrm.target, me.engaged, me.target = me, true, wyrm
+F.put(koten, 6, 0)
+run(15)
+check(stand.of(koten, me, false, dragon) == 'tank' and far(koten, { x = 0, z = 0 }) <= 1.6 and stand.of(oriel, me, false, wyrm) == 'melee', 'I tank the wyrm: Koten still takes the dragon to the mark, Oriel is one of those up close')
+others = {}
+
+-----------------------------------
+-- a small monster; stand back
 -----------------------------------
 start(koten)
 rows('front', 'side', 'any', 3)
