@@ -1085,6 +1085,28 @@ px = paku.x
 run(40)
 check(paku.x == px, 'told to stand back: he stays where he is')
 A.clearCall(me, { paku }, 'away')
+-- (review) told so on his way nearer: it ends at once
+local canReach = F.zone.canReach
+F.zone.canReach = function() return false end -- (no place of his own: nothing else ends the follow)
+start(koten)
+rows('front', 'any', 'any', 3)
+F.put(paku, dragon.x + 60, dragon.z)
+F.noWay[paku.id] = true
+local begin = paku.x
+for _ = 1, 30 do
+    if paku.x == begin or far(paku, dragon) > 45 then
+        second()
+    end
+end
+
+check(paku.x ~= begin and far(paku, dragon) > 30, string.format('(he is on his way nearer: %.0f yalms)', far(paku, dragon)))
+A.setCall(me, { paku }, 'away', '20')
+second()
+px = paku.x
+run(20)
+check(math.abs(paku.x - px) < 0.1 and far(paku, dragon) > 28, string.format('told to stand back on his way nearer: he stops (%.0f yalms)', far(paku, dragon)))
+F.zone.canReach = canReach
+A.clearCall(me, { paku }, 'away')
 F.noWay[paku.id], F.noWay[mira.id] = nil, nil
 
 -----------------------------------

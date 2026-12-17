@@ -1039,6 +1039,12 @@ S.back = function(bot, st, leader, target, r, camp)
         -- steps in as far as it needs, and goes back after
         r = away + edge
         low, high, cap = r - 0.5, r + tolerance, r + tolerance
+        -- (2026-12-17, review: told to stand back on its way nearer, it walked on for up to 10 s) that way ends at once
+        if st.backWay ~= nil and st.backWay.nearer ~= nil then
+            st.backWay.nearer = nil
+            BotStop(id)
+        end
+
         local need = A.marks.cureNeed(bot, target, me)
         if need ~= nil then
             local k = (A.marks.CURE - 2) / apart(me, need)
