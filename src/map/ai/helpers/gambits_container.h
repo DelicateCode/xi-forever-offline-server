@@ -684,8 +684,9 @@ private:
     auto KeepAsleepAdd(float reach, const AllyState& ally) -> std::vector<CBattleEntity*>;                   // "keep asleep <t>": that add, or none
     auto MainTankPlace() const -> uint32; // the lowest ALLY_TANK alive in the alliance, 0 = none
     // whom the target MAIN_TANK means, and those members in the whole alliance (the condition HATE_LT_TANK)
-    auto IsMainTank(const CBattleEntity* PMember, uint32 mainPlace) const -> bool;
-    auto ActingMainTanks() const -> std::vector<const CBattleEntity*>;
+    auto IsMainTank(const CBattleEntity* PMember, uint32 mainPlace, uint32 activeTank) const -> bool;
+    auto ActingMainTanks(const CBattleEntity* PEnemy) const -> std::vector<const CBattleEntity*>;
+    auto ActiveTank(const CBattleEntity* PEnemy) const -> uint32; // (2026-12-17) told by Lua for this enemy: the player himself, or who took it from him; 0 = the order
     auto HateLeftToTank(const AllyState& ally) const -> bool; // the owner's hate rows wait for a tank that stands
     // taking turns
     auto              TurnOf(const Gambit_t& gambit) const -> squad::alliance::Turn;

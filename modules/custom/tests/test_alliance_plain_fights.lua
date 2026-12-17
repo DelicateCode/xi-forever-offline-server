@@ -42,6 +42,7 @@ local code = table.concat({
     part('local CAMP_FIGHT = 20', '-- what to fight at camp'),
     part('xi.bots.ORDER_LEASH, xi.bots.ORDER_STALE', '-- (2026-12-06, parity audit gap 5) its gambit engine holds'),
     part('local function campTarget(', '-- its own spot around the camp'),
+    part('xi.bots.CHOICE = 5', '-- (alliances, 2026-12-14, soak: with sleep rows'),
     part('xi.bots.raiseWait = function', '-- a member of the player\'s party (a character or a squad mate) by id'),
     part('xi.bots.stayOrFollow = function', '-- (2026-12-14, the owner: each "pt2 stay"'),
     'return function(bot, leader, camp, st)\n',
@@ -153,6 +154,44 @@ local function fresh()
 end
 
 local crab, orc, bat = monster('Crab', 5), monster('Orc', 8), monster('Bat', 10)
+
+-----------------------------------
+-- (2026-12-17, soak of round 2) two monsters on the party, an order that ended: one choice, kept for some seconds
+-----------------------------------
+fresh()
+crab.target, orc.target = oriel, oriel
+onParty = { crab, orc }
+check(bothFight(crab), 'two on the party: the nearest')
+F.put(crab, 9, 0)
+check(bothFight(crab), 'the other one is nearer now: they keep their choice')
+F.clock = F.clock + 2
+F.put(crab, 5, 0)
+F.put(orc, 2, 0)
+check(bothFight(crab), '... two seconds later too')
+F.clock = F.clock + 6
+check(bothFight(orc), 'nobody fights it yet after some seconds: they look again')
+orc.alive = false
+check(bothFight(crab), 'it dies: the other one at once')
+orc.alive = true
+F.put(orc, 8, 0)
+-- one of them slept by the group, and awake again
+fresh()
+crab.target, orc.target = oriel, me
+onParty = { crab, orc }
+check(bothFight(crab), '(the crab)')
+xi.effect.SLEEP_I, xi.effect.SLEEP_II, xi.effect.LULLABY = xi.effect.SLEEP_I or 2, xi.effect.SLEEP_II or 19, xi.effect.LULLABY or 193
+crab.vars.ALLY_SLEPT, crab.effects[xi.effect.SLEEP_I] = 1, true
+engage(me, nil)
+engage(oriel, crab)
+engage(mira, orc)
+check(fights(oriel) == orc, 'the sleepers put it to sleep: the one another member fights, at once')
+engage(oriel, nil)
+engage(mira, nil)
+crab.vars.ALLY_SLEPT, crab.effects[xi.effect.SLEEP_I] = nil, nil
+check(fights(oriel) == orc, 'it wakes: no jump back')
+engage(me, crab)
+check(fights(oriel) == crab, 'I engage one: mine, at once')
+crab.target, orc.target = nil, nil
 
 -----------------------------------
 -- Stop

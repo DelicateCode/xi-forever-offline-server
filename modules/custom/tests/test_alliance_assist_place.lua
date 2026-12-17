@@ -181,7 +181,7 @@ check(A.call(koten, 'to') == nil and A.call(koten, 'stack') == true and said:fin
 check(M.assigned(me, 100)[2] == 'pillar', 'pt2\'s mark is kept')
 M.CALLS.to(me, { koten, paku }, { 'marks' }, { { party = 2 } })
 check(A.call(koten, 'to') == 'pillar' and A.call(koten, 'stack') == nil, 'to marks after stack: back at the mark, the stack ends')
-check(M.CALLS.away(me, { paku }, { '20' }) == 'in fights, at least 20 yalms from the monster', '"away 20" says it acts in fights')
+check(M.CALLS.away(me, { paku }, { '20' }) == 'in fights, at least 20 yalms from the monster, off their marks until this ends', '"away 20" says it acts in fights, and that it wins over the mark')
 check(A.call(paku, 'to') == 'pillar' and A.call(paku, 'away') == 20, 'a mark and away 20 stand together')
 local mob = F.monster(0x1000000 + 100 * 4096 + 7, 'Crab')
 F.put(mob, 40, 30)

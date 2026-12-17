@@ -698,7 +698,7 @@ check(A.assists(m.Oriel) == false and A.assists(m.Wabu) == false and held(m.Mira
 check(A.call(m.Koten, 'assist') == nil and held(m.Koten) == '--', 'R1: a member that left the party gets no call')
 
 -- R2: one row per who and kind: spread / stack and bring are kinds of their own; a hold says what it holds
-for text, key in pairs({ spread = '|spread', ['spread 6'] = '|spread', stack = '|spread', ['bring to camp'] = '|bring', ['pt2 stack'] = 'pt2|spread' }) do
+for text, key in pairs({ spread = '|spacing', ['spread 6'] = '|spacing', spacing = '|spacing', stack = '|spread', ['bring to camp'] = '|bring', ['pt2 stack'] = 'pt2|spread' }) do
     check(C.rowKey(text) == key, string.format('R2: C.rowKey(%s) = %s: %s', text, key, tostring(C.rowKey(text))))
 end
 for text, held in pairs({ hold = 'all', ['hold melee'] = 'melee', ['pt2 hold magic'] = 'magic', ['stop melee'] = 'melee', ['stop casting'] = 'magic',

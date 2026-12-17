@@ -140,14 +140,25 @@ end
 
 -- (Gambits-only plan, phase 2) true when the Stock sets are there (squad_default_sets.lua): the menu's cap word stock1
 -- (owner, 2026-12-07) does a mate with this auto-attack choice (0 by its job, 1 on, 2 off) and main job use its normal attacks?
+-- (2026-12-17: 3 Melee, 4 Ranged, 5 Off are what a player with plans chose: gambits_member.lua M.attackMode. Read here only after plans
+-- were switched off again)
 function SQUAD_SWITCHES.autoAttack(choice, jobId)
-    if choice == 1 then
+    if choice == 1 or choice == 3 then
         return true
-    elseif choice == 2 then
+    elseif choice == 2 or choice == 4 or choice == 5 then
         return false
     end
 
     return jobId ~= 4 and jobId ~= 11 -- (by its job: a Black Mage and a Ranger do not)
+end
+
+-- (2026-12-17) the choice as a player without plans reads it: 0 by its job, 1 on, 2 off
+function SQUAD_SWITCHES.attackShown(choice)
+    if choice == 3 then
+        return 1
+    end
+
+    return (choice == 4 or choice == 5) and 2 or choice
 end
 
 -- (owner, 2026-12-07) weapon skills only by rules: the Stock sets are there and the map server honours it
@@ -317,6 +328,11 @@ xi.squad.settingNow = function(master, mob, key)
     end
 
     local body = type(mob) == 'table' and mob.entity or mob
+    -- (2026-12-17) with plans a member has no Position of its own: a tactic, an order or a row of the Defaults says it
+    if key == 'pos' and type(calls.positionNow) == 'function' then
+        return calls.positionNow(body, master)
+    end
+
     return calls.planValue(body, master, key)
 end
 
@@ -8461,7 +8477,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, string.format('squadpanel:pos|%d|%d', mate.slot, xi.squad.positionOf(player, mate.id)))
             -- (owner, 2026-12-07) atk|<slot>|<0 by its job, 1 on, 2 off>: the mate's auto-attack (!squad autoattack); an older
             -- menu ignores the line
-            say(player, string.format('squadpanel:atk|%d|%d', mate.slot, player:getCharVar('SQUAD_AUTOATK_' .. mate.id)))
+            local attack = player:getCharVar('SQUAD_AUTOATK_' .. mate.id)
+            say(player, string.format('squadpanel:atk|%d|%d', mate.slot, xi.squad.plansOn(player) and attack or SQUAD_SWITCHES.attackShown(attack)))
             -- (F18, 2026-11-27) rf|<slot>|<0 off, else the MP % under which it rests in fights>|<Wake to act rules of the mate
             -- that is out, -1 when it is not out>: the menu warns when a mate out has none; an older menu ignores the line
             local wakeRules = -1
@@ -11120,12 +11137,18 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- auto = by its job (a Black Mage and a Ranger do not, everyone else does). Only the swings: where the mate stands is
         -- its Range (!squad range) and nothing else. Stored as SQUAD_AUTOATK_<id> (0 auto, 1 on, 2 off); a mate that is out
         -- takes it at once.
+        -- (2026-12-17) with plans by job | melee | ranged | off (alliance_members.lua)
+        if xi.squad.plansOn(player) and rawget(xi, 'alliance') and xi.alliance.memberSettings and xi.alliance.memberSettings.attack then
+            say(player, xi.alliance.memberSettings.attack(player, mate, string.lower(arg2 or '')))
+            return
+        end
+
         local choices = { auto = 0, job = 0, default = 0, on = 1, off = 2 }
         local words   = { [0] = 'auto (by its job)', 'on', 'off' }
         local choice  = choices[string.lower(arg2 or '')]
         if choice == nil then
             say(player, string.format('%s: auto-attack %s. !squad autoattack <slot> auto | on | off', mate.name,
-                words[player:getCharVar('SQUAD_AUTOATK_' .. mate.id)] or words[0]))
+                words[SQUAD_SWITCHES.attackShown(player:getCharVar('SQUAD_AUTOATK_' .. mate.id))] or words[0]))
             return
         end
 
@@ -11154,6 +11177,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         --   withyou: (2026-12-03, Discord Phenomffxi) next to you in a fight, not by the monster (Fafnir's breath, spike fields)
         --   tank:    (2026-12-10, Discord Frost) behind the tank: on the line from the monster through the one it attacks, beyond
         --            it (a caster that takes the hate makes the monster turn only a little)
+        -- (2026-12-17, the owner) with plans a Position is a row of the plan's Defaults, for a person too: this writes that row
+        -- (alliance_members.lua). The setting below stays for the release and for Classic mates
+        if xi.squad.plansOn(player) and rawget(xi, 'alliance') and xi.alliance.memberSettings and xi.alliance.memberSettings.position then
+            say(player, xi.alliance.memberSettings.position(player, mate, string.lower(arg2 or '')))
+            return
+        end
+
         local choices = { normal = 0, behind = 1, back = 1, ta = 2, partner = 2, withyou = 3, you = 3, me = 3, tank = 4, behindtank = 4 }
         local words   = { [0] = 'normal', 'behind', 'ta', 'withyou', 'tank' }
         local said    = string.lower(arg2 or '')

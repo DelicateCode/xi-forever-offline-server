@@ -183,6 +183,11 @@ xi.squad.command = function(player, action, a1, a2)
         return
     end
 
+    if (action == 'autoattack' or action == 'position') and xi.squad.plansOn(player) then
+        say(player, S[action == 'position' and 'position' or 'attack'](player, mate, a2)) -- (as squad.lua does with plans)
+        return
+    end
+
     if action == 'ruleset' then
         local ref = a2 == 'off' and 'auto' or a2
         local num = tonumber(a2)
@@ -312,7 +317,7 @@ check(slotOf('kelin') ~= nil and slotOf('kelin').s.WAR ~= nil, 'the bot player i
 
 -- ---------------------------------------------------------------- the setter and the release word reach the same store
 local said = run('member', 'Mira', 'range', 'near', 'attack', 'off')
-check(player.vars.SQUAD_RANGE_7 == 5 and player.vars.SQUAD_AUTOATK_7 == 2 and slotOf('mira').s.WHM.range == 5 and slotOf('mira').s.WHM.attack == 2,
+check(player.vars.SQUAD_RANGE_7 == 5 and player.vars.SQUAD_AUTOATK_7 == 5 and slotOf('mira').s.WHM.range == 5 and slotOf('mira').s.WHM.attack == 5,
     'plan member Mira range near attack off: the char vars and the plan, for WHM')
 check(lineOf('^squadpanel:almb|1|%d|Mira|m|1|o|WHM|75|BLM|37|') ~= nil and lineOf('^squadpanel:alok|member|1$') ~= nil, 'answers its almb line, then alok: ' .. said)
 check(select(2, said:gsub('range near', '')) == 1 and T.said(player, '^Mira: range near, attack off%.$') ~= nil,
@@ -320,7 +325,6 @@ check(select(2, said:gsub('range near', '')) == 1 and T.said(player, '^Mira: ran
 xi.squad.command(player, 'range', '1', 'far')
 check(player.vars.SQUAD_RANGE_7 == 3 and slotOf('mira').s.WHM.range == 3, '!squad range 1 far (the release word): the same store')
 local done = {
-    { 'pos', 'behind', function() return slotOf('mira').s.WHM.pos == 1 and player.vars.SQUAD_POS_7 == 1 end },
     { 'rest', '60', function() return slotOf('mira').s.WHM.rest == 60 end },
     { 'rest', 'off', function() return slotOf('mira').s.WHM.rest == 0 end },
     { 'wait', '4', function() return slotOf('mira').s.WHM.wait == 4 and player.vars.SQUAD_DELAYSET_7 == 1 end },
@@ -338,15 +342,14 @@ for _, one in ipairs(done) do
 end
 
 -- the same through the release words
-xi.squad.command(player, 'position', '1', 'tank')
 xi.squad.command(player, 'restfight', '1', '30')
 xi.squad.command(player, 'delay', '1', '7')
 xi.squad.command(player, 'autoattack', '1', 'on')
 xi.squad.command(player, 'getup', 'Mira', 'now')
 xi.squad.command(player, 'ruleset', '1', '6')
 local s = slotOf('mira').s.WHM
-check(s.pos == 4 and s.rest == 30 and s.wait == 7 and s.attack == 1 and slotOf('mira').getup == 'now' and slotOf('mira').gambits.WHM.num == 6,
-    'position, restfight, delay, autoattack, getup, ruleset (the release words): the same store')
+check(s.pos == nil and s.rest == 30 and s.wait == 7 and s.attack == 3 and slotOf('mira').getup == 'now' and slotOf('mira').gambits.WHM.num == 6,
+    'restfight, delay, autoattack, getup, ruleset (the release words): the same store (a Position is a row: test_alliance_row_order.lua)')
 
 -- the gambit is the plan's, always (no load "with sets"): the member's own choice is not what runs
 player.vars[R.varName(7, xi.job.WHM)] = 3
@@ -424,11 +427,13 @@ xi.squad.command(player, 'job', '1', 'WHM')
 
 -- ---------------------------------------------------------------- a bot player: the same row
 run('member', 'Kelin', 'attack', 'off')
-check(player.vars.SQUAD_AUTOATK_21000050 == 2 and slotOf('kelin').s.WAR.attack == 2, 'Kelin attack off: under its character id, in the plan')
+check(player.vars.SQUAD_AUTOATK_21000050 == 5 and slotOf('kelin').s.WAR.attack == 5, 'Kelin attack off: under its character id, in the plan')
 run('member', 'Kelin', 'attack', 'auto')
 check(player:getCharVar('SQUAD_AUTOATK_21000050') == 0 and slotOf('kelin').s.WAR.attack == 0, 'attack auto')
 run('member', 'Kelin', 'attack', 'on')
-check(player.vars.SQUAD_AUTOATK_21000050 == 1, 'attack on')
+check(player.vars.SQUAD_AUTOATK_21000050 == 3, 'attack on (the word of before): Melee')
+run('member', 'Kelin', 'attack', 'ranged')
+check(player.vars.SQUAD_AUTOATK_21000050 == 4 and fields(lineOf('^squadpanel:almb|1|%d|Kelin|'))[14] == '4', 'attack ranged, on its row')
 local kline = fields(lineOf('^squadpanel:almb|1|%d|Kelin|'))
 check(kline[5] == 'b' and kline[6] == '21000050' and kline[21]:find('o', 1, true) ~= nil, 'its row: kind b, gid its id, flag o (its jobs are its own)')
 REQUESTS = {}
@@ -452,9 +457,9 @@ run('member', 'Nobody', 'range', 'far')
 check(lineOf('^squadpanel:alno|member|Nobody|') ~= nil, 'nobody of that name: alno')
 run('member', 'me', 'range', 'far')
 check(lineOf('^squadpanel:alno|member|Leader|range|') ~= nil, 'your own range: refused')
-run('member', 'Mira', 'range=close', 'attack=off', 'pos=side', 'rest=20', 'wait=1')
+run('member', 'Mira', 'range=close', 'attack=off', 'getup=now', 'rest=20', 'wait=1')
 s = slotOf('mira').s.WHM
-check(s.range == 4 and s.attack == 2 and s.pos == 6 and s.rest == 20 and s.wait == 1 and #player.lines == 3,
+check(s.range == 4 and s.attack == 5 and s.pos == nil and s.rest == 20 and s.wait == 1 and #player.lines == 3,
     'field=value: five fields in one command (the chat command takes ten words), one row, one line to read and one alok: ' .. table.concat(player.lines, ' || '))
 
 -- ---------------------------------------------------------------- the almb lines
@@ -496,7 +501,7 @@ end
 
 check(firstRow ~= nil and player.lines[firstRow - 1] == string.format('squadpanel:almbs|%d', count), 'a whole answer is framed: almbs|<rows> first')
 check(lineOf('^squadpanel:almb|1|1|Leader|y|99|o|RDM|75|WHM|37|s|%-|%-|%-|%-|%-|%-|') ~= nil, 'you first: kind y, gid 99, no settings')
-check(lineOf('^squadpanel:almb|3|%d|Abcdefghijklmno|b|') ~= nil and lineOf('|120|90|j|safe|') ~= nil, 'a 15-letter bot in pt3, away 20 and rest 90 shown as stored')
+check(lineOf('^squadpanel:almb|3|%d|Abcdefghijklmno|b|') ~= nil and lineOf('|-|90|j|safe|') ~= nil, 'a 15-letter bot in pt3, rest 90 shown as stored; its Position is no setting of its own any more')
 check(lineOf('^squadpanel:algs|WHM|3|Heals$') ~= nil and lineOf('^squadpanel:algs|WHM|6|Heals two$') ~= nil and lineOf('^squadpanel:algs|BLM|5|Nukes$') ~= nil,
     'algs: the Rule Sets of the members\' jobs')
 check(player.lines[#player.lines] == 'squadpanel:alok|members|5', 'ends with alok|members|<rows>')

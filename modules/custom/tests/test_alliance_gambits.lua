@@ -98,7 +98,7 @@ check(has(gs, 'R.ALLY_HATE_NAMES[name] and not (withAllyHate and R.allyHateReady
       'gambits_squad.lua: HATE_LT_TANK is offered only with cap allyhate1, to an editor asking "...abt"')
 check(has(readAll(SERVER .. '/modules/custom/cpp/squad.cpp'), '"SquadAllianceHateTankEngine"'), 'squad.cpp registers SquadAllianceHateTankEngine')
 check(has(gc, 'case G_CONDITION::HATE_LT_TANK:') and has(gc, 'squad::alliance::HateBelowTank(selfIsTank, !tanks.empty(), mine, tank, high,') and
-      has(gc, 'return IsMainTank(PMember, mainPlace);') and has(gc, '!IsMainTank(PMember, mainPlace)'),
+      has(gc, 'return IsMainTank(PMember, mainPlace, activeTank);') and has(gc, '!IsMainTank(PMember, mainPlace, activeTank)'),
       'HATE_LT_TANK: HateBelowTank, with the tank the target MAIN_TANK means (one IsMainTank for both)')
 check(has(gc, 'case G_CONDITION::NOT_FOUGHT:') and has(gc, 'squad::alliance::NotFought(SomebodyFights(triggerTarget), KillTarget(ReadAlly()) == triggerTarget)'),
       'NOT_FOUGHT is SomebodyFights (a monster somebody attacks is never slept) and not the kill target')
@@ -118,6 +118,12 @@ check(not has(gc, 'SleepDuty') and not has(gh, 'SleepDuty') and not has(gc, 'Get
 -- (2026-12-17, the owner) "the main tank is not on this monster" is a condition the player sees; the hidden block is gone with plans
 check(has(gc, 'al::SwitchedOn() && !UsesPlans(POwner) && gambit.category == al::Category::Hate') and has(gc, 'case G_CONDITION::MAIN_TANK_NOT_ON:') and
       has(gc, 'mine || std::ranges::none_of(tanks,'), 'a hate rule waits for its own conditions alone, and the condition asks whom the target Main tank means')
+-- (2026-12-17, the owner) the player as the active tank: one source, alliance_stand.lua; the engine reads it for a player with plans
+local _, asks = gc:gsub('ActingMainTanks%(PEnemy%)', '')
+check(asks == 2 and has(gc, 'ActiveTank(POwner->GetBattleTarget())') and has(gc, 'al::IsOffTank(activeTank, PMember->id, mainPlace, place)') and
+      has(gc, 'if (!UsesPlans(POwner))\n    {\n        return 0;\n    }\n\n    uint32 enemy = 0;'), 'both conditions and the targets Main tank and Off tank ask who the active tank of that monster is')
+check(has(ah, '"ALLY_TANK_MOB"') and has(ah, '"ALLY_TANK_ID"') and has(readAll(SERVER .. '/modules/custom/lua/alliance_stand.lua'), 'ALLY_TANK_MOB = mob, ALLY_TANK_ID = tank'),
+      'the two sides name the same values')
 check(has(readAll(SERVER .. '/modules/custom/cpp/squad.cpp'), '"SquadMainTankNotOnEngine"'), 'squad.cpp registers SquadMainTankNotOnEngine')
 -- (2026-12-17, audit 46) a sleep row ticked "Also out of combat" needs no tactic
 check(has(gc, '(gambit.tactics_in != 0 || squad::alliance::SwitchedOn())'), 'the Stock sleep rows run for a sleeper that stands back')
@@ -679,6 +685,68 @@ do
     check(#said == 4 and said[4] == 'The Fallen Major is immune to Repose and Lullaby', 'light sleep: said once')
     mob.fx[xi.effect.LULLABY] = true
     check(GM.sleepResult(ally, mob, spell(s.HORDE_LULLABY)) == 'landed', 'one that lands')
+    -- (2026-12-17, the owner) Attack: by job, Melee, Ranged, Off
+    local function mode(value, job, shoots)
+        local a = GM.attackMode(value, job, shoots)
+        return string.format('%s%s%s', a.mode, a.chosen and ' chosen' or '', a.rules and ' rules' or '')
+    end
+
+    check(mode(0, 11) == 'ranged rules' and mode(0, 17) == 'ranged rules', 'by job: a Ranger and a Corsair shoot')
+    check(mode(0, 3) == 'off rules' and mode(0, 4) == 'off rules' and mode(0, 10) == 'off rules' and mode(0, 15) == 'off rules', 'by job: WHM, BLM, BRD, SMN neither')
+    check(mode(0, 5) == 'melee rules' and mode(0, 6, true) == 'melee rules', 'by job: a Red Mage and a Thief hit, and the Thief\'s own Ranged attack rule shoots')
+    check(mode(3, 6, true) == 'melee chosen' and mode(5, 6, true) == 'off chosen' and mode(4, 1) == 'ranged chosen rules', 'chosen: Melee and Off win over such a rule, Ranged shoots')
+    check(mode(1, 1) == 'melee chosen' and mode(1, 11) == 'ranged chosen rules' and mode(2, 1, false) == 'off chosen' and mode(2, 1, true) == 'ranged chosen rules',
+        'on and off of before: Melee (a Ranger: Ranged), Off (one that shot by a rule: Ranged)')
+    -- (review) can it shoot: what the engine asks (range_state.cpp): an instrument in the ranged slot shoots nothing, also with something
+    -- to throw in the other; a throwing weapon needs no ammunition
+    local function shot(ranged, skillOf, ammo, ammoSkill)
+        local e = { getEquipID = function(_, slot) return slot == xi.slot.RANGED and ranged or ammo end,
+            getWeaponSkillType = function(_, slot) return slot == xi.slot.RANGED and skillOf or ammoSkill end }
+        return GM.shotProblem(e)
+    end
+
+    local slotBefore, skillBefore = xi.slot, xi.skill
+    xi.slot, xi.skill = { RANGED = 2, AMMO = 3 }, { WIND_INSTRUMENT = 42, ARCHERY = 25, MARKSMANSHIP = 26, THROWING = 27 }
+    local sk = xi.skill
+    check(shot(1, sk.THROWING, 0, 0) == nil and shot(0, 0, 2, sk.THROWING) == nil, 'a boomerang alone, a shuriken alone: it can throw')
+    check(shot(1, sk.ARCHERY, 2, sk.ARCHERY) == nil and shot(1, sk.ARCHERY, 0, 0) == 'no ammunition', 'a bow: with arrows only')
+    check(shot(1, sk.WIND_INSTRUMENT, 2, sk.THROWING) == 'no ranged weapon' and shot(0, 0, 2, sk.ARCHERY) == 'no ranged weapon' and
+        shot(0, 0, 0, 0) == 'no ranged weapon', 'a flute, arrows alone, nothing: no ranged weapon')
+    xi.slot, xi.skill = slotBefore, skillBefore
+    -- in the rules put into its engine
+    local put, hits, value, withRule = nil, nil, 0, false
+    local quiet = setmetatable({}, { __index = function() return function() return 0 end end })
+    local bot = setmetatable({ getID = function() return 21000009 end, getMainJob = function() return 1 end, getName = function() return 'Sten' end,
+        addGambit = function(_, _, _, action) put[#put + 1] = action end }, { __index = quiet })
+    local squadBefore, isBot = xi.squad, BotIsBot
+    BotIsBot = function() return true end
+    BotAutoAttack = function(_, on) hits = on end
+    xi.squad = { plansOn = function() return true end, spawnRules = function(proxy)
+        proxy:addGambit(0, {}, { 2, 0, 5 })
+        if withRule then
+            proxy:addGambit(0, {}, { 1, 0, 0 })
+        end
+    end }
+    local leader = { getCharVar = function() return value end, getID = function() return 4 end }
+    local function shots(v, rule)
+        value, withRule, put, hits = v, rule, {}, nil
+        pcall(GM.install, bot, leader)
+        local n = 0
+        for _, action in ipairs(put) do n = n + (action[1] == 1 and 1 or 0) end
+        return n, hits, put[#put] ~= nil and put[#put][1] == 1
+    end
+
+    local n, hit, last = shots(4, false)
+    check(n == 1 and hit == false and last, 'Ranged without such a rule: one shot rule, after all others; no hits')
+    n, hit = shots(4, true)
+    check(n == 1 and hit == false, 'Ranged with a rule that shoots: that rule alone, nothing doubles')
+    n, hit = shots(3, true)
+    check(n == 0 and hit == true, 'Melee: its Ranged attack rule is not put in, it hits')
+    n, hit = shots(5, true)
+    check(n == 0 and hit == false and #put == 1, 'Off: neither; its other rules stay')
+    n, hit = shots(0, true)
+    check(n == 1 and hit == true, 'by job, a Warrior with such a rule: hits and shoots')
+    xi.squad, BotIsBot = squadBefore, isBot
     local dead = ent(true)
     dead.alive = false
     check(GM.sleepResult(ally, dead, spell(s.SLEEP), 1) == nil and GM.sleepResult(ally, ent(false), spell(s.SLEEP), 1) == nil, 'a dead monster or a player: nothing')

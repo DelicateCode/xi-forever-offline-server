@@ -91,7 +91,7 @@ end
 -----------------------------------
 thief.vars.SQUAD_POSITION = 1
 local moved, spot = turn()
-check(moved and spot ~= nil and spot.x < -1 and math.abs(spot.z) < 0.1, 'Position "behind": my Thief goes behind the monster while it prepares no Sneak Attack')
+check(not moved, 'Position "behind" while it prepares no Sneak Attack: a direction like everybody\'s (alliance_stand.lua, test_alliance_stand.lua)')
 thief.vars.SQUAD_POSITION = 2
 moved, spot = turn()
 check(moved and spot ~= nil and spot.z > 1 and math.abs(spot.x) < 0.1, 'Position "Trick Attack partner": between the monster and me')

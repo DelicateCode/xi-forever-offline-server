@@ -2025,6 +2025,13 @@ function G.capsMore2()
         R.allianceReady()
     then
         words[#words + 1] = 'maintank1'
+
+        -- (2026-12-17) tankyou1: the player counts as the main tank while he tanks with the role Tank (alliance_stand.lua S.tellEngine):
+        -- the editor says so beside that condition
+        local stand = rawget(xi, 'alliance') ~= nil and xi.alliance.stand or nil
+        if type(stand) == 'table' and type(stand.tellEngine) == 'function' then
+            words[#words + 1] = 'tankyou1'
+        end
     end
 
     -- (alliances, 2026-12-14) allyset1: the built-in Stock Alliance sets (squad_default_sets.lua `alliance`): a member with no

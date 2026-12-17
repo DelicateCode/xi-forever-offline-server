@@ -110,8 +110,8 @@ W = world(100, 60, 100) W.run(10) W.leader.x = 10 W.run(1)
 check(not sitting(W), 'you move: up at once')
 W = world(100, 60, 100) W.st.requestUntil = now + 100 W.run(20)
 check(W.sits == 0, 'it works on a request of yours: no')
-W = world(100, 60, 100) W.keeps = true W.run(20)
-check(W.sits == 0, 'a Summoner that keeps its avatar out: not for MP (its "Between pulls" choice)')
+W = world(100, 60, nil) W.keeps = true W.run(20)
+check(W.sits == 0, 'without plans a Summoner that keeps its avatar out: not for MP (its "Between pulls" choice)')
 
 -- 2. its rules first
 W = world(100, 50, 100) W.run(10)
@@ -229,7 +229,30 @@ do
     local S = summoner(60, 100)
     S.seconds(60, true)
     check(calls == 1 and avatar, 'Summoner at 60 % MP, rest 100: it calls its avatar once and keeps it: ' .. calls)
-    check(S.sits <= 2, '... and its "Between pulls" line decides: it stands with it: ' .. S.sits)
+    check(sitting(S) and S.sits <= 2, '... and rests with it, down: sat down ' .. S.sits)
+    -- (2026-12-17, soak) the row wins over the 25 % line of "Between pulls"
+    S = summoner(60, 100)
+    avatar, S.st.petNoneAt, S.st.petFightAt = true, now - 100, now - 1
+    S.seconds(12, false)
+    check(not avatar and sitting(S) and S.sits == 1, 'an avatar from the last fight at 60 % MP, rest 100: it lets it go and sits')
+    S.seconds(60, false)
+    check(S.bot.mp >= 98 and S.sits <= 2, '... until it is full')
+    S = summoner(60, 100)
+    avatar, S.st.petNoneAt, S.st.petFightAt = true, now - 100, now - 1
+    S.seconds(90, true)
+    check(calls == 1 and avatar and sitting(S), 'with a rule that calls one between fights: let go and called once, then it rests with it: called ' .. calls)
+    S = summoner(80, 50)
+    avatar = true
+    S.seconds(15, false)
+    check(avatar and S.sits == 0, 'rest 50 at 80 % MP: up, with its avatar')
+    S = summoner(60, 0)
+    avatar = true
+    S.seconds(15, false)
+    check(avatar and S.sits == 0, 'rest off: up, with its avatar')
+    S = summoner(60, nil)
+    avatar = true
+    S.seconds(15, false)
+    check(avatar and S.sits == 0, 'without plans: the line of before')
     S = summoner(20, 100)
     S.seconds(60, true)
     check(calls == 1 and avatar, 'Summoner at 20 % MP: the avatar its rule called is kept: called ' .. calls)
