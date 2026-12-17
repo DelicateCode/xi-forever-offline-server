@@ -200,6 +200,23 @@ plan.roles.kiters = { 'oriel' }
 plan.watchlists.stun = { 'absolute terror' }
 player.target = T.entity({ id = 17000001, name = 'Tiamat', mob = true, immune = xi.immunity.STUN })
 xi.alliance.marks = { planCheck = function() return { 'mark ledge is missing in this zone' } end }
+-- (2026-12-17) hate without being a tank, and a tank without a hate tool
+do
+    local A2 = xi.alliance
+    local hateBefore, roleBefore, whoHas = A2.hateRows, A2.hasRole, {}
+    local first, second = A2.all(player)[1], A2.all(player)[2]
+    A2.hateRows = function(member) return whoHas[member:getID()] or { any = false } end
+    A2.hasRole = function(member, role) return role == 'tanks' and member:getID() == first:getID() end
+    whoHas[second:getID()] = { any = true, loose = 'Provoke' }
+    local text = table.concat(plans.check(player), '\n')
+    check(text:find(first:getName() .. ' is a tank without Provoke, Flash or another hate tool', 1, true) ~= nil, 'check: a tank with no hate rule')
+    check(text:find(second:getName() .. ' has Provoke but is not in the Tanks', 1, true) ~= nil, 'check: Provoke on a member that is no tank')
+    whoHas = { [first:getID()] = { any = true }, [second:getID()] = { any = true } }
+    text = table.concat(plans.check(player), '\n')
+    check(text:find('hate tool', 1, true) == nil and text:find('not in the Tanks', 1, true) == nil, 'check: nothing to say when the tank has one, and the other\'s rows mind the tank')
+    A2.hateRows, A2.hasRole = hateBefore, roleBefore
+end
+
 local lines = plans.check(player)
 local all = table.concat(lines, '\n')
 check(lines[1] == 'mark ledge is missing in this zone', 'check: the positions part comes from alliance_marks.lua, first')

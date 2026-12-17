@@ -92,7 +92,9 @@ constexpr auto IsDamage(const Category category) -> bool
 }
 
 // a hold call stops this row. A kiting member keeps its hate rows and its support, and nothing that deals damage.
-constexpr auto Held(const Category category, const uint32_t gates, const bool freeTwoHour) -> bool
+// (2026-12-17, the owner: "hold all" is all damage) damagingTwoHour: a two-hour that deals damage or makes the member deal more (Hundred
+// Fists, Manafont ...) also waits while melee and magic are both held, or while it kites, whatever its tick "fires on its own" says
+constexpr auto Held(const Category category, const uint32_t gates, const bool freeTwoHour, const bool damagingTwoHour = false) -> bool
 {
     switch (category)
     {
@@ -101,7 +103,8 @@ constexpr auto Held(const Category category, const uint32_t gates, const bool fr
         case Category::Magic:
             return (gates & (Gate::HoldMagic | Gate::Kiting)) != 0;
         case Category::TwoHour:
-            return (gates & Gate::HoldTwoHour) != 0 && !freeTwoHour;
+            return ((gates & Gate::HoldTwoHour) != 0 && !freeTwoHour) ||
+                   (damagingTwoHour && ((gates & (Gate::HoldMelee | Gate::HoldMagic)) == (Gate::HoldMelee | Gate::HoldMagic) || (gates & Gate::Kiting) != 0));
         default:
             return false;
     }
@@ -112,6 +115,23 @@ constexpr auto Held(const Category category, const uint32_t gates, const bool fr
 constexpr auto LiftedGates(const uint32_t gates, const uint32_t lift, const uint32_t fights) -> uint32_t
 {
     return lift != 0 && lift == fights ? gates & ~static_cast<uint32_t>(Gate::HoldMelee | Gate::HoldMagic) : gates;
+}
+
+// the two-hours that are damage (job ability ids): Mighty Strikes, Hundred Fists, Manafont, Chainspell, Blood Weapon, Eagle Eye Shot,
+// Meikyo Shisui, Mijin Gakure, Spirit Surge, Astral Flow, Azure Lore, Overdrive. Not the ones that protect or help
+inline constexpr std::array<uint16_t, 12> DamageTwoHours = { 16, 17, 19, 20, 23, 26, 27, 28, 29, 30, 93, 135 };
+
+constexpr auto IsDamageTwoHour(const uint32_t ability) -> bool
+{
+    for (const auto id : DamageTwoHours)
+    {
+        if (id == ability)
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // the tactics gate of a rule: in play while any of its "in" tactics is on (none listed: always) and none of its "not" ones
@@ -311,35 +331,14 @@ constexpr auto IsAreaMove(const uint8_t aoe) -> bool
     return (aoe > 0 && aoe < 4) || aoe == 4 || aoe == 8;
 }
 
-// (2026-12-14, soak S follow-up) "cannot sleep it" is the monster's, for the whole alliance: once sleeps of a kind (dark: Sleep,
-// Sleepga; light: Repose, the Lullabies) have failed on it (fix 5: two finished casts of that kind from anyone within 90 s
-// that left it awake, gambits_member.lua M.sleepResult writes the mark), every sleep row of that kind leaves the monster
-// alone for NoSleepSeconds (the time is kept on the monster). The other kind still tries; after both, nobody does. A "keep
-// asleep <t>" target is exempt.
+// the kind of a sleep: dark (Sleep, Sleepga) or light (Repose, the Lullabies). (2026-12-17, the owner) Sleep rows keep trying, also
+// after resists: they leave a monster alone only when the game says it is immune to that kind (its immunity flag, what makes a
+// cast answer "completely resists"). No count of failed casts, no pause of three minutes any more
 enum class SleepKind : uint8_t
 {
     Dark,
     Light,
 };
-
-inline constexpr const char* VarNoSleepDark  = "ALLY_NOSLEEP_DARK";  // on the monster: until when (seconds) dark sleeps leave it
-inline constexpr const char* VarNoSleepLight = "ALLY_NOSLEEP_LIGHT"; // ... light sleeps
-inline constexpr uint32_t    NoSleepSeconds  = 180;
-
-constexpr auto NoSleepVar(const SleepKind kind) -> const char*
-{
-    if (kind == SleepKind::Dark)
-    {
-        return VarNoSleepDark;
-    }
-
-    return VarNoSleepLight;
-}
-
-constexpr auto NoSleepNow(const uint32_t until, const uint32_t now) -> bool
-{
-    return now < until;
-}
 
 // (review E1) the TIMER condition's window, kept per rule in `seen` (its key -> when it last opened). A real evaluation opens it
 // (the first time, or once the interval has passed) and starts it anew. A dry run (another member asks whether this one would

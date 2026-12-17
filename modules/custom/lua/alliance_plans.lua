@@ -4117,6 +4117,21 @@ plans.check = function(player)
         end
     end
 
+    -- (2026-12-17, the owner: no hidden block on Provoke and Flash, the check says it) who takes hate without being one of the tanks,
+    -- and a tank whose rules hold nothing to take it with
+    for _, info in ipairs(type(xi.alliance.hateRows) == 'function' and type(xi.alliance.hasRole) == 'function' and list or {}) do
+        local okH, hate = pcall(xi.alliance.hateRows, info.entity)
+        local okT, tank = pcall(xi.alliance.hasRole, info.entity, 'tanks')
+        local shown = info.shown or info.name
+        if not okH or hate == nil or not okT then
+            -- (its rules are not known here)
+        elseif tank and not hate.any then
+            add(string.format('%s is a tank without Provoke, Flash or another hate tool', shown), 'roles', shown)
+        elseif not tank and hate.loose ~= nil then
+            add(string.format('%s has %s but is not in the Tanks', shown, hate.loose), 'roles', shown)
+        end
+    end
+
     -- (2026-12-14, item 30) the slots' Rule Sets: gone, or for another job
     for _, line in ipairs(plans.setProblems(player, plan, byName)) do
         add(line, 'members', string.match(line, '^([^:]+):'))

@@ -100,6 +100,19 @@ public:
 
     // ... and start, or go on with, that walk for this spell. False when the spell could not be cast there either (MP, recast,
     // silenced ...) or the walk was given up.
+    // XI: Forever Offline (2026-12-17, the owner: "the chosen range stands, but to cast a spell that would not reach it steps in") how much
+    // further than its spells reach this member may walk for a cast on one target, 0 = it does not; and whether the cast just
+    // refused is being walked to (the rules after it wait, as after a cast)
+    virtual auto CastWalkReach() const -> float
+    {
+        return 0.0f;
+    }
+
+    virtual auto WalkingToCast() -> bool
+    {
+        return false;
+    }
+
     virtual auto WalkToFallen(CBattleEntity* /* PTarget */, xi::Spell /* spellid */) -> bool
     {
         return false;

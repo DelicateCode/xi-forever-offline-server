@@ -139,6 +139,41 @@ st = {}
 whm.x = -20
 check(stand(far, 8) < 20, 'without plans: as the release, it steps in from the Range too')
 
+-----------------------------------
+-- ... and steps in for a spell that does not reach from there
+-----------------------------------
+do
+    local steps, follows, stops, casting = assert(loadstring('local partyPlay = ...\n' .. part('xi.bots.castSteps = function', '-- (2026-12-06, the user: "are bots dying a lot') ..
+        '\nreturn true')), nil, 0, false
+    local range = 20
+    steps({ standOff = function() return range end })
+    plans = true
+    GetPlayerByID = function(id) return id == tank:getID() and tank or nil end
+    GetMobByID = function() return nil end
+    BotFollow = function(_, whom, near) follows = { whom, near } end
+    BotStop = function() stops = stops + 1 end
+    BotHeal = function() end
+    xi.animation = { HEALING = 33 }
+    xi.bots.isCasting = function() return casting end
+    function whm:getAnimation() return 0 end
+    whm.x, tank.x = -24, 5
+    st = {}
+    check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 1, 'a chosen Range: the engine is told that it may step in; nothing to reach: it stands')
+    whm.vars.GAMBIT_CAST_TO, whm.vars.GAMBIT_CAST_AT, whm.vars.GAMBIT_CAST_NEAR = tank:getID(), clock, 240
+    check(xi.bots.castWalk(whm, st, me) == true and follows[1] == tank and math.abs(follows[2] - 23.5) < 0.1, 'its Cure does not reach the tank 29 yalms away: it goes to 24 from it')
+    whm.x, moving = -19, true
+    check(xi.bots.castWalk(whm, st, me) == true and stops == 1, 'there it stands still for the cast')
+    casting = true
+    check(xi.bots.castWalk(whm, st, me) == true and stops == 1, 'and while it casts')
+    casting, clock, moving = false, clock + 6, false
+    check(xi.bots.castWalk(whm, st, me) == false, 'the cast is out: back to its Range')
+    range = nil
+    check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 0, 'Range auto: its job\'s way, no such steps')
+    range, plans = 20, false
+    whm.vars.GAMBIT_CAST_AT = clock
+    check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 0, 'no plans: as the release')
+end
+
 print(string.format('test_bots_plain_places: %d passed, %d failed', passed, failed))
 if failed > 0 then
     error('test_bots_plain_places failed')

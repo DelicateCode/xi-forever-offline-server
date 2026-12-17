@@ -293,6 +293,10 @@ enum class G_CONDITION : uint16
     // the target MAIN_TANK means (MainTankPlace, IsMainTank), looked for in the whole alliance. squad_alliance.h HateBelowTank
     // has the edge cases: no tank standing = HATE_LT; the member is the tank = true; the tank has no enmity on it = false.
     HATE_LT_TANK = 161,
+    // XI: Forever Offline (2026-12-17, the owner: no hidden block) "the main tank is not on this monster": nobody whom the target
+    // MAIN_TANK means fights this member's enemy (as for ENEMY_FAMILY), or the member is the main tank itself. The Stock
+    // Alliance sets' Provoke, Flash and Shield Bash rows carry it. False with no enemy.
+    MAIN_TANK_NOT_ON = 162,
 };
 
 enum class G_REACTION : uint16
@@ -464,6 +468,7 @@ struct Gambit_t
     uint32                    tactics_not{ 0 };
     bool                      in_turn{ false };
     bool                      free_two_hour{ false };
+    bool                      damage_two_hour{ false }; // (2026-12-17: squad_alliance.h IsDamageTwoHour)
     squad::alliance::Category category{ squad::alliance::Category::Other };
     // XI: Forever Offline (2026-12-14, gear swaps for squads): the number of the gear set a squad mate's body wears for
     // this rule's action (modules/custom/v2/gearswap.lua gives the numbers; CGambitsContainer::SetGearSet). 0 = none.
@@ -663,6 +668,7 @@ private:
     void ForOwnParty(const std::function<void(CBattleEntity*)>& fn) const;
     void ForOwnAlliance(const std::function<void(CBattleEntity*)>& fn) const;
     auto PartyNumber(const CParty* PParty) const -> uint32;
+    auto ServedFirst(const Gambit_t& gambit, const AllyState& ally, const CBattleEntity* PMember) const -> bool; // ("support ptN")
     auto ScopeMembers(const Gambit_t& gambit, const AllyState& ally) const -> std::vector<CBattleEntity*>;
     auto Foes(const position_t& anchor, float radius) const -> std::vector<CBattleEntity*>; // the monsters fighting the owner's side
     // the built-in gates and safeties

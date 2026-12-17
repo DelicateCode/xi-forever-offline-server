@@ -2859,6 +2859,12 @@ class SquadModule : public CPPModule
                            {
                                return 1;
                            });
+        // (2026-12-17) marker: the condition MAIN_TANK_NOT_ON ("the main tank is not on this monster"), and no hidden block on the hate
+        // rules of a member of a player with plans
+        ::lua.set_function("SquadMainTankNotOnEngine", []() -> int32
+                           {
+                               return 1;
+                           });
         // ... and what the game data lets an action reach (the bits of xi::TargetType: 8 = the alliance, 32 = the dead), so the
         // Gambits editor can grey out a scope the engine would ignore. kind 0: a spell id, 1: an ability id, 2: a spell
         // family (any spell of it: a family shares its targets). 0 = not known.

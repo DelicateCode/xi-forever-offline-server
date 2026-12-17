@@ -1683,6 +1683,53 @@ xi.bots.raiseWalk = function(bot, st)
     return true
 end
 
+-- (2026-12-17, the owner) with plans a Range the player chose stands, and for a spell that does not reach from there the member steps
+-- in: its engine says where to (gambit_char_controller.cpp WalkToCast: GAMBIT_CAST_TO / _AT every pass, _NEAR = how close, in
+-- tenths of a yalm), casts, and it goes back to its Range as after any step (xi.bots.casterTurn). castSteps marks it for the
+-- engine; castWalk: true = this turn was the walk
+xi.bots.castSteps = function(bot, leader)
+    local chosen = partyPlay ~= nil and type(partyPlay.standOff) == 'function' and xi.bots.planned(bot, leader) and partyPlay.standOff(bot) ~= nil
+    if (bot:getLocalVar('GAMBIT_CAST_STEPS') ~= 0) ~= chosen then
+        bot:setLocalVar('GAMBIT_CAST_STEPS', chosen and 1 or 0)
+    end
+
+    return chosen
+end
+
+xi.bots.castWalk = function(bot, st, leader)
+    local to = bot:getLocalVar('GAMBIT_CAST_TO')
+    if not xi.bots.castSteps(bot, leader) or to == 0 or os.time() - bot:getLocalVar('GAMBIT_CAST_AT') > 4 or (st.requestUntil or 0) > os.time() then
+        return false
+    end
+
+    local whom = GetPlayerByID(to) or GetMobByID(to)
+    if whom == nil or not whom:isAlive() or whom:getZoneID() ~= bot:getZoneID() then
+        bot:setLocalVar('GAMBIT_CAST_TO', 0)
+        return false
+    end
+
+    local id, near = bot:getID(), bot:getLocalVar('GAMBIT_CAST_NEAR') / 10
+    if xi.bots.isCasting(bot) then
+        return true
+    end
+
+    if bot:checkDistance(whom) <= near then
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        return true
+    end
+
+    if st.resting or bot:getAnimation() == xi.animation.HEALING then
+        st.resting = nil
+        BotHeal(id, false)
+    end
+
+    BotFollow(id, whom, math.max(1, near - 0.5))
+    return true
+end
+
 -- (2026-12-06, the user: "are bots dying a lot, and why?") one line per bot death, to count causes: level, job, zone, the
 -- monster and its level, alone / bot party / with a player, party size, whether the gambit engine ran it, the party's HP
 xi.bots.deathLine = function(bot, st)
@@ -2840,8 +2887,13 @@ think = function(bot, token)
         end
     end
 
-    -- (2026-12-13) a fallen party member its Raise rule wants to reach
-    if leader and leader:getZoneID() == bot:getZoneID() and bot:getGambitsEnabled() and xi.bots.raiseWalk(bot, st) then
+    -- (2026-12-13) a fallen party member its Raise rule wants to reach; (2026-12-17) a cast it steps in for
+    if
+        leader and
+        leader:getZoneID() == bot:getZoneID() and
+        bot:getGambitsEnabled() and
+        (xi.bots.raiseWalk(bot, st) or xi.bots.castWalk(bot, st, leader))
+    then
         schedule(bot, token)
         return
     end

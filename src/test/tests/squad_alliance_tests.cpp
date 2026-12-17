@@ -231,14 +231,18 @@ TEST_CASE("alliance: my hate below N% of the tank's (HATE_LT_TANK, 2026-12-14)",
     CHECK_FALSE(HateBelowTank(false, true, 60000, 60000, 60000, 100));
 }
 
-TEST_CASE("alliance: cannot sleep it is the monster's, per kind (2026-12-14)", "[squad][alliance]")
+// (2026-12-17) "hold" (all damage) stops the two-hours that are damage as well
+TEST_CASE("alliance: hold all and the damaging two-hours", "[squad][alliance]")
 {
-    using namespace squad::alliance;
-    CHECK(std::string_view(NoSleepVar(SleepKind::Dark)) == VarNoSleepDark);
-    CHECK(std::string_view(NoSleepVar(SleepKind::Light)) == VarNoSleepLight);
-    CHECK(NoSleepNow(1000 + NoSleepSeconds, 1000));
-    CHECK_FALSE(NoSleepNow(1000 + NoSleepSeconds, 1000 + NoSleepSeconds));
-    CHECK_FALSE(NoSleepNow(0, 1000));
+    const uint32_t both = Gate::HoldMelee | Gate::HoldMagic;
+    CHECK(IsDamageTwoHour(17));        // Hundred Fists
+    CHECK_FALSE(IsDamageTwoHour(18));  // Benediction
+    CHECK(Held(Category::TwoHour, both, false, true));
+    CHECK(Held(Category::TwoHour, both, true, true)); // ("fires on its own" is about "hold two-hours")
+    CHECK(Held(Category::TwoHour, Gate::Kiting, false, true));
+    CHECK_FALSE(Held(Category::TwoHour, both, false, false)); // (one that protects)
+    CHECK_FALSE(Held(Category::TwoHour, Gate::HoldMelee, false, true));
+    CHECK_FALSE(Held(Category::TwoHour, Gate::HoldMagic, false, true));
 }
 
 TEST_CASE("alliance: a large following stands in rows (2026-12-14)", "[squad][alliance]")
