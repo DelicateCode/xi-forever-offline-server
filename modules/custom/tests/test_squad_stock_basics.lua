@@ -98,5 +98,111 @@ for _, path in ipairs({ 'modules/custom/lua/bots_party.lua', 'modules/custom/lua
     end
 end
 
+-- ---------------------------------------------------------------- the basic rows of four jobs: when they act, and when not
+-- what is true now: w.self, w.enemy, w.member = { status = { NAME = true }, immune = { NAME = true }, casting, dispellable, mpp }
+local TESTS = {
+    NOT_STATUS    = function(who, value) return not (who.status or {})[value] end,
+    MPP_GTE       = function(who, value) return (who.mpp or 100) >= value end,
+    CASTING_MA    = function(who) return who.casting == true end,
+    DISPELLABLE   = function(who) return who.dispellable == true end,
+    NOT_IMMUNE_TO = function(who, value) return not (who.immune or {})[value.immunity] end,
+}
+local TARGETS = { SELF = 'self', TARGET = 'enemy', MELEE = 'member' }
+local function acts(rule, w)
+    for _, cond in ipairs(conditions(rule)) do
+        local who = cond.of == 'SELF' and w.self or cond.of == 'ENEMY' and w.enemy or w[TARGETS[rule.target]]
+        if not assert(TESTS[cond[1]], cond[1])(who or {}, cond[2]) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- the place of a job's first row for an action, but not a row "in turn" of an alliance
+local function place(set, kind, name)
+    for i, rule in ipairs(set.rules) do
+        if rule.action[1] == kind and rule.action[2] == name and rule.turn == nil then
+            return i, rule
+        end
+    end
+
+    return nil
+end
+
+local function count(set, name)
+    local n = 0
+    for _, rule in ipairs(set.rules) do
+        n = n + (rule.action[2] == name and 1 or 0)
+    end
+
+    return n
+end
+
+local NOBODY = { status = {} }
+local ON = { HASTE = { status = { HASTE = true } }, BARRAGE = { status = { BARRAGE = true } } }
+for kind, sets in pairs({ party = data.sets, alliance = data.alliance }) do
+    local at, rule = place(sets.WHM, 'family', 'HASTE')
+    check(at ~= nil, string.format('%s: the White Mage has a Haste row', kind))
+    if at then
+        local lastCure = 0
+        for i, other in ipairs(sets.WHM.rules) do
+            lastCure = other.action[2] == 'CURE' and i or lastCure
+        end
+
+        check(rule.target == 'MELEE' and rule.include[1] == 'TANK' and not rule.ooc, string.format('%s: ... for the melee and the tank, in a fight', kind))
+        check(at > lastCure, string.format('%s: ... below every Cure', kind))
+        check(acts(rule, { self = { mpp = 50 }, member = NOBODY }), string.format('%s: ... with 50 %% MP, for one without Haste', kind))
+        check(not acts(rule, { self = { mpp = 49 }, member = NOBODY }), string.format('%s: ... not with less MP: that is for the Cures', kind))
+        check(not acts(rule, { self = {}, member = ON.HASTE }), string.format('%s: ... not for one that has Haste', kind))
+    end
+
+    local silenceAt, silence = place(sets.RDM, 'spell', 'SILENCE')
+    local dispelAt, dispel = place(sets.RDM, 'spell', 'DISPEL')
+    check(silenceAt ~= nil and dispelAt ~= nil, string.format('%s: the Red Mage has a Silence and a Dispel row', kind))
+    if silenceAt and dispelAt then
+        check(place(sets.RDM, 'family', 'CURE') < silenceAt and silenceAt < dispelAt and dispelAt < place(sets.RDM, 'family', 'DIA'),
+            string.format('%s: ... after the Cure, before Dia; Silence first', kind))
+        check(acts(silence, { enemy = { casting = true } }), string.format('%s: Silence on an enemy that casts', kind))
+        check(not acts(silence, { enemy = {} }), string.format('%s: ... not on one that does not', kind))
+        check(not acts(silence, { enemy = { casting = true, status = { SILENCE = true } } }), string.format('%s: ... not again while it is silenced', kind))
+        check(not acts(silence, { enemy = { casting = true, immune = { SILENCE = true } } }), string.format('%s: ... not on an immune one', kind))
+        check(acts(dispel, { enemy = { dispellable = true } }), string.format('%s: Dispel when there is a buff to remove', kind))
+        check(not acts(dispel, { enemy = {} }), string.format('%s: ... not without one', kind))
+        check(not acts(dispel, { enemy = { dispellable = true, immune = { DISPEL = true } } }), string.format('%s: ... not on an immune one', kind))
+    end
+
+    local barrageAt, barrage = place(sets.RNG, 'ja', 'BARRAGE')
+    check(barrageAt ~= nil, string.format('%s: the Ranger has a Barrage row', kind))
+    if barrageAt then
+        check(barrageAt < place(sets.RNG, 'ranged'), string.format('%s: ... before the shot it is for', kind))
+        check(not barrage.ooc and barrage.retry == nil, string.format('%s: ... in a fight, on every recast', kind))
+        check(acts(barrage, { self = NOBODY }) and not acts(barrage, { self = ON.BARRAGE }), string.format('%s: ... not while it is on', kind))
+    end
+
+    local stunAt, stun = place(sets.DRK, 'spell', 'STUN')
+    check(stunAt ~= nil, string.format('%s: the Dark Knight has a Stun row of its own', kind))
+    if stunAt then
+        check(stunAt < place(sets.DRK, 'ja', 'ARCANE_CIRCLE'), string.format('%s: ... before its own abilities', kind))
+        check(acts(stun, { enemy = { casting = true } }) and not acts(stun, { enemy = {} }), string.format('%s: ... on an enemy that casts only', kind))
+        check(not acts(stun, { enemy = { casting = true, immune = { STUN = true } } }), string.format('%s: ... not on an immune one', kind))
+        check((stun.notTactics or {})[1] == (kind == 'alliance' and 'alliance' or nil), string.format('%s: ... in a formed alliance the Stun in turn does it', kind))
+    end
+
+    check(count(sets.DRK, 'STUN') == (kind == 'alliance' and 2 or 1) and count(sets.RDM, 'SILENCE') == 1, string.format('%s: no row twice', kind))
+    for job, set in pairs(sets) do
+        check(#set.rules <= 32, string.format('%s: %s has %d rules (32 at most)', kind, job, #set.rules))
+    end
+end
+
+-- the jobs learn them, by the server's own data
+local spells, abilities = string.format('\n%s', read('data/spells.yaml')), read('data/abilities.yaml')
+for _, row in ipairs({ { 'haste', 'whm', 40 }, { 'dispel', 'rdm', 32 }, { 'silence', 'rdm', 18 }, { 'stun', 'drk', 37 } }) do
+    local jobs = spells:match(string.format('\n  %s:\n.-jobs:%%s+(%%b{})', row[1])) or ''
+    check(tonumber(jobs:match(string.format('%s: (%%d+)', row[2]))) == row[3], string.format('%s: %s %d (%s)', row[1], row[2], row[3], jobs))
+end
+
+check(abilities:match('\n    barrage:\n.-level:%s+(%d+)') == '30', 'barrage: level 30')
+
 print(string.format('squad_stock_basics: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)
