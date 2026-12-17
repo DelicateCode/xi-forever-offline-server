@@ -213,6 +213,38 @@ do
     check(not named() and planNow.joinWas == nil, 'check: gone once he changed a row')
 end
 
+-- (2026-12-17, soak) no line of the check is cut: the menu's line is at most plans.LINE long, whatever the names
+do
+    local checkBefore, onBefore = plans.check, plans.on
+    local name = 'Celesdeauloisos'
+    local long = string.format('%s and the main tank take the monster from each other by turns: its Animated Flourish needs "The main tank is not on this monster"', name)
+    local many = string.format('%s have no Raise rule', string.rep(name .. ' (WHM), ', 17))
+    plans.on = function() return true end
+    plans.check = function() return { long, many, 'short' }, { { part = 'members', who = name }, { part = 'roles', who = '-' }, { part = 'marks', who = '-' } } end
+    local linesBefore = player.lines
+    player.lines = {}
+    plans.command(player, { 'check', 'ui' })
+    local whole, most, ends, pieces = { '', '' }, 0, nil, 0
+    for _, line in ipairs(player.lines) do
+        most = math.max(most, #line)
+        local text, part = line:match('^squadpanel:alck|(.-)|(%a+)|')
+        local at = part == 'members' and 1 or (part == 'roles' and 2) or nil
+        if at ~= nil then
+            pieces = pieces + 1
+            whole[at] = string.format('%s%s%s', whole[at], whole[at] ~= '' and ' ' or '', (text:gsub('^%.%.%. ', '')))
+        end
+
+        ends = line:match('^squadpanel:alckend|(%d+)') or ends
+    end
+
+    check(whole[1] == long and whole[2] == many and most <= plans.LINE, string.format('check ui: a long line comes whole, in parts (%d, the longest %d)', pieces, most))
+    check(ends == '3', 'check ui: the count is of things, not of lines: ' .. tostring(ends))
+    player.lines = {}
+    plans.command(player, { 'check' })
+    check(table.concat(player.lines, ' '):find('monster"', 1, true) ~= nil, 'check in the chat log: whole too')
+    plans.check, plans.on, player.lines = checkBefore, onBefore, linesBefore
+end
+
 -- (2026-12-17) hate without being a tank, and a tank without a hate tool
 do
     local A2 = xi.alliance
