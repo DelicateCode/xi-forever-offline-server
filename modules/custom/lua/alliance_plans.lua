@@ -3947,6 +3947,31 @@ plans.check = function(player)
             'defaults')
     end
 
+    -- (2026-12-17) hold rows add up now: who holds more than its first row says, in one line
+    local grown, also = {}, {}
+    local calls = rawget(xi.alliance, 'calls')
+    local lists = { type(calls) == 'table' and type(calls.readOrder) == 'function' and calls.readOrder(plan.defaultCalls) or {} }
+    for _, tactic in pairs(plan.tactics) do
+        lists[#lists + 1] = type(tactic) == 'table' and type(tactic.on) == 'table' and tactic.on or nil
+    end
+
+    for _, info in ipairs(type(calls) == 'table' and type(calls.holdsGrew) == 'function' and list or {}) do
+        local more = nil
+        for _, rows in ipairs(lists) do
+            more = more or calls.holdsGrew(player, rows, info.entity)
+        end
+
+        if more ~= nil then
+            grown[#grown + 1], also[more] = info.shown or info.name, true
+        end
+    end
+
+    if #grown > 0 then
+        local what = (also.melee and also.magic) and 'melee and magic' or string.format('%s too', also.magic and 'magic' or 'melee')
+        add(string.format('%s hold%s %s: rows add up now', table.concat(grown, ', '), #grown == 1 and 's' or '', what), 'defaults',
+            #grown == 1 and grown[1] or nil)
+    end
+
     for _, role in ipairs(plans.SHOWN_ROLES) do
         local ok, members = pcall(xi.alliance.role, player, role)
         local nobody = ok and type(members) == 'table' and #members == 0

@@ -6477,7 +6477,7 @@ xi.squad.attackOrder = function(player, stop)
     player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
     if xi.squad.plansOn(player) and xi.bots and type(xi.bots.orderedWhileOn) == 'function' then
         player:setLocalVar('SQUAD_ATTACK_BY_CAMP', 0)
-        xi.bots.orderedWhileOn(player, mob)
+        player:setLocalVar('ORDER_WHILE_ON', xi.bots.orderedWhileOn(player, mob))
     end
 
     for _, mate in ipairs(mates) do

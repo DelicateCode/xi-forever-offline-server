@@ -492,6 +492,25 @@ do
     cleared = {}
     fight() say('follow') run(3)
     check(#cleared == 0, '"follow" ends no hold')
+
+    -- (2026-12-17, review) with plans "stop" for everyone ends a !squad attack as well
+    local everyone, on = true, true
+    local calls = xi.alliance.calls
+    calls.forEveryone, calls.plansOn, calls.plansFor = function() return everyone end, function() return on end, function() return on end
+    fight()
+    you:setLocalVar('SQUAD_ATTACK_TARGET', 7)
+    say('stop') run(3)
+    check(you:getLocalVar('SQUAD_ATTACK_TARGET') == 0 and state[sten.id].stopped ~= nil, '"stop" ends your !squad attack, and they are stopped')
+    fight()
+    you:setLocalVar('SQUAD_ATTACK_TARGET', 7)
+    everyone = false
+    say('stop') run(3)
+    check(you:getLocalVar('SQUAD_ATTACK_TARGET') == 7 and state[sten.id].leftOrder == 7, 'a stop for some: the order stands for the others, these left it')
+    everyone, on = true, false
+    fight()
+    you:setLocalVar('SQUAD_ATTACK_TARGET', 7)
+    say('stop') run(3)
+    check(you:getLocalVar('SQUAD_ATTACK_TARGET') == 7 and state[sten.id].stopped == nil, 'without plans: as before')
     xi.alliance = keptAlliance
 end
 

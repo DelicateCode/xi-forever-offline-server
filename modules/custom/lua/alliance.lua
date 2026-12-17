@@ -2174,7 +2174,7 @@ function A.reset(controller, members, actions)
         -- all" also calls them back)
         local state = (mode ~= 'tactics' and xi.bots and type(xi.bots.state) == 'function') and xi.bots.state(id) or nil
         if state then
-            state.order, state.stopped = nil, nil
+            state.order, state.stopped, state.backFoe = nil, nil, nil
             member:setLocalVar('SQUAD_ORDER_TARGET', 0)
             if mode == 'all' then
                 state.mode = 'follow'

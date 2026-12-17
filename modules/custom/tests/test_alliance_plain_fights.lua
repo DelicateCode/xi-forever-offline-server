@@ -117,11 +117,18 @@ local function stop()
     end
 end
 
-local function attack(mob)
-    xi.bots.orderedWhileOn(me, mob)
-    for _, e in ipairs({ oriel, mira }) do
-        states[e:getID()].order, states[e:getID()].stopped = mob:getID(), nil
+local function attack(mob, who)
+    for _, e in ipairs(who or { oriel, mira }) do
+        local st = states[e:getID()]
+        st.order, st.orderOn, st.stopped, st.backFoe = mob:getID(), xi.bots.orderedWhileOn(me, mob), nil, nil
     end
+end
+
+-- !squad attack, as squad.lua writes it and bots.lua's squadOrder gives it to the members
+local function squadAttack(mob)
+    me.vars.SQUAD_ATTACK_TARGET, me.vars.SQUAD_ATTACK_ZONE, me.vars.SQUAD_ATTACK_SEEN = mob:getTargID(), 100, F.clock
+    me.vars.ORDER_WHILE_ON = xi.bots.orderedWhileOn(me, mob)
+    xi.bots.newSquadAttack(me)
 end
 
 local function fresh()
@@ -131,6 +138,7 @@ local function fresh()
     me.alive, me.vars, camp, onParty, hate = true, {}, nil, {}, {}
     for _, e in ipairs({ oriel, mira }) do
         states[e:getID()] = { mode = 'follow' }
+        F.put(e, 0, 0)
         for _, key in ipairs({ 'engage', 'defend', 'assist', 'to' }) do
             A.clearCall(me, { e }, key)
         end
@@ -210,7 +218,22 @@ orc.target = mira
 check(bothFight(orc), '... but the Orc that attacks Mira is fought, though mine is nearer')
 crab.target = mira
 onParty, hate = { crab }, { [me] = { crab }, [mira] = { crab } }
+for _, e in ipairs({ oriel, mira }) do
+    states[e:getID()].backFoe = nil
+end
+
 check(bothFight(crab), '... and mine as well once it turns on Mira')
+crab.target = me
+check(bothFight(crab), '... and they stay on it when I get its attention back (they started and stopped with its hate)')
+F.put(crab, 40, 0)
+check(bothFight(nil), '... until it is out of reach')
+F.put(crab, 5, 0)
+check(bothFight(nil), '... then it is mine alone again')
+crab.target = mira
+check(bothFight(crab), '(it turns on Mira again)')
+crab.target = me
+xi.bots.stayOrFollow(oriel, states[oriel:getID()], 'follow')
+check(fights(oriel) == nil and fights(mira) == crab, 'Follow: Oriel leaves it to me')
 engage(me, nil)
 crab.target = me
 check(bothFight(crab), '... and one that attacks me while I fight nothing')
@@ -261,6 +284,34 @@ for _, defend in ipairs({ 'on', 'off' }) do
     xi.bots.stayOrFollow(oriel, states[oriel:getID()], 'follow')
     check(fights(oriel) == bat and fights(mira) == orc, string.format('Follow ends it for the one who follows %s', said))
 end
+
+-- (review) the thing I was on belongs to each order
+fresh()
+engage(me, crab)
+attack(orc, { mira })
+check(fights(mira) == orc and fights(oriel) == crab, 'I fight the boss, "Mira attack" the add: Mira goes for the add')
+attack(crab, { oriel })
+check(fights(mira) == orc and fights(oriel) == crab, 'then "Oriel attack" the boss: Mira stays on the add')
+attack(bat, { oriel })
+check(fights(mira) == orc and fights(oriel) == bat, 'and "Oriel attack" a second add: each on its own')
+engage(me, orc)
+engage(me, crab)
+check(fights(oriel) == bat or states[oriel:getID()].order == nil, '(a switch and back within a second)')
+engage(me, orc)
+check(fights(oriel) == orc and fights(mira) == orc, 'I turn to a third monster: the order on the second add is over')
+engage(me, crab)
+check(fights(mira) == crab and states[mira:getID()].order == nil, '... and Mira\'s, once I leave the monster it was about')
+
+-- (review) Stop ends !squad attack for whom it reached
+fresh()
+squadAttack(orc)
+check(bothFight(orc), '(!squad attack)')
+xi.bots.stopMember(me, oriel, states[oriel:getID()])
+check(fights(oriel) == nil and fights(mira) == orc, 'Oriel stop: Mira fights on')
+states[oriel:getID()].stopped = nil
+check(fights(oriel) == nil, 'the stop taken back (its x in In force): it does not go back to the old target')
+squadAttack(orc)
+check(bothFight(orc), 'a new !squad attack on the same monster: both')
 
 -- !squad attack (the variables squad.lua writes)
 fresh()

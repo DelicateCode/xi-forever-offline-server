@@ -1204,22 +1204,23 @@ xi.bots.planned = function(bot, leader)
     return calls ~= nil and leader ~= nil and type(calls.plansFor) == 'function' and calls.plansFor(bot, leader) == true
 end
 
--- you engaged another monster than the one you ordered them to attack. Not the one you were on already when you gave the order
--- (ORDER_WHILE_ON on you, the id of its target: "attack the add" while you fight the boss stands until you turn to a third)
-xi.bots.engagedElsewhere = function(leader, mob)
+-- the monster you are on while you order them to attack this one (its targid; 0: none, or this one). Kept with the order, each
+-- its own (st.orderOn; ORDER_WHILE_ON on you for !squad attack): "attack the add" while you fight the boss stands until you turn
+-- to a third, whatever you order another party after it
+xi.bots.orderedWhileOn = function(leader, mob)
     local on = leader:isEngaged() and leader:getTarget() or nil
-    local before = leader:getLocalVar('ORDER_WHILE_ON')
-    if before ~= 0 and (on == nil or on:getTargID() ~= before) then
-        leader:setLocalVar('ORDER_WHILE_ON', 0)
+    return on ~= nil and on:getID() ~= mob:getID() and on:getTargID() or 0
+end
+
+-- you engaged another monster than the one you ordered them to attack. before: what you were on when you gave the order
+-- (xi.bots.orderedWhileOn). -> that, and before as it counts from now on (0 once you have left that monster)
+xi.bots.engagedElsewhere = function(leader, mob, before)
+    local on = leader:isEngaged() and leader:getTarget() or nil
+    if on == nil or on:getTargID() ~= before then
         before = 0
     end
 
-    return on ~= nil and on:getID() ~= mob:getID() and before == 0
-end
-
-xi.bots.orderedWhileOn = function(leader, mob)
-    local on = leader:isEngaged() and leader:getTarget() or nil
-    leader:setLocalVar('ORDER_WHILE_ON', on ~= nil and on:getID() ~= mob:getID() and on:getTargID() or 0)
+    return on ~= nil and on:getID() ~= mob:getID() and before == 0, before
 end
 
 -- (2026-12-17, the owner: "stop" held for a second, then Join fights or the camp sent them back) Stop, with plans: the members it
@@ -1249,6 +1250,8 @@ end
 xi.bots.stopMember = function(player, member, st)
     if xi.bots.planned(member, player) then
         st.stopped = { zone = member:getZoneID(), free = not player:isEngaged() }
+        -- (2026-12-17, review) a !squad attack before it is over for this member, also when the stop itself is taken back
+        st.leftOrder, st.backFoe = player:getLocalVar('SQUAD_ATTACK_TARGET'), nil
         member:setLocalVar('SQUAD_FIGHT_ON_HOLD', 0) -- (no 30 seconds: the stop itself holds)
         return true
     end
@@ -1263,6 +1266,18 @@ xi.bots.endStop = function(player)
         local st = xi.bots.state(member:getID())
         if st ~= nil then
             st.stopped = nil
+        end
+    end
+end
+
+-- a new !squad attack is for every member again, whatever it was told before
+xi.bots.newSquadAttack = function(player)
+    xi.bots.endStop(player)
+    local ally = xi.alliance
+    for _, member in ipairs(ally ~= nil and type(ally.all) == 'function' and ally.all(player) or {}) do
+        local st = xi.bots.state(member:getID())
+        if st ~= nil then
+            st.leftOrder, st.backFoe = nil, nil
         end
     end
 end
@@ -1284,11 +1299,16 @@ xi.bots.memberOrder = function(bot, st, leader)
     end
 
     local mob = GetMobByID(st.order)
+    local elsewhere = false
+    if mob ~= nil and xi.bots.planned(bot, leader) then
+        elsewhere, st.orderOn = xi.bots.engagedElsewhere(leader, mob, st.orderOn or 0)
+    end
+
     if
         mob == nil or not mob:isAlive() or
         mob:getZoneID() ~= bot:getZoneID() or
         leader:getZoneID() ~= bot:getZoneID() or
-        (xi.bots.planned(bot, leader) and xi.bots.engagedElsewhere(leader, mob)) or
+        elsewhere or
         (not xi.bots.planned(bot, leader) and leader:isEngaged() and leader:getTarget() ~= nil and leader:getTarget():getID() ~= mob:getID() and
             xi.bots.defends(bot, leader))
     then
@@ -1556,18 +1576,36 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
 
     local ok, n, _, targ = pcall(f, leader, pos.x, pos.y, pos.z, radius)
     if not ok or type(n) ~= 'number' or n == 0 then
+        local st = back and xi.bots.state(bot:getID()) or nil
+        if st ~= nil then
+            st.backFoe = nil -- (nothing on the party in reach any more)
+        end
+
         return nil
     end
 
     -- (2026-12-17, plans) back: it joins only on your order, so your own target does not count
+    -- (review: they started and stopped as its hate moved between you and a member) One that attacked a member stays one this
+    -- member fights (st.backFoe) until it is dead, fights nobody or is out of the radius, or Stop, Follow or another order
     if back and xi.bots.planned(bot, leader) then
+        local st = xi.bots.state(bot:getID()) or {}
+        local kept = st.backFoe ~= nil and GetMobByID(st.backFoe) or nil
+        if kept ~= nil and kept:isAlive() and kept:getZoneID() == bot:getZoneID() and kept:getTarget() ~= nil then
+            local p = kept:getPos()
+            if (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 <= radius * radius then
+                return kept
+            end
+        end
+
+        st.backFoe = nil
         local near = type(targ) == 'number' and targ > 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ) or nil
         local foe = xi.bots.foeOnMembers(leader, pos, radius, near)
         if foe == nil then
             return nil
         end
 
-        targ = foe:getTargID()
+        st.backFoe = foe:getID()
+        return foe
     end
 
     if
@@ -2836,9 +2874,16 @@ think = function(bot, token)
         local planned = xi.bots.planned(bot, leader)
         local stopped = xi.bots.stopped(bot, st, leader)
         local byYou = planned and leader:getLocalVar('SQUAD_ATTACK_BY_CAMP') == 0
-        if stopped then
-            target = nil
-        elseif target and byYou and xi.bots.engagedElsewhere(leader, target) then
+        local elsewhere = false
+        if target and byYou then
+            local before
+            elsewhere, before = xi.bots.engagedElsewhere(leader, target, leader:getLocalVar('ORDER_WHILE_ON'))
+            leader:setLocalVar('ORDER_WHILE_ON', before)
+        end
+
+        if stopped or (target and planned and target:getTargID() == st.leftOrder) then
+            target = nil -- (st.leftOrder: it was told to stop after that order)
+        elseif elsewhere then
             leader:setLocalVar('SQUAD_ATTACK_TARGET', 0)
             target = nil
         elseif target and camp and not byYou and not nearCamp(camp, target, camp.fight or CAMP_FIGHT) then
@@ -3061,6 +3106,10 @@ think = function(bot, token)
                 keepUp = okKeep and keepUp == true
             end
 
+            -- (2026-12-17, review) it sits with its avatar (bots_pets.lua Pets.rest, st.petKept): it stays down till it is full
+            st.petKept = st.resting and st.petKept or nil
+            keepUp = keepUp and not st.petKept
+
             -- (2026-12-12) the next pull waits for its HP or MP: it sits down for them, also above the lines below (a Healer MP
             -- of 90% waited for ever for one at 80%) and with an avatar out
             local awaited = camp ~= nil and not camp.paused and camp.waitIds ~= nil and camp.waitIds[id] == true
@@ -3119,7 +3168,7 @@ think = function(bot, token)
                 BotStop(id)
                 -- (A) a Summoner lets its avatar go before it sits (its upkeep costs MP), as a squad Summoner does
                 if petsMod and petsMod.rest then
-                    pcall(petsMod.rest, bot, st)
+                    pcall(petsMod.rest, bot, st, rulesFirst)
                 end
 
                 BotHeal(id, true)
@@ -3167,7 +3216,7 @@ think = function(bot, token)
                         BotStop(id)
                         -- (A) a Summoner lets its avatar go before it sits at camp too
                         if petsMod and petsMod.rest then
-                            pcall(petsMod.rest, bot, st)
+                            pcall(petsMod.rest, bot, st, rulesFirst)
                         end
 
                         BotHeal(id, true)
@@ -5951,7 +6000,7 @@ end
 -- not come here
 xi.bots.stayOrFollow = function(member, st, word)
     st.mode = word
-    st.order = nil
+    st.order, st.backFoe = nil, nil
     member:setLocalVar('SQUAD_ORDER_TARGET', 0)
 end
 
@@ -6185,6 +6234,18 @@ xi.bots.partyOrder = function(player, text)
     -- (2026-12-15, the owner: "on it" only when it is on it) an attack order that cannot be carried out is not given: one member
     -- says why, nobody moves
     local attackLine = 'on it'
+    -- (2026-12-17, review) "stop" for everyone ends a !squad attack too (for some: each of them leaves it, xi.bots.stopMember)
+    if
+        word == 'stop' and
+        read.asked == nil and
+        calls ~= nil and
+        type(calls.forEveryone) == 'function' and
+        calls.forEveryone() and
+        calls.plansOn(player)
+    then
+        player:setLocalVar('SQUAD_ATTACK_TARGET', 0)
+    end
+
     if word == 'attack' and read.foe ~= nil and xi.v2.party.alliancesOn() then
         local why = xi.bots.orderProblem(player, read.foe)
         if why ~= nil then
@@ -6212,7 +6273,6 @@ xi.bots.partyOrder = function(player, text)
         end
 
         player:setLocalVar('ORDER_DROP_SAID', 0)
-        xi.bots.orderedWhileOn(player, read.foe)
         -- (2026-12-15) the player's word goes first: an attack order on a kited monster ends the kite (alliance_marks.lua
         -- M.release), and the answer says so
         local marks = xi.alliance ~= nil and xi.alliance.marks or nil
@@ -6264,6 +6324,7 @@ xi.bots.partyOrder = function(player, text)
                     if xi.v2.party.alliancesOn() then
                         st.order = t:getID()
                         member:setLocalVar('SQUAD_ORDER_TARGET', t:getTargID())
+                        st.orderOn, st.backFoe = xi.bots.orderedWhileOn(player, t), nil
                     end
 
                     BotAttack(id, t)
@@ -6336,7 +6397,7 @@ xi.bots.squadOrder = function(player, word, mob)
     end
 
     if word == 'attack' and xi.v2.party.alliancesOn() then
-        xi.bots.endStop(player)
+        xi.bots.newSquadAttack(player)
     end
 
     for _, member in pairs(player:getParty() or {}) do

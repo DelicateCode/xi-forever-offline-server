@@ -1602,6 +1602,24 @@ function C.holdSum(said)
     return (melee and 'hold melee') or (magic and 'hold magic') or C.NONE.hold
 end
 
+-- (2026-12-17) does this member hold more by these rows than the first of them says? A row of a plan from before such as "mira
+-- hold melee" above "hold" decided alone then. -> 'melee' or 'magic', what it holds too now, or nil
+function C.holdsGrew(player, rows, member)
+    local id, held = member:getID(), {}
+    for _, row in ipairs(rows or {}) do
+        local okR, _, kind, _, _, said = pcall(C.rowKey, row)
+        if okR and kind == 'hold' and reachOf(player, row, { [id] = true })[id] then
+            held[#held + 1] = said
+        end
+    end
+
+    if C.holdSum(held) ~= 'hold' then
+        return nil
+    end
+
+    return (held[1] == 'hold melee' and 'magic') or (held[1] == 'hold magic' and 'melee') or nil
+end
+
 function C.defaultSaid(player, c, kind, id)
     local rows = C.readOrder(type(c.plan.defaultCalls) == 'table' and c.plan.defaultCalls or {})
     if kind == 'hold' then
@@ -3801,10 +3819,14 @@ end
 -- everyone, end the primary target an attack set (c.attackKill), never one the player set with "kill" (that one clears
 -- c.attackKill). An attack for a party, a role or a member sets nothing for everyone. Called by bots.lua's party order
 -- handler, which "/p" and "!p" both reach (C.scope.everyone while a line with a who in front runs; no scope: nobody named)
+-- (review: everyone means the line reaches everyone: no who-word, and no limit of a tactic run for some members)
+function C.forEveryone()
+    return C.limit == nil and (C.scope == nil or C.scope.everyone == true)
+end
+
 function C.attackPrimary(player, key, foe, members)
-    -- (review: everyone means the line reaches everyone: no who-word, and no limit of a tactic run for some members)
     local c = A.record(player)
-    if c == nil or C.limit ~= nil or (C.scope ~= nil and not C.scope.everyone) then
+    if c == nil or not C.forEveryone() then
         return
     end
 

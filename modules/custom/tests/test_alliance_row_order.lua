@@ -1053,6 +1053,29 @@ C.endHandHolds(you, { m.Oriel })
 check(held(m.Oriel) == '--', 'without plans an attack ends every hold, as before')
 PLANS = true
 
+-- the plan check says who holds more since hold rows add up
+start(false)
+local function holdLine()
+    for _, line in ipairs((plans.check(you))) do
+        if line:find('rows add up now', 1, true) then
+            return line
+        end
+    end
+
+    return nil
+end
+
+rows({}, { 'mira hold melee', 'hold' })
+check(holdLine() == 'Mira holds magic too: rows add up now', 'Check: a row "mira hold melee" above "hold": ' .. tostring(holdLine()))
+rows({}, { 'hold', 'mira hold melee' })
+check(holdLine() == nil, 'Check: the other way round nothing changed')
+rows({}, { 'mira hold melee' })
+check(holdLine() == nil, 'Check: one row: no line')
+rows({}, {})
+tactic('both', { 'wabu hold magic', 'mira hold magic', 'hold melee' })
+check(holdLine() == 'Mira, Wabu hold melee too: rows add up now' or holdLine() == 'Wabu, Mira hold melee too: rows add up now', 'Check: a tactic\'s rows, one line for both: ' .. tostring(holdLine()))
+A.plan(you).tactics.both = nil
+
 -- follow
 start(true)
 rows({}, { 'mages away 20', 'pt2 stack' })

@@ -29,7 +29,7 @@ return function(bot, st, leader, camp, id)
 ]] .. between('            -- resting with you: when you /heal, or when it is low', '\n        end\n    elseif st.attacking then\n        if bot:isEngaged() then') .. '\nend'))
 
 -- one member and its player; rules: what its gambit engine does this second while it sits or stands (gambit_char_controller.cpp)
-local function world(hp, mp, row, engine)
+local function world(hp, mp, row, engine, pets)
     SquadRestRulesEngine = engine ~= false and function() return 1 end or nil
     local W = { sits = 0, stands = 0, log = {}, keeps = false, synced = 0 }
     local bot = { hp = hp, mp = mp, anim = 0, casting = 0, vars = {}, maxMp = 100 }
@@ -56,7 +56,7 @@ local function world(hp, mp, row, engine)
         return true
     end
     BotStop, BotFollow, BotMoveTo, BotIsMoving = function() end, function() end, function() end, function() return false end
-    W.think = turn({ keepsAvatarUp = function() return W.keeps end }, { engineDrives = function() W.synced = W.synced + 1 return true end, juice = function() return false end, act = function() end }, 8,
+    W.think = turn(pets or { keepsAvatarUp = function() return W.keeps end }, { engineDrives = function() W.synced = W.synced + 1 return true end, juice = function() return false end, act = function() end }, 8,
         function() return { x = 0, y = 0, z = 0 } end, function() return false end)
     -- n seconds; rule(): true when a rule can act this second
     function W.run(n, rule, camp)
@@ -171,6 +171,74 @@ for _, case in ipairs({ { nil, true, 'without plans' }, { 100, false, 'a map ser
 end
 W = world(100, 50, nil) W.leader.vars.SQUAD_IDLEREST_OFF = 1 W.run(20)
 check(W.sits == 0, 'without plans, !squad idlerest off: it stands')
+
+-- (2026-12-17, the owner: "a rule that fires wins") its HP cures run while it sits or stands by: the engine's one switch asks the mark
+-- this code sets on the members of a player with plans, whatever the row says (gambits_support.h: src/test squad_threat_tests.cpp)
+do
+    local R = world(100, 50, 0)
+    R.run(1)
+    check(R.bot.vars.SQUAD_REST_RULES == 1, 'Rest between fights off: the member is marked all the same')
+    R = world(100, 50, nil)
+    R.run(1)
+    check((R.bot.vars.SQUAD_REST_RULES or 0) == 0, 'no plans: not marked, the engine does as the release')
+    local f = assert(io.open(ROOT .. '/src/map/ai/helpers/gambits_container.cpp', 'rb'))
+    local engine = f:read('*a'):gsub('\r\n', '\n')
+    f:close()
+    check(engine:find('auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool\n{\n    return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;\n}', 1, true) ~= nil,
+        'gambits_container.cpp: one switch decides for whom')
+    check(select(2, engine:gsub('IsSupportGambit%(gambit, hpRules%)', '')) == 3 and not engine:find('IsSupportGambit(gambit))', 1, true),
+        '... for a member that sits, stands by, or is on its way to its spot')
+end
+
+-- (2026-12-17, review) a Summoner whose set has "no avatar, out of combat: summon": it sat and let the avatar go, stood up and called it,
+-- sat ... The real Pets.keepsAvatarUp and Pets.rest (bots_pets.lua); resting gives 2 % MP a second, the avatar takes 1
+do
+    local f = assert(io.open(ROOT .. '/modules/custom/lua/bots_pets.lua', 'rb'))
+    local petSrc = f:read('*a'):gsub('\r\n', '\n')
+    f:close()
+    local from = assert(petSrc:find('function Pets.idle(bot, st)', 1, true))
+    local avatar, calls = false, 0
+    local Pets = assert(loadstring('local SMN, petOf, avatarOut, now = ...\nlocal Pets = {}\n' .. petSrc:sub(from)))(15,
+        function() return avatar or nil end, function() return avatar or nil end, function() return now end)
+    Pets.byRules = function() return true end
+    Pets.smnPrefs = function() return { S = {}, settings = { between = 0 } } end
+    local function summoner(mp, row)
+        avatar, calls = false, 0
+        local W = world(100, mp, row, true, Pets)
+        W.bot.vars.SQUAD_PET_RULES = 1
+        function W.bot:getMainJob() return 15 end
+        function W.bot:getMP() return self.mp end
+        function W.bot:despawnPet() avatar = false end
+        W.seconds = function(n, rule)
+            for _ = 1, n do
+                Pets.idle(W.bot, W.st)
+                W.run(1, rule and function()
+                    if avatar then
+                        return false
+                    end
+
+                    avatar, calls = true, calls + 1
+                    return true
+                end or nil)
+                W.bot.mp = math.max(0, math.min(100, W.bot.mp + (W.bot.anim == 33 and 2 or 0) - (avatar and 1 or 0)))
+            end
+        end
+        return W
+    end
+
+    local S = summoner(60, 100)
+    S.seconds(60, true)
+    check(calls == 1 and avatar, 'Summoner at 60 % MP, rest 100: it calls its avatar once and keeps it: ' .. calls)
+    check(S.sits <= 2, '... and its "Between pulls" line decides: it stands with it: ' .. S.sits)
+    S = summoner(20, 100)
+    S.seconds(60, true)
+    check(calls == 1 and avatar, 'Summoner at 20 % MP: the avatar its rule called is kept: called ' .. calls)
+    check(sitting(S) and S.sits == 1, '... and it rests with it, down: sat down ' .. S.sits)
+    S = summoner(20, 100)
+    avatar, S.st.petNoneAt, S.st.petFightAt = true, now - 100, now - 1
+    S.seconds(12, false)
+    check(not avatar and sitting(S), 'an avatar from the last fight: it lets it go and rests, as before')
+end
 
 print(string.format('test_bots_rest_first: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)
