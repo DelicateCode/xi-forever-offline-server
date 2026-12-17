@@ -62,6 +62,52 @@ xi.bots.isCasting = function(bot)
     return ok and action == casting
 end
 
+-- (2026-12-17, soak) It fights target from now on (st: the table the fight keeps its state in). Sent at a second monster while it
+-- fought a first one it could stay on the first for good: the attack went out once, the server refuses one from
+-- xi.bots.ENGAGE_REACH yalms on (or right after a fight), and being engaged, on the old monster, counted as done. Now only
+-- the monster the server really has it engaged on counts (bot:getTarget() is the server's own: it changes with the attack,
+-- no client has to answer).
+--   * too far: nothing is sent, it has to walk there first (its place in the fight brings it: BotFollow, casterTurn)
+--   * the same monster again after xi.bots.ATTACK_EVERY seconds at the earliest, so two monsters in turn do not make it
+--     turn to and fro every second
+--   * nothing while it casts, or is stunned or asleep
+-- st.attacking: the monster it fights, or was sent at.
+xi.bots.ENGAGE_REACH = 30 -- (player_controller.cpp CPlayerController::Engage)
+xi.bots.ATTACK_EVERY = 3
+xi.bots.attackTurn = function(bot, st, target)
+    local id, foe, now = bot:getID(), target:getID(), os.time()
+    local on = bot:isEngaged() and bot:getTarget() or nil
+    if on ~= nil then
+        st.attacking = on:getID()
+        if st.attacking == foe then
+            return
+        end
+    end
+
+    local tries = st.attackTries or {}
+    st.attackTries = tries
+    if
+        now < (tries[foe] or 0) or
+        xi.bots.isCasting(bot) or
+        bot:hasPreventActionEffect() or
+        bot:checkDistance(target) >= xi.bots.ENGAGE_REACH
+    then
+        return
+    end
+
+    for other, at in pairs(tries) do
+        if now >= at then
+            tries[other] = nil
+        end
+    end
+
+    tries[foe] = now + xi.bots.ATTACK_EVERY
+    BotHeal(id, false)
+    if BotAttack(id, target) then
+        st.attacking = foe
+    end
+end
+
 -- Thief bots (THF main or sub, like squad mates): Sneak Attack from behind the monster (THF 15), Trick Attack from
 -- right behind whoever the monster is fighting (THF 30). Called in place of the plain melee follow; returns true
 -- when it moved the bot itself (the caller then skips its BotFollow).
@@ -500,8 +546,12 @@ xi.bots.casterTurn = function(bot, st, target, keep)
 
     -- a monster on it: stand and cast (the squad mates' rule since 2026-11-18 / 2026-11-28); (2026-12-06) and while it
     -- casts it stays where it is: an area spell lands around the caster where it stands at the end (Protectra after a step-in)
+    -- (2026-12-17) but one too far from the monster it is to fight walks there: the first monster on it kept it away for good
+    -- (30 yalms: xi.bots.ENGAGE_REACH)
+    local at = bot:getPos()
+    local near = (at.x - fp.x) ^ 2 + (at.z - fp.z) ^ 2 < 30 ^ 2
     if
-        (type(BotFoesOn) == 'function' and BotFoesOn(id) > 0) or xi.bots.isCasting(bot)
+        (near and type(BotFoesOn) == 'function' and BotFoesOn(id) > 0) or xi.bots.isCasting(bot)
     then
         if BotIsMoving(id) then
             BotStop(id)
@@ -2762,21 +2812,15 @@ think = function(bot, token)
             if back then
                 -- (unified gambits) a mage that does not melee engages too, as a squad mate does (it keeps its distance and
                 -- casts): the gambit engine runs its fight rules, with the monster as its target, only while it is engaged
-                if partyPlay.ENGINE and bot:getGambitsEnabled() and not xi.bots.isCasting(bot) and
-                    (st.attacking ~= target:getID() or (not bot:isEngaged() and os.time() >= (st.attackAt or 0))) then
-                    st.attackAt = os.time() + 3
-                    st.attacking = BotAttack(id, target) and target:getID() or nil
+                if partyPlay.ENGINE and bot:getGambitsEnabled() then
+                    xi.bots.attackTurn(bot, st, target)
                 end
 
                 xi.bots.backTurn(bot, st, leader, target, camp, partyPlay)
             else
                 -- (the attack is sent again until the server really has it engaged: a refused packet used to
                 --  leave the bot standing next to the monster, sure it was already fighting)
-                if not xi.bots.isCasting(bot) and (st.attacking ~= target:getID() or (not bot:isEngaged() and os.time() >= (st.attackAt or 0))) then
-                    st.attackAt = os.time() + 3
-                    BotHeal(id, false)
-                    st.attacking = BotAttack(id, target) and target:getID() or nil
-                end
+                xi.bots.attackTurn(bot, st, target)
 
                 -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate)
                 if (st.requestWalk or 0) > os.time() then
