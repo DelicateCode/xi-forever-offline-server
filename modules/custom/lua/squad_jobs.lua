@@ -991,7 +991,8 @@ function J.petCare(mob, pet, target, now)
         local uses = J.uses[mob:getID()]
         if (uses == nil or not uses.SPIRIT_LINK) and pet:getHPP() > 0 and pet:getHPP() < 40 and mob:getHPP() >= 60
             and now >= mob:getLocalVar('SQUAD_SLINK_NEXT') then
-            local id = xi.ja and xi.ja.SPIRIT_LINK
+            local ja = xi.jobAbility or xi.ja   -- (Phoenix 2026-12: xi.ja is gone, the table is xi.jobAbility)
+            local id = ja and ja.SPIRIT_LINK
             mob:setLocalVar('SQUAD_SLINK_NEXT', now + J.SPIRIT_LINK_SECS)
             if id and not mob:hasRecast(xi.recast.ABILITY, id) and type(rawget(_G, 'SquadUseAbility')) == 'function' then
                 pcall(SquadUseAbility, mob:getMaster(), mob, id)

@@ -46,6 +46,7 @@ phoenix/data
 era/data/wotg
 era/data/rov
 era/data/soa
+era/data/abyssea
 
 # Sql
 phoenix/sql
@@ -316,6 +317,17 @@ custom/v2/wsrank.lua
 # Squadmates V2 (2026-12-12): every usable item can be unlocked for the squad by trading one (custom/v2/items.lua; after the
 # bot files above: it wraps xi.bots.onGift for a squad mate's body, and the Ex trade needs the rebuilt map server)
 custom/v2/items.lua
+# Alliances (2026-12-13): up to three parties of squadmates and bots under one player. alliance.lua holds the shared state
+# (xi.alliance) and loads first; the others use it. After the bot and recruit files above; all Lua, no rebuild for these lines
+custom/lua/alliance.lua
+custom/lua/alliance_form.lua
+custom/lua/alliance_marks.lua
+custom/lua/alliance_calls.lua
+custom/lua/alliance_plans.lua
+custom/lua/alliance_members.lua
+# the session record (!squad record on): one file per session in server/log/alliance-record (alliance_record.lua)
+custom/lua/alliance_record.lua
+custom/lua/alliance_entry.lua
 # An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
 # Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.

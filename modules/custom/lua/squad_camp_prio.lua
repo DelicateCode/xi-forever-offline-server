@@ -138,8 +138,20 @@ end
 
 -- squadpanel:campprio|<priority 1/0>|<page 1/0>: the two switches; the line itself tells the menu the server has them.
 -- The order of the picked kinds is the order of the campwant line (an older menu reads that line as before).
+-- (2026-12-16, plans: the Camp part's "You: No wait / Wait while I rest or am low on MP") with plans one more field, the
+-- player's own wait (SQUAD_CAMP_WAIT, !squad camp wait on|off): |<wait 1/0>. Without plans the line is as before
 function P.panelLine(player)
-    return string.format('squadpanel:campprio|%d|%d', P.prioOn(player) and 1 or 0, P.pageOn(player) and 1 or 0)
+    local line = string.format('squadpanel:campprio|%d|%d', P.prioOn(player) and 1 or 0, P.pageOn(player) and 1 or 0)
+    local squad = rawget(xi, 'squad')
+    if
+        type(squad) == 'table' and
+        type(rawget(squad, 'plansOn')) == 'function' and
+        squad.plansOn(player)
+    then
+        line = string.format('%s|%d', line, player:getCharVar('SQUAD_CAMP_WAIT') == 1 and 1 or 0)
+    end
+
+    return line
 end
 
 -- !squad camp priority on|off and !squad camp page on|off

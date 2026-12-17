@@ -17,7 +17,8 @@ local IDS = { CURE = 1, CURE_II = 2, CURE_III = 3, SNEAK = 137, INVISIBLE = 136,
     PROTECTRA = 125, DISPEL = 260, SLEEP = 253, SLEEP_II = 259, SLOW = 56, STONESKIN = 54, PRISHE = 900 }
 local EFF = { SNEAK = 71, INVISIBLE = 69, HASTE = 33, BLINK = 36, PROTECT = 40, SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193 }
 local LEAVES = { [137] = 71, [136] = 69, [57] = 33, [53] = 36, [125] = 40 }
-xi = { objType = { PC = 1, TRUST = 2, MOB = 3 }, squad = {}, effect = EFF, magic = { spell = IDS }, recast = { MAGIC = 1, ABILITY = 2 },
+-- (2026-12-14) squad.alliancesOn: alliances switched on (squad.lua's switch)
+xi = { objType = { PC = 1, TRUST = 2, MOB = 3 }, squad = { alliancesOn = function() return true end }, effect = EFF, magic = { spell = IDS }, recast = { MAGIC = 1, ABILITY = 2 },
     animation = { HEALING = 33 }, action = { category = { MAGIC_CASTING = 30 } }, bots = {}, v2 = {},
     jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46, STEAL = 41 }, effectFlag = { ERASABLE = 1 } }
 package.preload['modules/module_utils'] = function() return true end
@@ -42,6 +43,7 @@ local function entity(id, name, objType, job)
     local e = { id = id, name = name, effects = {}, vars = {}, hpp = 50, mp = 500, spells = {}, recast = {}, pause = 0, dist = 5, job = job or 1, used = {} }
     all[id] = e
     function e:getID() return self.id end
+    function e:getTargID() return self.id % 4096 end -- (an attack order notes it on the member: bots.lua)
     function e:getName() return self.name end
     function e:getPacketName() return self.name end
     function e:getObjType() return objType end
@@ -52,12 +54,14 @@ local function entity(id, name, objType, job)
     function e:getMP() return self.mp end
     function e:getHPP() return self.hpp end
     function e:getZoneID() return 1 end
+    function e:getPos() return { x = 0, y = 0, z = 0 } end -- (2026-12-14: "stay" keeps the spot, bots.lua stayOrFollow)
     function e:isAlive() return not self.dead end
     function e:isDead() return self.dead == true end
     function e:isEngaged() return false end
     function e:getAnimation() return 0 end
     function e:getHitboxSize() return 0.5 end
     function e:checkDistance() return self.dist end
+    function e:getUntargetable() return self.untargetable == true end
     function e:hasSpell(s) return self.spells[s] == true end
     function e:hasStatusEffect(x) return self.effects[x] == true end
     function e:hasStatusEffectByFlag() return false end
@@ -157,6 +161,10 @@ local from = assert(source:find('local function requestCanCast', 1, true))
 local order = assert(source:find('xi.bots.partyOrder = function', from, true))
 local to = select(2, source:find('\nend\n', order, true))
 local state, talked = {}, 0
+-- (2026-12-15) an attack order that cannot be carried out is not given (bots.lua xi.bots.orderProblem, above the cut)
+local problemAt = assert(source:find('xi.bots.orderProblem = function', 1, true))
+assert(loadstring(source:sub(problemAt, select(2, source:find('\nend\n', problemAt, true)))))()
+xi.bots.ORDER_LEASH = xi.bots.ORDER_LEASH or 60
 xi.bots.isCasting = function(b) return b.casting ~= nil end
 xi.bots.partyMember = function(_, id) return all[id] end
 -- (2026-12-13) a request's answers are said through answer() (QUIET_CHATTER keeps them): the same record as chat()
@@ -464,6 +472,25 @@ fight() say('stop attacking') run(3)
 check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() + 20, '"stop attacking": Defend the party does not send it back at once')
 say('attack')
 check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') == 0, 'and "attack" ends that')
+
+-- (alliances, 2026-12-14, the owner: the later call wins) "attack" after "hold", "hold melee" or "hold magic" ends that hold for
+-- the members the attack reached; the hold itself is alliance.lua's (a stand-in here)
+do
+    local cleared = {}
+    local keptAlliance = xi.alliance
+    xi.alliance = { record = function() return {} end, clearCall = function(_, members, key)
+        for _, member in ipairs(members) do cleared[#cleared + 1] = string.format('%s:%s', member.name, key) end
+    end }
+    fight() say('Sten attack crab') run(3)
+    check(#cleared == 1 and cleared[1] == 'Sten:hold', '"Sten attack crab" ends Sten\'s hold (and nobody else\'s)')
+    cleared = {}
+    fight() say('attack') run(3)
+    check(#cleared == 3, '"attack" ends the hold of everyone it reached')
+    cleared = {}
+    fight() say('follow') run(3)
+    check(#cleared == 0, '"follow" ends no hold')
+    xi.alliance = keptAlliance
+end
 
 -- (2026-12-14, Discord Jaymz) "steal": it walks to the monster, and says why when it cannot
 local plainFollow, plainStop = BotFollow, BotStop

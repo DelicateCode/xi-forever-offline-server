@@ -154,7 +154,7 @@ package.preload['modules/module_utils'] = function()
 end
 
 xi = { effect = { DEDICATION = 249, SIGNET = 253, SANCTION = 256 }, mod = { EXP_BONUS = 382 }, keyItem = { RHAPSODY_IN_WHITE = 2884 },
-    recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18 }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
+    recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18, alliancesOn = function() return true end }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
 local function load(rel)
     local chunk = assert(loadfile(SERVER .. '/' .. rel))
     return chunk()
@@ -420,13 +420,14 @@ check(rebuilt == 1, 'skills at their caps already: nothing built again')
 body.getCharSkillLevel = ownSkill
 
 -- (2026-12-13, Discord Altair) what it steals goes to its owner: "Gil and drops" on, one party, one area
+-- (alliances, 2026-12-13) "one party" is asked as the owner's alliance: outside one, getAlliance is the party
 do
-    local perk, seen, zone, members = M.perk, GetPlayerByID, owner.getZoneID, owner.getParty
+    local perk, seen, zone, members = M.perk, GetPlayerByID, owner.getZoneID, owner.getAlliance
     local on, together = true, true
     M.perk = function(_, name) return name ~= 'noShare' or on end
     GetPlayerByID = function(id) return id == owner:getID() and owner or nil end
     owner.getZoneID = function() return 100 end
-    owner.getParty = function() return together and { owner, body } or { owner } end
+    owner.getAlliance = function() return together and { owner, body } or { owner } end
     check(R.lootOwner(body) == owner, 'stolen: to the owner')
     on = false
     check(R.lootOwner(body) == nil, 'stolen, "Gil and drops" off: its own')
@@ -439,7 +440,7 @@ do
     check(R.lootOwner({ getID = function() return 16000030 end }) == nil, 'stolen by a bot that is nobody\'s: its own')
     GetPlayerByID = function() return nil end
     check(R.lootOwner(body) == nil, 'stolen, the owner offline: its own')
-    M.perk, GetPlayerByID, owner.getZoneID, owner.getParty = perk, seen, zone, members
+    M.perk, GetPlayerByID, owner.getZoneID, owner.getAlliance = perk, seen, zone, members
 end
 V2BodyEngine = nil
 R.sync(body, owner, e)

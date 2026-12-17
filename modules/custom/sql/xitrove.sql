@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS `warehouse_account` (
   `owner_login`   varchar(16)          NOT NULL,                      -- accounts.login when the row was made
   `owner_created` datetime             NOT NULL,                      -- accounts.timecreate when the row was made
   `capacity`      smallint(5) unsigned NOT NULL DEFAULT 0,            -- 0 = the server default (main.XITROVE_CAPACITY)
+  `rank_reached`  tinyint(3) unsigned  NOT NULL DEFAULT 0,            -- the highest nation rank the account reached (sizes by rank)
   `rev`           bigint(20) unsigned  NOT NULL DEFAULT 0,            -- +1 on every transfer
   `lock_state`    varchar(16)          NOT NULL DEFAULT '',           -- '' = usable; otherwise transfers are refused
   `lock_detail`   varchar(255)         NOT NULL DEFAULT '',

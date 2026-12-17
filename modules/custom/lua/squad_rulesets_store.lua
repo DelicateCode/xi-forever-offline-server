@@ -596,6 +596,10 @@ function St.applyEdit(raw, edit, charId, R, now)
 
     set.name, set.job, set.rules = edit.name, edit.job, edit.rules
     set.attack = nil -- (r79 kept "normal attacks" on the set; it is the mate's own setting now, so a saved one is dropped)
+    -- (2026-12-16, review R1) version 2 while a row needs alliances, so the release refuses that set alone; 1 again without
+    if R and type(R.setVersion) == 'function' then
+        set.version = R.setVersion(set)
+    end
 
     local problems = {}
     if R and R.setProblems then

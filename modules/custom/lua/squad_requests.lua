@@ -384,7 +384,8 @@ end
 -- with none, the first fallen squad mate (a mate takes a Raise since 2026-11-28: "raise Testpld" worked, "raise" did not)
 local function firstFallen(player)
     local ok, party = pcall(function()
-        return player:getPartyWithTrusts()
+        local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil -- (alliances, 2026-12-13: as party(player) below)
+        return calls ~= nil and calls.party(player, 'on') or player:getPartyWithTrusts()
     end)
 
     local mate = nil
@@ -733,8 +734,10 @@ local function nameTokens(entity)
 end
 
 local function party(player)
+    -- (alliances, 2026-12-13) with an alliance formed a request can name its members too: alliance_calls.lua says whom
     local ok, list = pcall(function()
-        return player:getPartyWithTrusts()
+        local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
+        return calls ~= nil and calls.party(player, 'on') or player:getPartyWithTrusts()
     end)
 
     local out = {}

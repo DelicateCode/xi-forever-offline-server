@@ -33,10 +33,12 @@
 #include "ai/helpers/gambits_host.h"
 #include "ai/helpers/gambits_reach.h"
 #include "ai/helpers/gambits_stepin.h"
+#include "ai/helpers/squad_alliance_on.h"
 #include "ai/helpers/squad_fallen_target.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
+#include "alliance.h"
 #include "common/utils.h"
 #include "enmity_container.h"
 #include "entities/char_entity.h"
@@ -169,7 +171,7 @@ public:
 
     auto Ability(const EntityId target, const uint16 abilityid) -> bool override
     {
-        CAbility*   PAbility = ability::GetAbility(abilityid);
+        CAbility*   PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityid));
         const char* why      = [&]() -> const char*
         {
             if (PAbility == nullptr)
@@ -422,12 +424,25 @@ public:
 
     auto Master() const -> CCharEntity* override
     {
-        if (m_PMaster != nullptr)
+        if (auto* PLeader = Leader(); PLeader != nullptr)
+        {
+            return PLeader;
+        }
+
+        return m_PChar;
+    }
+
+    // (alliances, review E5) the player it answers to. During its own tick: the one found at the tick's start. At any other time
+    // (another member reads this one's rules, MyTurn / TurnReady; a script) looked up again: the one of its last tick may have
+    // left or logged out since, so that pointer is never read then. With alliances switched off, as before them.
+    auto Leader() const -> CCharEntity*
+    {
+        if (m_Ticking || !squad::alliance::SwitchedOn())
         {
             return m_PMaster;
         }
 
-        return m_PChar;
+        return FindMaster();
     }
 
     auto Spells() -> CMobSpellContainer* override
@@ -437,7 +452,7 @@ public:
 
     auto HasAbilityRecast(const uint16 abilityId) const -> bool override
     {
-        CAbility* PAbility = ability::GetAbility(abilityId);
+        CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId));
         return PAbility != nullptr && IsAbilityOnRecast(PAbility);
     }
 
@@ -460,6 +475,7 @@ public:
     void BeginTick(gambits::CGambitsContainer& container) override
     {
         m_PMaster = FindMaster();
+        m_Ticking = true;
 
         const auto weaponId = [&](const std::size_t slot) -> uint16
         {
@@ -490,7 +506,8 @@ public:
     // casts from where it stands
     auto AreaStepInReach() const -> float override
     {
-        if (!IsBot() || m_PMaster == nullptr || m_PMaster == m_PChar || InFight())
+        const auto* PLeader = Leader();
+        if (!IsBot() || PLeader == nullptr || PLeader == m_PChar || InFight())
         {
             return 0.0f;
         }
@@ -501,7 +518,8 @@ public:
     // XI: Forever Offline (2026-12-13) a bot with a leader walks to a fallen member for its Raise rule, in a fight too
     auto FallenWalkReach() const -> float override
     {
-        if (!IsBot() || m_PMaster == nullptr || m_PMaster == m_PChar)
+        const auto* PLeader = Leader();
+        if (!IsBot() || PLeader == nullptr || PLeader == m_PChar)
         {
             return 0.0f;
         }
@@ -557,7 +575,8 @@ private:
     // the leader or the bot fights (CTrustController::StepInRadius: no step-in then)
     auto InFight() const -> bool
     {
-        return m_PChar->PAI->IsEngaged() || (m_PMaster != nullptr && m_PMaster->PAI->IsEngaged());
+        const auto* PLeader = Leader();
+        return m_PChar->PAI->IsEngaged() || (PLeader != nullptr && PLeader->PAI->IsEngaged());
     }
 
     // As a squad mate's CTrustController::Cast: a spell that helps everyone around its caster (Protectra, Shellra, the Bar
@@ -577,7 +596,7 @@ private:
             return false; // (another spell: a step-in under way goes on)
         }
 
-        auto* PLeader = m_PMaster;
+        auto* PLeader = Leader();
         if (AreaStepInReach() <= 0.0f || PLeader == nullptr || PLeader->isDead() || PLeader->getZone() != m_PChar->getZone() ||
             distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar)
         {
@@ -619,7 +638,7 @@ public:
             return;
         }
 
-        auto*   PLeader = m_PMaster;
+        auto*   PLeader = Leader();
         CSpell* PSpell  = spell::GetSpell(m_StepInSpell);
         if (PSpell == nullptr || PLeader == nullptr || PLeader->isDead() || PLeader->getZone() != m_PChar->getZone() ||
             distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar || m_PChar->isDead())
@@ -692,6 +711,12 @@ public:
     void SetWaking(const bool waking)
     {
         m_Waking = waking;
+    }
+
+    // (alliances, review E5) the controller's tick is over: Leader() looks the player up again from now on
+    void SetTicking(const bool ticking)
+    {
+        m_Ticking = ticking;
     }
 
 private:
@@ -810,7 +835,9 @@ private:
         return nullptr;
     }
 
-    // the real player it answers to: the one setGambitsEnabled named, when it is in this party; else itself
+    // the real player it answers to: the one setGambitsEnabled named, when it is in this party or alliance; else itself
+    // (alliances, 2026-12-13: a member of party 2 or 3 answers to the player in party 1; outside an alliance ForAlliance walks
+    // the party, as before)
     auto FindMaster() const -> CCharEntity*
     {
         const uint32 leaderId = m_PController->LeaderId();
@@ -820,9 +847,16 @@ private:
         }
 
         CCharEntity* PFound = nullptr;
+        // (2026-12-14) with alliances switched off the party alone, as before them
+        const bool wide = squad::alliance::SwitchedOn();
         // clang-format off
-        m_PChar->ForParty([&](CBattleEntity* PMember)
+        m_PChar->ForAlliance([&](CBattleEntity* PMember)
         {
+            if (!wide && PMember->PParty != m_PChar->PParty)
+            {
+                return;
+            }
+
             if (PMember->id == leaderId && PMember->loc.zone == m_PChar->loc.zone) // (not while one of them is zoning)
             {
                 PFound = dynamic_cast<CCharEntity*>(PMember);
@@ -832,14 +866,33 @@ private:
         return PFound;
     }
 
-    // every spell it learned and may cast with its jobs and levels now (CCharEntity::CanUseSpell)
+    // every spell it learned and may cast with its jobs and levels now. (round 7) Its recast is not asked here: the list
+    // lives 30 s, and CCharEntity::CanUseSpell leaves out a spell on recast, so a Raise II or III cast before the last
+    // look was missing for up to half a minute and the family pick fell back to Raise. The pick itself skips a spell on
+    // recast or short of MP when it casts (CMobSpellContainer::GetBestAvailable)
     void RefreshSpells()
     {
         m_Spells.ClearSpells();
         for (uint16 id = 1; id < MAX_SPELL_ID; ++id)
         {
             CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
-            if (PSpell != nullptr && m_PChar->CanUseSpell(PSpell))
+            if (PSpell == nullptr)
+            {
+                continue;
+            }
+
+            // (2026-12-15) with alliances switched off the list of before them (CCharEntity::CanUseSpell, recast included)
+            bool usable = false;
+            if (squad::alliance::SwitchedOn())
+            {
+                usable = charutils::hasSpell(m_PChar, id) && spell::CanUseSpell(m_PChar, PSpell);
+            }
+            else
+            {
+                usable = m_PChar->CanUseSpell(PSpell);
+            }
+
+            if (usable)
             {
                 m_Spells.AddSpell(static_cast<xi::Spell>(id));
             }
@@ -923,6 +976,7 @@ private:
     CGambitCharController*                                             m_PController;
     CMobSpellContainer                                                 m_Spells;
     CCharEntity*                                                       m_PMaster{ nullptr }; // (found again at each tick: a pointer is never kept across ticks)
+    bool                                                                 m_Ticking{ false };   // (between BeginTick and the end of the controller's tick: m_PMaster is this tick's)
     bool                                                               m_Waking{ false };
     xi::Spell                                                            m_StepInSpell{ xi::Spell::None }; // (the area spell waiting for the bot to step in, StepInHolds)
     timer::time_point                                                  m_StepInSince{};
@@ -966,6 +1020,18 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     }
 
     m_Gambits->BeginHostTick();
+
+    // (alliances, review E5) the player BeginHostTick found is this tick's only: once the tick ends, however it ends, the host
+    // looks him up again when asked (another member's MyTurn reads this one's rules between its ticks)
+    struct TickEnd
+    {
+        CharHost* host;
+
+        ~TickEnd()
+        {
+            host->SetTicking(false);
+        }
+    } tickEnd{ static_cast<CharHost*>(m_Host) };
 
     // resting: only the "Wake to act" rules run, as for a resting squad mate; one that acts stands it up for that action.
     // Their enemy is the fight's monster: its player's, else the nearest one fighting the party (CTrustController's wake pass).

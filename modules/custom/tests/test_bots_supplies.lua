@@ -212,6 +212,28 @@ loner.party = { botLeader, loner }
 check(L.supplyMode(loner) == 'stocked', 'bots only: always stocked')
 check(L.supplyNeed(nin2) == nil, 'free: no gil need reported')
 
+-- 6b. (alliances, 2026-12-14) with alliance.lua there the player is found through it (across the alliance), but only a
+-- player the bot shares a party or an alliance with, as bots.lua realLeader: a squadmate on its way to its owner, or at
+-- home after a fall, is on its own and buys its supplies
+xi.alliance = { controllerOf = function() return player end }
+local onItsWay = entity({ id = 1023, job = 13, lvl = 40, gil = 1000, spells = { [338] = true } })
+onItsWay.party = { onItsWay }
+for _, e in ipairs({ nin2, onItsWay }) do
+    e.getAlliance = function(self)
+        return self.party
+    end
+end
+
+check(L.realLeader(nin2) == player and L.supplyMode(nin2) == 'free', 'in its player\'s party or alliance: that player, and free supplies')
+check(L.realLeader(onItsWay) == nil and L.supplyMode(onItsWay) == 'stocked', 'its owner is not in its party yet: no leader, it buys them')
+xi.alliance.controllerOf = function()
+    return nil
+end
+
+check(L.realLeader(nin2) == nil, 'no controller: none')
+xi.alliance = nil
+check(L.realLeader(nin2) == player, 'without alliance.lua: the real player of its party, as before')
+
 -- 7. the field top-up: free bots only, at most every L.SUPPLY_FIELD_EVERY seconds
 nin2.bag = { { id = 1179, qty = 10 } }
 loner.bag = { { id = 1179, qty = 10 } }

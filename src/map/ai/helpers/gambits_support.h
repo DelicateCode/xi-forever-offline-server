@@ -49,8 +49,11 @@ constexpr uint16_t TargetMelee          = 5;
 constexpr uint16_t TargetRanged         = 6;
 constexpr uint16_t TargetCaster         = 7;
 constexpr uint16_t TargetPartyLowestHpp = 14;
+constexpr uint16_t TargetEnemyAdd       = 15; // XI: Forever Offline (2026-12-14): G_TARGET::ENEMY_ADD
 constexpr uint16_t TargetHealer         = 16; // XI: Forever Offline (2026-12-03): G_TARGET::HEALER
 constexpr uint16_t TargetPartyFallen    = 17; // XI: Forever Offline (2026-12-13): G_TARGET::PARTY_FALLEN
+constexpr uint16_t TargetMainTank       = 40; // XI: Forever Offline (alliances, 2026-12-13): G_TARGET::MAIN_TANK, OFF_TANK (40-49: alliances)
+constexpr uint16_t TargetOffTank        = 41;
 
 constexpr uint16_t ConditionStatus     = 9;
 constexpr uint16_t ConditionStatusFlag = 11;
@@ -70,6 +73,8 @@ constexpr auto IsPartyTarget(const uint16_t target) -> bool
         case TargetCaster:
         case TargetPartyLowestHpp:
         case TargetHealer:
+        case TargetMainTank:
+        case TargetOffTank:
             return true;
         default:
             return false;
@@ -97,6 +102,14 @@ constexpr auto IsOutOfCombatRule(const uint16_t target, const bool outOfCombat, 
                                  const int abilityActions) -> bool
 {
     return IsPartyTarget(target) && outOfCombat && actions > 0 && actions == magicActions + abilityActions;
+}
+
+// XI: Forever Offline (alliances, 2026-12-14, the Stock sleep rows) a spell rule on an add that says "Also out of combat" also
+// runs while the member is not engaged itself: a sleeper that stands back still puts the adds that attack the party to sleep.
+// The add target only offers monsters that fight the party, so nothing that stands idle is touched.
+constexpr auto IsAddOutOfCombatRule(const uint16_t target, const bool outOfCombat, const int actions, const int magicActions) -> bool
+{
+    return target == TargetEnemyAdd && outOfCombat && actions > 0 && actions == magicActions;
 }
 
 // XI: Forever Offline (2026-12-13) a rule for a fallen party member (a Raise) runs in every pass: in a fight, between fights and

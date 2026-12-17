@@ -270,13 +270,19 @@ local function customerArrived(bot, offer)
         return
     end
 
-    if bot:getGil() >= offer.price then
-        bot:delGil(offer.price)
+    -- (2026-12-14, Era mode step P1) bot players pay an Era character nothing (late/hardcore.lua). Not tested in the game.
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(player) == xi.hardcore.ERA then
+        sys(player, string.format('%s keeps the fare: bot players pay an Era character nothing.', bot:getName()))
+    else
+        if bot:getGil() >= offer.price then
+            bot:delGil(offer.price)
+        end
+
+        player:addGil(offer.price)
+        sys(player, string.format('%s pays you %d gil for the teleport.', bot:getName(), offer.price))
+        print(string.format('[bots] tele: %s paid %s %d gil (Teleport-%s)', bot:getName(), player:getName(), offer.price, DEST[offer.key].name))
     end
 
-    player:addGil(offer.price)
-    sys(player, string.format('%s pays you %d gil for the teleport.', bot:getName(), offer.price))
-    print(string.format('[bots] tele: %s paid %s %d gil (Teleport-%s)', bot:getName(), player:getName(), offer.price, DEST[offer.key].name))
     BotTell(id, player:getName(), ({ 'thanks a lot! here you go', 'ty!! sent the gil', 'perfect, thank you o/', 'ty for the tele!' })[math.random(1, 4)])
     bot:timer(5000, function(b)
         BotLeaveParty(id)

@@ -318,7 +318,14 @@ P.save = function(player, squad, n, name, deps)
         local R = rulesets()
         if R then
             local num = R.selectedNum(player, mate.id, mate.mjob)
-            put(player, P.rsVar(mate.id, n), num > 0 and num or -1)
+            local kept = num > 0 and num or -1
+            -- (alliances) the Stock Alliance set is the choice -1 (R.ALLIANCE_NUM), which a preset reads as "its job rules":
+            -- such a choice is not kept (0), so calling the preset leaves it alone
+            if num == R.ALLIANCE_NUM then
+                kept = 0
+            end
+
+            put(player, P.rsVar(mate.id, n), kept)
             put(player, P.rsHashVar(mate.id, n), num > 0 and (tonumber(player:getCharVar(R.hashVarName(mate.id, mate.mjob))) or 0) or 0)
         end
     end
@@ -389,7 +396,12 @@ P.call = function(player, squad, n, deps)
         end
     end
 
+    -- (alliances, 2026-12-13) while an alliance is formed: its room, not the party's (squad.lua xi.squad.callRoom)
     local room, home = (xi.squad.MAX_ACTIVE or 5) + 1 - taken, {}
+    if type(xi.squad.callRoom) == 'function' then
+        room = xi.squad.callRoom(player, taken)
+    end
+
     for i, m in ipairs(members) do
         if i <= room then
             wanted[m.mate.id] = m

@@ -33,6 +33,7 @@
 #include "packets/s2c/0x0b4_config.h"
 #include "enums/chat_message_type.h"
 #include "packets/s2c/0x017_chat_std.h"
+#include "status_effect_container.h"
 #include "utils/charutils.h"
 
 auto GP_CLI_COMMAND_CONFIG::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
@@ -71,7 +72,11 @@ void GP_CLI_COMMAND_CONFIG::process(MapSession* PSession, CCharEntity* PChar) co
     }
 
     // Flag set if the client is anon. (/anon)
-    if (this->AnonymityFlg && PChar->playerConfig.AnonymityFlg != value)
+    // Block turning /anon on during Level Sync.
+    // https://www.playonline.com/pcd/verup/ff11/detail/3654/detail.html
+    // https://www.playonline.com/pcd/verup/ff11us/detail/3661/detail.html
+    if (this->AnonymityFlg && PChar->playerConfig.AnonymityFlg != value &&
+        (!value || !PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::LevelSync)))
     {
         updated                          = true;
         PChar->playerConfig.AnonymityFlg = value;

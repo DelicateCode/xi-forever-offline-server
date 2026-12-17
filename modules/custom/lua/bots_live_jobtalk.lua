@@ -964,6 +964,7 @@ local LINES = {
     done      = { polite = { 'I have changed to {want}, as you asked.' }, casual = { 'switched to {want} like you asked :)', 'ok, on {want} now' }, terse = { '{want} now' } },
     ask       = { polite = { 'Would you like me to change to {want}?' }, casual = { 'want me on {want}?', 'you want me to go {want}?' }, terse = { '{want}?' } },
     low       = { polite = { 'My {job} is only level {lvl}. Do you still want it?' }, casual = { 'my {job} is only {lvl}, still want it?' }, terse = { '{job} {lvl}. sure?' } },
+    locked    = { polite = { 'I can\'t take {job}: {why}. Nothing changed.' }, casual = { 'can\'t do {job}, {why}. nothing changed' }, terse = { 'no {job}: {why}' } },
     lacks     = { polite = { 'I am sorry, I don\'t have {job} levelled. I have {jobs}.' }, casual = { 'i don\'t have {job} leveled, sorry. i have {jobs}' }, terse = { 'no {job}. {jobs}' } },
     invite    = { polite = { 'Please invite me first, then ask again.' }, casual = { 'invite me first and ask again :)' }, terse = { 'invite first' } },
     no        = { polite = { 'I would rather not, my {job} is only {lvl}. I mostly play {top}.' }, casual = { 'rather not, my {job} is only {lvl}. i mostly play {top}' }, terse = { 'nah, mostly {top}' } },
@@ -1476,9 +1477,24 @@ local function doChange(bot, from, player, main, sub, friend)
         return 'yes', { want = want }, nil
     end
 
-    local ok, code, lines = api.request(player, bot, main, sub)
+    local ok, code, lines, jobs = api.request(player, bot, main, sub)
     if ok then
         refusedAsks[string.format('%d:%s', bot:getID(), tostring(from))] = nil -- (a change it agreed to replaces a declined one)
+    end
+
+    -- (2026-12-14, soak S: "go war/pld" made her WAR with no sub and she said "war/pld now") the answer names the jobs it has
+    -- (or will have) after the request, never the words of the request; a job its squad record cannot take refuses it all
+    -- (2026-12-15: only with alliances switched on; off, the words of the request, as in the release)
+    if
+        type(jobs) == 'table' and
+        jobs.main ~= nil and
+        xi.v2.party.alliancesOn()
+    then
+        want = wantText(jobs.main, jobs.sub)
+    end
+
+    if code == 'locked' and type(jobs) == 'table' then
+        return 'locked', { job = string.lower(api.NAMES[jobs.job] or '?'), why = tostring(jobs.why) }, nil
     end
 
     if ok and code == 'done' then
@@ -2386,7 +2402,20 @@ local function decide(bot, from, kind, main, sub, clear)
             end
         end
 
-        if level == 0 then
+        -- (2026-12-14) a member whose jobs its owner chooses (design 3.2): its squad record decides what it can take
+        -- (xi.botJob.request), not the levels on its character, and it does not turn its owner down
+        local ownerChooses = false
+        -- (2026-12-15: only with alliances switched on; off, as in the release)
+        if
+            xi.v2.party.alliancesOn() and
+            xi.v2.member and
+            type(xi.v2.member.control) == 'function' and
+            xi.v2.member.control(bot, 'job') == 'owner'
+        then
+            ownerChooses = select(2, xi.v2.member.cardOf(bot)) == player:getID()
+        end
+
+        if level == 0 and not ownerChooses then
             return 'lacks', { job = string.lower(api.NAMES[main] or '?'), jobs = names(all) }, nil
         end
 
@@ -2414,7 +2443,7 @@ local function decide(bot, from, kind, main, sub, clear)
             return backTo(bot, player, want)
         end
 
-        local friend = friendly(bot, from)
+        local friend = friendly(bot, from) or ownerChooses
         if not friend then
             if not api.inParty(bot, player:getID()) then
                 return 'invite', {}, nil

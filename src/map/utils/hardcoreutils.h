@@ -30,9 +30,24 @@ namespace hardcoreutils
     inline const std::string ModdedVar = "[HC]Modded"; // (2026-12-14, Hurami) played with launcher mods on: no shield, for good
     inline const std::string PermaVar = "[HC]Perma"; // (2026-11-25) a Randomized character made with permadeath
 
+    // (2026-12-14, Era mode step P1) Era = 6; 5 is the rates row of a Randomized permadeath character (see rate below).
+    // Not hardcore: normal deaths, any party, no shield and no title yet. Its own rules: 1x rates (xi.hardcore.rates[6]),
+    // and noTrading below. Nobody checks them at this step ("Era rules (self-reported)").
+    inline constexpr int32 EraMode = 6;
+
+    inline auto isEra(int32 mode) -> bool
+    {
+        return mode == EraMode;
+    }
+
     inline auto cleanMode(int32 value) -> int32
     {
-        return (value >= 1 && value <= 4) ? value : 0;
+        if ((value >= 1 && value <= 4) || value == EraMode)
+        {
+            return value;
+        }
+
+        return 0;
     }
 
     // Iron, Steel and Silver are hardcore (no auction house or trades); 4 = Randomized is not
@@ -41,7 +56,13 @@ namespace hardcoreutils
         return mode >= 1 && mode <= 3;
     }
 
-    // 0 = a normal character, 1 = Iron, 2 = Steel, 3 = Silver, 4 = Randomized
+    // no auction house, bazaars, trades or delivery box: Iron, Steel, Silver and Era
+    inline auto noTrading(int32 mode) -> bool
+    {
+        return isHardcore(mode) || isEra(mode);
+    }
+
+    // 0 = a normal character, 1 = Iron, 2 = Steel, 3 = Silver, 4 = Randomized, 6 = Era
     inline auto mode(const CCharEntity* PChar) -> int32
     {
         if (PChar == nullptr)
@@ -85,7 +106,8 @@ namespace hardcoreutils
     {
         // (2026-12-10, Hurami: "a bug, Randomized can party with anyone") 4 = Randomized is not a hardcore mode. The
         // Steel and Silver rule below caught it too (4 >= 2) and kept it away from normal characters.
-        if (a == 4 || b == 4)
+        // Era is not a hardcore mode either, and 6 >= 2 would catch it the same way.
+        if (a == 4 || b == 4 || isEra(a) || isEra(b))
         {
             return true;
         }
@@ -182,6 +204,8 @@ namespace hardcoreutils
                 return 1080; // Silver: Bearer of a Single Flame
             case 4:
                 return 1081; // Randomized: Altana's Wild Card
+            case EraMode:
+                return 1082; // (2026-12-15) Era: Keeper of the Bygone Age
             default:
                 return 0;
         }
@@ -190,7 +214,7 @@ namespace hardcoreutils
     // The mode's mark beside the name (2026-11-23). The game only draws its own fixed marks there, so four that the
     // era never uses carry the four shields (the launcher draws them into the game's icon sheet, launcher_client.py):
     //   Iron = trial account mark (the leaf), Steel = PlayOnline mark (the blue orb), Silver = mentor mark (the globe),
-    //   Randomized = "accepting party requests" (the goblet)
+    //   Randomized = "accepting party requests" (the goblet), Era = the link-dead mark (the red circle with a bar)
     // Nobody else ever shows these four (a client's own mentor / recruit switch is ignored), and a character with a
     // mode doesn't show the new-player mark (it would hide the shield).
     struct ModeMarks
@@ -201,6 +225,7 @@ namespace hardcoreutils
         bool  mentor  = false;
         bool  recruit = false;
         bool  away    = false; // (2026-12-01) Randomized with permadeath: the away mark (see modeMarks)
+        bool  linkDead = false; // (2026-12-15) Era: the link-dead mark (see modeMarks)
     };
 
     inline auto modeMarks(const CCharEntity* PChar) -> ModeMarks
@@ -217,19 +242,23 @@ namespace hardcoreutils
         const bool perma = marks.mode == 4 && PChar->getCharVar(PermaVar) == 1;
         marks.recruit    = marks.mode == 4 && !perma;
         marks.away       = perma;
+        // (2026-12-15, Era mode) an Era character's shield is the link-dead mark, which the launcher draws as the Era
+        // hourglass (launcher_client.py, mode_marks.json). Nobody else shows the link-dead mark any more: a player
+        // whose connection dropped is shown without it (char_update.cpp, char_status.cpp).
+        marks.linkDead   = isEra(marks.mode);
         // (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
         // character that was played with a launcher mod on (launcher_mods.py, hardcore.lua) keeps its mode and rules,
         // but shows none of the four shields (nor the permadeath one) from then on
         if (marks.mode != 0 && PChar->getCharVar(ModdedVar) > 0)
         {
-            marks.pol = marks.trial = marks.mentor = marks.recruit = marks.away = false;
+            marks.pol = marks.trial = marks.mentor = marks.recruit = marks.away = marks.linkDead = false;
         }
         return marks;
     }
 
     inline auto isModeTitle(uint16 title) -> bool
     {
-        return title >= 1078 && title <= 1081;
+        return title >= 1078 && title <= 1082;
     }
 
     // The search server shows a Randomized character its own auction house (common/hardcore_market.h), but it only

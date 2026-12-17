@@ -152,7 +152,7 @@ package.preload['modules/module_utils'] = function()
     return true
 end
 
-xi = { recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18 }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
+xi = { recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18, alliancesOn = function() return true end }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
 local function load(rel)
     local chunk = assert(loadfile(SERVER .. '/' .. rel))
     return chunk()
@@ -296,6 +296,31 @@ check(not M.perk(body, 'spells'), 'the next PLAY: the launcher\'s switch again')
 serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'supplies'] = 0, 0
 preset('normal')
 
+-- (2026-12-14, alliances) the entry waivers: perks of the same presets, for every AI member (M.waived, not M.perk)
+check(not toldAbout('allianceStory'), 'alliances off: !recruit perks lists no entry waiver')
+check(M.waived('allianceStory') and M.waived('allianceLimbusKeys') and not M.waived('allianceFree'),
+    'Normal rules: story access and the Limbus key items waived, a member pays and waits')
+preset(nil)
+check(M.waived('allianceStory') and M.waived('allianceLimbusKeys') and M.waived('allianceFree'), 'Squadmate comforts: all three waived')
+check(M.perk(body, 'allianceStory') == false and M.PERKS.allianceStory == nil, 'not a body perk: M.perk does not know it')
+check(R.perksLine().on:find('alliance', 1, true) == nil, 'the menu\'s perks line is unchanged')
+check(M.waived('nonsense') == false and logs[#logs]:find('not on the waiver list', 1, true) ~= nil, 'an unknown waiver: not waived, logged')
+preset('normal')
+R.command(owner, 'perk', 'allianceStory', 'off')
+check(serverVars[M.PERK_VAR .. 'allianceStory'] == nil, 'alliances off: !recruit perk does not know the waivers')
+xi.alliance = {}
+R.command(owner, 'perk', 'ALLIANCESTORY', 'off')
+check(serverVars[M.PERK_VAR .. 'allianceStory'] == 2 and not M.waived('allianceStory'), 'alliances on, a GM: !recruit perk allianceStory off')
+R.command(owner, 'perk', 'allianceFree', 'on')
+check(M.waived('allianceFree'), 'a GM: allianceFree on under Normal rules')
+told = {}
+R.command(owner, 'perks')
+check(toldAbout('allianceStory off*') and toldAbout('allianceLimbusKeys ON') and toldAbout('allianceFree ON*'), '!recruit perks lists the waivers with alliances on')
+R.command(owner, 'perk', 'allianceStory', 'preset')
+R.command(owner, 'perk', 'allianceFree', 'preset')
+check(M.waived('allianceStory') and not M.waived('allianceFree'), 'back to the preset')
+xi.alliance = nil
+
 -- ------------------------------------------------------------ 2. "Levels when it falls" off: exp lost, levels too
 BotJobExp = function(id, job) return id == 16000020 and body.jobs[job].exp or -1 end
 jobs[7][5] = { level = 31, exp = 150 }
@@ -338,6 +363,22 @@ check(R.heldAfterFall(body, owner, e, 1400) == true and body.vars['[Bot]BackAt']
 serverVars[M.PERK_VAR .. 'callBack'] = 0
 xi.squad.fallenWait = nil
 body.getZoneID = function() return 100 end
+-- (round 7) a change of area is no fall: isDead() reads true while it zones (status Disappear), its HP is not 0
+do
+    local fellKey = string.format('SQUAD_FELL_%d', e.mate)
+    local rr = {}
+    owner.vars[fellKey] = nil
+    body.dead, body.getHP = true, function() return 900 end
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] == nil and rr.fell == nil, '(round 7) zoning (isDead true, HP above 0): no fall noted')
+    local charge = R.chargeFall
+    R.chargeFall = function() end
+    body.getHP = function() return 0 end
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] ~= nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted')
+    R.chargeFall = charge
+    owner.vars[fellKey], body.dead, body.getHP = nil, false, nil
+end
 
 -- ------------------------------------------------------------ 3b. a fallen body called back (Discord bug report 2026-12-11)
 local homepoints = {}
@@ -665,6 +706,8 @@ do
     e.out = 0
     R.call(owner, tostring(16000020))
     online, players[16000020], body.dead = true, body, true
+    local hpBefore = body.getHP
+    body.getHP = function() return 0 end -- (a fall is at 0 HP: alliances' noteFall, round 7)
     owner.vars['SQUAD_FELL_' .. e.mate] = 0
     clock = clock + 100
     R.tick(clock)
@@ -674,7 +717,7 @@ do
     clock = clock + 100
     R.tick(clock)
     check(#homes == 0 and (owner.vars['SQUAD_FELL_' .. e.mate] or 0) > 0, 'still down at the next look: a fall, as before')
-    body.dead, e.out = false, 1
+    body.dead, e.out, body.getHP = false, 1, hpBefore
     BotList, players[16000020], BotHomepoint, xi.squad.fallenWait = realBotList, nil, nil, nil
     serverVars[M.PERK_VAR .. 'callBack'] = 0
 end

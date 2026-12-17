@@ -459,6 +459,7 @@ void CCharUpdatePacket::updateWith(CCharEntity* PChar, ENTITYUPDATE type, uint8 
             packet->Flags3.MentorFlag       = marks.mentor;
             packet->Flags3.LfgMasterFlag    = marks.recruit;
             packet->Flags1.AwayFlag = marks.away; // (2026-12-01) Randomized with permadeath: its own shield
+            packet->Flags1.LinkDeadFlag = marks.linkDead; // (2026-12-15) Era: its own shield
             if (marks.mode != 0)
             {
                 packet->Flags3.NewCharacterFlag = 0;

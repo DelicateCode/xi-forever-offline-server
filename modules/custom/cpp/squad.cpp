@@ -2088,10 +2088,14 @@ void forwardPartyChat(CCharEntity* PChar, CBasicPacket& packet)
 
 auto findAbilityByName(const std::string& name) -> CAbility*
 {
-    for (uint16 id = 0; id < MAX_ABILITY_ID; ++id)
+    // (Phoenix 2026-12) abilities come from data/abilities.yaml: no MAX_ABILITY_ID, and the names use "_" where the
+    // old table had "-" (double-up is now double_up), so both spellings are found
+    std::string alt = name;
+    std::ranges::replace(alt, '-', '_');
+    for (uint16 id = 0; id < 1024; ++id)
     {
-        CAbility* PAbility = ability::GetAbility(id);
-        if (PAbility != nullptr && !PAbility->isPetAbility() && PAbility->getName() == name)
+        CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(id));
+        if (PAbility != nullptr && !PAbility->isPetAbility() && (PAbility->getName() == name || PAbility->getName() == alt))
         {
             return PAbility;
         }
@@ -2126,7 +2130,7 @@ auto squadOwnerMerit(CLuaBaseEntity* player, const uint16 meritId) -> int32
 // Asks one squad mate to use a job ability: self abilities on themselves, enemy abilities on your enemy, the rest on you
 auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbility) -> SpellCastResult
 {
-    if (PAbility == nullptr || !ability::CanLearnAbility(PTrust, PAbility->getID()))
+    if (PAbility == nullptr || !ability::CanLearnAbility(PTrust, std::to_underlying(PAbility->getID())))
     {
         return SpellCastResult::Unknown;
     }
@@ -2170,7 +2174,7 @@ auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbilit
         return SpellCastResult::Busy;
     }
 
-    return controller->Ability(PTarget->entityId(), PAbility->getID()) ? SpellCastResult::Cast : SpellCastResult::Busy;
+    return controller->Ability(PTarget->entityId(), std::to_underlying(PAbility->getID())) ? SpellCastResult::Cast : SpellCastResult::Busy;
 }
 // V1 END: a squad Trust using a job ability asked for in party chat
 
@@ -2184,7 +2188,7 @@ auto squadUseAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 
         return "busy";
     }
 
-    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(abilityId)));
+    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(static_cast<xi::JobAbility>(abilityId))));
 }
 
 // (2026-11-23, Frost: "a way to know which spells they can even cast") the spells and job abilities a called mate can use
@@ -2242,7 +2246,7 @@ auto squadKnownActions(CLuaBaseEntity* mate) -> sol::table
         for (auto* PAbility : ability::GetAbilities(job))
         {
             // (the player rules - main job only, two hour, pets, merits - are SQ_LOGIC.mayUse in sq_logic.lua: squad.lua filters this list)
-            if (PAbility == nullptr || !seenAbility.insert(PAbility->getID()).second || !ability::CanLearnAbility(PTrust, PAbility->getID()))
+            if (PAbility == nullptr || !seenAbility.insert(std::to_underlying(PAbility->getID())).second || !ability::CanLearnAbility(PTrust, std::to_underlying(PAbility->getID())))
             {
                 continue;
             }
@@ -2297,21 +2301,28 @@ auto squadPullSpellChoices(CLuaBaseEntity* mate) -> sol::table
 // Lua: SquadSpellIdByName(name) -> spell id | nil (the server's spell name table)
 auto squadSpellIdByName(const std::string& name) -> std::optional<uint16>
 {
-    const auto id = spell::lookupIdByName(name);
-    return id.has_value() ? std::optional<uint16>(static_cast<uint16>(id.value())) : std::nullopt;
+    // (Phoenix 2026-12: spell::lookupIdByName is gone) the spell list, searched by name
+    for (uint16 i = 0; i < MAX_SPELL_ID; ++i)
+    {
+        if (CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(i)); PSpell != nullptr && PSpell->getName() == name)
+        {
+            return i;
+        }
+    }
+    return std::nullopt;
 }
 
 // Lua: SquadAbilityIdByName(name) -> job ability id | nil (never a pet ability)
 auto squadAbilityIdByName(const std::string& name) -> std::optional<uint16>
 {
     CAbility* PAbility = findAbilityByName(name);
-    return PAbility != nullptr ? std::optional<uint16>(PAbility->getID()) : std::nullopt;
+    return PAbility != nullptr ? std::optional<uint16>(std::to_underlying(PAbility->getID())) : std::nullopt;
 }
 
 // Lua: SquadAbilityName(abilityId) -> the ability's name | nil
 auto squadAbilityName(const uint16 abilityId) -> std::optional<std::string>
 {
-    CAbility* PAbility = ability::GetAbility(abilityId);
+    CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId));
     return PAbility != nullptr ? std::optional<std::string>(PAbility->getName()) : std::nullopt;
 }
 
@@ -2325,7 +2336,7 @@ auto squadTwoHourAbilityId(CLuaBaseEntity* mate) -> std::optional<uint16>
     }
 
     CAbility* PAbility = ability::GetTwoHourAbility(PTrust->GetMJob());
-    return PAbility != nullptr ? std::optional<uint16>(PAbility->getID()) : std::nullopt;
+    return PAbility != nullptr ? std::optional<uint16>(std::to_underlying(PAbility->getID())) : std::nullopt;
 }
 
 // Lua: SquadCastSpell(player, mate, spellId, target | nil) -> result name (cast, unknown, notready, notarget, busy)
@@ -2484,7 +2495,7 @@ auto squadTryAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 
         return "busy";
     }
 
-    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(abilityId)));
+    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(static_cast<xi::JobAbility>(abilityId))));
 }
 
 // Typing a spell or job ability in party chat (optionally "all" or a squad mate's name first) makes squad mates use it.
@@ -2821,6 +2832,61 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
         // (2026-12-16, Discord mark devlin) the condition JA_READY: an ability whose recast is not running (gambits_container.h)
         ::lua.set_function("SquadJaReadyEngine", []() -> int32 { return 1; });
+        // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the
+        // targets MAIN_TANK / OFF_TANK, the conditions ENEMY_WATCH, ENEMY_EFFECTS, ENEMY_KILL_NEXT and the
+        // members' ALLY_* local vars (map/ai/helpers/squad_alliance.h)
+        ::lua.set_function("SquadAllianceEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (alliances, 2026-12-14) marker: the conditions NOT_FOUGHT, READYING_MS_AOE and CASTING_MA_AOE, the "keep asleep <t>"
+        // target of a sleep rule on adds, and add rules that run out of combat (the Stock sets' alliance rows; squad_alliance.h)
+        ::lua.set_function("SquadAllianceStockEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (alliances, 2026-12-14, the owner: the player gets the tool) marker: the condition HATE_LT_TANK, "my hate below N% of
+        // the tank's" (squad_alliance.h HateBelowTank)
+        ::lua.set_function("SquadAllianceHateTankEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // ... and what the game data lets an action reach (the bits of xi::TargetType: 8 = the alliance, 32 = the dead), so the
+        // Gambits editor can grey out a scope the engine would ignore. kind 0: a spell id, 1: an ability id, 2: a spell
+        // family (any spell of it: a family shares its targets). 0 = not known.
+        ::lua.set_function("SquadActionTargets", [](const uint8 kind, const uint16 id) -> uint16
+                           {
+                               if (kind == 1)
+                               {
+                                   if (const auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(id)); PAbility != nullptr)
+                                   {
+                                       return static_cast<uint16>(PAbility->getValidTarget());
+                                   }
+
+                                   return 0;
+                               }
+
+                               if (kind == 0)
+                               {
+                                   if (const auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(id)); PSpell != nullptr)
+                                   {
+                                       return static_cast<uint16>(PSpell->getValidTarget());
+                                   }
+
+                                   return 0;
+                               }
+
+                               for (uint16 spellId = 1; spellId < MAX_SPELL_ID; ++spellId)
+                               {
+                                   auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(spellId));
+                                   if (PSpell != nullptr && static_cast<uint16>(PSpell->getSpellFamily()) == id)
+                                   {
+                                       return static_cast<uint16>(PSpell->getValidTarget());
+                                   }
+                               }
+
+                               return 0;
+                           });
         // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
         ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
         // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat
