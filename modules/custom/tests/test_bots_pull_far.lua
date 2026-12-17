@@ -39,8 +39,14 @@ local function d2(p, q)
     local dx, dz = p.x - q.x, p.z - q.z
     return dx * dx + dz * dz
 end
-local chunk = assert((loadstring or load)('local H, d2, CAMP_RADIUS, campsIn, print = ...\n' .. hunt:sub(a, b), '=far'))
-chunk(H, d2, 45, function() return camps end, function(s) said[#said + 1] = s end)
+local mobs, byId = {}, {}
+local senses = { aggroesOn = function(m) return m.aggro end }
+local chunk = assert((loadstring or load)('local H, d2, CAMP_RADIUS, campsIn, print, mobsOf, isEnemy, senses, GetMobByID, xi = ...\n' ..
+    hunt:sub(a, b), '=far'))
+local xiStub = { bots = {} }
+chunk(H, d2, 45, function() return camps end, function(s) said[#said + 1] = s end, function() return mobs end,
+    function() return true end, senses, function(id) return byId[id] end, xiStub)
+H.partyLevels = function() return nil end
 check(H.PULL_FAR == 90, 'PULL_FAR is 90 yalms', H.PULL_FAR)
 
 local bot = { getName = function() return 'Belley' end, getZoneID = function() return 103 end }
@@ -70,6 +76,55 @@ check(H.inOtherCamp(at(70), 70 * 70, { other }) == true, 'a monster 30 yalms fro
 check(H.inOtherCamp(at(50), 50 * 50, { other }) == false, 'one 50 yalms from both (outside their 45): free')
 check(H.inOtherCamp(at(-80), 80 * 80, { other }) == false, 'one on the far side: free')
 check(H.inOtherCamp(at(20), 20 * 20, { at(60) }) == false, 'in both circles, nearer to ours: ours')
+
+-- (2026-12-17) no far look with a strong aggressive monster around (the party's guard + 6, within 90 + 30 yalms)
+local function member(lv) return { getMainLvl = function() return lv end } end
+local party13 = { member(13), member(14), member(15), member(14), member(13), member(15) }
+local function mob(id, lv, x, aggro)
+    local m = { aggro = aggro, getID = function() return id end, getMainLvl = function() return lv end,
+        getName = function() return 'Forest_Tiger' end, isAlive = function() return true end, getPos = function() return { x = x, z = 0 } end,
+        getZoneID = function() return 104 end }
+    byId[id] = m
+    return m
+end
+local zbot = { getName = function() return 'Kako' end, getZoneID = function() return 104 end, getZone = function() return {} end,
+    getMainLvl = function() return 13 end }
+camps = {}
+mobs = { mob(1, 24, 100, true) }
+local hz = { camp = camp, empty = 6 }
+check(H.farDanger(zbot, hz, party13, 1000) ~= nil, 'a Lv24 tiger 100 yalms from a Lv13-15 camp: danger')
+said = {}
+check(H.farLook(zbot, { camp = camp, empty = 6 }, party13) == false, 'so no far look: the party moves as before')
+check(said[1] and said[1]:find('does not send its puller far out: Forest_Tiger Lv24 roams near its camp', 1, true) ~= nil, 'and says why', said[1])
+check(H.farCamps(zbot, { camp = camp, far = camp, empty = 3 }, party13) == nil, 'nor a far scan at a camp that had one')
+mobs = { mob(2, 24, 100, false) }
+check(H.farDanger(zbot, { camp = camp }, party13, 1000) == nil, 'a monster that does not aggro it: no danger')
+mobs = { mob(3, 18, 100, true) }
+check(H.farDanger(zbot, { camp = camp }, party13, 1000) == nil, 'Lv18, under its guard + 6 (Lv13 + 6 = 19): no danger')
+mobs = { mob(4, 24, 130, true) }
+check(H.farDanger(zbot, { camp = camp }, party13, 1000) == nil, '130 yalms off, past 90 + 30: no danger')
+mobs = { mob(5, 24, 100, true) }
+local hc = { camp = camp }
+check(H.farDanger(zbot, hc, party13, 1000) ~= nil, 'looked at once ...')
+mobs = {}
+check(H.farDanger(zbot, hc, party13, 1005) ~= nil, '... and kept for 10 s while that monster lives')
+check(H.farDanger(zbot, hc, party13, 1011) == nil, 'looked at again after 10 s')
+
+-- (2026-12-17) back from its Home Point, a bot waits while its killer is still at its party's camp
+local st = {}
+xiStub.bots.killerOf = function() return byId[5] end
+H.noteKiller(zbot, st)
+check(st.killer and st.killer.id == 5 and st.killer.lvl == 24, 'its killer is noted when it falls', st.killer and st.killer.id)
+check(H.killerAtCamp(zbot, st, 104, { x = 60, z = 0 }) ~= nil, 'the tiger 40 yalms from the camp: it waits')
+check(H.killerAtCamp(zbot, st, 104, { x = 200, z = 0 }) == nil, 'the tiger 100 yalms from the camp: it goes back')
+check(H.killerAtCamp(zbot, st, 105, { x = 60, z = 0 }) == nil, 'its party camps in another zone now: it goes back')
+check(H.killerAtCamp(zbot, { killer = { id = 5, lvl = 14 } }, 104, { x = 60, z = 0 }) == nil, 'a killer near its own level: it goes back')
+byId[5].isAlive = function() return false end
+check(H.killerAtCamp(zbot, st, 104, { x = 60, z = 0 }) == nil, 'the tiger is dead: it goes back')
+check(H.BACK_WAIT_MAX == 300, 'it waits 5 minutes at most')
+check(hunt:find("waits at its Home Point: %s Lv%d that killed it is still at its party\\'s camp", 1, true) ~= nil,
+    'the wait says so in the log')
+check(hunt:find('if not h.deadAt then\n            H.noteKiller(bot, st)', 1, true) ~= nil, 'the killer is noted when it falls')
 
 print(string.format('%d passed, %d failed', passed, failed))
 if failed > 0 then
