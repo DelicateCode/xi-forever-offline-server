@@ -4861,7 +4861,9 @@ commands.check = function(player, words)
                     tell(player, string.format('squadpanel:alck|%s|%s|%s', part, tags[i].part, who))
                 end
             else
-                tell(player, string.format('squadpanel:alck|%s', string.sub(text, 1, plans.LINE)))
+                for _, part in ipairs(plans.parts(text, plans.LINE - #'squadpanel:alck|')) do
+                    tell(player, string.format('squadpanel:alck|%s', part))
+                end
             end
         end
 

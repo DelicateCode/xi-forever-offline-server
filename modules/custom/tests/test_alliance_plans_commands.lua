@@ -239,6 +239,20 @@ do
 
     check(whole[1] == long and whole[2] == many and most <= plans.LINE, string.format('check ui: a long line comes whole, in parts (%d, the longest %d)', pieces, most))
     check(ends == '3', 'check ui: the count is of things, not of lines: ' .. tostring(ends))
+    -- (review) the same without plans, whose line has no part and no who
+    local asked = 0
+    plans.on = function() asked = asked + 1 return asked == 1 end -- (they are switched off while the check runs)
+    player.lines = {}
+    plans.command(player, { 'check', 'ui' })
+    local plain, longest = {}, 0
+    for _, line in ipairs(player.lines) do
+        longest = math.max(longest, #line)
+        local text = line:match('^squadpanel:alck|(.*)$')
+        plain[#plain + 1] = text ~= nil and (text:gsub('^%.%.%. ', '')) or nil
+    end
+
+    check(table.concat(plain, ' ') == string.format('%s %s short', long, many) and longest <= plans.LINE, string.format('check ui without plans: whole too (the longest %d)', longest))
+    plans.on = function() return true end
     player.lines = {}
     plans.command(player, { 'check' })
     check(table.concat(player.lines, ' '):find('monster"', 1, true) ~= nil, 'check in the chat log: whole too')
