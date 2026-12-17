@@ -884,7 +884,17 @@ local function summon(controller, who)
         end
 
         xi.squad.command(controller, 'call', tostring(who.mate.slot))
-        return true
+        if type(recruits.mateOut) ~= 'function' or recruits.mateOut(controller, who.mate) then
+            return true
+        end
+
+        -- (it said why in chat: the call timer, a fall it waits out, a Mog House)
+        local left = xi.squad.callTimerLeft(controller, who.mate)
+        if left > 0 then
+            return false, string.format('%s waits for its call timer: %d min %02d s left.', who.show, math.floor(left / 60), left % 60)
+        end
+
+        return false, string.format('%s cannot come now.', who.show)
     end
 
     if who.kind == 'recruit' then
@@ -896,7 +906,7 @@ local function summon(controller, who)
         local why = nil
         if e.out ~= 1 then
             -- (it says itself why not in chat; its few words are the plan's: a Mog House, a fall it waits out)
-            local _, whyNot = xi.recruits.call(controller, tostring(id))
+            local _, whyNot = xi.recruits.call(controller, tostring(id), true)
             why = whyNot
         end
 

@@ -5336,7 +5336,7 @@ end
 local function callMate(player, mate, opts)
     -- (2026-12-10, recruits stage 2) a mate that was enlisted is a recruit: it comes as a character, not as a Trust
     -- (squad_recruits.lua, !recruit enlist; on a server without that module nothing happens here)
-    if xi.recruits ~= nil and type(xi.recruits.callMate) == 'function' and xi.recruits.callMate(player, mate) then
+    if xi.recruits ~= nil and type(xi.recruits.callMate) == 'function' and xi.recruits.callMate(player, mate, opts ~= nil and opts.timed) then
         return
     end
 
@@ -6307,7 +6307,8 @@ local function cooldownLeft(player, mate)
 end
 
 local function callWithCooldown(player, mate)
-    if not isSummoned(player, mate.id) then
+    local outAsNew = xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate)
+    if not outAsNew and not isSummoned(player, mate.id) then
         local left = cooldownLeft(player, mate)
         if left > 0 then
             say(player, string.format('%s is not ready to come out yet: %d min %02d s left.', mate.name, math.floor(left / 60), left % 60))
@@ -6315,7 +6316,8 @@ local function callWithCooldown(player, mate)
         end
     end
 
-    local trust = callMate(player, mate)
+    -- (timed: a New one comes as a character, and its call starts the same timer, squad_recruits.lua R.call)
+    local trust = callMate(player, mate, { timed = true })
     if trust ~= nil then
         player:setCharVar('SQUAD_CALLED_' .. mate.id, os.time())
     end
@@ -13303,6 +13305,7 @@ xi.squad = xi.squad or {}
 xi.squad.activeMates = activeMates
 -- (2026-11-30, Tetsu) for squad_mount.lua: the mates wait while you ride and come back when you get off
 xi.squad.callMate     = callMate
+xi.squad.callTimerLeft = cooldownLeft -- (player, { id = mate id }) -> seconds until this mate can be called again (squad_recruits.lua)
 xi.squad.isSummoned   = isSummoned
 xi.squad.orderedSquad = orderedSquad
 -- (2026-12-11) a squad row was removed elsewhere (squad_recruits.lua): its call order is read again
