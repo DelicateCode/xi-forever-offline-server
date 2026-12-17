@@ -505,7 +505,7 @@ do
     you:setLocalVar('SQUAD_ATTACK_TARGET', 7)
     everyone = false
     say('stop') run(3)
-    check(you:getLocalVar('SQUAD_ATTACK_TARGET') == 7 and state[sten.id].leftOrder == 7, 'a stop for some: the order stands for the others, these left it')
+    check(you:getLocalVar('SQUAD_ATTACK_TARGET') == 7 and state[sten.id].stopped ~= nil, 'a stop for some: what a Classic mate was sent at stands')
     everyone, on = true, false
     fight()
     you:setLocalVar('SQUAD_ATTACK_TARGET', 7)

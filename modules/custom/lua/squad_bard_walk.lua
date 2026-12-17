@@ -134,7 +134,7 @@ end
 
 -- the spot: group 0 = next to the fighters (the DDs and the tank): where she goes first and sings March and Minuet.
 --            group 1 = behind the casters: only while a caster is low on MP (Ballad), then she returns to the fighters.
--- (2026-12-17) a bard of a player who uses plans goes by the party role Mage (Plan > Roles), as its song rules do; else by the job
+-- (2026-12-17) a bard of a player who uses plans goes by the party roles Mage and Ranged (Plan > Roles), as its song rules do; else by the job
 local function isMage(bard, p)
     local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
     if bard ~= nil and bard:getLocalVar('SQUAD_REST_RULES') ~= 0 and okJ and type(J) == 'table' and type(J.inRole) == 'function' then
@@ -142,6 +142,16 @@ local function isMage(bard, p)
     end
 
     return MAGE_JOBS[p:getMainJob()] == true
+end
+
+local function isRanged(bard, p)
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+    if bard ~= nil and bard:getLocalVar('SQUAD_REST_RULES') ~= 0 and okJ and type(J) == 'table' and type(J.inRole) == 'function' then
+        return J.inRole(p, 4)
+    end
+
+    local r = p:getLocalVar('SQUAD_ROLE') -- (2026-12-01: 16 + mask = several roles, bit 8 = ranged)
+    return RANGED_JOBS[p:getMainJob()] or r == 4 or (r > 16 and r <= 47 and math.floor((r - 16) / 8) % 2 == 1)
 end
 
 function W.spot(bard, others, foe, group)
@@ -158,8 +168,7 @@ function W.spot(bard, others, foe, group)
         pool = {}
         for _, p in ipairs(mages) do pool[#pool + 1] = p end
         for _, p in ipairs(fighters) do
-            local r = p:getLocalVar('SQUAD_ROLE') -- (2026-12-01: 16 + mask = several roles, bit 8 = ranged)
-            if RANGED_JOBS[p:getMainJob()] or r == 4 or (r > 16 and r <= 47 and math.floor((r - 16) / 8) % 2 == 1) then pool[#pool + 1] = p end
+            if isRanged(bard, p) then pool[#pool + 1] = p end
         end
     end
     local sx, sz = 0, 0

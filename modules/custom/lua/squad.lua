@@ -2861,14 +2861,15 @@ function SQUAD_CAMPX.home(player, c, trusts, byCharacter)
             return
         end
 
+        -- (2026-12-17) with plans it is the camp's focus (above) and Join fights decides who takes it: the order is for Classic mates
+        if #trusts == 0 and xi.squad.plansOn(player) then
+            return
+        end
+
         if foe ~= nil and foe:isAlive() and not player:isEngaged() and player:getLocalVar('SQUAD_ATTACK_TARGET') == 0 then
             player:setLocalVar('SQUAD_ATTACK_TARGET', foe:getTargID())
             player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
             player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
-            if xi.squad.plansOn(player) then
-                player:setLocalVar('SQUAD_ATTACK_BY_CAMP', 1) -- (2026-12-17) no attack order of the player's: the Fight radius counts
-            end
-
             for _, trust in ipairs(trusts) do
                 if trust:isAlive() and trust:getAnimation() == xi.animation.HEALING then
                     trust:setAnimation(xi.animation.NONE)
@@ -6485,11 +6486,12 @@ xi.squad.attackOrder = function(player, stop)
         end
     end
 
-    player:setLocalVar('SQUAD_ATTACK_TARGET', mob:getTargID())
-    player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
-    player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
-    if xi.squad.plansOn(player) then
-        player:setLocalVar('SQUAD_ATTACK_BY_CAMP', 0)
+    -- (2026-12-17, review) with plans each member carries the order itself, as after "attack" in party chat (bots.lua
+    -- xi.bots.newSquadAttack); these three are for Classic mates then
+    if #mates > 0 or not xi.squad.plansOn(player) then
+        player:setLocalVar('SQUAD_ATTACK_TARGET', mob:getTargID())
+        player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
+        player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
     end
 
     for _, mate in ipairs(mates) do
@@ -6709,14 +6711,6 @@ end
 function SQUAD_DELAY.secs(player, mateId, job)
     if SQUAD_DELAY.chosen(player, mateId) then
         return player:getCharVar('SQUAD_DELAY_' .. mateId)
-    end
-
-    -- (2026-12-17) with plans "the mages" are who has the role Mage, not a list of jobs of its own
-    if xi.squad.plansOn(player) then
-        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
-        if okJ and type(J) == 'table' and type(J.rolesMask) == 'function' then
-            return J.hasBit(J.rolesMask(player:getCharVar(J.roleVar(mateId)), job or 0), J.ROLE_BIT[3]) and SQUAD_DELAY.MAGE_SECS or 0
-        end
     end
 
     return SQUAD_DELAY.MAGE_JOBS[job or 0] and SQUAD_DELAY.MAGE_SECS or 0

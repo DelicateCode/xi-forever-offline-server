@@ -126,10 +126,13 @@ local function attack(mob, who)
     end
 end
 
--- !squad attack, as squad.lua writes it and bots.lua's squadOrder gives it to the members
-local function squadAttack(mob)
-    me.vars.SQUAD_ATTACK_TARGET, me.vars.SQUAD_ATTACK_ZONE, me.vars.SQUAD_ATTACK_SEEN = mob:getTargID(), 100, F.clock
-    xi.bots.newSquadAttack(me)
+-- !squad attack, as squad.lua writes it (the three values without plans, or for Classic mates) and bots.lua's squadOrder gives it
+local function squadAttack(mob, classic)
+    if classic or not plans then
+        me.vars.SQUAD_ATTACK_TARGET, me.vars.SQUAD_ATTACK_ZONE, me.vars.SQUAD_ATTACK_SEEN = mob:getTargID(), 100, F.clock
+    end
+
+    xi.bots.newSquadAttack(me, mob)
 end
 
 local function fresh()
@@ -274,7 +277,7 @@ joins('me')
 engage(me, nil)
 attacks(orc, mira)
 me.vars.SQUAD_CAMP_FOCUS = orc:getTargID()
-me.vars.SQUAD_ATTACK_TARGET, me.vars.SQUAD_ATTACK_ZONE, me.vars.SQUAD_ATTACK_SEEN, me.vars.SQUAD_ATTACK_BY_CAMP = orc:getTargID(), 100, F.clock, 1
+me.vars.SQUAD_ATTACK_TARGET, me.vars.SQUAD_ATTACK_ZONE, me.vars.SQUAD_ATTACK_SEEN = orc:getTargID(), 100, F.clock -- (written for a Classic mate)
 check(bothFight(nil), '"With me only" at a camp: what the puller brings waits until I engage')
 joins('defend')
 check(bothFight(orc), '"With me, or if attacked" at a camp: they take what the puller brings')
@@ -362,12 +365,32 @@ squadAttack(orc)
 check(bothFight(orc), '!squad attack: the same order')
 engage(me, crab)
 check(bothFight(orc), '... with the same end')
+states[oriel:getID()].order = nil
 xi.bots.stopMember(me, oriel, states[oriel:getID()])
 check(fights(oriel) == nil and fights(mira) == orc, 'Oriel stop: Mira fights on')
 states[oriel:getID()].stopped = nil
 check(fights(oriel) == crab, 'the stop taken back (its x in In force): not to the old target, to mine')
 squadAttack(orc)
 check(bothFight(orc), 'a new !squad attack on the same monster: both')
+-- (review) it is the same order as "attack" in party chat, ended by the same things
+for _, e in ipairs({ oriel, mira }) do
+    xi.bots.stayOrFollow(e, states[e:getID()], 'follow')
+end
+
+check(bothFight(crab), '!squad attack, then Follow: over, mine counts again')
+squadAttack(orc)
+attack(crab)
+check(bothFight(crab), '!squad attack, then Attack on another: the new one')
+crab.alive = false
+engage(me, nil)
+check(bothFight(nil), '... it is dead: not back to the first')
+crab.alive = true
+squadAttack(orc, true)
+for _, e in ipairs({ oriel, mira }) do
+    xi.bots.stayOrFollow(e, states[e:getID()], 'follow')
+end
+
+check(bothFight(nil), 'with a Classic mate out (he reads your order himself): Follow ends it for the others too')
 
 -- beyond the camp
 fresh()
@@ -381,6 +404,20 @@ orc.alive = true
 F.put(orc, 8, 0)
 
 -----------------------------------
+-- I have fallen far from them
+-----------------------------------
+fresh()
+me.alive = false
+F.put(mira, 30, 0)
+F.put(oriel, 30, 0)
+F.put(orc, 32, 0)
+attacks(orc, mira)
+check(bothFight(orc), 'I lie 30 yalms away: the Engage distance counts from themselves, they fight the Orc on Mira')
+me.alive = true
+check(bothFight(nil), '... I stand there again: it counts from me')
+F.put(orc, 8, 0)
+
+-----------------------------------
 -- how long a fallen member waits
 -----------------------------------
 fresh()
@@ -388,11 +425,19 @@ xi.alliance.calls.RAISE_WAIT = { default = 3 }
 check(xi.bots.raiseWait(oriel, me) == 180, 'no row: 3 minutes for a Raise, also when nobody near can cast one')
 A.setCall(me, { oriel }, 'raisewait', 10)
 check(xi.bots.raiseWait(oriel, me) == 600 and xi.bots.raiseWait(mira, me) == 180, 'Wait for Raise 10 for Oriel: ten minutes')
+local coming = false
+SquadRaiseComing = function(member) return member == oriel and coming end
+check(not xi.bots.raiseNear(oriel, me, false), 'no Raise in sight: its time runs')
+check(xi.bots.raiseNear(oriel, me, true), 'a Raise is offered: it does not go to its Home Point')
+coming = true
+check(xi.bots.raiseNear(oriel, me, false) and not xi.bots.raiseNear(mira, me, false), 'nor while one is being cast on it')
+check(src:find('if xi.bots.raiseNear(bot, leader, okR and offered) then\n            wait = math.huge', 1, true) ~= nil, '(asked before it goes)')
 
 -----------------------------------
 -- without plans: the release's way
 -----------------------------------
 plans = false
+check(not xi.bots.raiseNear(oriel, me, true), 'no plans: the Home Point as in the release')
 check(xi.bots.raiseWait(oriel, me) == nil, 'no plans: the times of the release (180 and 30 seconds)')
 fresh()
 F.put(orc, 8, 0)

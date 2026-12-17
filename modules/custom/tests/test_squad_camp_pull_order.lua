@@ -129,7 +129,7 @@ do
     thug.target = mira
     xi.squad.campPullEnd(p, thug)
     check(c.order == nil and c.paused == true and c.orderPause == nil and c.state == 'fighting', 'brought in: the camp is paused again and fights it')
-    check(p.localVars.SQUAD_ATTACK_TARGET == thug:getID(), 'the party engages what was brought (the camp\'s own way home)')
+    check(p.localVars.SQUAD_CAMP_FOCUS == thug:getID() and (p.localVars.SQUAD_ATTACK_TARGET or 0) == 0, 'what was brought is the camp\'s focus, no attack order: Join fights decides who takes it')
     check(xi.squad.campNextPull(p, mira, false) == nil, 'and nothing more is pulled while paused')
     camps[p:getID()] = nil
 end
@@ -162,7 +162,7 @@ do
     check(xi.squad.campNextPull(p, dax, false) == crab, 'the camp\'s pull path takes it')
     crab.target = dax
     xi.squad.campPullEnd(p, crab)
-    check(camps[p:getID()] == nil and p.localVars.SQUAD_ATTACK_TARGET == crab:getID(), 'brought: the camp of the pull is lifted, the party engages')
+    check(camps[p:getID()] == nil and (p.localVars.SQUAD_ATTACK_TARGET or 0) == 0, 'brought: the camp of the pull is lifted, Join fights decides who takes it')
 end
 
 do

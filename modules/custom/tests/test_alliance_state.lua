@@ -397,6 +397,15 @@ check(swapped == nil and whySwap == 'Zed is not here', 'swap to someone who is n
 swapped, whySwap = A.swap(me, 'zed')
 check(swapped == nil and whySwap == 'Zed is not here', '(fix 10) a name typed in lower case is shown as the game writes names')
 oriel.alive, koten.alive, mira.alive = true, true, true
+-- (2026-12-17, review) one the list names whose role went back to by job, and whose job is none, is no tank for an order either
+do
+    local before = oriel.vars.SQUAD_ROLE
+    oriel.vars.SQUAD_ROLE = 0
+    check(not names(A.role(me, 'tanks')):find('Oriel', 1, true), 'a Ninja in the list with the role by job: no tank, as for a rule\'s target')
+    oriel.vars.SQUAD_ROLE = before
+    check(names(A.role(me, 'tanks')):find('Oriel', 1, true) ~= nil, 'with its tick: a tank')
+end
+
 A.clearRole(me, 'tanks')
 check(names(A.role(me, 'tanks')) == 'Koten' and mira.vars.SQUAD_ROLE == 0 and koten.vars.ALLY_TANK == 1, 'tanks off: by job again, the Paladin is ALLY_TANK 1')
 -- (fix 8, regression 2 finding 8) the order a "tank swap" turned with no list named: bare "reset" keeps it, "reset all" ends it

@@ -738,7 +738,8 @@ function M.canRole(member, role, auto, given)
 end
 
 -- (2026-12-17, the owner: nothing blocks a hate rule, the check warns) the hate rows of this member's current rules: -> { any = it has
--- one, loose = the action of the first that asks neither for a tank nor who the main tank is on }, nil when its rules are not known
+-- one, loose = the action of the first that asks neither for a tank nor who the main tank is on, turns = that of the first that does
+-- not ask who the main tank is on }, nil when its rules are not known
 M.HATE_ACTIONS = { PROVOKE = 'Provoke', SHIELD_BASH = 'Shield Bash', ANIMATED_FLOURISH = 'Animated Flourish', FLASH = 'Flash' }
 M.HATE_ASKS    = { IN_ROLE_TANK = true, NOT_PT_HAS_TANK = true, MAIN_TANK_NOT_ON = true }
 function M.hateRows(member)
@@ -753,12 +754,14 @@ function M.hateRows(member)
         local action = type(rule) == 'table' and rule.on ~= false and type(rule.action) == 'table' and rule.action or {}
         local name = M.HATE_ACTIONS[action[2] or '']
         if name ~= nil then
-            local asks = false
+            local asks, asksMain = false, false
             for _, cond in ipairs(R.condList(rule)) do
                 asks = asks or (type(cond) == 'table' and M.HATE_ASKS[cond[1]] == true)
+                asksMain = asksMain or (type(cond) == 'table' and cond[1] == 'MAIN_TANK_NOT_ON')
             end
 
             out.any = true
+            out.turns = out.turns or (not asksMain and name or nil)
             out.loose = out.loose or (not asks and name or nil)
         end
     end
@@ -801,6 +804,7 @@ function M.allyApply(member, leader)
         ally.tacticWriter = M.writeTactics
         -- (and the raid roles read from rules: a sleeper is a member with a sleep row, A.ableTo)
         ally.roleChecker = M.canRole
+        ally.tellNoSleep = M.tellNoSleep
         ally.hateRows = M.hateRows -- (the plan check: who takes hate without being a tank, and a tank that cannot)
         -- (fix 11) and the rows of the set a member is given, for the lines after "plan load" (alliance.lua A.noRuleLines)
         ally.chosenRules = M.chosenRules
@@ -858,10 +862,55 @@ function M.allyApply(member, leader)
 end
 
 -- (2026-12-17, the owner: keep trying) A sleep row leaves an add alone only when the game says the add is immune to that kind of
--- sleep (dark: Sleep, Sleepga; light: Repose, the Lullabies): its immunity flag, the same one that makes a cast answer
--- "completely resists" (scripts/data/status_effect_tables.lua isTargetImmune; the engine asks it before the cast,
--- gambits_container.cpp ENEMY_ADD). A cast that failed counts nothing. Here a finished cast (MAGIC_USE) on an immune monster is
--- said once per monster and kind: the player's own "keep asleep <t>", or a member's older rule, may still cast it
+-- sleep (dark: Sleep, Sleepga; light: Repose, the Lullabies), or when it can never land: its immunity flag, the same one that
+-- makes a cast answer "completely resists" (scripts/data/status_effect_tables.lua isTargetImmune), or a resistance rank of 11 or
+-- more, less what an immunobreak took off (scripts/combat/basic/magic_hit_rate.lua; skeletons). The engine asks the same before
+-- the cast (gambits_container.cpp SleepNeverLands) and M.tellNoSleep says it. A cast that failed counts nothing. A finished cast
+-- (MAGIC_USE) on such a monster is said too: the player's own "keep asleep <t>", or a member's older rule, may still cast it
+M.SLEEP_NEVER_RANK  = 11
+function M.sleepNeverLands(target, kind)
+    if target:hasImmunity(kind == 'DARK' and xi.immunity.DARK_SLEEP or xi.immunity.LIGHT_SLEEP) then
+        return true
+    end
+
+    local rank = target:getMod(kind == 'DARK' and xi.mod.DARK_SLEEP_RES_RANK or xi.mod.LIGHT_SLEEP_RES_RANK)
+    return rank - target:getMod(xi.mod.SLEEP_IMMUNOBREAK) >= M.SLEEP_NEVER_RANK
+end
+
+-- said once for each kind of monster (its name) and of sleep to the player who leads the member, until the server starts again
+M.SLEEP_TOLD = {}
+function M.sayNoSleep(member, target, kind)
+    local said = target:getLocalVar('ALLY_NOSLEEP_SAID')
+    local bitOf = M.SLEEP_SAID_BIT[kind]
+    if math.floor(said / bitOf) % 2 ~= 0 then
+        return
+    end
+
+    target:setLocalVar('ALLY_NOSLEEP_SAID', said + bitOf)
+    local ally = rawget(xi, 'alliance')
+    if type(ally) ~= 'table' or type(ally.say) ~= 'function' then
+        return
+    end
+
+    local leader = type(ally.controllerOf) == 'function' and ally.controllerOf(member) or nil
+    local name = string.gsub(target:getPacketName(), '_', ' ')
+    local key = string.format('%d:%s:%s', leader ~= nil and leader:getID() or 0, name, kind)
+    if not M.SLEEP_TOLD[key] then
+        M.SLEEP_TOLD[key] = true
+        ally.say(member, string.format(M.SLEEP_LINE[kind], name))
+    end
+end
+
+-- (bots.lua think) its sleep rule left a monster alone (GAMBIT_NOSLEEP, written by the engine: the targid x 2, and 1 for light)
+function M.tellNoSleep(member)
+    local noted = member:getLocalVar('GAMBIT_NOSLEEP')
+    member:setLocalVar('GAMBIT_NOSLEEP', 0)
+    local target = noted ~= 0 and GetMobByID(0x1000000 + member:getZoneID() * 4096 + math.floor(noted / 2)) or nil
+    if target ~= nil and target:isAlive() then
+        M.sayNoSleep(member, target, noted % 2 == 0 and 'DARK' or 'LIGHT')
+    end
+end
+
 M.SLEEP_SAID_BIT    = { DARK = 1, LIGHT = 2 }
 M.SLEEP_LINE        = { DARK = 'The %s is immune to Sleep', LIGHT = 'The %s is immune to Repose and Lullaby' }
 
@@ -900,20 +949,11 @@ function M.sleepResult(member, target, spell)
         target:hasStatusEffect(xi.effect.LULLABY)
     then
         return 'landed'
-    elseif not target:hasImmunity(kind == 'DARK' and xi.immunity.DARK_SLEEP or xi.immunity.LIGHT_SLEEP) then
+    elseif not M.sleepNeverLands(target, kind) then
         return 'failed'
     end
 
-    local said = target:getLocalVar('ALLY_NOSLEEP_SAID')
-    local bitOf = M.SLEEP_SAID_BIT[kind]
-    if math.floor(said / bitOf) % 2 == 0 then
-        target:setLocalVar('ALLY_NOSLEEP_SAID', said + bitOf)
-        local ally = rawget(xi, 'alliance')
-        if type(ally) == 'table' and type(ally.say) == 'function' then
-            ally.say(member, string.format(M.SLEEP_LINE[kind], (string.gsub(target:getPacketName(), '_', ' '))))
-        end
-    end
-
+    M.sayNoSleep(member, target, kind)
     return 'immune'
 end
 

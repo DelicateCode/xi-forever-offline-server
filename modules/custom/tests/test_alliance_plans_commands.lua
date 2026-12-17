@@ -227,7 +227,33 @@ do
     whoHas = { [first:getID()] = { any = true }, [second:getID()] = { any = true } }
     text = table.concat(plans.check(player), '\n')
     check(text:find('hate tool', 1, true) == nil and text:find('not in the Tanks', 1, true) == nil, 'check: nothing to say when the tank has one, and the other\'s rows mind the tank')
+    -- two tanks, the second one's Provoke does not ask who the main tank is on
+    A2.hasRole = function(_, role) return role == 'tanks' end
+    whoHas = { [first:getID()] = { any = true, turns = 'Provoke' }, [second:getID()] = { any = true, turns = 'Provoke' } }
+    local turnsText = 'and the main tank take the monster from each other by turns: its Provoke needs "The main tank is not on this monster"'
+    local order = A2.role
+    A2.role = function(p, role) if role == 'tanks' then return { first, second } end return order(p, role) end
+    text = table.concat(plans.check(player), '\n')
+    check(text:find(second:getName() .. ' ' .. turnsText, 1, true) ~= nil and text:find(first:getName() .. ' ' .. turnsText, 1, true) == nil, 'check: two tanks that take it by turns, said of the second')
+    whoHas[second:getID()] = { any = true }
+    check(not table.concat(plans.check(player), '\n'):find(turnsText, 1, true), 'check: its rows ask: nothing to say')
+    A2.role = order
     A2.hateRows, A2.hasRole = hateBefore, roleBefore
+
+    -- a camp with a puller, and members that do not take what is brought
+    local campBefore, callsBefore = xi.squad.campInfo, A2.calls
+    local camp, values = { pullerBot = 21000001 }, {}
+    xi.squad.campInfo = function() return camp end
+    A2.calls = setmetatable({ joinOf = function(member) return values[member:getID()] or 'defend' end }, { __index = callsBefore })
+    check(not table.concat(plans.check(player), '\n'):find('Camp with a puller', 1, true), 'check: a puller, everyone joins: nothing to say')
+    values[first:getID()] = 'me'
+    text = table.concat(plans.check(player), '\n')
+    check(text:find('Camp with a puller, and Join fights "With me only" for ' .. first:getName() .. ': what is brought there waits until you fight it too', 1, true) ~= nil, 'check: "With me only" with a puller')
+    for _, member in ipairs(A2.all(player)) do values[member:getID()] = 'order' end
+    check(table.concat(plans.check(player), '\n'):find('"On my order" for everyone: what is brought there waits until you order an attack', 1, true) ~= nil, 'check: "On my order" with a puller')
+    camp = { puller = 0 }
+    check(not table.concat(plans.check(player), '\n'):find('Camp with a puller', 1, true), 'check: no puller: nothing')
+    xi.squad.campInfo, A2.calls = campBefore, callsBefore
 end
 
 local lines = plans.check(player)

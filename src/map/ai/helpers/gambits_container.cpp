@@ -622,6 +622,20 @@ auto SleepKindOf(CSpell* PSpell) -> squad::alliance::SleepKind
     return squad::alliance::SleepKind::Light;
 }
 
+// (2026-12-17) can this kind of sleep never land on this monster? Its immunity flag, or a resistance rank of 11 or more (skeletons and
+// such; less what an immunobreak took off), at which the spell always fails (scripts/combat/basic/magic_hit_rate.lua)
+auto SleepNeverLands(CBattleEntity* PFoe, const squad::alliance::SleepKind kind) -> bool
+{
+    constexpr int16 NeverRank = 11;
+    const bool      dark      = kind == squad::alliance::SleepKind::Dark;
+    if (PFoe->hasImmunity(dark ? xi::Immunity::DarkSleep : xi::Immunity::LightSleep))
+    {
+        return true;
+    }
+
+    return PFoe->getMod(dark ? xi::Mod::DARK_SLEEP_RES_RANK : xi::Mod::LIGHT_SLEEP_RES_RANK) - PFoe->getMod(xi::Mod::SLEEP_IMMUNOBREAK) >= NeverRank;
+}
+
 // (2026-12-14, soak S) a spell that really hits an area: Sleep, Bind, Blind (Manifestation), the Cures and -na (Accession) and
 // Diffusion spells carry an area kind with radius 0 and land on one target unless their job ability is up
 auto IsRealAreaSpell(const CSpell* PSpell) -> bool
@@ -1761,16 +1775,23 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 potentialTargets = PickAdds(reachYalms, sleepingOkay, abilityRule);
             }
 
-            // (2026-12-17, the owner) a sleep row leaves only a monster that is immune to its kind of sleep (the flag that makes the
-            // game answer "completely resists"); after a resist it tries again. Not the monster a "keep asleep <t>" names
-            if (!byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())
+            // (2026-12-17, the owner) a sleep row leaves only a monster its kind of sleep never lands on (SleepNeverLands); after a resist
+            // it tries again. Not the monster a "keep asleep <t>" names. The player is told once: bots.lua reads GAMBIT_NOSLEEP
+            // (the monster's targid x 2, and 1 for light). Alliances switched off: the release's way
+            if (al::SwitchedOn() && !byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())
             {
                 if (auto* PSleep = RuleSpellSample(gambit.actions.front()); PSleep != nullptr)
                 {
-                    const auto immunity = SleepKindOf(PSleep) == al::SleepKind::Dark ? xi::Immunity::DarkSleep : xi::Immunity::LightSleep;
-                    std::erase_if(potentialTargets, [immunity](CBattleEntity* PFoe)
+                    const auto kind = SleepKindOf(PSleep);
+                    std::erase_if(potentialTargets, [kind, this](CBattleEntity* PFoe)
                                   {
-                                      return PFoe != nullptr && PFoe->hasImmunity(immunity);
+                                      if (PFoe == nullptr || !SleepNeverLands(PFoe, kind))
+                                      {
+                                          return false;
+                                      }
+
+                                      POwner->SetLocalVar("GAMBIT_NOSLEEP", PFoe->targid * 2U + (kind == al::SleepKind::Dark ? 0U : 1U));
+                                      return true;
                                   });
                 }
             }

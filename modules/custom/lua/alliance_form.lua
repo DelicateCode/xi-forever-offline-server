@@ -794,6 +794,28 @@ F.raiseReady = function(member)
     return false
 end
 
+-- does a weakened member that rests come along now? From WEAK_FAR yalms behind you until it is WEAK_NEAR from you again
+F.WEAK_FAR  = 12
+F.WEAK_NEAR = 4
+F.comesAlong = function(bot, st, leader)
+    local far = bot:checkDistance(leader)
+    if
+        leader:isEngaged() or
+        leader:isDead() or
+        st.mode == 'stay' or
+        st.markHold or
+        far <= F.WEAK_NEAR + 1
+    then
+        st.allyComes = nil
+        return false
+    end
+
+    local party = type(xi.v2) == 'table' and xi.v2.party or {}
+    local okC, camp = pcall(party.campInfo or function() end, leader)
+    st.allyComes = (st.allyComes or far > F.WEAK_FAR) and not (okC and camp ~= nil) or nil
+    return st.allyComes == true
+end
+
 -- (bots.lua think, a living bot with its player) -> true: it does nothing else this turn.
 -- Raised and weak: to the "recovery" mark of this area when there is one, then it rests, until its weakness ends or
 -- its player calls it in.
@@ -907,6 +929,18 @@ F.turn = function(bot, st, leader)
             BotMoveTo(id, mark.x, mark.y or pos.y, mark.z)
             return true
         end
+    end
+
+    -- (2026-12-17, with plans, no recovery mark and no camp) you walk on: it gets up, comes along, and rests again where you stop. Not
+    -- while you fight: it stays out of that
+    if rulesFirst and F.comesAlong(bot, st, leader) then
+        if bot:getAnimation() == xi.animation.HEALING then
+            BotHeal(id, false)
+        end
+
+        st.resting = nil
+        BotFollow(id, leader, F.WEAK_NEAR)
+        return true
     end
 
     if BotIsMoving(id) then

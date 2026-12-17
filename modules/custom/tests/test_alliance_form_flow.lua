@@ -997,6 +997,8 @@ do
     said = 'rest'
     F.raised(dax, st, me)
     check(st.allyRecover ~= nil and F.turn(dax, st, me) == true and healing[dax.id] == true, 'Weakness "rest" in a plain party: it rests too')
+    local myPlace = me.pos
+    me.pos = dax.pos
     -- its rules run while it sits: it is marked for the engine, not disturbed in a cast, and sits again a moment after
     local marked, casting, castBefore = 0, false, xi.bots.isCasting
     xi.bots.restRules = function() marked = marked + 1 return true end
@@ -1010,6 +1012,33 @@ do
     clock = clock + 5
     F.turn(dax, st, me)
     check(healing[dax.id] == true, '... and sits down again')
+    -- you walk on: it gets up, comes along, and rests again where you stop
+    local follows, followBefore = nil, BotFollow
+    BotFollow = function(_, whom, near) follows = { whom, near } end
+    local oldPos, myPos, engagedBefore = dax.pos, me.pos, me.engaged
+    local zonesBefore = A.plan(me).zones
+    A.plan(me).zones = {}
+    local at = myPos or { x = 0, y = 0, z = 0, rot = 0 }
+    local function away(yalms) dax.pos = { x = at.x + yalms, y = at.y or 0, z = at.z, rot = 0 } end
+    away(8)
+    dax.animation = xi.animation.HEALING
+    healing[dax.id] = true
+    check(F.turn(dax, st, me) == true and follows == nil and healing[dax.id] == true, 'weak, I am 8 yalms away: it rests on')
+    away(20)
+    check(F.turn(dax, st, me) == true and follows ~= nil and follows[1] == me and healing[dax.id] == false, '20 yalms: it gets up and comes along')
+    follows = nil
+    away(8)
+    check(F.turn(dax, st, me) == true and follows ~= nil, '... all the way')
+    follows, dax.animation = nil, xi.animation.NONE
+    away(3)
+    check(F.turn(dax, st, me) == true and follows == nil and healing[dax.id] == true, '... and rests again where I stopped')
+    away(20)
+    st.markHold = true
+    check(F.turn(dax, st, me) == true and follows == nil, 'one with a mark of its own stays there')
+    A.plan(me).zones = zonesBefore
+    st.markHold = nil
+    dax.pos, me.pos, me.engaged, BotFollow = oldPos, myPos, engagedBefore, followBefore
+    me.pos = myPlace
     xi.bots.restRules, xi.bots.isCasting = nil, castBefore
     A.calls, A.formed = callsBefore, formed
     F.raised(dax, st, me)

@@ -227,7 +227,32 @@ do
     check(converted({ 'follow', E[1], D[1] }, { fight = 10 }) == 'join defend;engagedist 10', 'a Fight radius I had changed is the Engage distance')
     check(converted({ 'follow', E[1], D[1] }, { fight = 20 }) == 'join defend;engagedist 20', '... 20 is the default')
     local tactic = plans.clean({ rowOrder = 1, tactics = { t = { about = '', on = { 'pt1 join first', 'pt2 defend off', 'hold' } } } }, true).tactics.t.on
-    check(table.concat(tactic, ';') == 'pt1 join defend;pt2 join me;hold', 'a tactic too: ' .. table.concat(tactic, ';'))
+    check(table.concat(tactic, ';') == 'pt2 join me;pt1 join defend;hold', 'a tactic too: ' .. table.concat(tactic, ';'))
+    -- (review) a tactic's old row takes what it does not say from the Defaults
+    local function tacticOf(defaults, on)
+        local read = plans.clean({ rowOrder = 1, defaultCalls = defaults, tactics = { t = { about = '', on = on } } }, true)
+        return table.concat(read.tactics.t.on, ';'), read.joinWas or {}
+    end
+
+    local on, was = tacticOf({ 'follow', E[3], D[1] }, { D[1], 'hold' })
+    check(on == 'hold' and was.lone, 'on my order, a tactic "defend on": the row goes, they wait for my order, and Check says so: ' .. on)
+    on, was = tacticOf({ 'follow', E[3], D[1] }, { D[2] })
+    check(on == '' and was.lone, '... "defend off" too: ' .. on)
+    on = tacticOf({ 'follow', E[3], D[1] }, { E[1] })
+    check(on == 'join defend', '... a tactic that lets them join: with me, or if attacked: ' .. on)
+    on = tacticOf({ 'follow', E[3], D[1], 'pt2 join engage' }, { 'pt2 defend off' })
+    check(on == 'pt2 join me', '... for a party of its own value: ' .. on)
+    on, was = tacticOf({ 'follow', E[1], D[2] }, { E[1] })
+    check(on == 'join me' and not was.lone, 'with me only, a tactic "join engage": still with me only: ' .. on)
+    check(tacticOf({ 'follow', E[1], D[2] }, { 'pt2 assist on' }) == 'pt2 join me', '... "pt2 assist on" too')
+    check(tacticOf({ 'follow', E[1], D[1], 'pt2 join order' }, { D[2] }) == 'pt2 join order;join me', 'a tactic\'s row for everyone does not reach the party on my order')
+    check(tacticOf({ 'follow', 'join me' }, { E[1] }) == 'join me', 'the Defaults in the words of now')
+    -- (review) rows that name the same member
+    check(converted({ 'follow', E[1], D[1], 'pt2 join engage', 'tanks defend off' }) == 'join defend;engagedist 20;tanks join me;pt2 join defend', 'a tank of party 2 still does not defend')
+    check(converted({ 'follow', E[1], D[1], 'mira join engage', 'pt1 defend off' }) == 'join defend;engagedist 20;pt1 join me;mira join defend', 'nor Mira of party 1')
+    text, plan = converted({ 'follow', E[3], D[1], 'mira join engage', 'pt1 defend off' })
+    check(plan.joinWas.cross, 'where rows cannot tell it, Check says to look: ' .. text)
+    check(plans.clean(plan, true).joinWas.cross, '... also after it was saved')
     local again = plans.clean(select(2, converted({ 'follow', E[3], D[1] })), true)
     check(again.joinWas ~= nil and again.joinWas.back and again.defaultCalls[2] == 'join order', 'read again: the same, the Check line stays until a Join fights row is changed')
 end

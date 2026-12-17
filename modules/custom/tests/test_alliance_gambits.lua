@@ -128,10 +128,11 @@ check(has(gc, 'AfterSleepOnAdd(gambit, target, now);') and has(gc, 'PAdd->SetLoc
       'a sleep row\'s cast on an add sets ALLY_SLEPT')
 -- (2026-12-17, the owner: keep trying) a sleep row leaves an add alone only when it is immune to that kind of sleep, by the flag the
 -- game's own "completely resists" comes from; no mark and no count of failed casts
-check(has(gc, 'xi::Immunity::DarkSleep : xi::Immunity::LightSleep') and has(gc, 'PFoe->hasImmunity(immunity)') and not has(gc, 'NoSleep') and not has(ah, 'NoSleep'),
-      'the engine asks the immunity flag')
+check(has(gc, 'PFoe->hasImmunity(dark ? xi::Immunity::DarkSleep : xi::Immunity::LightSleep)') and
+      has(gc, '(dark ? xi::Mod::DARK_SLEEP_RES_RANK : xi::Mod::LIGHT_SLEEP_RES_RANK) - PFoe->getMod(xi::Mod::SLEEP_IMMUNOBREAK) >= NeverRank') and not has(gc, 'NoSleep') and not has(ah, 'NoSleep'),
+      'the engine asks the immunity flag and the resistance rank of that kind of sleep')
 check(has(gc, 'if (!UsesPlans(POwner))') and has(gc, 'm_AddTries[target->id] = at::RecordTry'), 'with plans three tries in a minute are no pause either')
-check(has(gc, 'if (!byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())'), 'keep asleep is exempt from the mark')
+check(has(gc, 'if (al::SwitchedOn() && !byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())'), 'keep asleep is exempt, and alliances switched off are the release')
 -- (fix 5, review 3-A #2) the Cure / -na guard passes the member over and the row goes on; only in a formed alliance
 check(has(gc, 'if (targetMatchAllPredicates && ally.party != 0 && HealComing(PFirst, potentialTarget))') and
       not has(gc, '    if (ally.party != 0 && target->objtype != TYPE_MOB && !IsRealAreaSpell(PSpell) &&'),
@@ -601,7 +602,10 @@ do
         function e:isMob() return isMob end
         function e:isAlive() return self.alive end
         function e:hasStatusEffect(id) return self.fx[id] == true end
-        function e:getPacketName() return 'Skeleton_Sorcerer' end
+        e.mods = {}
+        function e:getMod(id) return self.mods[id] or 0 end
+        function e:getZoneID() return 1 end
+        function e:getPacketName() return self.name or 'Skeleton_Sorcerer' end
         return e
     end
     local function spell(id) return { getID = function() return id end } end
@@ -624,6 +628,31 @@ do
     check(GM.sleepResult(ally, mob, spell(s.REPOSE)) == 'failed', 'light sleeps still try (an undead add takes Repose and Lullaby)')
     immune[xi.immunity.LIGHT_SLEEP] = true
     check(GM.sleepResult(ally, mob, spell(s.FOE_LULLABY)) == 'immune' and said[2] == 'The Skeleton Sorcerer is immune to Repose and Lullaby', 'immune to both: said once for light')
+    -- (2026-12-17, review) no flag, but a resistance rank at which it never lands: skeletons and dark sleep
+    xi.mod = xi.mod or {}
+    xi.mod.DARK_SLEEP_RES_RANK, xi.mod.LIGHT_SLEEP_RES_RANK, xi.mod.SLEEP_IMMUNOBREAK = 1166, 1165, 261
+    local bones = ent(true)
+    bones.name = 'Fallen_Major'
+    function bones:hasImmunity() return false end
+    bones.mods[1166] = 10
+    check(GM.sleepResult(ally, bones, spell(s.SLEEP)) == 'failed', 'rank 10: it may land, try again')
+    bones.mods[1166] = 11
+    check(GM.sleepResult(ally, bones, spell(s.SLEEP)) == 'immune' and said[3] == 'The Fallen Major is immune to Sleep', 'rank 11: never, said once')
+    check(GM.sleepResult(ally, bones, spell(s.REPOSE)) == 'failed', 'its rank for light sleep is its own')
+    bones.mods[261] = 1
+    check(GM.sleepResult(ally, bones, spell(s.SLEEP)) == 'failed', 'an immunobreak took one off: it may land')
+    bones.mods[261] = 0
+    -- the sleep rule left it alone: the engine notes it, the player is told once for this kind of monster
+    local other = ent(true)
+    other.name, other.mods[1165], other.hasImmunity = 'Fallen_Major', 11, bones.hasImmunity
+    GetMobByID = function(id) return id == 0x1000000 + 4096 + 7 and other or nil end
+    ally.vars.GAMBIT_NOSLEEP = 7 * 2
+    GM.tellNoSleep(ally)
+    check(#said == 3 and ally.vars.GAMBIT_NOSLEEP == 0, 'a second one of the same name: not said again')
+    ally.vars.GAMBIT_NOSLEEP = 7 * 2 + 1
+    GM.tellNoSleep(ally)
+    GM.tellNoSleep(ally)
+    check(#said == 4 and said[4] == 'The Fallen Major is immune to Repose and Lullaby', 'light sleep: said once')
     mob.fx[xi.effect.LULLABY] = true
     check(GM.sleepResult(ally, mob, spell(s.HORDE_LULLABY)) == 'landed', 'one that lands')
     local dead = ent(true)

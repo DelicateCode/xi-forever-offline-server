@@ -143,7 +143,7 @@ check(stand(far, 8) < 20, 'without plans: as the release, it steps in from the R
 -- ... and steps in for a spell that does not reach from there
 -----------------------------------
 do
-    local steps, follows, stops, casting = assert(loadstring('local partyPlay = ...\n' .. part('xi.bots.castSteps = function', '-- (2026-12-06, the user: "are bots dying a lot') ..
+    local steps, follows, stops, casting = assert(loadstring('local partyPlay = ...\n' .. part('xi.bots.freshMarks = function', '-- (2026-12-06, the user: "are bots dying a lot') ..
         '\nreturn true')), nil, 0, false
     local range = 20
     steps({ standOff = function() return range end })
@@ -172,6 +172,20 @@ do
     range, plans = 20, false
     whm.vars.GAMBIT_CAST_AT = clock
     check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 0, 'no plans: as the release')
+    -- (review) a turn that something else owns (weak and resting, a kite) does not come to castWalk: its engine must not wait for it
+    plans = true
+    xi.bots.castWalk(whm, st, me)
+    whm.vars.SQUAD_REST_RULES = 1
+    xi.bots.freshMarks(whm, me)
+    check(whm.vars.GAMBIT_CAST_STEPS == 0 and whm.vars.SQUAD_REST_RULES == 1, 'each turn starts with no step-in: only targets in reach')
+    xi.bots.castWalk(whm, st, me)
+    st.requestUntil = clock + 9
+    xi.bots.freshMarks(whm, me)
+    check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 0, 'nor while it does what I asked for')
+    plans = false
+    xi.bots.freshMarks(whm, nil)
+    check(whm.vars.SQUAD_REST_RULES == 0, 'it left my party: no mark stays on it')
+    check(src:find('local leader = realLeader(bot)\n    xi.bots.freshMarks(bot, leader)', 1, true) ~= nil, '(at the start of its turn, before anything can end it)')
 end
 
 print(string.format('test_bots_plain_places: %d passed, %d failed', passed, failed))

@@ -2093,10 +2093,10 @@ function C.cancelOrder(player, who, kind)
 end
 
 -- (2026-12-17) "In force": the attack order ends for these members, and nothing else: they go by their rows again, which may mean
--- your fight (no stop). A !squad attack too: each of them leaves it, and it is gone when nobody is left out. -> did one have it?
+-- your fight (no stop). A !squad attack is the same order. -> did one have it?
 function C.endAttack(player, who)
     local line = who == 'all' and 'follow' or string.format('%s follow', (string.gsub(who, '_', ' ')))
-    local targid, ended = player:getLocalVar('SQUAD_ATTACK_TARGET'), false
+    local ended = who == 'all' and player:getLocalVar('SQUAD_ATTACK_TARGET') ~= 0 -- (Classic mates read that one)
     local out = {}
     for _, member in ipairs(A.all(player) or {}) do
         out[member:getID()] = member
@@ -2105,8 +2105,8 @@ function C.endAttack(player, who)
     for id in pairs(reachOf(player, line)) do
         local st = xi.bots.state(id)
         if st ~= nil then
-            ended = ended or st.order ~= nil or (targid ~= 0 and st.leftOrder ~= targid)
-            st.order, st.lift, st.leftOrder = nil, nil, targid
+            ended = ended or st.order ~= nil
+            st.order, st.lift = nil, nil
             out[id]:setLocalVar('SQUAD_ORDER_TARGET', 0)
         end
     end
@@ -4819,7 +4819,7 @@ C.HELP =
     '/p kill <t>  primary target: everyone fights it first, the others are adds  |  /p kill off  |  /p attack  also makes it primary',
     '/p 2hr  one two-hour  |  /p blm 2hr  |  /p all 2hr  |  /p hold 2hr  keep them back  |  /p readycheck  who is ready',
     '/p stay  Position here: a mark where you stand (A, B ...), they go there  |  /p to <mark>  |  /p to marks  each party to its mark  |  /p follow',
-    '/p assist off  Auto-assist off: they wait for your order (attack, kill)  |  /p assist on  they join fights near them (the default)',
+    '/p assist off  they wait for your attack order  |  /p assist on  they join fights near them (the default)',
     '/p reset  ends holds, attacks, primary target  |  /p reset tactics  |  /p reset all  also positions, tactics, tank swap: all follow',
     '!squad status  what is in force  |  !squad role  who tanks, sleeps and stuns  |  more: !help raid more',
 }

@@ -580,13 +580,13 @@ local function roleFrom(c, all, role)
 
         -- (2026-12-17, the owner: one meaning) a party role is who has its tick (Plan > Roles; by job until the player ticks), for an
         -- order and a row as for a rule's target; the list of the plan only says who goes first. Before, a tank ticked after the
-        -- list was made was a tank for the rules and none for "tanks hold". A member it names that has no tick of its own yet
-        -- (not out, or just coming) counts; one that was given other roles does not
+        -- list was made was a tank for the rules and none for "tanks hold". One the list names that has not the role now (other
+        -- roles were given to it, or none and its job is no such job) does not count, as it does not for a rule's target
         local ticked = A.PARTY_ROLES[role] ~= nil
         local listed = {}
         for _, name in ipairs(names) do
             local member = byName[name]
-            local has = member ~= nil and (not ticked or derived(member, role) or member:getLocalVar('SQUAD_ROLE') == 0)
+            local has = member ~= nil and (not ticked or derived(member, role))
             if has then
                 out[#out + 1] = member
                 listed[name] = true
@@ -1088,10 +1088,10 @@ function A.liftOf(member)
         return st.lift
     end
 
-    -- (a !squad attack: the members of the other parties carry no order of their own)
+    -- (a !squad attack without plans: the members of the other parties carry no order of their own)
     local owner = A.controllerOf(member)
     local targid = owner ~= nil and owner:getLocalVar('SQUAD_ATTACK_TARGET') or 0
-    if targid ~= 0 and targid ~= st.leftOrder and 0x1000000 + owner:getZoneID() * 4096 + targid == st.lift then
+    if targid ~= 0 and 0x1000000 + owner:getZoneID() * 4096 + targid == st.lift then
         return st.lift
     end
 
