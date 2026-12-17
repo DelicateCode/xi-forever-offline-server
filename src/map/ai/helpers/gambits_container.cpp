@@ -1353,7 +1353,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             continue;
         }
 
-        if (al::Held(gambit.category, ally.gates, gambit.free_two_hour))
+        if (al::Held(gambit.category, gambit.target_selector == G_TARGET::ENEMY_ADD ? ally.addGates : ally.gates, gambit.free_two_hour))
         {
             gambit.Note(note::Reason::Held, tick);
             continue;
@@ -6182,6 +6182,13 @@ auto CGambitsContainer::InTown() const -> bool
 // XI: Forever Offline (alliances, 2026-12-13, squad_alliance.h; custom/proposals alliances-design.md section 6)
 // ---------------------------------------------------------------------------------------------------------------------------
 
+auto CGambitsContainer::HoldGates() const -> uint32
+{
+    namespace al        = squad::alliance;
+    const auto* PTarget = POwner->GetBattleTarget();
+    return al::LiftedGates(POwner->GetLocalVar(al::VarGates), POwner->GetLocalVar(al::VarLift), PTarget != nullptr ? PTarget->id : 0);
+}
+
 auto CGambitsContainer::ReadAlly() const -> AllyState
 {
     namespace al = squad::alliance;
@@ -6193,7 +6200,8 @@ auto CGambitsContainer::ReadAlly() const -> AllyState
     }
 
     ally.party   = POwner->GetLocalVar(al::VarParty);
-    ally.gates   = POwner->GetLocalVar(al::VarGates);
+    ally.gates   = HoldGates();
+    ally.addGates = POwner->GetLocalVar(al::VarGates);
     ally.tank    = POwner->GetLocalVar(al::VarTank);
     ally.support = POwner->GetLocalVar(al::VarSupport);
     ally.burst   = POwner->GetLocalVar(al::VarBurst);
@@ -6417,7 +6425,7 @@ auto CGambitsContainer::Foes(const position_t& anchor, const float radius) const
 void CGambitsContainer::ApplyHolds()
 {
     namespace al    = squad::alliance;
-    const bool hold = al::SwitchedOn() && (POwner->GetLocalVar(al::VarGates) & (al::Gate::HoldMelee | al::Gate::Kiting)) != 0;
+    const bool hold = al::SwitchedOn() && (HoldGates() & (al::Gate::HoldMelee | al::Gate::Kiting)) != 0;
     if (!hold && !m_holdPaused)
     {
         return;

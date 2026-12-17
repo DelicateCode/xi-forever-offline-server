@@ -84,6 +84,12 @@ TEST_CASE("alliance: what each hold call stops", "[squad][alliance]")
     CHECK_FALSE(Held(Category::TwoHour, Gate::HoldTwoHour, true)); // (a rule marked "fires on its own")
     CHECK_FALSE(Held(Category::TwoHour, Gate::HoldMelee | Gate::HoldMagic, false));
 
+    // (2026-12-17) an attack order lifts them for its monster alone (id 7)
+    CHECK(LiftedGates(Gate::HoldMelee | Gate::HoldMagic, 7, 7) == 0);
+    CHECK(LiftedGates(Gate::HoldMelee | Gate::HoldMagic, 7, 8) == (Gate::HoldMelee | Gate::HoldMagic));
+    CHECK(LiftedGates(Gate::HoldMelee, 0, 0) == Gate::HoldMelee); // (no order, no fight)
+    CHECK(LiftedGates(Gate::HoldMagic | Gate::HoldTwoHour | Gate::Kiting, 7, 7) == (Gate::HoldTwoHour | Gate::Kiting));
+
     // hate, healing and support rows go on under every hold; a kiting member deals no damage and keeps its hate rows
     const uint32_t all = Gate::HoldMelee | Gate::HoldMagic | Gate::HoldTwoHour | Gate::Kiting;
     CHECK_FALSE(Held(Category::Hate, all, false));

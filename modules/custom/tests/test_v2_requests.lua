@@ -480,15 +480,15 @@ check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') == 0, 'and "attack" ends that')
 do
     local cleared = {}
     local keptAlliance = xi.alliance
-    -- (2026-12-17) which holds end is alliance_calls.lua's (C.endHandHolds, test_alliance_plain_holds.lua)
-    xi.alliance = { calls = { line = function() return false end, party = function() return nil end, endHandHolds = function(_, members)
-        for _, member in ipairs(members) do cleared[#cleared + 1] = string.format('%s:hold', member.name) end
-    end } }
+    -- (2026-12-17) the attack marks the monster their holds are lifted for, and the alliance writes it at once (alliance.lua A.liftOf)
+    xi.alliance = { calls = { line = function() return false end, party = function() return nil end }, refresh = function(_, members)
+        for _, member in ipairs(members) do cleared[#cleared + 1] = string.format('%s:%s', member.name, state[member.id].lift == state[member.id].order and 'lift' or 'none') end
+    end }
     fight() say('Sten attack crab') run(3)
-    check(#cleared == 1 and cleared[1] == 'Sten:hold', '"Sten attack crab" ends Sten\'s hold (and nobody else\'s)')
+    check(#cleared == 1 and cleared[1] == 'Sten:lift', '"Sten attack crab" lifts Sten\'s hold (and nobody else\'s)')
     cleared = {}
     fight() say('attack') run(3)
-    check(#cleared == 3, '"attack" ends the hold of everyone it reached')
+    check(#cleared == 3, '"attack" lifts the hold of everyone it reached')
     cleared = {}
     fight() say('follow') run(3)
     check(#cleared == 0, '"follow" ends no hold')

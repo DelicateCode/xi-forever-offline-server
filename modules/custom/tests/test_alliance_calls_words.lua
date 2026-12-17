@@ -1271,10 +1271,10 @@ check(table.concat(A.status(you), ' | '):find('auto-assist off', 1, true) ~= nil
 A.plan(you).defaultCalls = { 'follow', 'assist on', 'sleep adds' }
 check(A.assists(m.Koten) == false, 'the row is not read live: changed behind the commands\' back, nothing changes until it is applied')
 
--- the later call wins: a kill target ends the hold (the attack order's side is bots.lua, test_alliance_assist_place.lua)
+-- (2026-12-17, the owner) a primary target never touches a hold; an attack order lifts it (test_alliance_row_order.lua)
 world(true)
-check(say('hold') and held(m.Oriel) == 'mg' and say('kill it') and held(m.Oriel) == '--' and held(m.Koten) == '--', 'a kill target after "hold": the hold ends')
-check(say('hold melee') and held(m.Koten) == 'm-' and say('kill it') and held(m.Koten) == '--', 'and after "hold melee"')
+check(say('hold') and held(m.Oriel) == 'mg' and say('kill it') and held(m.Oriel) == 'mg' and held(m.Koten) == 'mg' and say('hold off'), 'a primary target after "hold": they still hold')
+check(say('hold melee') and held(m.Koten) == 'm-' and say('kill it') and held(m.Koten) == 'm-' and say('hold off'), 'and after "hold melee": the mages cast on it, the melee stay')
 check(say('kill it') and say('hold magic') and held(m.Koten) == '-g', '"hold" after the kill order still holds')
 check(say('kill') and held(m.Koten) == '-g', '"kill" alone (the order as it is) ends no hold')
 

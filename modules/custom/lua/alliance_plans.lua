@@ -5177,7 +5177,7 @@ end
 -- (2026-12-16, plans1) "In force": what differs from the plan's Defaults now (plans.panelState: each tactic on, each order given
 -- by hand). inforce: the alin lines; inforce off <who> <kind>: that order by hand ends (alliance_calls.lua C.cancelOrder: the
 -- kind goes back to the Defaults, and to what a tactic still on says, for its members); inforce off <who> tactic <name> turns
--- that tactic off for them; stop: they fight again (alliance_calls.lua C.endStop); kill and attack end as "kill off" and "stop" do. Answer: the alin lines, alok|inforce|<chips>
+-- that tactic off for them; stop: they fight again; lift: their holds count again although the attack goes on (both alliance_calls.lua C.endFor); kill and attack end as "kill off" and "stop" do. Answer: the alin lines, alok|inforce|<chips>
 commands.inforce = function(player, words)
     local op = string.lower(tostring(words[2] or ''))
     local who = string.lower(tostring(words[3] or ''))
@@ -5204,12 +5204,20 @@ commands.inforce = function(player, words)
             calls.line(player, line, true)
         elseif kind == 'stop' then
             -- (2026-12-17) the stop is over for them: they fight by their Join fights and Defend the party again
-            if not calls.endStop(player, who) then
+            if not calls.endFor(player, who, 'stopped') then
                 plans.no(player, 'inforce', who, kind, 'None of them is stopped.')
                 return
             end
 
             tell(player, string.format('No longer stopped: %s.', who == 'all' and 'everyone' or (string.gsub(who, '_', ' '))))
+        elseif kind == 'lift' then
+            -- (2026-12-17) their holds count again although the attack goes on
+            if not calls.endFor(player, who, 'lift') then
+                plans.no(player, 'inforce', who, kind, 'No hold of theirs is lifted.')
+                return
+            end
+
+            tell(player, string.format('They hold again: %s.', who == 'all' and 'everyone' or (string.gsub(who, '_', ' '))))
         else
             local okC, done, problems = pcall(calls.cancelOrder, player, who, kind)
             if not okC or done == nil then
@@ -6058,7 +6066,7 @@ plans.chips = function(player, c, list)
         chips[#chips + 1] = string.sub(string.format('squadpanel:alin|%s|%s|%s|%s', ends, (string.gsub(text, '|', '/')), field, kind), 1, plans.LINE)
     end
 
-    local out, byTactic, tactics, attacks, targets, stopped = {}, {}, {}, {}, {}, {}
+    local out, byTactic, tactics, attacks, targets, stopped, lifted = {}, {}, {}, {}, {}, {}, {}
     for _, info in ipairs(list) do
         local member, id = info.entity, info.entity:getID()
         out[id] = true
@@ -6082,11 +6090,21 @@ plans.chips = function(player, c, list)
         end
 
         stopped[id] = type(state) == 'table' and state.stopped ~= nil or nil
+        local lift = type(ally.liftOf) == 'function' and try(ally.liftOf, member) or 0
+        if lift ~= 0 then
+            lifted[lift] = lifted[lift] or {}
+            lifted[lift][id] = true
+        end
     end
 
     -- (2026-12-17) told to stop (bots.lua xi.bots.stopped): first, it is why nobody fights. Its end is commands.inforce's
     if next(stopped) ~= nil then
         chip('-', plans.STOPPED, whoOf(stopped, list, false), 'stop')
+    end
+
+    -- (2026-12-17) holds an attack order lifts (alliance.lua A.liftOf)
+    for mobId, ids in pairs(lifted) do
+        chip('-', string.format('Holds lifted for the attack on %s', mobName(player, mobId) or 'it'), whoOf(ids, list, false), 'lift')
     end
 
     table.sort(tactics)
@@ -6274,6 +6292,10 @@ plans.panelState = function(player, c, list)
 
                 local calls = type(A.callsOf) == 'function' and (try(A.callsOf, member) or {}) or {}
                 local hold = type(calls.hold) == 'table' and calls.hold or {}
+                if type(A.liftOf) == 'function' and (try(A.liftOf, member) or 0) ~= 0 then
+                    hold = {} -- (2026-12-17: lifted for an attack)
+                end
+
                 melee = melee + (hold.melee and 1 or 0)
                 magic = magic + (hold.magic and 1 or 0)
                 if inRole.sleepers[id] then

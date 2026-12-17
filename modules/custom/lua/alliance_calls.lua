@@ -499,6 +499,14 @@ CALL.hold = function(ctx)
         return ctx.wide and refuse(ctx, members, 'not holding') -- (in one party: talk, "hold off a moment")
     end
 
+    -- (2026-12-17) a hold said after an attack order counts at once (not one a list makes again: C.making)
+    for _, member in ipairs((not off and not C.making) and members or {}) do
+        local st = type(xi.bots.state) == 'function' and xi.bots.state(member:getID()) or nil
+        if st ~= nil then
+            st.lift = nil
+        end
+    end
+
     for _, group in pairs(groups) do
         local value = nil
         if group.melee or group.magic then
@@ -670,10 +678,8 @@ CALL.kill = function(ctx)
 
         -- (2026-12-15) the player's word goes first: a kill order that names a kited monster ends the kite
         unkited = type(A.marks) == 'table' and type(A.marks.release) == 'function' and A.marks.release(player, mob) or false
-        -- (2026-12-14, the owner: the later call wins) a kill target named after "hold" ends the hold: the kill order is
-        -- everyone's, so is the hold it ends ("hold" after it still stops the damage, as before)
-        -- (2026-12-17) a hold of the Defaults or of a tactic stays
-        C.endHandHolds(player, ctx.all)
+        -- (2026-12-17, the owner) it never touches a hold: with "hold melee" the mages cast on it and the melee stay. Only an attack
+        -- order lifts one (alliance.lua A.liftOf)
     end
 
     local names = {}
@@ -1993,52 +1999,20 @@ function C.cancelOrder(player, who, kind)
     return C.restore(player, back)
 end
 
--- (2026-12-17) "In force": the stop ends for the members this who names ('all', 'pt2', 'koten_and_mira'). -> was one of them stopped?
-function C.endStop(player, who)
+-- (2026-12-17) "In force": the stop (field 'stopped') or the lifted holds ('lift') end for the members this who names ('all', 'pt2',
+-- 'koten_and_mira'). -> did it stand for one of them?
+function C.endFor(player, who, field)
     local line = who == 'all' and 'follow' or string.format('%s follow', (string.gsub(who, '_', ' ')))
     local ended = false
     for id in pairs(reachOf(player, line)) do
         local st = xi.bots.state(id)
-        if st ~= nil and st.stopped ~= nil then
-            st.stopped, ended = nil, true
+        if st ~= nil and st[field] ~= nil then
+            st[field], ended = nil, true
         end
     end
 
+    A.refresh(player)
     return ended
-end
-
--- (2026-12-17, "plain meaning") an attack or a primary target after "hold": the hold given as an order ends for these members
--- (the later call wins), one that a row of the Defaults or a tactic says stays, and is in force again where the order
--- had replaced it. Without plans nothing tells them apart: every hold ends, as before
-function C.endHandHolds(player, members)
-    local c = A.record(player)
-    if c == nil then
-        return
-    elseif not plansOn(player) then
-        A.clearCall(player, members, 'hold')
-        return
-    end
-
-    local ids = {}
-    for _, member in ipairs(members or {}) do
-        local id = member:getID()
-        for _, order in pairs(c.orders or {}) do
-            -- (not "hold off" over a row that holds: it goes with the attack)
-            local holds = order.kind == 'hold' and not string.match(order.said, ' off$')
-            ids[id] = ids[id] or (holds and order.ids[id]) or nil
-        end
-    end
-
-    if next(ids) == nil then
-        return
-    end
-
-    -- (the attack's own line is being read: the rows made again are lines of their own)
-    local scope, capture = C.scope, C.capture
-    C.scope, C.capture = nil, nil
-    giveBack(player, c, 'hold', C.dropOrders(c, { hold = ids }))
-    C.restore(player, { hold = ids })
-    C.scope, C.capture = scope, capture
 end
 
 -- (2026-12-16, review) a member moved to another party (alliance.lua A.register: 'member' 'registered' with another party):

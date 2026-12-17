@@ -37,6 +37,7 @@ namespace squad::alliance
 // the member's local vars (0 = unused)
 inline constexpr const char* VarParty   = "ALLY_PARTY";   // 1-3, its party in the game alliance: 1 = the party of the player who formed it, the same numbers for everyone
 inline constexpr const char* VarGates   = "ALLY_GATES";   // Gate bits: the hold calls and kiting
+inline constexpr const char* VarLift    = "ALLY_LIFT";    // the id of the monster an attack order lifts its holds for (LiftedGates)
 inline constexpr const char* VarTank    = "ALLY_TANK";    // 1 = main tank, 2 and up = off tanks in turn order
 inline constexpr const char* VarSupport = "ALLY_SUPPORT"; // the party its default-scope rules serve first
 inline constexpr const char* VarBurst   = "ALLY_MB";      // the only element it may magic burst with
@@ -104,6 +105,13 @@ constexpr auto Held(const Category category, const uint32_t gates, const bool fr
         default:
             return false;
     }
+}
+
+// (2026-12-17, the owner) an attack order lifts "hold melee" and "hold magic" for the monster it names, while the member fights
+// that one: the gates that count. Not for its rules on an add, not the two-hours, not kiting
+constexpr auto LiftedGates(const uint32_t gates, const uint32_t lift, const uint32_t fights) -> uint32_t
+{
+    return lift != 0 && lift == fights ? gates & ~static_cast<uint32_t>(Gate::HoldMelee | Gate::HoldMagic) : gates;
 }
 
 // the tactics gate of a rule: in play while any of its "in" tactics is on (none listed: always) and none of its "not" ones

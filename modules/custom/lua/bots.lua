@@ -439,7 +439,9 @@ xi.bots.fightPause = function(bot, st, leader, target)
     -- its main job: squad_jobs.lua): a hold on magic takes a nuker's work away, but cures, hate and swings go on under it,
     -- and a resting member runs only its "Wake to act" rules. Before, a White Mage at 90 % MP sat down under "/p hold".
     local magicHeld = false
-    if xi.v2.party.alliancesOn() and bit.band(bot:getLocalVar('ALLY_GATES'), RF.heldMagic) ~= 0 then
+    if xi.v2.party.alliancesOn() and bit.band(bot:getLocalVar('ALLY_GATES'), RF.heldMagic) ~= 0 and
+        bot:getLocalVar('ALLY_LIFT') == 0 -- (2026-12-17: not while an attack order lifts the hold)
+    then
         local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
         if okJ and type(J) == 'table' and type(J.rolesMask) == 'function' then
             local roles = J.rolesMask(bot:getLocalVar('SQUAD_ROLE'), bot:getMainJob())
@@ -1271,14 +1273,18 @@ xi.bots.endStop = function(player)
 end
 
 -- a new !squad attack is for every member again, whatever it was told before
-xi.bots.newSquadAttack = function(player)
+xi.bots.newSquadAttack = function(player, mob)
     xi.bots.endStop(player)
     local ally = xi.alliance
     for _, member in ipairs(ally ~= nil and type(ally.all) == 'function' and ally.all(player) or {}) do
         local st = xi.bots.state(member:getID())
         if st ~= nil then
-            st.leftOrder, st.backFoe = nil, nil
+            st.leftOrder, st.backFoe, st.lift = nil, nil, mob ~= nil and mob:getID() or nil
         end
+    end
+
+    if ally ~= nil and type(ally.refresh) == 'function' then
+        ally.refresh(player)
     end
 end
 
@@ -6324,7 +6330,7 @@ xi.bots.partyOrder = function(player, text)
                     if xi.v2.party.alliancesOn() then
                         st.order = t:getID()
                         member:setLocalVar('SQUAD_ORDER_TARGET', t:getTargID())
-                        st.orderOn, st.backFoe = xi.bots.orderedWhileOn(player, t), nil
+                        st.orderOn, st.backFoe, st.lift = xi.bots.orderedWhileOn(player, t), nil, t:getID()
                     end
 
                     BotAttack(id, t)
@@ -6353,17 +6359,11 @@ xi.bots.partyOrder = function(player, text)
         xi.bots.untaken(player, text) -- (an order no bot here took: a Classic squad mate's, the squad chat may answer it)
     end
 
-    -- (alliances, 2026-12-14, the owner) "attack" after "hold" (hold, hold melee, hold magic): the later call wins, the hold
-    -- ends for the members the attack reached. "hold" after an attack still stops its damage, as before
-    -- (only where a call could stand: a player with no alliance record has no hold, and gets no record from this)
-    -- (2026-12-17) only a hold you gave as an order: one of the plan's Defaults or of a tactic stays (alliance_calls.lua
-    -- C.endHandHolds)
-    if
-        #attackers > 0 and
-        calls ~= nil and
-        type(calls.endHandHolds) == 'function'
-    then
-        calls.endHandHolds(player, attackers)
+    -- (2026-12-17, the owner) an attack lifts the holds of the members it reached, for that monster, until the order ends
+    -- (alliance.lua A.liftOf); a "hold" said after it stops its damage. At once, not at the alliance's next second
+    local ally = xi.alliance
+    if #attackers > 0 and ally ~= nil and type(ally.refresh) == 'function' then
+        ally.refresh(player, attackers)
     end
 
     -- (alliances, 2026-12-17, the owner) an attack for everyone also sets the primary target; stop and follow for everyone
@@ -6397,7 +6397,7 @@ xi.bots.squadOrder = function(player, word, mob)
     end
 
     if word == 'attack' and xi.v2.party.alliancesOn() then
-        xi.bots.newSquadAttack(player)
+        xi.bots.newSquadAttack(player, mob)
     end
 
     for _, member in pairs(player:getParty() or {}) do

@@ -1008,35 +1008,66 @@ check(logIn() == true and writes == 0, '... and not again: ' .. writes)
 plans.writeStore = write
 
 -- ================================================================ (2026-12-17, the "plain meaning" audit) holds, attack, follow
--- bots.lua's part of "attack": the members the line reached lose the hold the player gave them as an order
+-- bots.lua's part of "attack": the order stands on the members the line reached, and lifts their holds
 local before = xi.bots.partyWords
 xi.bots.partyWords = function(player, line)
     before(player, line)
-    if line:find('attack', 1, true) then
-        C.endHandHolds(player, C.party(nil, 'act'))
+    local word = line:match('attack') or line:match('stop')
+    local reached = {}
+    for _, e in ipairs(word ~= nil and C.party(nil, 'act') or {}) do
+        local st = xi.bots.state(e:getID())
+        st.order, st.lift = word == 'attack' and you.target.id or nil, word == 'attack' and you.target.id or st.lift
+        reached[#reached + 1] = e
     end
+
+    A.refresh(player, reached)
+end
+
+-- what the engine reads: the hold that counts against the monster the order names
+local function holds(e) return e.vars.ALLY_LIFT == tiamat.id and 'lifted' or held(e) end
+local function liftLine()
+    you.lines = {}
+    plans.chips(you, A.record(you), (plans.members(you)))
+    local found = {}
+    for _, line in ipairs(you.lines) do
+        found[#found + 1] = line:match('^squadpanel:alin|%-|(Holds lifted.*)|lift$')
+    end
+
+    return table.concat(found, ';')
 end
 
 start(true)
+plans.command(you, { 'inforce' }) -- (the first command of a session reads the saved plans)
 rows({}, { 'mages hold magic' })
 check(say('pt1 hold melee') and held(m.Wabu) == 'mg' and held(m.Oriel) == 'm-', 'my order "hold melee" adds to the mages\' row "hold magic"')
-check(say('pt1 attack tiamat') and held(m.Oriel) == '--' and held(m.Wabu) == '-g', 'attack: my own hold is over, the row of my Defaults still holds the mages\' magic: ' ..
-    held(m.Oriel) .. held(m.Wabu))
-check(orders() == '', 'and no hold is left in force as an order: ' .. orders())
-check(say('hold off') and held(m.Wabu) == '--' and say('attack tiamat') and held(m.Wabu) == '--', 'my "hold off" over that row, then attack: still no hold')
-say('reset')
-check(say('kill tiamat') and held(m.Wabu) == '-g', 'a primary target does not end that row either')
+check(say('kill tiamat') and holds(m.Wabu) == 'mg' and holds(m.Oriel) == 'm-', 'a primary target touches no hold, neither mine nor the row\'s')
+check(say('pt1 attack tiamat') and holds(m.Oriel) == 'lifted' and holds(m.Wabu) == 'lifted' and holds(m.Paku) == '-g',
+    'pt1 attack: the holds of pt1 are lifted, whatever made them; pt2 was not reached')
+check(m.Wabu.vars.ALLY_GATES == 3, '... for that monster: the engine still knows the hold (an add)')
+check(orders() == 'pt1|hold' and liftLine() == 'Holds lifted for the attack on Tiamat|pt1', 'In force: my hold, and that it is lifted: ' .. liftLine())
+xi.bots.state(m.Oriel.id).order, xi.bots.state(m.Mira.id).order, xi.bots.state(m.Wabu.id).order = nil, nil, nil -- (dead: bots.lua memberOrder)
+A.tickRecord(you, A.record(you), 1001)
+check(holds(m.Oriel) == 'm-' and holds(m.Wabu) == 'mg' and liftLine() == '', 'it is dead: they hold again by themselves')
 tactic('careful', { 'hold melee' })
+say('reset')
 say('tactic careful')
-check(held(m.Koten) == 'm-' and held(m.Wabu) == 'mg', '(a tactic holds melee, and adds to the row)')
 say('attack tiamat')
-check(held(m.Koten) == 'm-' and held(m.Wabu) == 'mg', 'attack while my tactic holds melee: it still does')
-say('hold')
-check(held(m.Koten) == 'mg' and held(m.Oriel) == 'mg', '(I hold everything)')
-say('kill tiamat')
-check(held(m.Koten) == 'm-' and held(m.Wabu) == 'mg', 'a primary target ends that order, the tactic holds melee again: ' .. held(m.Koten) .. held(m.Wabu))
+check(holds(m.Koten) == 'lifted' and held(m.Koten) == 'm-', 'a tactic\'s hold is lifted by an attack as well')
+say('pt2 hold magic')
+check(holds(m.Koten) == 'mg' and holds(m.Oriel) == 'lifted', '"pt2 hold magic" during the attack: pt2 holds, the later order counts')
+plans.command(you, { 'inforce', 'off', 'all', 'lift' })
+check(holds(m.Oriel) == 'm-' and liftLine() == '' and xi.bots.state(m.Oriel.id).order ~= nil, 'the x of that line: they hold again although the attack goes on')
+say('attack tiamat')
+check(holds(m.Oriel) == 'lifted', '(attack again)')
+say('stop')
+A.tickRecord(you, A.record(you), 1002)
+check(holds(m.Oriel) == 'm-', 'stop: they hold again')
+say('hold 2hr')
+say('attack tiamat')
+check(A.call(m.Oriel, 'hold2hr') == true and m.Oriel.vars.ALLY_GATES == 5, '"hold two-hours" is not lifted (the engine: squad_alliance.h LiftedGates)')
+say('stop')
 say('tactic careful off')
-check(held(m.Koten) == '--' and held(m.Wabu) == '-g', 'the tactic off: the Defaults again')
+say('reset')
 
 -- two rows
 start(false)
@@ -1047,12 +1078,6 @@ check(C.defaultSaid(you, A.record(you), 'hold', m.Wabu.id) == 'hold' and C.defau
 local said, row = C.rowFor(you, 'hold', { name = 'wabu', jobId = JOB.BLM, party = 1, id = m.Wabu.id })
 check(said == 'hold' and row == 'pt1 hold melee', 'C.rowFor, for a member at home: the sum, and the first row of it: ' .. tostring(said))
 check(say('wabu hold') and orders() == '', 'an order that says what the rows say together is no order')
-PLANS = false
-say('hold')
-C.endHandHolds(you, { m.Oriel })
-check(held(m.Oriel) == '--', 'without plans an attack ends every hold, as before')
-PLANS = true
-
 -- the plan check says who holds more since hold rows add up
 start(false)
 local function holdLine()
