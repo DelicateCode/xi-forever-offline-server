@@ -207,6 +207,20 @@ xi.bots.thiefTurn = function(bot, target, leader)
         end
 
         local spot = okF and flank ~= 0 and thiefSpot(bot, target, flank, leader) or nil
+        -- (2026-12-17, plans) nothing is being prepared: it stands where its Position says (behind, or your Trick Attack partner). A
+        -- Position was never read with such a rule in the set
+        local pos = bot:getLocalVar('SQUAD_POSITION')
+        if
+            spot == nil and
+            okF and
+            flank == 0 and
+            (pos == 1 or pos == 2) and
+            not (tank ~= nil and tank:getID() == id) and
+            xi.bots.planned(bot, leader)
+        then
+            spot = thiefSpot(bot, target, pos == 1 and 1 or 3, leader)
+        end
+
         if spot == nil then
             thiefSpots[id] = nil
             return false
@@ -504,7 +518,8 @@ xi.bots.fightPause = function(bot, st, leader, target)
     return true
 end
 
-xi.bots.casterTurn = function(bot, st, target, keep)
+-- stands: (2026-12-17, plans) the player chose this distance (Range): a White Mage does not step in to its Cure range then
+xi.bots.casterTurn = function(bot, st, target, keep, stands)
     local C, id = xi.bots.CASTER, bot:getID()
     if target == nil or not target:isAlive() then
         return
@@ -548,7 +563,7 @@ xi.bots.casterTurn = function(bot, st, target, keep)
     local dist = math.sqrt((me.x - fp.x) ^ 2 + (me.z - fp.z) ^ 2)
 
     -- a White Mage in cure reach of the one the monster is on
-    if job == 3 then
+    if job == 3 and not stands then
         local tgt = target:getTarget()
         if tgt ~= nil and tgt:isAlive() and tgt:getID() ~= id and sp.want > sp.low then
             local tp = tgt:getPos()
@@ -611,7 +626,7 @@ xi.bots.backTurn = function(bot, st, leader, target, camp, play)
     elseif xi.bots.behindTankTurn(bot, target, keep or (xi.bots.CASTER.rows[bot:getMainJob()] or xi.bots.CASTER.default)[1], false) then
         -- (2026-12-10) !squad position <bot> tank: behind the tank, on the line from the monster
     else
-        xi.bots.casterTurn(bot, st, target, keep)
+        xi.bots.casterTurn(bot, st, target, keep, keep ~= nil and xi.bots.planned(bot, leader))
     end
 end
 

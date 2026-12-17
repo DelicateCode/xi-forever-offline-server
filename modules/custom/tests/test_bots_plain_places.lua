@@ -1,0 +1,145 @@
+-----------------------------------
+-- (2026-12-17, the "plain meaning" audit) A Position of a Thief and the Range of a White Mage are where they stand, for a player who
+-- uses plans: xi.bots.thiefTurn and xi.bots.backTurn, cut out of bots.lua, with the real squad_jobs.lua J.thiefManaged. Each check is
+-- a player's sentence; without plans both are the release's way.
+--   luajit test_bots_plain_places.lua <server root>
+-----------------------------------
+local ROOT = assert(arg[1], 'usage: test_bots_plain_places.lua <server root>')
+local passed, failed = 0, 0
+local function check(ok, label)
+    if ok then
+        passed = passed + 1
+    else
+        failed = failed + 1
+        io.write('FAIL: ', label, '\n')
+    end
+end
+
+local file = assert(io.open(ROOT .. '/modules/custom/lua/bots.lua', 'rb'))
+local src = file:read('*a'):gsub('\r\n', '\n')
+file:close()
+local function part(from, to)
+    local a = assert(src:find(from, 1, true), 'not found: ' .. from)
+    return src:sub(a, assert(src:find(to, a, true), 'not found: ' .. to) - 1)
+end
+
+local function run(code)
+    return assert((loadstring or load)(code, '=bots.lua'))()
+end
+
+-- the thief part of squad_jobs.lua alone (the whole file asks the engine for more)
+local jobs = assert(io.open(ROOT .. '/modules/custom/lua/squad_jobs.lua', 'rb'))
+local jobsSrc = jobs:read('*a'):gsub('\r\n', '\n')
+jobs:close()
+local at = assert(jobsSrc:find('function J.thiefManaged', 1, true))
+local J = assert((loadstring or load)('local J = { SA = 44, TA = 76, REQUEST_SECS = 8, BACKOFF_SECS = 10, inSwingReach = function() return false end }\n' ..
+    jobsSrc:sub(at, select(2, jobsSrc:find('\nend\n', at, true))) .. '\nreturn J', '=squad_jobs.lua'))()
+package.loaded['modules/custom/lua/squad_jobs'] = J
+
+local clock, plans, moves, moving = 1000, true, {}, false
+os.time = function() return clock end
+xi = { bots = { isCasting = function() return false end, planned = function() return plans end, steppingIn = function() return false end },
+    job = { THF = 6 }, effect = { SNEAK_ATTACK = 65, TRICK_ATTACK = 87 }, recast = { ABILITY = 1 }, jobAbility = {}, settings = { main = {} } }
+BotMoveTo = function(_, x, _, z) moves[#moves + 1] = { x = x, z = z } return true end
+BotCombatMoveTo = BotMoveTo
+BotAbility = function() end
+BotIsMoving = function() return moving end
+BotStop = function() end
+BotFoesOn = function() return 0 end
+BotFollow = function() end
+GetAbility = function(id) return { getRecastID = function() return id end } end
+
+run(part('local thiefSpots = {}', 'local FLANK_ANGLES'))
+run(part('xi.bots.CASTER = {', '-- (2026-11-30, Discord SprinklesAK) a bot that died with you'))
+
+local function entity(id, job, x, z)
+    local e = { id = id, job = job, x = x, z = z, vars = {}, rot = 0 }
+    function e:getID() return self.id end
+    function e:getMainJob() return self.job end
+    function e:getSubJob() return 0 end
+    function e:getMainLvl() return 75 end
+    function e:getSubLvl() return 0 end
+    function e:getPos() return { x = self.x, y = 0, z = self.z, rot = self.rot } end
+    function e:getTarget() return self.target end
+    function e:getZoneID() return 1 end
+    function e:isAlive() return true end
+    function e:checkDistance(o) return math.sqrt((self.x - o.x) ^ 2 + (self.z - o.z) ^ 2) end
+    function e:isBehind() return false end
+    function e:hasRecast() return false end
+    function e:hasStatusEffect() return false end
+    function e:playsBySquadRules() return true end
+    function e:getGambitsEnabled() return true end
+    function e:getLocalVar(k) return self.vars[k] or 0 end
+    function e:setLocalVar(k, v) self.vars[k] = v end
+    function e:getTP() return 0 end
+    function e:lookAt() end
+    return e
+end
+
+-- the monster at 0,0 looks along +x at the tank; you stand at 0,5
+local crab, tank, me = entity(100, 1, 0, 0), entity(2, 7, 2, 0), entity(1, 1, 0, 5)
+crab.target = tank
+local thief = entity(3, 6, 1, -2)
+thief.vars.SQUAD_SATA_MANAGED = 1
+local function turn()
+    moves, clock = {}, clock + 5
+    return xi.bots.thiefTurn(thief, crab, me), moves[1]
+end
+
+-----------------------------------
+-- Position: behind, with a Sneak Attack rule in the set
+-----------------------------------
+thief.vars.SQUAD_POSITION = 1
+local moved, spot = turn()
+check(moved and spot ~= nil and spot.x < -1 and math.abs(spot.z) < 0.1, 'Position "behind": my Thief goes behind the monster while it prepares no Sneak Attack')
+thief.vars.SQUAD_POSITION = 2
+moved, spot = turn()
+check(moved and spot ~= nil and spot.z > 1 and math.abs(spot.x) < 0.1, 'Position "Trick Attack partner": between the monster and me')
+thief.vars.SQUAD_SATA_REQ, thief.vars.SQUAD_SATA_REQ_AT = 76, clock + 5
+moved, spot = turn()
+check(moved and spot ~= nil and spot.x > 2, 'its rule asks for Trick Attack: behind the tank, the Position waits')
+thief.vars.SQUAD_SATA_REQ = 0
+moved, spot = turn()
+check(moved and spot ~= nil and spot.z > 1, '... and back to its Position after it')
+thief.vars.SQUAD_POSITION = 0
+check(turn() == false, 'Position "normal": the usual places')
+thief.vars.SQUAD_POSITION = 1
+crab.target = thief
+check(turn() == false, 'the monster is on the Thief: there is no behind')
+crab.target = tank
+plans = false
+check(turn() == false, 'without plans: as the release (the Position is not read)')
+plans = true
+
+-----------------------------------
+-- Range of a White Mage
+-----------------------------------
+local whm = entity(4, 3, -20, 0)
+local far = { standOff = function() return 20 end }
+local st = {}
+local function stand(range, times)
+    for _ = 1, times do
+        clock = clock + 4
+        xi.bots.backTurn(whm, st, me, crab, nil, range)
+    end
+
+    return st.space.want
+end
+
+check(stand(far, 8) == 20, 'Range 20: my White Mage stays at 20, though the tank is 22 yalms from it')
+st = {}
+whm.x = -15
+check(stand({ standOff = function() return nil end }, 2) < 15 + 0.1, '(Range auto: its job\'s 15)')
+tank.x = 5
+st = {}
+whm.x = -14
+check(stand({ standOff = function() return nil end }, 4) < 15, 'Range auto: it still steps in to its Cure range')
+plans = false
+st = {}
+whm.x = -20
+check(stand(far, 8) < 20, 'without plans: as the release, it steps in from the Range too')
+
+print(string.format('test_bots_plain_places: %d passed, %d failed', passed, failed))
+if failed > 0 then
+    error('test_bots_plain_places failed')
+end
