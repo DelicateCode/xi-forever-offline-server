@@ -172,6 +172,36 @@ do
     t = run(p, 'panel')
     check(has(t, 'squadpanel:campbots|Zed|Zed'), 'the menu lists Zed, and as the puller: ' .. (t:match('squadpanel:campbots|[^\n]*') or 'none'))
     check(has(run(p, 'pull', 'far'), 'Call that mate first'), 'one in another area: the old answer')
+    -- (review) 17 of them: every name arrives, no line longer than the game takes, the first as the menu of v0.4.30 reads it
+    for _, letters in ipairs({ 3, 9, 15 }) do
+        local many, want = {}, {}
+        for n = 1, 17 do
+            want[n] = string.format('%s%s', string.char(64 + n), string.rep('x', letters - 1))
+            many[n] = character(21000100 + n, want[n])
+        end
+
+        local q = world({ many[1], many[2], many[3], many[4], many[5] })
+        rawset(xi, 'alliance', { all = function() return many end })
+        run(q, 'pull', string.lower(want[17]))
+        t = run(q, 'panel')
+        local got, most, puller = {}, 0, nil
+        for line in t:gmatch('squadpanel:(campbots[^\n]*)') do
+            most = math.max(most, #line + #'squadpanel:')
+            local first, pulls = line:match('^campbots|([^|]*)|([^|]*)$')
+            if first ~= nil then
+                got, puller = {}, pulls
+            end
+
+            for name in (first or line:match('^campbotsmore|([^|]*)$') or ''):gmatch('[^,]+') do
+                got[#got + 1] = name
+            end
+        end
+
+        check(table.concat(got, ',') == table.concat(want, ',') and puller == want[17] and most <= 138,
+            string.format('17 bot players of %d letters: all in the Puller list, party 1 first (%d names, the longest line %d)', letters, #got, most))
+    end
+
+    rawset(xi, 'alliance', { all = function() return { mira, zed, away } end })
     xi.squad.alliancesOn = function() return false end
     check(has(run(p, 'pull', '1'), 'Call that mate first'), 'alliances off: the party alone, as the release')
     rawset(xi, 'alliance', before)
