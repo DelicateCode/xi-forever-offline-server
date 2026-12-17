@@ -168,6 +168,27 @@ function Pets.buyAttachments(bot)
     return bought
 end
 
+-- the owner and the puppet setup of the squad mate this character is (squad_recruit_kit.lua K.puppet), or nil
+local function squadPuppet(bot)
+    local kit = xi.recruits and xi.recruits.kit or nil
+    if kit == nil or kit.puppet == nil then
+        return nil
+    end
+
+    return kit.puppet(bot)
+end
+
+-- true for a squad mate's Puppetmaster whose owner has the automatons switched off (!squad puppet off): none is called, and
+-- one that is out goes away (bots_party.lua P.upkeep)
+function Pets.automatonOff(bot)
+    if bot:getMainJob() ~= xi.job.PUP then
+        return false
+    end
+
+    local owner = squadPuppet(bot)
+    return owner ~= nil and not SQUAD_PUPPET.rules(owner).on
+end
+
 local function automatonReady(bot)
     return pcall(function()
         if bot:getAutomatonName() == '' then
@@ -472,7 +493,9 @@ local function callPet(bot, which, target, byRule)
             return false
         end
     elseif job == PUP then
-        if not automatonReady(bot) then
+        if Pets.automatonOff(bot) then
+            return false
+        elseif not automatonReady(bot) then
             return false, 3600
         end
 
@@ -539,35 +562,65 @@ function Pets.ensure(bot, st, target)
     end
 end
 
--- the next maneuver a Puppetmaster bot wants: the one a rule names (1-8, squad_puppet.lua PU.ELEMENTS), else the next one
--- missing from the squad preset of its frame (PU.PRESETS: a Valoredge bot keeps Fire, Thunder, Wind up as a melee mate does)
+-- the maneuvers a squad mate's character keeps up: those of its puppet setup (elements 1-8; {} = switched off there). nil: no
+-- squad mate
+function Pets.setupManeuvers(bot)
+    local _, setup = squadPuppet(bot)
+    return setup and setup.maneuvers
+end
+
+-- the squad preset for the automaton of a bot (its build) or of your own character (the frame and head it has on; with that
+-- frame and another head, the frame's first preset)
+local function presetOf(bot, puppet)
+    local frame, head = string.lower(frameOf(bot)), nil
+    if bot:getCharVar('[Bot]Puppet') == 0 then
+        for name, part in pairs(puppet.FRAMES) do
+            frame = part.id == bot:getAutomatonFrame() and name or frame
+        end
+
+        for name, part in pairs(puppet.HEADS) do
+            head = part.id == bot:getAutomatonHead() and name or head
+        end
+    end
+
+    local first = nil
+    for _, key in ipairs(puppet.PRESET_ORDER) do
+        local preset = puppet.PRESETS[key]
+        if preset.frame == frame then
+            if preset.head == head then
+                return key
+            end
+
+            first = first or key
+        end
+    end
+
+    return first
+end
+
+-- the next maneuver a Puppetmaster wants: the one a rule names (1-8, squad_puppet.lua PU.ELEMENTS), else the next one missing
+-- from its squad setup, else from the squad preset of its automaton (PU.PRESETS: a Valoredge bot keeps Fire, Thunder, Wind up
+-- as a melee mate does)
 local function nextManeuver(bot, puppet, element)
     if element ~= nil then
         return element
     end
 
-    local frame = string.lower(frameOf(bot))
-    for _, key in ipairs(puppet.PRESET_ORDER) do
-        local preset = puppet.PRESETS[key]
-        if preset.frame == frame then
-            local wanted, have = {}, {}
-            for i, name in ipairs(preset.maneuvers) do
-                for e, element2 in ipairs(puppet.ELEMENTS) do
-                    if element2 == name then
-                        wanted[i] = e
-                    end
-                end
-            end
-
-            for e, name in ipairs(puppet.ELEMENTS) do
-                have[e] = bot:countEffect(xi.effect[string.format('%s_MANEUVER', string.upper(name))])
-            end
-
-            return puppet.nextManeuver(wanted, have)
+    local wanted, have = Pets.setupManeuvers(bot), {}
+    if wanted == nil then
+        local preset = presetOf(bot, puppet)
+        if preset == nil then
+            return nil
         end
+
+        wanted = puppet.presetWanted(preset).maneuvers
     end
 
-    return nil
+    for e, name in ipairs(puppet.ELEMENTS) do
+        have[e] = bot:countEffect(xi.effect[string.format('%s_MANEUVER', string.upper(name))])
+    end
+
+    return puppet.nextManeuver(wanted, have)
 end
 Pets.nextManeuver = nextManeuver -- (player_pets.lua: your own character's Maneuver rules)
 
