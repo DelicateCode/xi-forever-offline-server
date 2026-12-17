@@ -1026,12 +1026,31 @@ void CGambitsContainer::RemoveGambit(const std::string& id)
 }
 
 // The rule acted: its TIMER condition ("every n seconds") counts from now, for this member or (nullptr, a monster) for all.
+// A spell has only begun here: it counts from the end of the cast (CastFinished), so one that is interrupted uses up nothing.
 void CGambitsContainer::StartTimer(const Gambit_t& gambit, const CBattleEntity* PSubject)
 {
-    if (hasCondition(gambit, G_CONDITION::TIMER))
+    if (!hasCondition(gambit, G_CONDITION::TIMER))
     {
-        m_timerConditionLastTrigger.insert_or_assign(timerKey(gambit, PSubject), timer::now());
+        return;
     }
+
+    if (POwner->PAI->IsCurrentState<CMagicState>())
+    {
+        m_timerOfCast = { static_cast<CMagicState*>(POwner->PAI->GetCurrentState())->GetSpell()->getID(), timerKey(gambit, PSubject) };
+        return;
+    }
+
+    m_timerConditionLastTrigger.insert_or_assign(timerKey(gambit, PSubject), timer::now());
+}
+
+void CGambitsContainer::CastFinished(const xi::Spell spell)
+{
+    if (m_timerOfCast && m_timerOfCast->first == spell)
+    {
+        m_timerConditionLastTrigger.insert_or_assign(m_timerOfCast->second, timer::now());
+    }
+
+    m_timerOfCast.reset();
 }
 
 void CGambitsContainer::RemoveAllGambits()
@@ -1039,6 +1058,7 @@ void CGambitsContainer::RemoveAllGambits()
     gambits.clear();
     m_wsRuleFlags = -1;
     m_timerConditionLastTrigger.clear();
+    m_timerOfCast.reset();
     m_AreaGuard.Clear();
     m_sataFollowUp    = false; // (XI: Forever Offline: a new set of rules starts without a pending weapon skill)
     m_sataHeldOpening = {};

@@ -24,5 +24,8 @@ local tick = gc:match('auto CGambitsContainer::Tick(.-)\n}\n') or ''
 check(tick:find('StartTimer(gambit, PTimed)', 1, true) ~= nil, 'a rule that acted starts its timer')
 check((gc:match('auto CGambitsContainer::RuleWeaponSkillNow(.-)\n}\n') or ''):find('StartTimer(', 1, true) ~= nil, 'so does a weapon skill rule used right after Sneak Attack')
 
+check((gc:match('void CGambitsContainer::StartTimer(.-)\n}\n') or ''):find('m_timerOfCast = ', 1, true) ~= nil and gc:find('void CGambitsContainer::CastFinished', 1, true) ~= nil,
+    'a spell starts it at the end of the cast: an interrupted one does not')
+
 print(string.format('squad_rule_timer: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)
