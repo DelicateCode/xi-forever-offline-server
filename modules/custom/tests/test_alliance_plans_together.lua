@@ -606,7 +606,8 @@ xi.squad = rawget(xi, 'squad') or {}
 xi.squad.alliancesOn = function() return true end
 local withPlans = {}
 xi.squad.plansOn = function(player) return withPlans[player:getID()] == true end
-xi.squad.PLANS_CLASSIC = 'Plans need New squadmates.'
+xi.squad.plansClassic = function() return 'Plans need New squadmates.' end
+xi.squad.howNew = function() return 'how' end
 xi.squad.MEMBER_ID_ME, xi.squad.MEMBER_SLOT_ME = 2000000000, 99
 
 local me = dress(character(1, 'Sprinkles', false), 'RDM', 'WHM')

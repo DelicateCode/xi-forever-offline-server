@@ -294,7 +294,7 @@ end
 
 local saveXi = xi
 xi = { squad = {}, settings = { main = { SQUAD_ALLIANCES = 1 } } }
-assert(loadstring(cut(squadSrc, 'xi%.squad%.alliancesOn = function', 'xi%.squad%.PLANS_CLASSIC = [^\n]*\n')))()
+assert(loadstring(cut(squadSrc, 'xi%.squad%.alliancesOn = function', 'xi%.squad%.plansClassic = function.-\nend\n')))()
 local body = { mode = 'new' }
 xi.recruits = { newBodies = function() return body.mode == 'new' end }
 check(xi.squad.plansOn(player) == true, 'plansOn: the switch on and New squadmates')
@@ -307,7 +307,29 @@ xi.settings.main.SQUAD_ALLIANCES = 1
 xi.recruits = nil
 check(xi.squad.plansOn(player) == false and xi.squad.plansOn(nil) == false, 'plansOn: without squad_recruits.lua, or without a player: off')
 xi.recruits = { newBodies = function() return body.mode == 'new' end }
-check(#xi.squad.PLANS_CLASSIC <= 140, 'the Classic line fits one chat line')
+-- (2026-12-17) the line names the way that works in this world: the launcher's Squadmates, or each character's own choice
+local worldMode = 'classic'
+xi.recruits.worldBodies = function() return worldMode end
+check(xi.squad.plansClassic() == 'Plans need New squadmates: set Squadmates to New in the launcher (Rules > Squad), then PLAY.' and #xi.squad.plansClassic() <= 140,
+    'the launcher decides: the line names the launcher: ' .. xi.squad.plansClassic())
+worldMode = nil
+check(xi.squad.plansClassic() == 'Plans need New squadmates: send your squad home, then type !recruit body new.' and #xi.squad.plansClassic() <= 140,
+    'each character decides (SQUAD_BODIES 0): the line names !recruit body: ' .. xi.squad.plansClassic())
+
+-- (2026-12-17) the cap3 line with every word on, bodies1 (the launcher's Squadmates) too: printToPlayer goes on in a second line past
+-- 148 bytes, and the menu would read half a word
+do
+    local block = cut(squadSrc, "        say%(player, 'squadpanel:cap3|'", "',gearsets1' or ''%)%)\n")
+    local none = function() end
+    local line = nil
+    local all = setmetatable({ xi = { recruits = { panel = none, merits = { command = none }, bodyMode = none, worldBodies = function() return 'new' end },
+        squad = { panelDiff = none, gearSave = none } }, SquadSuggest1210Engine = none, SquadBodyCharacter = none, SquadGearSetEngine = none }, { __index = _G })
+    all._G = all
+    local chunk = assert(loadstring(string.format('local player, say = ...\n%s', block)))
+    setfenv(chunk, all)
+    chunk(nil, function(_, text) line = text end)
+    check(line:find(',bodies1,', 1, true) ~= nil and line:find(',gearsets1$') ~= nil and #line <= 148, string.format('cap3 with every word fits one line: %d bytes: %s', #line, line))
+end
 
 local capBlock = cut(squadSrc, '        local allianceWords = {}\n', '            say%(player, string%.format%(\'squadpanel:cap4|%%s\', table%.concat%(allianceWords, \',\'%)%)%)\n        end\n')
 local caps = assert(loadstring(string.format('local player, say = ...\n%s', capBlock)))

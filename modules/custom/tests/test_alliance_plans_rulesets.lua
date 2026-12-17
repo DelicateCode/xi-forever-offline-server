@@ -14,7 +14,7 @@ local plans, check, A = T.plans, T.check, T.A
 dofile(root .. '/scripts/globals/gambits.lua')
 xi.settings = { main = {} }
 xi.msg = { channel = { SYSTEM_3 = 121 } }
-for _, file in ipairs({ 'effect.codegen', 'mod.codegen', 'magic', 'job_ability' }) do
+for _, file in ipairs({ 'effect.codegen', 'mod.codegen', 'magic', 'job_ability.codegen' }) do
     dofile(string.format('%s/scripts/enum/%s.lua', root, file))
 end
 

@@ -512,6 +512,8 @@ xi.v2 = xi.v2 or {}
 xi.v2.pace = { beside = function(bot, leader) local pos = leader:getPos() return pos.x + 1, pos.y, pos.z + 1 end }
 xi.squad = rawget(xi, 'squad') or {}
 xi.squad.alliancesOn = function() return true end -- (2026-12-14: alliances switched on, squad.lua's switch)
+xi.squad.howNew = function() return 'set Squadmates to New in the launcher (Rules > Squad), then PLAY' end
+xi.squad.plansClassic = function() return 'Plans need New squadmates.' end
 dofile(root .. '/modules/custom/lua/alliance.lua')
 local A = xi.alliance
 dofile(root .. '/modules/custom/lua/alliance_form.lua')
@@ -726,8 +728,20 @@ local controller = A.controllerOf(yotri)
 check(controller ~= nil and controller:getID() == me.id, 'a bot in party 3 follows the player in party 1')
 check(F.keepsLead(mira, me) == true and F.keepsLead(dax, me) == true, 'the leader of party 2 does not hand the lead to the player')
 check(F.staysDown(dax, me) == true, 'in the alliance a fallen member does not go home by itself')
-check(F.refuseClassic(me, { name = 'Old' }) == true and told(me):find('Classic squadmate', 1, true) ~= nil,
-    'a Classic squadmate is refused while the alliance stands')
+check(F.refuseClassic(me, { name = 'Old' }) == true and told(me):find('Classic squadmate and cannot join an alliance. For New squadmates: set Squadmates to New', 1, true) ~= nil,
+    'a Classic squadmate is refused while the alliance stands, and how to get New ones is said')
+-- (2026-12-17) a New squad whose squadmate's character could not be made: the launcher's setting is no answer
+do
+    local was = xi.recruits.newBodies
+    xi.recruits.newBodies = function() return true end
+    local refused, line = F.refuseClassic(me, { name = 'Old' }), told(me)
+    check(refused == true and line:find('Old stays home: it has no character now, and a Trust cannot join an alliance.', 1, true) ~= nil and not line:find('launcher', 1, true), 'a New squad: the true reason: ' .. line)
+    local wasComes = xi.recruits.comesNew
+    xi.recruits.comesNew = function() return false end
+    local ok, why = F.summon(me, { kind = 'mate', show = 'Old', mate = { slot = 1 } })
+    check(ok == false and why == 'Old cannot get its character now (no bot players run in this world).', 'called from the line-up: the same: ' .. tostring(why))
+    xi.recruits.newBodies, xi.recruits.comesNew = was, wasComes
+end
 
 -- an alliance invitation: its own player's is accepted, another's is not; a member that leads nothing is not asked here
 check(F.onInvite(mira, 'Sprinkles') == true and mira.answered == true, 'a hidden leader accepts its player\'s alliance invitation')
@@ -1672,7 +1686,7 @@ check(offer:find('pt1, tanks and melee (6): Rally, Rpld PLD, Rwhm WHM, Rrdm RDM,
 check(offer:find('pt2, mages (5): Rwhmb WHM, Rbrd BRD, Rblm BLM, Matea BLM, Rnin NIN', 1, true) ~= nil, 'and party 2: its healer, its Bard, the mages, then who was left')
 check(offer:find('tanks: Rpld (main). sleepers: Rrdm, Rbrd, Rblm, Matea, Rwhm, Rwhmb. stunners: Rblm, Matea.', 1, true) ~= nil,
     'and the roles it will have with nothing set (a member that is not out: by its job and level)')
-check(offer:find('Left at home: 1 Classic squadmate (', 1, true) ~= nil and offer:find('Change it: !squad alliance move <name> pt2', 1, true) ~= nil and
+check(offer:find('Left at home: 1 Classic squadmate. For New squadmates: set Squadmates to New in the launcher', 1, true) ~= nil and offer:find('Change it: !squad alliance move <name> pt2', 1, true) ~= nil and
     offer:find('form calls exactly this line-up', 1, true) ~= nil, 'and who was left out and why, how to change it, and that form calls exactly this')
 check(F.fillState(rally) == 'f', 'the line-up is as the fill left it')
 F.command(rally, { 'fill' })

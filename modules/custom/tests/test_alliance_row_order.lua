@@ -694,11 +694,11 @@ start(false)
 plans.working(you).defaultCalls = stored({}, { 'benched restfight 50', 'mira and benched hold' })
 plans.working(you).tactics.t = { about = '', on = { 'benched position ta', 'koten and benched hold magic' } }
 plans.keep(you.id, 'other', plans.clean({ rowOrder = 1, defaultCalls = stored({}, { 'benched restfight 30' }) }, true))
-plans.memberRenamed(you, { 'benched' }, 'bench')
+plans.characterRenamed(nil, 'Benched', 'Bench', you.id, true)
 check(own(plans.working(you).defaultCalls) == 'bench restfight 50;mira and bench hold' and J(plans.working(you).tactics.t.on) == 'bench position ta;koten and bench hold magic',
     'finding 8c: renamed: its rows follow the new name: ' .. own(plans.working(you).defaultCalls))
 check(own(plans.saved(plans.readStore(), you.id, 'other').plan.defaultCalls) == 'bench restfight 30', 'finding 8c: in the other plans of the store too')
-plans.memberRenamed(you, { 'bench' }, nil)
+plans.memberGone(you, { 'bench' })
 check(own(plans.working(you).defaultCalls) == 'mira hold' and J(plans.working(you).tactics.t.on) == 'koten hold magic' and
     own(plans.saved(plans.readStore(), you.id, 'other').plan.defaultCalls) == '', 'finding 8c: deleted: its rows go, the others name the rest: ' ..
     own(plans.working(you).defaultCalls))

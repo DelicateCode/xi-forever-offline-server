@@ -616,6 +616,12 @@ F.room = function(player, ownBack)
     return F.ALLIANCE_MAX - math.max(1, taken)
 end
 
+-- (2026-12-17) is this player's squad New already? Then how to get New squadmates is no answer
+local function comesAsNew(player)
+    local recruits = rawget(xi, 'recruits')
+    return type(recruits) == 'table' and type(recruits.newBodies) == 'function' and recruits.newBodies(player) == true
+end
+
 -- (squad.lua callMate) a Classic (Trust) squadmate cannot be in an alliance: the game refuses the alliance while one is
 -- out. -> true when the call was refused here
 F.refuseClassic = function(player, mate)
@@ -624,8 +630,14 @@ F.refuseClassic = function(player, mate)
         return false
     end
 
-    tell(player, { string.format('%s is a Classic squadmate and cannot join an alliance: New squadmates and bots can.',
-        tostring(mate and mate.name or 'It')) })
+    local name = tostring(mate and mate.name or 'It')
+    if comesAsNew(player) then
+        -- (its character could not be made or called: squad_recruits.lua said why, and it would come as a Trust)
+        tell(player, { string.format('%s stays home: it has no character now, and a Trust cannot join an alliance.', name) })
+        return true
+    end
+
+    tell(player, { string.format('%s is a Classic squadmate and cannot join an alliance. For New squadmates: %s.', name, xi.squad.howNew()) })
     return true
 end
 
@@ -879,8 +891,10 @@ local function summon(controller, who)
     if who.kind == 'mate' then
         local recruits = type(xi.recruits) == 'table' and xi.recruits or {}
         local comesNew = type(recruits.comesNew) == 'function' and recruits.comesNew(controller, who.mate)
-        if not comesNew then
-            return false, string.format('%s is a Classic squadmate: an alliance takes New squadmates and bots.', who.show)
+        if not comesNew and comesAsNew(controller) then
+            return false, string.format('%s cannot get its character now (no bot players run in this world).', who.show)
+        elseif not comesNew then
+            return false, string.format('%s is a Classic squadmate. For New squadmates: %s.', who.show, xi.squad.howNew())
         end
 
         xi.squad.command(controller, 'call', tostring(who.mate.slot))
@@ -1434,6 +1448,63 @@ F.rowState = function(controller, name, id)
     end
 
     return 'home'
+end
+
+-- (2026-12-17, alliance_plans.lua plans.characterRenamed) the character this player's live line-up holds under a name (lower case), by
+-- id: the member of the run, the registered member, the bot player that pt1 follows. nil: not known here
+F.heldAs = function(pid, name)
+    local r, c, m = F.runs[pid], A.records[pid], F.mirrors[pid]
+    for id, w in pairs(r ~= nil and r.want or {}) do
+        if w.name == name then
+            return id
+        end
+    end
+
+    for id, registered in pairs(c ~= nil and c.members or {}) do
+        if registered.name == name then
+            return id
+        end
+    end
+
+    return m ~= nil and (m.ids[name] or (m.wantId or {})[name]) or nil
+end
+
+-- (2026-12-17) a character is called `new` now: what the run and the mirror keep by name. named: `old` there means this character
+F.renameMember = function(pid, id, old, new, named)
+    local r, m = F.runs[pid], F.mirrors[pid]
+    local w = r ~= nil and id ~= nil and (r.want or {})[id] or nil
+    if w ~= nil then
+        w.name, w.show = new, (string.gsub(new, '^%l', string.upper))
+    end
+
+    if m ~= nil and id ~= nil and m.leaving[id] ~= nil then
+        m.leaving[id] = new
+    end
+
+    if not named then
+        return
+    end
+
+    local maps = {}
+    for _, map in ipairs({ r ~= nil and { r.names, r.issues, r.said } or {}, m ~= nil and { m.ids, m.coming, m.cannot, m.wantId, m.outside } or {} }) do
+        for _, key in pairs(map) do
+            maps[#maps + 1] = key
+        end
+    end
+
+    for _, map in ipairs(maps) do
+        if map[old] ~= nil then
+            map[new], map[old] = map[old], nil
+        end
+    end
+
+    -- (the line-up as the last Fill by job left it: the same one, under the new name)
+    local filled = F.filled[pid]
+    if filled ~= nil then
+        F.filled[pid] = string.gsub(filled, '%a+', function(word)
+            return word == old and new or nil
+        end)
+    end
 end
 
 -- (2026-12-16, review) a member out with the player that found no free place in the plan (alliance_members.lua: no row)
@@ -2045,9 +2116,12 @@ F.fillByJob = function(controller, sure)
         lines[#lines + 1] = string.format('No room for %s: an alliance holds %d.', table.concat(names, ', '), F.ALLIANCE_MAX)
     end
 
-    if classic > 0 then
-        lines[#lines + 1] = string.format('Left at home: %d Classic %s (an alliance takes New squadmates and bots).', classic,
+    if classic > 0 and comesAsNew(controller) then
+        lines[#lines + 1] = string.format('Left at home: %d %s that cannot get a character now (no bot players run in this world).', classic,
             classic == 1 and 'squadmate' or 'squadmates')
+    elseif classic > 0 then
+        lines[#lines + 1] = string.format('Left at home: %d Classic %s. For New squadmates: %s.', classic,
+            classic == 1 and 'squadmate' or 'squadmates', xi.squad.howNew())
     end
 
     lines[#lines + 1] = 'Change it: !squad alliance move <name> pt2 | kick <name> | add <name> pt3. Then !squad alliance form calls exactly this line-up.'
@@ -3401,7 +3475,8 @@ F.start = function(controller)
     elseif inGame and invited == nil then
         return { 'You are in an alliance already.' }, false
     elseif #controller:getPartyWithTrusts() > #controller:getParty() then
-        return { 'A Trust or a Classic squadmate is out: an alliance takes New squadmates and bots. Dismiss it first.' }, false
+        return { 'A Trust or a Classic squadmate is out: an alliance takes New squadmates and bots. Dismiss it first.',
+            not comesAsNew(controller) and string.format('For New squadmates: %s.', xi.squad.howNew()) or nil }, false
     elseif controller:hasStatusEffect(xi.effect.LEVEL_SYNC) then
         return { 'Alliance fights run without Level Sync: end it first.' }, false
     elseif F.poolBusy(controller) then
@@ -3819,7 +3894,7 @@ F.command = function(player, words)
     elseif action == 'name' then
         lines = F.name(player, words)
     elseif (action == 'parties' or action == 'home') and not plans then
-        lines = { xi.squad.PLANS_CLASSIC or 'Plans need New squadmates.' }
+        lines = { xi.squad.plansClassic() }
     elseif action == 'parties' then
         lines, ok = F.parties(player, words[2])
     elseif action == 'home' then

@@ -50,7 +50,7 @@
 --   !squad plan new <name> [empty | copy [<other>]]   !squad plan rename [<old>] <new>   !squad plan delete <name>
 --   !squad plan load <name> [keep | members]          !squad plan preset <1-5>   (a party preset of the release as a plan)
 --   !squad plan save <name>                           (the chat word for: new <name> copy)
--- A Classic player gets one line (xi.squad.PLANS_CLASSIC) for every plan command.
+-- A Classic player gets one line (xi.squad.plansClassic) for every plan command, and one at the log in (plans.classicNote).
 --
 -- Plan format version 2. A store entry: { owner = <character id>, name = '<word>', saved = <unix>, shared = true | nil,
 -- plan = <plan> }; the pointer: { owner, name = '#working', saved, plan = { inUse = '<word>' } }. A plan:
@@ -4633,10 +4633,374 @@ plans.memberRow = function(player, who, kind, call)
     return why
 end
 
--- (review 2026-12-16) a squadmate renamed (old -> new) or deleted (new nil): every row of the Defaults and of the tactics that
--- names it, in the plan in use and in every plan of the player's in the store, names it by its new name, or without it (a row
--- that named only it goes). A member that only goes home keeps its rows. names: the lower-case names it went by
-plans.memberRenamed = function(player, names, new)
+-- (2026-12-17) A character got another name: plans, line-ups and the live records know a member by its character's name.
+-- squad_recruits.lua tells it after every BotRename that went through (a squadmate renamed with !squad rename, at its
+-- character's next log in; a squadmate's character that takes its own name back; a bot player that gives its name to one, and
+-- the undo of that), and when a squadmate's new character gets another name than its card. Told by character id and names, so it
+-- works for a player who is away or between areas: the records are kept by id, the other plans are in the store.
+
+-- words of a call after which a name is a monster's, a mark's, a route's or a tactic's, never a member's
+plans.NOT_A_MEMBER = { kill = true, primary = true, attack = true, asleep = true, to = true, layout = true, bring = true,
+    kite = true, tactic = true, mark = true, route = true }
+
+-- one line of calls ("koten and mira hold", a macro line "/p koten tank swap", '/ma "Cure IV" Koten') with the member `old` called
+-- `new` (lower case both; a word written with a capital keeps one). seated: the plan lines a member of that name up, so a name
+-- that is a job too ("sam hold") is the member. -> the line as it was when it does not name it, or could not be read with the
+-- new name
+plans.renameInLine = function(line, old, new, seated)
+    local ally = xi.alliance
+    local reserved = type(ally.RESERVED) == 'table' and ally.RESERVED[old] and not (seated and (ally.JOB_ID or {})[old])
+    if reserved then
+        return line
+    end
+
+    local hit, about, quoted = false, false, false
+    -- (a chat macro other than /p: the name may stand anywhere outside quotes, "/ma "Sleep" Koten")
+    local command = string.match(line, '^%s*([/!]%a+)')
+    local calls = command == nil or command == '/p' or command == '!p' or command == '/party'
+    local out = string.gsub(line, '[^%s;]+', function(word)
+        local key = string.lower(word)
+        local inside = quoted
+        local _, quotes = string.gsub(word, '"', '')
+        quoted = (quotes % 2 == 1) ~= quoted
+        if calls and plans.NOT_A_MEMBER[key] then
+            about = true
+        elseif key == old and not inside and not about then
+            hit = true
+            return word == key and new or string.gsub(new, '^%l', string.upper)
+        end
+
+        return word
+    end)
+
+    if not hit then
+        return line
+    end
+
+    -- (a new name that is a word of the calls would make another call of the line)
+    local reader = rawget(ally, 'calls')
+    if command == nil and type(reader) == 'table' and type(reader.rowKey) == 'function' then
+        local okWas, _, kindWas, _, whoWas = pcall(reader.rowKey, line, true)
+        local okNow, _, kindNow, _, whoNow = pcall(reader.rowKey, out, true)
+        local _, wordsWas = string.gsub(okWas and whoWas or '', '%S+', '')
+        local _, wordsNow = string.gsub(okNow and whoNow or '', '%S+', '')
+        if not okNow or kindWas ~= kindNow or wordsWas ~= wordsNow then
+            return line
+        end
+    end
+
+    return out
+end
+
+-- does this plan line up or name in a role somebody of this name?
+plans.namesMember = function(plan, name)
+    for party = 1, 3 do
+        for _, listed in ipairs(type(plan.lineup) == 'table' and plan.lineup[party] or {}) do
+            if listed == name then
+                return true
+            end
+        end
+
+        for _, slot in pairs(type(plan.slots) == 'table' and plan.slots[party] or {}) do
+            if type(slot) == 'table' and slot.name == name then
+                return true
+            end
+        end
+    end
+
+    for _, list in pairs(type(plan.roles) == 'table' and plan.roles or {}) do
+        for _, listed in ipairs(list) do
+            if listed == name then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- `old` in a list of names becomes `new` at its place (a `new` elsewhere in it goes: below). -> true when it was in it
+local function renameInList(list, old, new)
+    local had = false
+    for _, listed in ipairs(list) do
+        had = had or listed == old
+    end
+
+    for i = had and #list or 0, 1, -1 do
+        if list[i] == new then
+            table.remove(list, i)
+        elseif list[i] == old then
+            list[i] = new
+        end
+    end
+
+    return had
+end
+
+-- every place of one plan that names the member: its seat (line-up and slot; the slot keeps the member's settings per job), the
+-- roles and turn orders, the rows of the Defaults, the lists of the tactics, the macro lines. A character's name is nobody
+-- else's, so a `new` the plan has already is a member that is gone (or this one under its squad name): the place of `old`
+-- stays, that one goes. -> true when the plan named it
+plans.renameInPlan = function(plan, old, new)
+    local hit, seated = false, plans.namesMember(plan, old)
+    for party = 1, 3 do
+        local slots = type(plan.slots) == 'table' and plan.slots[party] or {}
+        for place, slot in pairs(seated and slots or {}) do
+            if type(slot) == 'table' and slot.name == new then
+                slot.name = nil
+                for _, key in ipairs(plans.MEMBER_KEYS) do
+                    slot[key] = nil
+                end
+
+                slots[place] = not slot.auto and slot or nil
+            elseif type(slot) == 'table' and slot.name == old then
+                slot.name, hit = new, true
+            end
+        end
+    end
+
+    local lineup = type(plan.lineup) == 'table' and plan.lineup or {}
+    local lined = false
+    for party = 1, 3 do
+        for _, listed in ipairs(lineup[party] or {}) do
+            lined = lined or listed == old
+        end
+    end
+
+    for party = 1, 3 do
+        local list = lineup[party] or {}
+        for i = lined and #list or 0, 1, -1 do
+            if list[i] == new then
+                table.remove(list, i)
+            end
+        end
+
+        hit = renameInList(list, old, new) or hit
+    end
+
+    for _, list in pairs(type(plan.roles) == 'table' and plan.roles or {}) do
+        hit = renameInList(list, old, new) or hit
+    end
+
+    -- (from: the first row that may name a member)
+    local function rows(list, from, max)
+        local changed = false
+        for n = from, #list do
+            local row = plans.renameInLine(list[n], old, new, seated)
+            if row ~= list[n] and #row <= max then
+                list[n], changed = row, true
+            end
+        end
+
+        return changed
+    end
+
+    local defaults = type(plan.defaultCalls) == 'table' and plan.defaultCalls or {}
+    if rows(defaults, #plans.BASE + 1, plans.CALL_TEXT) then
+        -- (two rows of one kind for the member, now that both name it so: the first decides, as it does when a plan is read)
+        local seen = {}
+        hit = true
+        for n = #plans.BASE + 1, #defaults do
+            local key = plans.rowKey(defaults[n]) or defaults[n]
+            defaults[n] = not seen[key] and defaults[n] or false
+            seen[key] = true
+        end
+
+        for n = #defaults, #plans.BASE + 1, -1 do
+            if not defaults[n] then
+                table.remove(defaults, n)
+            end
+        end
+    end
+
+    hit = rows(type(plan.macros) == 'table' and plan.macros or {}, 1, 120) or hit
+    for _, tactic in pairs(type(plan.tactics) == 'table' and plan.tactics or {}) do
+        hit = rows(type(tactic) == 'table' and tactic.on or {}, 1, plans.CALL_TEXT) or hit
+    end
+
+    return hit
+end
+
+-- this player's squadmate of this card name -> true and its character's name in lower case (nil: it has none yet), or false
+plans.mateNamed = function(ownerId, name)
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
+        local okS, st = pcall(recruits.loadState)
+        for _, id in ipairs(okS and type(st) == 'table' and recruits.of(ownerId) or {}) do
+            if st[id] ~= nil and string.lower(tostring(st[id].mn or '')) == name then
+                return true, string.lower(tostring(st[id].name))
+            end
+        end
+    end
+
+    local okQ, squad = pcall(function()
+        return GetSquad(ownerId)
+    end)
+    for _, mate in ipairs(okQ and type(squad) == 'table' and squad or {}) do
+        if string.lower(tostring(mate.name)) == name then
+            return true, nil
+        end
+    end
+
+    return false
+end
+
+-- is there another character of this name (a bot player, anyone's squadmate's character)?
+local function botNamed(name, butId)
+    for id, row in pairs(type(BotList) == 'function' and BotList() or {}) do
+        if id ~= butId and string.lower(tostring(row.name or '')) == name then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- does this player have another squadmate that goes by this name: another one's character, or a card beside the `cards` that are
+-- the member's own?
+local function otherMate(ownerId, name, butId, cards)
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
+        local okS, st = pcall(recruits.loadState)
+        for _, id in ipairs(okS and type(st) == 'table' and recruits.of(ownerId) or {}) do
+            if id ~= butId and st[id] ~= nil and string.lower(tostring(st[id].name)) == name then
+                return true
+            end
+        end
+    end
+
+    local okQ, squad = pcall(function()
+        return GetSquad(ownerId)
+    end)
+    local count = 0
+    for _, mate in ipairs(okQ and type(squad) == 'table' and squad or {}) do
+        count = count + (string.lower(tostring(mate.name)) == name and 1 or 0)
+    end
+
+    return count > cards
+end
+
+-- id: the character (nil: a squadmate's card that has none yet). old, new: its names.
+-- ownerId: the player whose squadmate it is; nil: a bot player of the world, which may be in several players' plans.
+-- card: `old` is the squadmate's card name, not a character's (a card name may be a bot player's too).
+-- The name of a bot player may also be the card name of a player's squadmate. In a plan it is then, as alliance_form.lua F.find
+-- reads it, the squadmate, unless the plan in use holds the bot itself (the live record knows ids), or the plan names that
+-- squadmate by its character's name already.
+-- -> how many plans named it, and the names of the plans that could not take the new name (a card only: another squadmate or a
+-- bot player of that name is in them)
+plans.characterRenamed = function(id, old, new, ownerId, card)
+    old, new = string.lower(tostring(old or '')), string.lower(tostring(new or ''))
+    if old == new or plans.who(old) ~= old or plans.who(new) ~= new then
+        return 0, {}
+    end
+
+    local ally = xi.alliance
+    local form, calls = rawget(ally, 'form'), rawget(ally, 'calls')
+    form, calls = type(form) == 'table' and form or {}, type(calls) == 'table' and calls or {}
+    local records = rawget(ally, 'records') or {}
+    local store, why = plans.readStore()
+    local owners = {}
+    if ownerId ~= nil then
+        owners[ownerId] = true
+    else
+        for _, map in ipairs({ records, form.runs or {}, form.mirrors or {} }) do
+            for pid in pairs(map) do
+                owners[pid] = true
+            end
+        end
+
+        for _, entry in ipairs(store ~= nil and store.entries or {}) do
+            owners[entry.owner] = true
+        end
+    end
+
+    local changed, clashes, write = 0, {}, false
+    for pid in pairs(owners) do
+        local live = type(form.heldAs) == 'function' and form.heldAs(pid, old) or nil
+        local mate, body = false, nil
+        if ownerId == nil then
+            mate, body = plans.mateNamed(pid, old)
+        end
+
+        -- (2026-12-17, review) two cards may have one name: a card that has no character yet takes no seat of another squadmate,
+        -- and a new character does not take the seat that another one's character or card may mean
+        local newHeld = card and id == nil and (botNamed(new, nil) or otherMate(pid, new, nil, 0))
+        local oldShared = card and id ~= nil and otherMate(pid, old, id, 1)
+
+        -- does `old` in this plan mean this character?
+        local function means(plan, inUse)
+            if ownerId ~= nil and not card then
+                return true
+            elseif card and id == nil and plans.namesMember(plan, old) and plans.namesMember(plan, new) and newHeld then
+                clashes[#clashes + 1] = plan.name or plans.GENERAL
+                return false
+            elseif inUse and live ~= nil then
+                return live == id
+            elseif card then
+                return not oldShared and not (plans.namesMember(plan, new) and botNamed(old, id))
+            end
+
+            return not mate or (body ~= nil and body ~= old and plans.namesMember(plan, body))
+        end
+
+        local c = records[pid]
+        local inUse = c ~= nil and type(c.plan) == 'table' and c.plan or nil
+        local named = inUse == nil and (live == nil or live == id) and not mate or (inUse ~= nil and means(inUse, true))
+        local hit = named and inUse ~= nil and plans.renameInPlan(inUse, old, new)
+        if named and type(plans.tanks[pid]) == 'table' then
+            renameInList(plans.tanks[pid], old, new)
+        end
+
+        if c ~= nil and type(ally.renameMember) == 'function' then
+            ally.renameMember(c, id, old, new, named)
+        end
+
+        if type(form.renameMember) == 'function' then
+            form.renameMember(pid, id, old, new, named)
+        end
+
+        if c ~= nil and named and type(calls.renameMember) == 'function' then
+            calls.renameMember(c, old, new)
+        end
+
+        plans.checked[pid] = nil
+        for _, entry in ipairs(store ~= nil and store.entries or {}) do
+            local plan = entry.owner == pid and type(entry.plan) == 'table' and entry.plan.inUse == nil and entry.plan or nil
+            local same = plan ~= nil and inUse ~= nil and entry.name == inUse.name
+            if plan ~= nil and (same and named or (not same and means(plan, false))) and plans.renameInPlan(plan, old, new) then
+                write = true
+                changed = changed + (same and 0 or 1)
+            end
+        end
+
+        if hit then
+            changed = changed + 1
+            plans.written[pid] = nil
+            local player = GetPlayerByID(pid)
+            if player ~= nil then
+                ally.touch(player)
+            else
+                plans.unwritten[pid] = plans.unwritten[pid] or GetSystemTime() -- (written when the player is back)
+            end
+        end
+    end
+
+    local ok = store ~= nil
+    if write then
+        ok, why = plans.writeStore(store)
+    end
+
+    if not ok then
+        print(string.format('[alliance] plans: %s is called %s now, and the saved plans could not follow: %s', old, new, tostring(why)))
+    end
+
+    return changed, clashes
+end
+
+-- (review 2026-12-16) a squadmate deleted: every row of the Defaults and of the tactics that names it, in the plan in use and in
+-- every plan of the player's in the store, names the others without it (a row that named only it goes). A member that only goes
+-- home keeps its rows. names: the lower-case names it went by
+plans.memberGone = function(player, names)
     local gone = {}
     for _, name in ipairs(names) do
         gone[name] = name ~= '' or nil
@@ -4655,9 +5019,7 @@ plans.memberRenamed = function(player, names, new)
 
         local words, hit, left = {}, false, 0
         for word in string.gmatch(typed, '%S+') do
-            if gone[word] and new ~= nil then
-                words[#words + 1], hit = new, true
-            elseif gone[word] then
+            if gone[word] then
                 hit = true
             else
                 words[#words + 1] = word
@@ -6255,8 +6617,7 @@ plans.COMMANDS = type(plans.COMMANDS) == 'table' and plans.COMMANDS or {}
 plans.command = function(player, words)
     -- (2026-12-16) plans are for New squadmates: a Classic player gets one line, and nothing else happens
     if not plans.on(player) then
-        local squad = rawget(xi, 'squad')
-        tell(player, type(squad) == 'table' and squad.PLANS_CLASSIC or 'Plans need New squadmates.')
+        tell(player, xi.squad.plansClassic())
         return
     end
 
@@ -6379,6 +6740,18 @@ plans.guard = function(what, fn, ...)
     return ok
 end
 
+-- (2026-12-17) once a log in: alliances are switched on, but this player's squad is Classic, so the Squads menu shows no plans
+-- and nothing said why. A few seconds in, after the log in's other lines (squad_recruits.lua says what changed at six)
+plans.classicNote = function(player)
+    if plans.on(player) or type(GetSquad) ~= 'function' or #(GetSquad(player:getID()) or {}) == 0 then
+        return
+    end
+
+    player:timer(8000, function(p)
+        tell(p, string.format('Alliances are on, but plans need New squadmates: %s.', xi.squad.howNew()))
+    end)
+end
+
 -- A real player comes into an area. At the log in after a server restart the plan in use of the last session comes
 -- back; on the way from one area to the next, a plan that was still waiting to be written is written.
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
@@ -6393,6 +6766,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     -- (2026-12-14, the owner: leaving ends positions, as it ends the alliance) at a log in its members follow it again
     if not zoning then
         plans.guard('positions at the log in', xi.alliance.endPlaces, player)
+        plans.guard('the line for a Classic squad', plans.classicNote, player)
     end
 
     -- (2026-12-15) the session record left on: armed again at the log in, in a new file (alliance_record.lua)
