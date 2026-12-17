@@ -580,5 +580,48 @@ end
 check(offered.here == false and offered.tomarks == false and offered.kill == false and offered.keepasleep == false and offered.sleep == nil and offered.side == true and
     offered.hold2hr == true and offered.twohour == false and #refused == 0, '8: "off" offered only where it is a call: ' .. table.concat(refused, ','))
 
+-- ================================================================ (2026-12-17) Stop is in force until I attack or engage again
+do
+    local function stopChips()
+        you.lines = {}
+        plans.chips(you, A.record(you), (plans.members(you)))
+        local found = {}
+        for _, line in ipairs(you.lines) do
+            found[#found + 1] = line:match('^squadpanel:alin|(.*|stop)$')
+        end
+
+        return table.concat(found, ';')
+    end
+
+    plans.writeStore = function() return true end -- (no store here: the command saves the plan in use)
+    local TEXT = '-|Stopped: until you attack or engage again|'
+    start(true)
+    check(stopChips() == '', 'stop: nobody told to stop: nothing in force')
+    for _, name in ipairs({ 'Koten', 'Paku', 'Lina' }) do
+        xi.bots.state(m[name].id).stopped = { zone = 1 }
+    end
+
+    check(stopChips() == TEXT .. 'pt2|stop', 'stop: "pt2 stop": in force for pt2: ' .. stopChips())
+    xi.bots.state(m.Mira.id).stopped = { zone = 1 }
+    local field = stopChips():match('([^|]+)|stop$')
+    check(field:find('pt2', 1, true) ~= nil and field:lower():find('mira', 1, true) ~= nil, 'stop: and Mira: ' .. field)
+    you.lines = {}
+    plans.command(you, { 'inforce', 'off', 'pt2', 'stop' })
+    check(state[m.Koten.id].stopped == nil and state[m.Paku.id].stopped == nil and state[m.Mira.id].stopped ~= nil, 'stop: its x for pt2: pt2 fights again, Mira is still stopped')
+    plans.command(you, { 'inforce', 'off', 'mira', 'stop' })
+    check(stopChips() == '' and state[m.Mira.id].stopped == nil, 'stop: and Mira: nothing in force any more')
+    you.lines = {}
+    plans.command(you, { 'inforce', 'off', 'pt2', 'stop' })
+    check(table.concat(you.lines, ';'):find('None of them is stopped.', 1, true) ~= nil, 'stop: nobody is stopped: it says so: ' .. table.concat(you.lines, ';'))
+    for _, e in pairs(m) do
+        xi.bots.state(e.id).stopped = { zone = 1 }
+    end
+
+    check(stopChips():find(TEXT, 1, true) == 1, 'stop: for everyone')
+    local whoAll = stopChips():match('([^|]+)|stop$')
+    plans.command(you, { 'inforce', 'off', whoAll, 'stop' })
+    check(stopChips() == '', 'stop: the x of that line ends it for all (' .. whoAll .. ')')
+end
+
 realPrint(string.format('test_alliance_inforce: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

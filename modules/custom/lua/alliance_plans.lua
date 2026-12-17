@@ -4505,6 +4505,9 @@ plans.KIND_WORDS =
     autoattack = 'attack', kite = 'kite', kill = 'primary target',
 }
 
+-- (2026-12-17) the In force line of a stop
+plans.STOPPED = 'Stopped: until you attack or engage again'
+
 plans.HAND_ORDERS = 'A command you give with /p stays until /p reset (holds, support, burst element) or /p reset all, or until a tactic you turn on gives the same order; In force lists it.'
 
 -- default [show | add <call> | set <n> <call> | remove|up|down <n> | clear | reset]: the plan's Defaults (plans.BASE). The
@@ -5149,7 +5152,7 @@ end
 -- (2026-12-16, plans1) "In force": what differs from the plan's Defaults now (plans.panelState: each tactic on, each order given
 -- by hand). inforce: the alin lines; inforce off <who> <kind>: that order by hand ends (alliance_calls.lua C.cancelOrder: the
 -- kind goes back to the Defaults, and to what a tactic still on says, for its members); inforce off <who> tactic <name> turns
--- that tactic off for them; kill and attack end as "kill off" and "stop" do. Answer: the alin lines, alok|inforce|<chips>
+-- that tactic off for them; stop: they fight again (alliance_calls.lua C.endStop); kill and attack end as "kill off" and "stop" do. Answer: the alin lines, alok|inforce|<chips>
 commands.inforce = function(player, words)
     local op = string.lower(tostring(words[2] or ''))
     local who = string.lower(tostring(words[3] or ''))
@@ -5174,6 +5177,14 @@ commands.inforce = function(player, words)
 
         if line ~= nil then
             calls.line(player, line, true)
+        elseif kind == 'stop' then
+            -- (2026-12-17) the stop is over for them: they fight by their Join fights and Defend the party again
+            if not calls.endStop(player, who) then
+                plans.no(player, 'inforce', who, kind, 'None of them is stopped.')
+                return
+            end
+
+            tell(player, string.format('No longer stopped: %s.', who == 'all' and 'everyone' or (string.gsub(who, '_', ' '))))
         else
             local okC, done, problems = pcall(calls.cancelOrder, player, who, kind)
             if not okC or done == nil then
@@ -6022,7 +6033,7 @@ plans.chips = function(player, c, list)
         chips[#chips + 1] = string.sub(string.format('squadpanel:alin|%s|%s|%s|%s', ends, (string.gsub(text, '|', '/')), field, kind), 1, plans.LINE)
     end
 
-    local out, byTactic, tactics, attacks, targets = {}, {}, {}, {}, {}
+    local out, byTactic, tactics, attacks, targets, stopped = {}, {}, {}, {}, {}, {}
     for _, info in ipairs(list) do
         local member, id = info.entity, info.entity:getID()
         out[id] = true
@@ -6044,6 +6055,13 @@ plans.chips = function(player, c, list)
         if target ~= nil then
             attacks[target][id] = true
         end
+
+        stopped[id] = type(state) == 'table' and state.stopped ~= nil or nil
+    end
+
+    -- (2026-12-17) told to stop (bots.lua xi.bots.stopped): first, it is why nobody fights. Its end is commands.inforce's
+    if next(stopped) ~= nil then
+        chip('-', plans.STOPPED, whoOf(stopped, list, false), 'stop')
     end
 
     table.sort(tactics)

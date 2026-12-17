@@ -1975,6 +1975,20 @@ function C.cancelOrder(player, who, kind)
     return C.restore(player, back)
 end
 
+-- (2026-12-17) "In force": the stop ends for the members this who names ('all', 'pt2', 'koten_and_mira'). -> was one of them stopped?
+function C.endStop(player, who)
+    local line = who == 'all' and 'follow' or string.format('%s follow', (string.gsub(who, '_', ' ')))
+    local ended = false
+    for id in pairs(reachOf(player, line)) do
+        local st = xi.bots.state(id)
+        if st ~= nil and st.stopped ~= nil then
+            st.stopped, ended = nil, true
+        end
+    end
+
+    return ended
+end
+
 -- (2026-12-17, "plain meaning") an attack or a primary target after "hold": the hold given as an order ends for these members
 -- (the later call wins), one that a row of the Defaults or a tactic says stays, and is in force again where the order
 -- had replaced it. Without plans nothing tells them apart: every hold ends, as before

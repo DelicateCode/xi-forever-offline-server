@@ -3178,6 +3178,10 @@ function A.status(controller, who)
             calls[#calls + 1] = string.format('attack %s', (string.gsub(tostring(ordered:getName()), '_', ' ')))
         end
 
+        if type(state) == 'table' and state.stopped ~= nil then
+            calls[#calls + 1] = 'stopped'
+        end
+
         table.sort(calls)
         if #calls > 0 then
             parts[#parts + 1] = table.concat(calls, ', ')
