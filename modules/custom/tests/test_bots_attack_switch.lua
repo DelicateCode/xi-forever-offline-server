@@ -54,7 +54,10 @@ end
 
 function BotHeal() end
 function BotFoesOn(id) return foesOn[id] or 0 end
-function BotIsMoving(id) return world[id].go ~= nil end
+function BotIsMoving(id)
+    local e = world[id]
+    return e.go ~= nil or (e.follow ~= nil and between(e, e.follow) > e.stopAt + 0.1)
+end
 function BotStop(id) world[id].go, world[id].follow = nil, nil end
 function BotFollow(id, target, distance)
     world[id].follow, world[id].stopAt, world[id].go = target, distance, nil
@@ -214,6 +217,55 @@ for _, kind in ipairs({ 'melee', 'back' }) do
     end
 
     check(wrong == 0 and two.target == b1, string.format('%s: two parties on two targets: each fights its own', kind))
+end
+
+-- (2026-12-17, soak) no walkable way to the place of a caster: it goes nearer, as those up close do, until its spells reach
+do
+    BotCombatMoveTo = function(id)
+        world[id].go, world[id].follow = nil, nil
+        world[id].refused = (world[id].refused or 0) + 1
+        return false
+    end
+
+    for _, squad in ipairs({ false, true }) do
+        local reach = squad and 24 or 19
+        local bot, st, _, b = scene('back', 45)
+        bot.playsBySquadRules = function() return squad end
+        play(bot, st, b, 15)
+        local d = between(bot, b)
+        check(bot.target == b and d <= reach and d > reach - 6, string.format('no way to its place: it goes nearer and fights the second monster from where its spells reach (%.0f of %d yalms)', d, reach))
+        local x, z, sent = bot.x, bot.z, bot.sent
+        play(bot, st, b, 60)
+        check(bot.x == x and bot.z == z and bot.sent == sent and bot.follow == nil, 'no way to its place: ... and stands there, no walking back and forth')
+
+        -- already within reach
+        bot, st, _, b = scene('back', reach - 1)
+        bot.playsBySquadRules = function() return squad end
+        play(bot, st, b, 20)
+        check(bot.x == 0 and bot.z == 0 and bot.target == b, string.format('no way to its place, %d yalms away: it stays and fights it', reach - 1))
+    end
+
+    -- it changes monsters on the way, and one that a spell holds up on the way
+    local bot, st, a, b = scene('back', 45)
+    play(bot, st, b, 3)
+    play(bot, st, a, 10)
+    check(bot.target == a and bot.follow == nil, 'sent back on the way: it ends its walk')
+    bot, st, _, b = scene('back', 45)
+    play(bot, st, b, 3)
+    bot.casting = true
+    play(bot, st, b, 2)
+    check(bot.follow == nil, 'it casts on the way: it stands still for that')
+    bot.casting = false
+    play(bot, st, b, 12)
+    check(bot.target == b, '... and goes on')
+
+    -- held by a mark, a position or Stand back: it stays where that keeps it
+    bot, st, _, b = scene('back', 45)
+    rawset(xi, 'alliance', { marks = { turn = function() return true end } })
+    play(bot, st, b, 15)
+    check(bot.x == 0 and bot.follow == nil and bot.refused == nil, 'held by a mark: it does not go')
+    rawset(xi, 'alliance', nil)
+    BotCombatMoveTo = nil
 end
 
 print(string.format('test_bots_attack_switch: %d passed, %d failed', passed, failed))
