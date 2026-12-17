@@ -5836,8 +5836,9 @@ SQUAD_BLUE_LEARN_CHANCE = 15 -- percent per spell, per defeated monster
 -- (2026-11-17) A squad Blue Mage's set blue magic (trustutils.cpp sets it with a player's slots and points and gives
 -- its traits). Automatic until you pick spells yourself (!squad blu, or the Squad window): your set is kept in char
 -- vars SQUAD_BLUN_<mate id> (how many, 0 = automatic) and SQUAD_BLU_<mate id>_<n> (the spell ids).
-SQUAD_BLUE_PREFER = { 'MAGIC_FRUIT', 'WILD_CARROT', 'HEALING_BREEZE', 'POLLEN', 'COCOON', 'METALLIC_BODY', 'JET_STREAM',
-    'UPPERCUT', 'SCREWDRIVER', 'BLUDGEON', 'HEAD_BUTT', 'BATTLE_DANCE', 'POWER_ATTACK', 'SPROUT_SMACK', 'WILD_OATS' }
+SQUAD_BLUE_PREFER = { 'MAGIC_FRUIT', 'WILD_CARROT', 'HEALING_BREEZE', 'POLLEN', 'COCOON', 'METALLIC_BODY', 'DISSEVERMENT',
+    'HYSTERIC_BARRAGE', 'FRENETIC_RIP', 'JET_STREAM', 'UPPERCUT', 'SCREWDRIVER', 'BLUDGEON', 'HEAD_BUTT',
+    'BATTLE_DANCE', 'POWER_ATTACK', 'SPROUT_SMACK', 'WILD_OATS' }
 
 function squadBluePrefer()
     local out = {}
