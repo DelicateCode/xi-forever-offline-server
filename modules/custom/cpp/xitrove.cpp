@@ -235,12 +235,16 @@ struct StatementFailed : std::runtime_error
 // The server stops, like the database layer itself does when the database can no longer be used
 // (caching_database.cpp runWithRetry): the database is consistent, and every character's memory is rebuilt from it
 // at the next login. In the test binary the module halts instead and the character is logged out, so a test can look.
+// (terminateProcess is only called outside the test binary: defined there only, or gcc and clang stop the test build
+// on an unused function)
+#ifndef XITROVE_TEST_HOOKS
 [[noreturn]] void terminateProcess(const std::string& reason)
 {
     ShowCriticalFmt("[XITrove] FAIL CLOSED: {}. Stopping the map server; the database holds the truth.", reason);
     std::this_thread::sleep_for(std::chrono::seconds(1));
     std::terminate();
 }
+#endif
 
 void failClosed(CCharEntity* PChar, const std::string& reason)
 {
