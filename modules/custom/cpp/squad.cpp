@@ -2467,6 +2467,32 @@ auto squadPartyFoes(CLuaBaseEntity* player, const float x, const float y, const 
     return { static_cast<int32>(foes.size()), std::string(foes.front()->getName()), static_cast<int32>(foes.front()->targid) };
 }
 
+// Lua: SquadRaiseComing(member) -> is somebody of its party or alliance (a player too) casting a Raise on this fallen member now?
+// (2026-12-17, bots.lua xi.bots.raiseNear: it does not go to its Home Point then)
+auto squadRaiseComing(CLuaBaseEntity* member) -> bool
+{
+    auto* PFallen = member != nullptr ? dynamic_cast<CCharEntity*>(member->GetBaseEntity()) : nullptr;
+    if (PFallen == nullptr)
+    {
+        return false;
+    }
+
+    bool coming = false;
+    PFallen->ForAlliance([&](CBattleEntity* PMember)
+                         {
+                             if (coming || PMember == nullptr || PMember == PFallen || PMember->PAI == nullptr || !PMember->PAI->IsCurrentState<CMagicState>())
+                             {
+                                 return;
+                             }
+
+                             auto* PState = static_cast<CMagicState*>(PMember->PAI->GetCurrentState());
+                             auto* PSpell = PState->GetSpell();
+                             coming       = PSpell != nullptr && (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None &&
+                                      PState->target().resolve() == PFallen;
+                         });
+    return coming;
+}
+
 // Lua: SquadFoesOn(mate) -> how many monsters fighting the party within 30 yalms of the mate have the mate as their target
 // (F18, 2026-11-27: a mate only rests in a fight with nothing on it)
 auto squadFoesOn(CLuaBaseEntity* mate) -> int32
@@ -2775,6 +2801,7 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadSpellKind", squadSpellKind);
         ::lua.set_function("SquadSpellOnCaster", squadSpellOnCaster); // (2026-11-28) bots: self-only spells on themselves
         ::lua.set_function("SquadPathLength", squadPathLength);       // (2026-11-28) the pull pick: a walkable way to it
+        ::lua.set_function("SquadRaiseComing", squadRaiseComing); // (2026-12-17) a Raise is being cast on this fallen member
         ::lua.set_function("SquadPartyFoes", squadPartyFoes); // (B1) links and pets still on the party at camp
         ::lua.set_function("SquadFoesOn", squadFoesOn);       // (F18) monsters on one mate
         // (2026-11-27, feedback batch B7-F24) marker: this xi_map has condition subjects (F22), ERASABLE (F20), the ENEMY_ADD target
@@ -2856,6 +2883,12 @@ class SquadModule : public CPPModule
         // (alliances, 2026-12-14, the owner: the player gets the tool) marker: the condition HATE_LT_TANK, "my hate below N% of
         // the tank's" (squad_alliance.h HateBelowTank)
         ::lua.set_function("SquadAllianceHateTankEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (2026-12-17) marker: the condition MAIN_TANK_NOT_ON ("the main tank is not on this monster"), and no hidden block on the hate
+        // rules of a member of a player with plans
+        ::lua.set_function("SquadMainTankNotOnEngine", []() -> int32
                            {
                                return 1;
                            });

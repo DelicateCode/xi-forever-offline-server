@@ -61,7 +61,7 @@ local okKeep = plans.keep(player:getID(), 'withcalls', plans.clean(plan, true), 
 local back = plans.saved(plans.readStore(), player:getID(), 'withcalls')
 check(okKeep and back ~= nil and back.plan.tactics.fb.on[2] == 'pt2 and pt3 to ledge' and back.plan.tactics.fb.about == 'fall back',
     'the store keeps the list, in order')
-check(back ~= nil and table.concat(back.plan.defaultCalls, ';') == 'to marks;join order;defend on;getup safe;rest 100;restfight off;pt2 hold magic;hold 2hr',
+check(back ~= nil and table.concat(back.plan.defaultCalls, ';') == 'to marks;join order;engagedist 20;raisewait 3;getup safe;weakness act;rest 100;restfight off;pt2 hold magic;hold 2hr',
     'the store keeps the Defaults, in order (2026-12-16: six base rows, "sleep adds" gone)')
 local full = { about = string.rep('y', plans.TACTIC_ABOUT), on = {} }
 for i = 1, plans.TACTIC_CALLS do
@@ -76,21 +76,21 @@ for i = #plans.BASE + 1, plans.DEFAULT_CALLS do
 end
 check(plans.room(big) == nil and #plans.clean(big).defaultCalls == plans.DEFAULT_CALLS, 'a plan with 32 tactics of 8 calls and 12 Defaults rows of 100 characters can be kept')
 local share = plans.parse(assert(plans.encode(plans.clean(plan))))
-check(type(share) == 'table' and plans.clean(share).tactics.fb.on[2] == 'pt2 and pt3 to ledge' and plans.clean(share).defaultCalls[7] == 'pt2 hold magic',
+check(type(share) == 'table' and plans.clean(share).tactics.fb.on[2] == 'pt2 and pt3 to ledge' and plans.clean(share).defaultCalls[9] == 'pt2 hold magic',
     'a share code carries the list and the Defaults')
 
 -- ================================================================ the Defaults: six base rows, always there (2026-12-16)
 local d = plans.clean({}).defaultCalls
-check(table.concat(d, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off', 'a plan read without Defaults gets a new plan\'s six rows')
+check(table.concat(d, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off', 'a plan read without Defaults gets a new plan\'s six rows')
 d = plans.clean({ defaultCalls = { 'pt2 hold', 'sleep adds off', 'Hold 2hr', 'hold 2hr', 'to marks', 'assist off', 'rest off' } }).defaultCalls
-check(table.concat(d, ';') == 'to marks;join order;defend on;getup now;rest off;restfight off;pt2 hold;hold 2hr',
+check(table.concat(d, ';') == 'to marks;join order;engagedist 20;raisewait 3;getup now;weakness act;rest off;restfight off;pt2 hold;hold 2hr',
     'a plan read with some: each base row at its place (the missing ones a new plan\'s; assist off is join order), the others after, once: ' ..
     table.concat(d, ';'))
 check(plans.baseOf('follow') == 1 and plans.baseOf('to camp') == 1 and plans.baseOf('layout air') == 1 and plans.baseOf('stay') == 1 and
-    plans.baseOf('follow close') == 1 and plans.baseOf('assist off') == 2 and plans.baseOf('join first') == 2 and plans.baseOf('defend off') == 3 and
-    plans.baseOf('sleep adds off') == nil and plans.baseOf('getup call') == 4 and plans.baseOf('rest off') == 5 and plans.baseOf('pt2 follow') == nil and
-    plans.baseOf('hold') == nil and plans.baseOf('restfight off') == 6 and plans.baseOf('restfight 50') == 6 and plans.baseOf('sleep adds') == nil and plans.baseOf('restfight 95') == 6 and plans.baseOf('restfight 101') == nil and plans.baseOf('rest 80') == 5 and plans.baseOf('rest 5') == nil and
-    plans.baseOf('mages restfight 50') == nil, 'plans.baseOf: told from the words (F5: restfight is row 7)')
+    plans.baseOf('follow close') == 1 and plans.baseOf('join me') == 2 and plans.baseOf('join order') == 2 and plans.baseOf('engagedist 35') == 3 and plans.baseOf('engagedist 70') == nil and
+    plans.baseOf('sleep adds off') == nil and plans.baseOf('raisewait 10') == 4 and plans.baseOf('raisewait 0') == nil and plans.baseOf('getup call') == 5 and plans.baseOf('weakness act') == 6 and plans.baseOf('rest off') == 7 and plans.baseOf('pt2 follow') == nil and
+    plans.baseOf('hold') == nil and plans.baseOf('restfight off') == 8 and plans.baseOf('restfight 50') == 8 and plans.baseOf('sleep adds') == nil and plans.baseOf('restfight 95') == 8 and plans.baseOf('restfight 101') == nil and plans.baseOf('rest 80') == 7 and plans.baseOf('rest 5') == nil and
+    plans.baseOf('mages restfight 50') == nil, 'plans.baseOf: told from the words (2026-12-17: eight rows, restfight the last)')
 
 -- ================================================================ the Defaults' commands
 player, c = crew()
@@ -106,9 +106,9 @@ xi.alliance.calls = { check = function(_, call)
     return nil, KINDS[call] or 'hold', call:match('^(%a+)')
 end }
 run(player, 'default')
-check(T.said(player, '^  1 follow  %(for everyone%)$') ~= nil and T.said(player, '^  2 join engage  %(for everyone%)$') ~= nil and
-    T.said(player, '^  4 getup now  %(for everyone%)$') ~= nil and T.said(player, '^  5 rest 100  %(for everyone%)$') ~= nil and
-    T.said(player, '^  6 restfight off  %(for everyone%)$') ~= nil and T.said(player, '^Read from the top: for each member the first row') ~= nil and
+check(T.said(player, '^  1 follow  %(for everyone%)$') ~= nil and T.said(player, '^  2 join defend  %(for everyone%)$') ~= nil and
+    T.said(player, '^  5 getup now  %(for everyone%)$') ~= nil and T.said(player, '^  7 rest 100  %(for everyone%)$') ~= nil and
+    T.said(player, '^  4 raisewait 3  %(for everyone%)$') ~= nil and T.said(player, '^  6 weakness rest  %(for everyone%)$') ~= nil and T.said(player, '^  8 restfight off  %(for everyone%)$') ~= nil and T.said(player, '^Read from the top: for each member the first row') ~= nil and
     T.said(player, 'sleep adds') == nil, '!squad plan default: the six rows of a new plan (2026-12-16: no sleep adds), and the rule above them')
 check(T.said(player, '^Nothing else is in force unless a row above says so: no holds, no primary target, no support, no burst element%.$') ~= nil,
     'and the visible line: nothing else is in force')
@@ -116,59 +116,61 @@ check(T.said(player, 'A command you give with /p stays until /p reset') ~= nil, 
 run(player, 'default add pt2_to_ledge')
 run(player, 'default add hold 2hr')
 run(player, 'default add pt3 assist off')
-check(table.concat(plan.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off;pt3 assist off;hold 2hr;pt2 to ledge',
+check(table.concat(plan.defaultCalls, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off;pt3 join order;hold 2hr;pt2 to ledge',
     'default add: (F5) each new row of the player\'s own goes to the top of them (kept after the six base rows)')
 check(T.said(player, '^Nothing else is in force') ~= nil, 'every answer ends with the line')
-check(T.said(player, '^squadpanel:aldf|1|0|pt3 assist off|') ~= nil and T.said(player, '^squadpanel:aldf|3|0|pt2 to ledge|') ~= nil and
-    T.said(player, '^squadpanel:aldf|4|1|follow|') ~= nil and T.said(player, '^squadpanel:aldf|9|1|restfight off|') ~= nil and
-    T.said(player, '^squadpanel:alok|default|9$') ~= nil,
-    'an edit answers the aldf lines in the order they are read (own rows 1 to 3, the six base rows 4 to 9), then alok|default|<rows>')
+check(T.said(player, '^squadpanel:aldf|1|0|pt3 join order|') ~= nil and T.said(player, '^squadpanel:aldf|3|0|pt2 to ledge|') ~= nil and
+    T.said(player, '^squadpanel:aldf|4|1|follow|') ~= nil and T.said(player, '^squadpanel:aldf|11|1|restfight off|') ~= nil and
+    T.said(player, '^squadpanel:alok|default|11$') ~= nil,
+    'an edit answers the aldf lines in the order they are read (own rows 1 to 3, the eight base rows 4 to 11), then alok|default|<rows>')
 for _, pair in ipairs({ { 'all 2hr', 'happens once' }, { 'attack', 'happens once' }, { 'tank swap', 'happens once' }, { 'tactic air', 'a tactic is turned on by you' },
     { 'kill it', 'a monster of the fight' }, { 'kite it around camp 10', 'a monster of the fight' }, { 'keep asleep crab', 'a monster of the fight' },
     { 'release all yes', 'release needs' }, { 'to marks', 'row 4 says that for everyone' }, { 'assist off', 'row 5 says that' } }) do
     run(player, string.format('default add %s', pair[1]:gsub(' ', '_')))
-    check(T.said(player, '^Not kept: ') ~= nil and T.said(player, pair[2]) ~= nil and #plan.defaultCalls == 9 and T.said(player, '^squadpanel:alno|default|') ~= nil,
+    check(T.said(player, '^Not kept: ') ~= nil and T.said(player, pair[2]) ~= nil and #plan.defaultCalls == 11 and T.said(player, '^squadpanel:alno|default|') ~= nil,
         string.format('refused in the Defaults: %s', pair[1]))
 end
--- (2026-12-16, F5) the numbers are the read order: own rows 1 to 3 (pt3 assist off, hold 2hr, pt2 to ledge), base rows 4 to 9
+-- (2026-12-16, F5) the numbers are the read order: own rows 1 to 3 (pt3 assist off, hold 2hr, pt2 to ledge), base rows 4 to 11
 run(player, 'default remove 4')
-check(T.said(player, '^Not kept: row 4 is always there: change it') ~= nil and #plan.defaultCalls == 9, 'a base row cannot be removed')
+check(T.said(player, '^Not kept: row 4 is always there: change it') ~= nil and #plan.defaultCalls == 11, 'a base row cannot be removed')
 run(player, 'default up 7')
-check(T.said(player, 'the rows for everyone come last') ~= nil and plan.defaultCalls[4] == 'getup now', 'nor moved')
+check(T.said(player, 'the rows for everyone come last') ~= nil and plan.defaultCalls[5] == 'getup now', 'nor moved')
 run(player, 'default down 5')
-check(T.said(player, 'the rows for everyone come last') ~= nil and plan.defaultCalls[2] == 'join engage', 'down: the same')
+check(T.said(player, 'the rows for everyone come last') ~= nil and plan.defaultCalls[2] == 'join defend', 'down: the same')
 run(player, 'default up 1')
-check(T.said(player, '^Not kept: row 1 is at the top already') ~= nil and plan.defaultCalls[7] == 'pt3 assist off', 'the top row does not go up')
+check(T.said(player, '^Not kept: row 1 is at the top already') ~= nil and plan.defaultCalls[9] == 'pt3 join order', 'the top row does not go up')
 run(player, 'default down 3')
-check(T.said(player, '^Not kept: row 3 is the last of your rows already') ~= nil and plan.defaultCalls[9] == 'pt2 to ledge', 'the last own row does not pass the base rows')
+check(T.said(player, '^Not kept: row 3 is the last of your rows already') ~= nil and plan.defaultCalls[11] == 'pt2 to ledge', 'the last own row does not pass the base rows')
 run(player, 'default set 4 to marks')
 check(plan.defaultCalls[1] == 'to marks', 'default set 4 to marks: a base row is changed')
 run(player, 'default set 4 hold')
 check(T.said(player, '^Not kept: row 4 is Follow me') ~= nil and plan.defaultCalls[1] == 'to marks', 'only to its own kind')
 run(player, 'default set 5 join order')
-run(player, 'default set 6 defend off')
-run(player, 'default set 7 getup call')
-run(player, 'default set 8 rest off')
-run(player, 'default set 9 restfight 40')
-check(table.concat(plan.defaultCalls, ';', 1, 6) == 'to marks;join order;defend off;getup call;rest off;restfight 40', 'every base row: changed in place')
+run(player, 'default set 6 engagedist 35')
+run(player, 'default set 7 raisewait 10')
+run(player, 'default set 8 getup call')
+run(player, 'default set 9 weakness act')
+run(player, 'default set 10 rest off')
+run(player, 'default set 11 restfight 40')
+check(table.concat(plan.defaultCalls, ';', 1, 8) == 'to marks;join order;engagedist 35;raisewait 10;getup call;weakness act;rest off;restfight 40', 'every base row: changed in place')
 run(player, 'default set 1 pt2 hold magic')
-check(plan.defaultCalls[7] == 'pt2 hold magic', 'set: a row of the player\'s own changed in place')
+check(plan.defaultCalls[9] == 'pt2 hold magic', 'set: a row of the player\'s own changed in place')
 run(player, 'default down 1')
-check(plan.defaultCalls[8] == 'pt2 hold magic' and plan.defaultCalls[7] == 'hold 2hr', 'down 1: one place nearer the base rows')
+check(plan.defaultCalls[10] == 'pt2 hold magic' and plan.defaultCalls[9] == 'hold 2hr', 'down 1: one place nearer the base rows')
 run(player, 'default up 2')
-check(plan.defaultCalls[7] == 'pt2 hold magic', 'up 2: back to the top')
+check(plan.defaultCalls[9] == 'pt2 hold magic', 'up 2: back to the top')
 run(player, 'default remove 3')
-check(#plan.defaultCalls == 8 and plan.defaultCalls[8] == 'hold 2hr', 'remove 3')
+check(#plan.defaultCalls == 10 and plan.defaultCalls[10] == 'hold 2hr', 'remove 3')
 run(player, 'default clear')
-check(table.concat(plan.defaultCalls, ';') == 'to marks;join order;defend off;getup call;rest off;restfight 40', 'clear keeps the six rows as they are')
+check(table.concat(plan.defaultCalls, ';') == 'to marks;join order;engagedist 35;raisewait 10;getup call;weakness act;rest off;restfight 40', 'clear keeps the six rows as they are')
 run(player, 'default reset')
-check(table.concat(plan.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off', 'reset: a new plan\'s rows')
+check(table.concat(plan.defaultCalls, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off', 'reset: a new plan\'s rows')
 run(player, 'default add one two three four five six seven')
 check(T.said(player, '^Not kept: a command carries nine words') ~= nil, 'the nine-word rule (plans.CUT)')
 run(player, 'default nonsense')
 check(T.said(player, '^!squad plan default |') ~= nil, 'an unknown edit: how')
 plans.flush(player)
-check(table.concat(plans.saved(plans.readStore(), 4, 'general').plan.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off',
+check(table.concat(plans.saved(plans.readStore(), 4, 'general').plan.defaultCalls, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off',
     'a changed Defaults is kept in the plan (2026-12-16)')
 
 -- ================================================================ the commands
@@ -250,7 +252,7 @@ player, c = crew()
 local blank = plans.blank(player)
 check(blank.tactics.fallback ~= nil and blank.tactics.fallback.on[1] == 'hold' and blank.tactics.fallback.on[2] == 'away 20' and #blank.tactics.fallback.on == 2 and
     blank.tactics.fallback.off == nil, 'a new plan has the example: hold, away 20 (one list)')
-check(table.concat(blank.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off', 'and a new plan\'s Defaults')
+check(table.concat(blank.defaultCalls, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off', 'and a new plan\'s Defaults')
 run(player, 'new fresh')
 plan = plans.working(player)
 check(plan.tactics.fallback ~= nil and plans.changed(player) == false, 'plan new: the example is in it')
@@ -286,7 +288,7 @@ check(T.said(player, '^squadpanel:alto|fb|on|1|hold|%-|%-|%-|%-|0$') ~= nil and 
     T.said(player, '^squadpanel:alto|fb|off|') == nil, 'alto: the calls, in order, no off rows')
 check(T.said(player, '^squadpanel:altw|fb|1|0$') ~= nil and T.said(player, '^squadpanel:altw|fb|2|1$') ~= nil and T.said(player, '^squadpanel:altw|fb|3|0$') ~= nil,
     'altw: whether each call happens once (all 2hr) or goes back to the Defaults')
-check(T.said(player, '^squadpanel:aldf|2|1|follow|') ~= nil and T.said(player, '^squadpanel:aldf|5|1|getup now|') ~= nil and
+check(T.said(player, '^squadpanel:aldf|2|1|follow|') ~= nil and T.said(player, '^squadpanel:aldf|6|1|getup now|') ~= nil and
     T.said(player, '^squadpanel:aldf|1|0|pt2 hold magic|%-|%-|%-|%-$') ~= nil, 'aldf: the Defaults, base rows marked (who, kind, id, value: - without C.rowKey)')
 local order = {}
 for i, line in ipairs(player.lines) do
@@ -359,7 +361,7 @@ check(T.said(friend, 'release all yes') ~= nil and T.said(friend, 'release needs
 -- a stand-in of alliance_calls.lua C.rowKey: the who before the call word, and the kind (test_alliance_tactics.lua covers
 -- the real one)
 local KIND_OF = { hold = 'hold', go = 'hold', to = 'place', follow = 'place', stay = 'place', layout = 'place', stack = 'place', away = 'away',
-    assist = 'join', join = 'join', defend = 'defend', getup = 'getup', rest = 'rest', sleep = 'sleep', support = 'support', mb = 'mb' }
+    assist = 'join', join = 'join', engagedist = 'engagedist', getup = 'getup', rest = 'rest', sleep = 'sleep', support = 'support', mb = 'mb' }
 local edited = {}
 local outNow = 3
 xi.alliance.calls = {
@@ -402,11 +404,11 @@ local leftOut
 d, leftOut = plans.clean({ defaultCalls = { 'follow', 'assist on', 'sleep adds', 'assist off', 'stay', 'pt2 hold', 'pt2 hold magic', 'to off',
     'pt2 hold', 'hold 2hr' } })
 d = d.defaultCalls
-check(table.concat(d, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off;pt2 hold;hold 2hr', '12: a second row of a base kind, or of a who and kind already there, is dropped: ' ..
+check(table.concat(d, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness act;rest 100;restfight off;pt2 hold;hold 2hr', '12: a second row of a base kind, or of a who and kind already there, is dropped: ' ..
     table.concat(d, ';'))
 local said12 = table.concat(leftOut, ' | ')
-check(said12:find('join order (row 2 says that for everyone: join engage)', 1, true) ~= nil and said12:find('stay (row 1', 1, true) ~= nil and
-    said12:find('pt2 hold magic (row 7', 1, true) ~= nil and said12:find('to off (row 1', 1, true) ~= nil, '12: and what was left out says why: ' .. said12)
+check(said12:find('stay (row 1', 1, true) ~= nil and
+    said12:find('pt2 hold magic (row 9', 1, true) ~= nil and said12:find('to off (row 1', 1, true) ~= nil, '12: and what was left out says why: ' .. said12)
 local many = {}
 for i = 1, 15 do
     many[i] = string.format('m%d hold', i)
@@ -421,11 +423,11 @@ plans.ensure(player)
 plan = plans.working(player)
 run(player, 'default add pt2 hold')
 run(player, 'default add pt2 hold magic')
-check(#plan.defaultCalls == 7 and T.said(player, '^Not kept: row 1 %(pt2 hold%) says that already for pt2') ~= nil, 'a second row for pt2 holds: refused, naming the other row')
+check(#plan.defaultCalls == 9 and T.said(player, '^Not kept: row 1 %(pt2 hold%) says that already for pt2') ~= nil, 'a second row for pt2 holds: refused, naming the other row')
 run(player, 'default add stack')
-check(#plan.defaultCalls == 7 and T.said(player, '^Not kept: row 2 %(follow%) says that already for everyone') ~= nil, 'a row of where everyone stands beside the base row: refused')
+check(#plan.defaultCalls == 9 and T.said(player, '^Not kept: row 2 %(follow%) says that already for everyone') ~= nil, 'a row of where everyone stands beside the base row: refused')
 run(player, 'default set 1 pt3 hold')
-check(plan.defaultCalls[7] == 'pt3 hold', 'a row set in place is no clash with itself')
+check(plan.defaultCalls[9] == 'pt3 hold', 'a row set in place is no clash with itself')
 run(player, 'tactic t add pt2 hold')
 run(player, 'tactic t add pt2 go')
 check(#plan.tactics.t.on == 1 and T.said(player, '^Not kept: row 1 %(pt2 hold%) says that already for pt2') ~= nil, 'in a tactic\'s list the same')
@@ -435,8 +437,8 @@ check(#plan.tactics.t.on == 2, 'another who: kept')
 -- 14: an edit of the Defaults takes effect at once for the members out, and the answer says so
 edited = {}
 run(player, 'default set 3 join order')
-check(#edited == 1 and edited[1].before == 'follow;join engage;defend on;getup now;rest 100;restfight off;pt3 hold' and
-    edited[1].after == 'follow;join order;defend on;getup now;rest 100;restfight off;pt3 hold',
+check(#edited == 1 and edited[1].before == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off;pt3 hold' and
+    edited[1].after == 'follow;join order;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off;pt3 hold',
     '14: the edit is made for the members out (C.defaultsEdited, before and after)')
 check(T.said(player, '^In force now for the 3 members out: assist off%.$') ~= nil, '14: and the answer says so')
 outNow = 0
@@ -482,22 +484,22 @@ plans.ensure(player)
 plan = plans.working(player)
 run(player, 'default add pt3 hold melee')
 run(player, 'default add pt3 hold magic')
-check(#plan.defaultCalls == 7 and plan.defaultCalls[7] == 'pt3 hold' and T.said(player, '^pt3 hold melee and pt3 hold magic add up: row 1 is pt3 hold now%.$') ~= nil,
+check(#plan.defaultCalls == 9 and plan.defaultCalls[9] == 'pt3 hold' and T.said(player, '^pt3 hold melee and pt3 hold magic add up: row 1 is pt3 hold now%.$') ~= nil,
     'R2: "pt3 hold melee" then "pt3 hold magic": one row "pt3 hold", and the player is told: ' .. table.concat(plan.defaultCalls, ';'))
 run(player, 'default add pt2 hold magic')
 run(player, 'default add mb thunder')
 run(player, 'default set 1 pt2 hold melee')
-check(table.concat(plan.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off;pt2 hold;pt3 hold', 'R2: set: the row merges into the other one and goes: ' ..
+check(table.concat(plan.defaultCalls, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off;pt2 hold;pt3 hold', 'R2: set: the row merges into the other one and goes: ' ..
     table.concat(plan.defaultCalls, ';'))
 run(player, 'default add pt2 hold magic')
-check(#plan.defaultCalls == 8 and T.said(player, '^Not kept: row 1 %(pt2 hold%) says that already for pt2') ~= nil, 'R2: what a row holds already: refused as before')
+check(#plan.defaultCalls == 10 and T.said(player, '^Not kept: row 1 %(pt2 hold%) says that already for pt2') ~= nil, 'R2: what a row holds already: refused as before')
 run(player, 'default add pt2 hold off')
-check(#plan.defaultCalls == 8 and T.said(player, '^Not kept: row 1') ~= nil, 'R2: a row that ends the hold still replaces it: refused')
+check(#plan.defaultCalls == 10 and T.said(player, '^Not kept: row 1') ~= nil, 'R2: a row that ends the hold still replaces it: refused')
 run(player, 'tactic t add pt2 hold melee')
 run(player, 'tactic t add pt2 hold magic')
 check(#plan.tactics.t.on == 1 and plan.tactics.t.on[1] == 'pt2 hold' and T.said(player, 'add up: row 1 is pt2 hold now') ~= nil, 'R2: in a tactic\'s list the same')
 local merged, leftMerge = plans.clean({ defaultCalls = { 'follow', 'assist on', 'sleep adds', 'pt2 hold melee', 'mb ice', 'pt2 hold magic' } })
-check(table.concat(merged.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest 100;restfight off;pt2 hold;mb ice' and #leftMerge == 1 and leftMerge[1]:find('sleep adds', 1, true) ~= nil,
+check(table.concat(merged.defaultCalls, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness act;rest 100;restfight off;pt2 hold;mb ice' and #leftMerge == 1 and leftMerge[1]:find('sleep adds', 1, true) ~= nil,
     'R2: a plan read with both rows has one "pt2 hold": ' .. table.concat(merged.defaultCalls, ';'))
 
 -- 13: a plan already named "default" is saved under its name; a new plan may not take it
@@ -531,6 +533,7 @@ xi.alliance.calls = {
         return nil, call == 'all 2hr' and 'once' or 'hold', call:match('^(%a+)')
     end,
     rowKey = function(call) return call == 'pt2 follow far' and 'pt2|place' or nil end,
+    endAttack = function(_, who) cancelled[#cancelled + 1] = who .. ' attack' return true end,
     cancelOrder = function(_, who, kind)
         cancelled[#cancelled + 1] = string.format('%s %s', who, kind)
         return who == 'pt2' and { 'pt2 to ledge' } or nil, {}
@@ -570,14 +573,14 @@ check(T.said(player, '^squadpanel:alno|inforce|pt3|hold|') ~= nil, 'no such orde
 run(player, 'inforce off pt2_and_pt3 tactic air')
 run(player, 'inforce off all kill')
 run(player, 'inforce off koten attack')
-check(table.concat(lines, ';') == 'pt2 and pt3 tactic air off;kill off;koten stop', 'a tactic chip, the kill order and an attack end by their own calls: ' .. table.concat(lines, ';'))
+check(table.concat(lines, ';') == 'pt2 and pt3 tactic air off;kill off' and cancelled[#cancelled] == 'koten attack', 'a tactic chip and the kill order end by their own calls, an attack by itself: ' .. table.concat(lines, ';'))
 -- the release's words with plans edit the Defaults' rows (plans.setRow)
-plans.setRow(player, '', 'defend', 'defend off')
-check(plan.defaultCalls[3] == 'defend off' and T.said(player, '^squadpanel:alok|default|6$') ~= nil, 'setRow for everyone: the base row')
+plans.setRow(player, '', 'engagedist', 'engagedist 35')
+check(plan.defaultCalls[3] == 'engagedist 35' and T.said(player, '^squadpanel:alok|default|8$') ~= nil, 'setRow for everyone: the base row')
 plans.setRow(player, 'pt2', 'place', 'follow far')
-check(plan.defaultCalls[7] == 'pt2 follow far', 'setRow for a party: a row of its own')
+check(plan.defaultCalls[9] == 'pt2 follow far', 'setRow for a party: a row of its own')
 plans.setRow(player, 'pt2', 'place', nil)
-check(#plan.defaultCalls == 6, 'setRow "default" for a party: its row goes')
+check(#plan.defaultCalls == 8, 'setRow "default" for a party: its row goes')
 -- the Camp row on the orders bar (al's last field)
 run(player, 'camprow on')
 check(plan.camprow == true and T.said(player, '^squadpanel:al|.*|1$') ~= nil and T.said(player, '^squadpanel:alok|plan|1$') ~= nil, 'camprow on: kept, al ends with 1')

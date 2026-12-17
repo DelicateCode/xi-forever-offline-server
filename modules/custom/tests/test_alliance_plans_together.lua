@@ -1030,7 +1030,7 @@ local p = A.plan(me)
 check(p.general == true and p.name == 'general' and stored('general') ~= nil, 'the first plan command makes General and keeps it')
 local pt1 = table.concat(p.lineup[1], ',')
 check(pt1 == 'oriel,mira,koten,kelin' or (#p.lineup[1] == 4 and pt1:find('kelin', 1, true) ~= nil), 'General: the members out are party 1 (' .. pt1 .. ')')
-check(table.concat(p.defaultCalls, ';', 1, 6) == 'follow close;join first;defend off;getup now;rest off;restfight off',
+check(table.concat(p.defaultCalls, ';', 1, 8) == 'follow close;join me;engagedist 20;raisewait 3;getup now;weakness act;rest off;restfight off',
     'General\'s six base rows are the player\'s own settings: ' .. table.concat(p.defaultCalls, ';'))
 local so = slotOf(p, 'oriel')
 check(so ~= nil and so.job == 'PLD' and so.s and so.s.PLD and so.s.PLD.range == 1, 'Oriel\'s slot: PLD, its Range melee')
@@ -1044,8 +1044,8 @@ for k, v in pairs(before) do
 end
 
 check(same, 'nothing the player had set changed (the char vars are as before)')
-check(value(oriel, 'followdist') == 1 and value(mira, 'engage') == 2 and value(koten, 'defend') == 'off' and value(oriel, 'getup') == 'now' and
-    value(kelin, 'rest') == 0, 'what the readers get is what the player had: follow close, after the first hit, defend off, up at once, no rest')
+check(value(oriel, 'followdist') == 1 and value(mira, 'engage') == 1 and value(koten, 'defend') == 'off' and value(oriel, 'getup') == 'now' and
+    value(kelin, 'rest') == 0, 'what the readers get is what the player had: follow close, with me only, up at once, no rest')
 check(R.choice(me, mira, miraRow.id, xi.job.WHM).num == 3, 'Mira still runs Heals')
 check(not A.assists or A.assists(mira, me) ~= false, 'they join fights by themselves, as before')
 
@@ -1109,7 +1109,7 @@ ally('add Wabu pt2')
 check(#A.plan(me).lineup[2] == 2 and recruits[pakuka.id].out == 0, 'two more lined up in pt2, nobody called')
 plan('default add pt2 follow far')
 lines = panel()
-check(A.plan(me).defaultCalls[7] == 'pt2 follow far' and lines.aldf ~= nil and #lines.aldf == #A.plan(me).defaultCalls, 'a Defaults row for pt2 (at the top of the own rows), the aldf lines')
+check(A.plan(me).defaultCalls[9] == 'pt2 follow far' and lines.aldf ~= nil and #lines.aldf == #A.plan(me).defaultCalls, 'a Defaults row for pt2 (at the top of the own rows), the aldf lines')
 -- (Check proposes "when safe" for an alliance whose After a Raise is at once; a party row for it says otherwise)
 local function proposed()
     plan('check ui')
@@ -1126,7 +1126,7 @@ plan('default add pt2 getup safe')
 check(not proposed(), 'a party row for After a Raise: no proposal')
 plan('default remove 8')
 panel()
-check(plans.blank(me).defaultCalls[4] == 'getup now', 'a new plan\'s After a Raise: at once (the release in a party)')
+check(plans.blank(me).defaultCalls[5] == 'getup now' and plans.blank(me).defaultCalls[6] == 'weakness rest', 'a new plan\'s After a Raise: at once (the release in a party)')
 plan('tactic rush')
 plan('tactic rush add follow far')
 plan('tactic rush pin')
@@ -1163,7 +1163,7 @@ end
 
 check(found ~= nil, 'Check: a gambit kept for another job is a line of the part members, for Oriel')
 slotOf(A.plan(me), 'oriel').gambits = nil
-check(#A.newDefaults(me) == 6 and #A.newDefaults(nil) == 2, 'a new plan\'s Defaults: six rows with plans (alliance.lua A.newDefaults), two without (2026-12-16: no sleep adds)')
+check(#A.newDefaults(me) == 8 and #A.newDefaults(nil) == 2, 'a new plan\'s Defaults: eight rows with plans (alliance.lua A.newDefaults), two without (2026-12-16: no sleep adds)')
 
 -----------------------------------
 -- 4. an order by hand, a tactic, the hand order over it, tactic off, a chip removed, reset all
@@ -1231,7 +1231,7 @@ lines = panel()
 check(lines.alr ~= nil and lines.alrl ~= nil and lines.alok ~= nil and lines.alok[#lines.alok][1] == 'turn',
     '!squad role tanks: the alr and alrl lines, then alok|turn|1 (what the menu waits for)')
 squad('getup call')
-check(A.plan(me).defaultCalls[4] == 'getup call' and value(oriel, 'getup') == 'call', '!squad getup call: the Defaults row After a Raise')
+check(A.plan(me).defaultCalls[5] == 'getup call' and value(oriel, 'getup') == 'call', '!squad getup call: the Defaults row After a Raise')
 squad('getup Oriel safe')
 squad('getup')
 check(me:getCharVar(string.format(S.GETUP, orielRow.id)) == 3 and table.concat(me.told, ' '):find('Exceptions: Oriel when safe', 1, true) ~= nil,

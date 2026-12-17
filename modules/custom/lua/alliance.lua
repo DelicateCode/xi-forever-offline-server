@@ -28,7 +28,7 @@
 -- its SQUAD_ROLE through squad_jobs.lua J.setRole, as the Gambits editor does, and a party role nobody was named for is
 -- read from SQUAD_ROLE or the main job, so the White Mages are healers and the Paladins tanks with nothing set.
 -- (2026-12-14) Single party, deliberate exception: "attack <t>" in party chat holds until the monster dies, "stop", a
--- new "attack", "follow", "stay", "reset all", or the player engaging another monster with Defend the party on (bots.lua
+-- new "attack", "follow", "stay", "reset all", or, without plans, the player engaging another monster with Defend the party on (bots.lua
 -- xi.bots.memberOrder). Before, the members answered "on it" and dropped the target the next turn. It shows in
 -- !squad status and as an "in force" chip on the panel.
 -- (2026-12-14, the owner: an alliance works with no setup) The sleepers, stunners and raisers nobody was named for are
@@ -222,7 +222,7 @@ end
 -- (alliance_plans.lua plans.BASE); "reset all", form and a plan loaded make them so (alliance_calls.lua C.applyDefaults)
 A.NEW_DEFAULTS = { 'follow', 'assist on' }
 
--- (2026-12-16, glue) a new plan's Defaults for this player: with plans (xi.squad.plansOn) the six rows of alliance_plans.lua
+-- (2026-12-16, glue) a new plan's Defaults for this player: with plans (xi.squad.plansOn) the eight rows of alliance_plans.lua
 -- plans.BASE, else the three above. controller nil (its player is away): the three
 function A.newDefaults(controller)
     local plans = rawget(A, 'plans')
@@ -578,8 +578,25 @@ local function roleFrom(c, all, role)
             byName[member:getName():lower()] = member
         end
 
+        -- (2026-12-17, the owner: one meaning) a party role is who has its tick (Plan > Roles; by job until the player ticks), for an
+        -- order and a row as for a rule's target; the list of the plan only says who goes first. Before, a tank ticked after the
+        -- list was made was a tank for the rules and none for "tanks hold". One the list names that has not the role now (other
+        -- roles were given to it, or none and its job is no such job) does not count, as it does not for a rule's target
+        local ticked = A.PARTY_ROLES[role] ~= nil
+        local listed = {}
         for _, name in ipairs(names) do
-            out[#out + 1] = byName[name]
+            local member = byName[name]
+            local has = member ~= nil and (not ticked or derived(member, role))
+            if has then
+                out[#out + 1] = member
+                listed[name] = true
+            end
+        end
+
+        for _, member in ipairs(ticked and all or {}) do
+            if not listed[member:getName():lower()] and member:getLocalVar('SQUAD_ROLE') ~= 0 and derived(member, role) then
+                out[#out + 1] = member
+            end
         end
 
         return out
@@ -1071,10 +1088,10 @@ function A.liftOf(member)
         return st.lift
     end
 
-    -- (a !squad attack: the members of the other parties carry no order of their own)
+    -- (a !squad attack without plans: the members of the other parties carry no order of their own)
     local owner = A.controllerOf(member)
     local targid = owner ~= nil and owner:getLocalVar('SQUAD_ATTACK_TARGET') or 0
-    if targid ~= 0 and targid ~= st.leftOrder and 0x1000000 + owner:getZoneID() * 4096 + targid == st.lift then
+    if targid ~= 0 and 0x1000000 + owner:getZoneID() * 4096 + targid == st.lift then
         return st.lift
     end
 
@@ -2200,7 +2217,7 @@ function A.reset(controller, members, actions)
         -- all" also calls them back)
         local state = (mode ~= 'tactics' and xi.bots and type(xi.bots.state) == 'function') and xi.bots.state(id) or nil
         if state then
-            state.order, state.stopped, state.backFoe = nil, nil, nil
+            state.order, state.stopped = nil, nil
             member:setLocalVar('SQUAD_ORDER_TARGET', 0)
             if mode == 'all' then
                 state.mode = 'follow'
@@ -2708,7 +2725,7 @@ function A.tickRecord(controller, c, t)
     end
 
     -- (2026-12-17, review) the primary target an attack for everyone set (alliance_calls.lua C.attackPrimary, c.attackKill)
-    -- ends with that attack, however it ends: stop, follow, the player engaging another monster, a change of area, the
+    -- ends with that attack, however it ends: stop, follow, a change of area, the
     -- order no longer carried out ... It ends once no member carries an attack order on it any more (bots.lua st.order).
     -- One the player set himself ("kill", "primary") is never marked so, and stays
     if c.attackKill ~= nil then

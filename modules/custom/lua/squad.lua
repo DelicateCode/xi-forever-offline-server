@@ -1287,8 +1287,27 @@ local function isSummoned(player, squadId)
     return summonedMate(player, squadId) ~= nil
 end
 
+-- (2026-12-17, soak: "!squad pull" did not find a member of party 2) the player's party and, in an alliance of his, his members in its
+-- other parties (alliance.lua A.all). Alliances off: the party alone
+local function partyAndMine(player)
+    local out, seen = {}, {}
+    for _, member in pairs(player:getParty() or {}) do
+        out[#out + 1], seen[member:getID()] = member, true
+    end
+
+    local alliance = rawget(xi, 'alliance')
+    local all = xi.squad.alliancesOn() and type(alliance) == 'table' and alliance.all or nil
+    for _, member in ipairs(type(all) == 'function' and all(player) or {}) do
+        if not seen[member:getID()] and member:getZoneID() == player:getZoneID() then
+            out[#out + 1], seen[member:getID()] = member, true
+        end
+    end
+
+    return out
+end
+
 -- (Squadmates V2, 2026-12-11, Discord bug reports) the character playing this mate's card (New): a member of the player's
--- party in the player's zone whose card (xi.v2.member.cardOf) is this mate of this player. nil on Classic or when it is
+-- party, or of his in the rest of his alliance, in the player's zone whose card (xi.v2.member.cardOf) is this mate of this player. nil on Classic or when it is
 -- not out. summonedMate stays Trust-only for the V1 callers.
 local function mateBody(player, squadId)
     local v2 = rawget(xi, 'v2')
@@ -1301,7 +1320,7 @@ local function mateBody(player, squadId)
     end
 
     local selfId, zoneId = player:getID(), player:getZoneID()
-    for _, member in pairs(player:getParty() or {}) do
+    for _, member in pairs(partyAndMine(player)) do
         if
             member:getID() ~= selfId and
             member:getObjType() ~= xi.objType.TRUST and
@@ -1753,7 +1772,14 @@ function SQUAD_CAMPX.personHealerNeed(player, member)
         return nil
     end
 
-    if member:getMainJob() ~= xi.job.WHM or member:getMaxMP() <= 0 then
+    -- (2026-12-17) with plans by the tick Healer, as everywhere (a White Mage by its job until the player ticks)
+    local healer = member:getMainJob() == xi.job.WHM
+    if xi.squad.plansOn(player) then
+        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+        healer = (okJ and type(J) == 'table' and J.inRole(member, 5)) or (not okJ and healer)
+    end
+
+    if not healer or member:getMaxMP() <= 0 then
         return nil
     end
 
@@ -2117,6 +2143,29 @@ function SQUAD_CAMPX.othersMpLine(player)
     return string.format('squadpanel:campothersmp|%d|%d', SQUAD_CAMPX.othersMp(player), player:getCharVar('SQUAD_CAMP_OTHERS_MP') ~= 0 and 1 or 0)
 end
 
+-- (2026-12-17) the bot players that can pull, for the menu's Puller list: campbots|<as many names as fit, party 1 first, or ->|<the one that
+-- pulls, or ->, then campbotsmore|<names> for the rest. The menu empties its list at campbots and adds at campbotsmore (an older one
+-- leaves that line out). BOTS_LINE: the game cuts a chat line after 150 bytes, and with "d|" in front (squad_panel_diff.lua) it
+-- must not be longer than 140
+SQUAD_CAMPX.BOTS_LINE = 138
+
+function SQUAD_CAMPX.botLines(names, puller)
+    local lines, at = {}, 1
+    repeat
+        local head = at == 1 and 'squadpanel:campbots|' or 'squadpanel:campbotsmore|'
+        local tail = at == 1 and string.format('|%s', puller) or ''
+        local part, used = {}, #head + #tail
+        while names[at] ~= nil and (#part == 0 or used + 1 + #names[at] <= SQUAD_CAMPX.BOTS_LINE) do
+            used = used + #names[at] + (#part > 0 and 1 or 0)
+            part[#part + 1], at = names[at], at + 1
+        end
+
+        lines[#lines + 1] = string.format('%s%s%s', head, #part > 0 and table.concat(part, ',') or '-', tail)
+    until names[at] == nil
+
+    return lines
+end
+
 function SQUAD_CAMPX.pullSpellLine(player)
     local c = camps[player:getID()]
     -- (a mate puller, or a bot puller: unified AI, B10; a test loads this block without SQUAD_CAMPX.pullerId)
@@ -2132,7 +2181,7 @@ SQUAD_CAMPX.SPELL_KEEP = 20
 
 function SQUAD_CAMPX.bodyPullSpells(player, c)
     local body = nil
-    for _, member in pairs(player:getParty() or {}) do
+    for _, member in pairs(partyAndMine(player)) do
         if member:getID() == c.pullerBot then
             body = member
         end
@@ -2267,6 +2316,12 @@ function SQUAD_CAMPX.fightReady()
 end
 
 function SQUAD_CAMPX.fightRadius(player)
+    -- (2026-12-17) with plans: the Engage distance of the Defaults for everyone
+    local plans = xi.squad.plansOn(player) and rawget(rawget(xi, 'alliance') or {}, 'plans') or nil
+    if type(plans) == 'table' and type(plans.engageDistance) == 'function' then
+        return plans.engageDistance(player)
+    end
+
     local own = player:getCharVar('SQUAD_CAMP_FIGHT')
     return (own >= 5 and own <= 20) and own or 20
 end
@@ -2848,14 +2903,15 @@ function SQUAD_CAMPX.home(player, c, trusts, byCharacter)
             return
         end
 
+        -- (2026-12-17) with plans it is the camp's focus (above) and Join fights decides who takes it: the order is for Classic mates
+        if #trusts == 0 and xi.squad.plansOn(player) then
+            return
+        end
+
         if foe ~= nil and foe:isAlive() and not player:isEngaged() and player:getLocalVar('SQUAD_ATTACK_TARGET') == 0 then
             player:setLocalVar('SQUAD_ATTACK_TARGET', foe:getTargID())
             player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
             player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
-            if xi.squad.plansOn(player) then
-                player:setLocalVar('SQUAD_ATTACK_BY_CAMP', 1) -- (2026-12-17) no attack order of the player's: the Fight radius counts
-            end
-
             for _, trust in ipairs(trusts) do
                 if trust:isAlive() and trust:getAnimation() == xi.animation.HEALING then
                     trust:setAnimation(xi.animation.NONE)
@@ -6472,12 +6528,12 @@ xi.squad.attackOrder = function(player, stop)
         end
     end
 
-    player:setLocalVar('SQUAD_ATTACK_TARGET', mob:getTargID())
-    player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
-    player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
-    if xi.squad.plansOn(player) and xi.bots and type(xi.bots.orderedWhileOn) == 'function' then
-        player:setLocalVar('SQUAD_ATTACK_BY_CAMP', 0)
-        player:setLocalVar('ORDER_WHILE_ON', xi.bots.orderedWhileOn(player, mob))
+    -- (2026-12-17, review) with plans each member carries the order itself, as after "attack" in party chat (bots.lua
+    -- xi.bots.newSquadAttack); these three are for Classic mates then
+    if #mates > 0 or not xi.squad.plansOn(player) then
+        player:setLocalVar('SQUAD_ATTACK_TARGET', mob:getTargID())
+        player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
+        player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
     end
 
     for _, mate in ipairs(mates) do
@@ -6698,6 +6754,7 @@ function SQUAD_DELAY.secs(player, mateId, job)
     if SQUAD_DELAY.chosen(player, mateId) then
         return player:getCharVar('SQUAD_DELAY_' .. mateId)
     end
+
     return SQUAD_DELAY.MAGE_JOBS[job or 0] and SQUAD_DELAY.MAGE_SECS or 0
 end
 
@@ -8322,9 +8379,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         SQUAD_CAMPX.lastOpener[player:getID()] = SQUAD_CAMPX.openerLine(player)
 
         -- (servermenu 1.17) the bot players in your party, for the Puller list: campbots|<names, comma list or ->|<pulling bot or ->
+        -- (2026-12-17) and campbotsmore|<names> for those that do not fit: SQUAD_CAMPX.botLines
         if BotIsBot then
             local botNames, pullerName = {}, '-'
-            for _, member in pairs(player:getParty() or {}) do
+            for _, member in pairs(partyAndMine(player)) do
                 -- (V2, Discord bug reports 12-11) a squad mate's body is in the mate list already: listing it here too put it
                 -- in the Puller list twice (and gave the menu a duplicate ImGui id)
                 local heldHere = v2member and type(v2member.heldBy) == 'function' and v2member.heldBy(member) == charId
@@ -8340,7 +8398,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 end
             end
 
-            say(player, string.format('squadpanel:campbots|%s|%s', #botNames > 0 and table.concat(botNames, ',') or '-', pullerName))
+            for _, line in ipairs(SQUAD_CAMPX.botLines(botNames, pullerName)) do
+                say(player, line)
+            end
         end
 
         -- (servermenu 1.10) engage timing, and per mate: opt|<slot>|<size 0-3>|<ws TP, 0 = chain>|<chosen WS or ->|<range 0-3>|<usable WS, comma list or ->
@@ -8989,7 +9049,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 sets = sets or (named and (mateBody(player, mate.id) ~= nil or isSummoned(player, mate.id)))
             end
 
-            for _, member in pairs(player:getParty() or {}) do
+            for _, member in pairs(partyAndMine(player)) do
                 sets = sets or (BotIsBot(member:getID()) and string.lower(member:getName()) == word)
             end
         end
@@ -9109,6 +9169,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local n = tonumber(arg2 or '')
             if not SQUAD_CAMPX.fightReady() then
                 say(player, 'Fight radius needs the updated map server.')
+            elseif xi.squad.plansOn(player) then
+                -- (2026-12-17) with plans this is the row Engage distance of the Defaults: one number
+                if n == nil then
+                    say(player, string.format('Engage distance is %d yalms (Plan > Defaults). !squad camp fight <5-60> changes that row.', SQUAD_CAMPX.fightRadius(player)))
+                elseif n >= 5 and n <= 60 then
+                    xi.alliance.plans.setRow(player, '', 'engagedist', string.format('engagedist %d', math.floor(n)))
+                    SQUAD_CAMPX.push(player, true)
+                else
+                    say(player, 'Engage distance is 5 to 60 yalms.')
+                end
             elseif n and n >= 5 and n <= 20 then
                 player:setCharVar('SQUAD_CAMP_FIGHT', math.floor(n))
                 say(player, string.format('At camp your mates now fight a monster within %d yalms of the camp spot.', math.floor(n)))
@@ -9388,7 +9458,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- a bot player in your party can pull too (bots.lua runs it)
         local pullBot = nil
         if who ~= 'me' and who ~= 'off' and BotIsBot then
-            for _, member in pairs(player:getParty() or {}) do
+            for _, member in pairs(partyAndMine(player)) do
                 if BotIsBot(member:getID()) and string.lower(member:getName()) == who then
                     pullBot = member
                 end
@@ -13392,15 +13462,10 @@ xi.squad.campInfo = function(player)
     -- (2026-12-12, Discord blitz) how far from the camp spot the characters fight: your Fight radius. A monster the puller
     -- brought that stops short of it (it shoots or casts) is fought anyway after HOME_GRACE seconds, or nobody would.
     c.fight = SQUAD_CAMPX.fightRadius(player)
-    -- (2026-12-17, plans) for that monster alone (c.short, bots.lua campTarget): the radius the menu shows stays the radius for
-    -- everything else. It was 20 for every monster in any fight that lasted 8 seconds after a pull
-    c.short = nil
-    if c.homeAt ~= nil and os.time() - c.homeAt >= SQUAD_CAMPX.HOME_GRACE then
-        if xi.squad.plansOn(player) then
-            c.short = c.targetEnt ~= nil and c.targetEnt:getID() or nil
-        else
-            c.fight = 20
-        end
+    -- (2026-12-17) not with plans: there Engage distance is the one number, and a monster that shoots at a member within it is
+    -- fought at once (bots.lua xi.bots.planTarget)
+    if c.homeAt ~= nil and os.time() - c.homeAt >= SQUAD_CAMPX.HOME_GRACE and not xi.squad.plansOn(player) then
+        c.fight = 20
     end
 
     return c
@@ -13460,7 +13525,7 @@ function SQUAD_CAMPX.keepPuller(player, word)
 
     local key = string.lower(word or 'me')
     local name = (key == 'me' or key == 'off') and 'me' or nil
-    for _, member in pairs(player:getParty() or {}) do
+    for _, member in pairs(partyAndMine(player)) do
         if BotIsBot(member:getID()) and string.lower(member:getName()) == key then
             name = key
         end
@@ -13534,7 +13599,7 @@ function SQUAD_CAMPX.pullOrder(player)
         local key = type(plans) == 'table' and alliance.record(player) ~= nil and plans.working(player).campPuller or nil
         if type(key) == 'string' and key ~= 'me' then
             word = key
-            for _, member in pairs(player:getParty() or {}) do
+            for _, member in pairs(partyAndMine(player)) do
                 if member:getID() ~= charId and string.lower(member:getName()) == key then
                     puller = member
                 end

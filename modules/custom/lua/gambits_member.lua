@@ -737,6 +737,65 @@ function M.canRole(member, role, auto, given)
     return false
 end
 
+-- (2026-12-17, the owner: nothing blocks a hate rule, the check warns) the hate rows of this member's current rules: -> { any = it has
+-- one, loose = the action of the first that asks neither for a tank nor who the main tank is on, turns = that of the first that does
+-- not ask who the main tank is on }, nil when its rules are not known
+M.HATE_ACTIONS = { PROVOKE = 'Provoke', SHIELD_BASH = 'Shield Bash', ANIMATED_FLOURISH = 'Animated Flourish', FLASH = 'Flash' }
+M.HATE_ASKS    = { IN_ROLE_TANK = true, NOT_PT_HAS_TANK = true, MAIN_TANK_NOT_ON = true }
+-- (2026-12-17, soak) a row that waits for the enemy's spell or move with an action that interrupts it is there to stop it, not to take the
+-- monster (the Shield Bash on a casting enemy of the Paladin sets): nobody needs to be told about it. (review) Only Shield Bash of
+-- the hate actions interrupts; and only when the row cannot run for anything else (joined by "or" with another condition it can)
+M.INTERRUPTS   = { SHIELD_BASH = true }
+M.STOPS_ENEMY  = { CASTING_MA = true, CASTING_MA_AOE = true, CASTING_DEBUFF = true, CASTING_ELEMENT_MA = true, CAST_ELE_MA_SELF = true, READYING_WS = true,
+                   READYING_MS = true, READYING_MS_AOE = true, READYING_JA = true }
+function M.onlyInterrupts(R, rule, action)
+    if not M.INTERRUPTS[action] then
+        return false
+    end
+
+    for _, group in ipairs(R.condGroups(R.condList(rule))) do
+        local all = #group > 0
+        for _, cond in ipairs(group) do
+            local enemy = type(cond) == 'table' and (cond.of == nil or cond.of == 'TARGET' or cond.of == 'ENEMY')
+            all = all and enemy and M.STOPS_ENEMY[cond[1]] == true
+        end
+
+        if all then
+            return true
+        end
+    end
+
+    return false
+end
+
+function M.hateRows(member)
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    local rows = okR and type(R) == 'table' and type(R.memberRules) == 'table' and R.memberRules[member:getID()] or nil
+    if rows == nil then
+        return nil
+    end
+
+    local out = { any = false, loose = nil }
+    for _, rule in ipairs(rows) do
+        local action = type(rule) == 'table' and rule.on ~= false and type(rule.action) == 'table' and rule.action or {}
+        local name = M.HATE_ACTIONS[action[2] or '']
+        if name ~= nil then
+            local stops = M.onlyInterrupts(R, rule, action[2])
+            local asks, asksMain = stops, stops
+            for _, cond in ipairs(R.condList(rule)) do
+                asks = asks or (type(cond) == 'table' and M.HATE_ASKS[cond[1]] == true)
+                asksMain = asksMain or (type(cond) == 'table' and cond[1] == 'MAIN_TANK_NOT_ON')
+            end
+
+            out.any = true
+            out.turns = out.turns or (not asksMain and name or nil)
+            out.loose = out.loose or (not asks and name or nil)
+        end
+    end
+
+    return out
+end
+
 -- (fix 11, regression 4) the rows of the set this member is given now (R.choice: the plan in use first, then its own choice,
 -- then the built-in set), read from the store, not from the rules it runs: right after "plan load" those are still the
 -- rules from before (they are built anew on its next pass). nil when the set cannot be read.
@@ -772,6 +831,8 @@ function M.allyApply(member, leader)
         ally.tacticWriter = M.writeTactics
         -- (and the raid roles read from rules: a sleeper is a member with a sleep row, A.ableTo)
         ally.roleChecker = M.canRole
+        ally.tellNoSleep = M.tellNoSleep
+        ally.hateRows = M.hateRows -- (the plan check: who takes hate without being a tank, and a tank that cannot)
         -- (fix 11) and the rows of the set a member is given, for the lines after "plan load" (alliance.lua A.noRuleLines)
         ally.chosenRules = M.chosenRules
         -- a tactic was called (or the calls were reset, or the alliance ended): the members it reached get their bits anew
@@ -818,31 +879,67 @@ function M.allyApply(member, leader)
     local controller = type(ally) == 'table' and type(ally.controllerOf) == 'function' and ally.controllerOf(member) or leader
     M.writeWatchlists(member, controller)
 
-    -- (fix 5) every finished sleep cast on a monster is judged by its result: two that did not hold, and the monster carries
-    -- "cannot sleep it" for that kind of sleep (M.sleepResult). An immune add fails the row's NOT_IMMUNE_TO itself.
+    -- a finished sleep cast on an immune monster is said (M.sleepResult)
     if type(BotIsBot) == 'function' and BotIsBot(member:getID()) then
         member:removeListener('ALLY_MAGIC_USE')
         member:addListener('MAGIC_USE', 'ALLY_MAGIC_USE', function(bot, target, spell, action)
-            M.sleepResult(bot, target, spell, os.time())
+            M.sleepResult(bot, target, spell)
         end)
     end
 end
 
--- (alliances fix 5, 2026-12-14) "cannot sleep it", learned from the results. The engine's first mark (decided at a cast) needed
--- one caster's three tries within a minute; the rotating sleepers of an alliance each cast once or twice, so an undead add
--- (dark sleep resist rank 11) took a dark Sleep every 15 s and was never marked. Here each finished sleep cast (MAGIC_USE:
--- the spell script has run, an interrupted cast never comes here) is judged by whether the monster sleeps now. After
--- SLEEP_FAILS failures of one kind (dark: Sleep, Sleepga; light: Repose, the Lullabies) from anyone within
--- SLEEP_FAIL_WINDOW seconds, the monster carries the engine's mark of that kind (ALLY_NOSLEEP_DARK / _LIGHT, until when):
--- every sleep row of that kind leaves it for NOSLEEP_SECONDS (gambits_container.cpp, the ENEMY_ADD targets). One that
--- lands starts that kind's count over. Suppression only: nothing is cast here. A member with no alliance and no sleep safety
--- (ALLY_PARTY and ALLY_SLEEP 0: a group with no sleeper, or plans off, alliance.lua refresh) counts nothing: a plain party
--- that uses no sleep rule is unchanged.
-M.SLEEP_FAILS       = 2
-M.SLEEP_FAIL_WINDOW = 90
-M.NOSLEEP_SECONDS   = 180 -- (squad_alliance.h NoSleepSeconds)
+-- (2026-12-17, the owner: keep trying) A sleep row leaves an add alone only when the game says the add is immune to that kind of
+-- sleep (dark: Sleep, Sleepga; light: Repose, the Lullabies), or when it can never land: its immunity flag, the same one that
+-- makes a cast answer "completely resists" (scripts/data/status_effect_tables.lua isTargetImmune), or a resistance rank of 11 or
+-- more, less what an immunobreak took off (scripts/combat/basic/magic_hit_rate.lua; skeletons). The engine asks the same before
+-- the cast (gambits_container.cpp SleepNeverLands) and M.tellNoSleep says it. A cast that failed counts nothing. A finished cast
+-- (MAGIC_USE) on such a monster is said too: the player's own "keep asleep <t>", or a member's older rule, may still cast it
+M.SLEEP_NEVER_RANK  = 11
+function M.sleepNeverLands(target, kind)
+    if target:hasImmunity(kind == 'DARK' and xi.immunity.DARK_SLEEP or xi.immunity.LIGHT_SLEEP) then
+        return true
+    end
+
+    local rank = target:getMod(kind == 'DARK' and xi.mod.DARK_SLEEP_RES_RANK or xi.mod.LIGHT_SLEEP_RES_RANK)
+    return rank - target:getMod(xi.mod.SLEEP_IMMUNOBREAK) >= M.SLEEP_NEVER_RANK
+end
+
+-- said once for each kind of monster (its name) and of sleep to the player who leads the member, until the server starts again
+M.SLEEP_TOLD = {}
+function M.sayNoSleep(member, target, kind)
+    local said = target:getLocalVar('ALLY_NOSLEEP_SAID')
+    local bitOf = M.SLEEP_SAID_BIT[kind]
+    if math.floor(said / bitOf) % 2 ~= 0 then
+        return
+    end
+
+    target:setLocalVar('ALLY_NOSLEEP_SAID', said + bitOf)
+    local ally = rawget(xi, 'alliance')
+    if type(ally) ~= 'table' or type(ally.say) ~= 'function' then
+        return
+    end
+
+    local leader = type(ally.controllerOf) == 'function' and ally.controllerOf(member) or nil
+    local name = string.gsub(target:getPacketName(), '_', ' ')
+    local key = string.format('%d:%s:%s', leader ~= nil and leader:getID() or 0, name, kind)
+    if not M.SLEEP_TOLD[key] then
+        M.SLEEP_TOLD[key] = true
+        ally.say(member, string.format(M.SLEEP_LINE[kind], name))
+    end
+end
+
+-- (bots.lua think) its sleep rule left a monster alone (GAMBIT_NOSLEEP, written by the engine: the targid x 2, and 1 for light)
+function M.tellNoSleep(member)
+    local noted = member:getLocalVar('GAMBIT_NOSLEEP')
+    member:setLocalVar('GAMBIT_NOSLEEP', 0)
+    local target = noted ~= 0 and GetMobByID(0x1000000 + member:getZoneID() * 4096 + math.floor(noted / 2)) or nil
+    if target ~= nil and target:isAlive() then
+        M.sayNoSleep(member, target, noted % 2 == 0 and 'DARK' or 'LIGHT')
+    end
+end
+
 M.SLEEP_SAID_BIT    = { DARK = 1, LIGHT = 2 }
-M.SLEEP_LINE        = { DARK = 'Sleep will not hold the %s', LIGHT = 'Repose and Lullaby will not hold the %s' }
+M.SLEEP_LINE        = { DARK = 'The %s is immune to Sleep', LIGHT = 'The %s is immune to Repose and Lullaby' }
 
 -- spell id -> 'DARK' | 'LIGHT' (built at the first sleep cast: xi.magic is loaded by then)
 function M.sleepKinds()
@@ -858,8 +955,8 @@ function M.sleepKinds()
     return M.SLEEP_KINDS
 end
 
--- -> 'landed' | 'failed' | 'marked' (this failure set the mark) | nil (not counted)
-function M.sleepResult(member, target, spell, now)
+-- -> 'landed' | 'failed' (it tries again) | 'immune' | nil (not a sleep on a monster, or no group that uses sleep rules)
+function M.sleepResult(member, target, spell)
     if spell == nil or target == nil or member == nil then
         return nil
     end
@@ -873,42 +970,18 @@ function M.sleepResult(member, target, spell, now)
         return nil
     end
 
-    local countVar = string.format('ALLY_SLEEPFAIL_%s', kind)
-    local atVar    = string.format('ALLY_SLEEPFAIL_AT_%s', kind)
     if
         target:hasStatusEffect(xi.effect.SLEEP_I) or
         target:hasStatusEffect(xi.effect.SLEEP_II) or
         target:hasStatusEffect(xi.effect.LULLABY)
     then
-        target:setLocalVar(countVar, 0)
         return 'landed'
-    end
-
-    local count = target:getLocalVar(countVar)
-    if count == 0 or now - target:getLocalVar(atVar) > M.SLEEP_FAIL_WINDOW then
-        count = 0
-        target:setLocalVar(atVar, now)
-    end
-
-    count = count + 1
-    if count < M.SLEEP_FAILS then
-        target:setLocalVar(countVar, count)
+    elseif not M.sleepNeverLands(target, kind) then
         return 'failed'
     end
 
-    target:setLocalVar(countVar, 0)
-    target:setLocalVar(string.format('ALLY_NOSLEEP_%s', kind), now + M.NOSLEEP_SECONDS)
-    local said = target:getLocalVar('ALLY_NOSLEEP_SAID')
-    local bitOf = M.SLEEP_SAID_BIT[kind]
-    if math.floor(said / bitOf) % 2 == 0 then
-        target:setLocalVar('ALLY_NOSLEEP_SAID', said + bitOf)
-        local ally = rawget(xi, 'alliance')
-        if type(ally) == 'table' and type(ally.say) == 'function' then
-            ally.say(member, string.format(M.SLEEP_LINE[kind], (string.gsub(target:getPacketName(), '_', ' '))))
-        end
-    end
-
-    return 'marked'
+    M.sayNoSleep(member, target, kind)
+    return 'immune'
 end
 
 -- (Squadmates V2, 2026-12-11, parity P2/P3) the mate-bodies in the player's party that play one of its squad mates' cards

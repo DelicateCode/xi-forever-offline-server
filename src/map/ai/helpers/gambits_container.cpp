@@ -295,6 +295,13 @@ auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool
     return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;
 }
 
+// (2026-12-17) a member of a player who uses plans (the same mark): what the owner decided for plans alone. No hidden block on hate
+// rules, "Party has a tank" means the Tank role and nothing else, sleeps on an add are tried again after resists
+auto UsesPlans(const CBattleEntity* PMember) -> bool
+{
+    return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;
+}
+
 // hpRules: HpRulesAreSupport of the member whose rule it is
 auto IsSupportGambit(const Gambit_t& gambit, const bool hpRules) -> bool
 {
@@ -338,7 +345,8 @@ auto IsSupportGambit(const Gambit_t& gambit, const bool hpRules) -> bool
            support::IsOutOfCombatRule(target, outOfCombat, actions, magic, abilities) ||
            // (2026-12-14, soak S) only a row gated on a tactic (the Stock sleep rows: sleepadds): a player's older saved "Enemy add"
            // row with "Also out of combat" runs only in a fight, as before
-           (support::IsAddOutOfCombatRule(target, outOfCombat, actions, magic) && gambit.tactics_in != 0);
+           // (2026-12-17, audit 46) the Stock sleep rows carry no tactic any more: every such row with the tick, where alliances are on
+           (support::IsAddOutOfCombatRule(target, outOfCombat, actions, magic) && (gambit.tactics_in != 0 || squad::alliance::SwitchedOn()));
 }
 
 // XI: Forever Offline (job expansion): a party role set for one character by the squad (local var SQUAD_ROLE: 1 tank,
@@ -612,6 +620,20 @@ auto SleepKindOf(CSpell* PSpell) -> squad::alliance::SleepKind
     }
 
     return squad::alliance::SleepKind::Light;
+}
+
+// (2026-12-17) can this kind of sleep never land on this monster? Its immunity flag, or a resistance rank of 11 or more (skeletons and
+// such; less what an immunobreak took off), at which the spell always fails (scripts/combat/basic/magic_hit_rate.lua)
+auto SleepNeverLands(CBattleEntity* PFoe, const squad::alliance::SleepKind kind) -> bool
+{
+    constexpr int16 NeverRank = 11;
+    const bool      dark      = kind == squad::alliance::SleepKind::Dark;
+    if (PFoe->hasImmunity(dark ? xi::Immunity::DarkSleep : xi::Immunity::LightSleep))
+    {
+        return true;
+    }
+
+    return PFoe->getMod(dark ? xi::Mod::DARK_SLEEP_RES_RANK : xi::Mod::LIGHT_SLEEP_RES_RANK) - PFoe->getMod(xi::Mod::SLEEP_IMMUNOBREAK) >= NeverRank;
 }
 
 // (2026-12-14, soak S) a spell that really hits an area: Sleep, Bind, Blind (Manifestation), the Cures and -na (Accession) and
@@ -947,6 +969,7 @@ auto CGambitsContainer::AddGambit(const Gambit_t& gambit) -> std::string
 
     squad::alliance::DropEmptiedGroups(stored.predicate_groups, hadAny);
     stored.category   = RuleCategory(stored);
+    stored.damage_two_hour = stored.category == squad::alliance::Category::TwoHour && squad::alliance::IsDamageTwoHour(stored.actions.front().select_arg);
     stored.scope_wide = RuleScopeWide(stored);
     gambits.emplace_back(std::move(stored));
     m_wsRuleFlags = -1;
@@ -1157,7 +1180,7 @@ auto CGambitsContainer::ReactionPassDue(const bool busy) -> bool
     bool hasReactionRule = false;
     for (const auto& gambit : gambits)
     {
-        if (!al::InPlay(gambit.tactics_in, gambit.tactics_not, ally.tactics) || al::Held(gambit.category, ally.gates, gambit.free_two_hour))
+        if (!al::InPlay(gambit.tactics_in, gambit.tactics_not, ally.tactics) || al::Held(gambit.category, ally.gates, gambit.free_two_hour, gambit.damage_two_hour))
         {
             continue;
         }
@@ -1353,7 +1376,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             continue;
         }
 
-        if (al::Held(gambit.category, gambit.target_selector == G_TARGET::ENEMY_ADD ? ally.addGates : ally.gates, gambit.free_two_hour))
+        if (al::Held(gambit.category, gambit.target_selector == G_TARGET::ENEMY_ADD ? ally.addGates : ally.gates, gambit.free_two_hour, gambit.damage_two_hour))
         {
             gambit.Note(note::Reason::Held, tick);
             continue;
@@ -1364,7 +1387,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // not one of the tanks leaves the main tank's monster to it as well (HateLeftToTank).
         // (review E6) asked only with alliances switched on: off, no member has a place among the tanks, and the walk over the
         // party for nothing is spared
-        if (al::SwitchedOn() && gambit.category == al::Category::Hate && gambit.target_selector != G_TARGET::ENEMY_ADD &&
+        // (2026-12-17, the owner) not with plans: there a rule waits only for its own conditions, and the Stock rows say it themselves
+        // (MAIN_TANK_NOT_ON)
+        if (al::SwitchedOn() && !UsesPlans(POwner) && gambit.category == al::Category::Hate && gambit.target_selector != G_TARGET::ENEMY_ADD &&
             (ally.gates & al::Gate::Kiting) == 0 && HateLeftToTank(ally))
         {
             gambit.Note(note::Reason::OthersTurn, tick);
@@ -1443,7 +1468,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
                 return 0.0f;
             }();
-            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, std::max(stepIn, reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize)));
+            // (2026-12-17) and one that holds a chosen Range walks in for a cast on one member (CastWalkReach)
+            const float walk = ruleSpell.has_value() && !ruleSpell->selfOnly ? m_Host->CastWalkReach() : 0.0f;
+            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, std::max(stepIn, walk + reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize)));
         };
 
         G_TARGET targetType = gambit.target_selector;
@@ -1534,8 +1561,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 });
             // clang-format on
             std::stable_sort(potentialTargets.begin(), potentialTargets.end(),
-                             [](const CBattleEntity* a, const CBattleEntity* b)
+                             [&](const CBattleEntity* a, const CBattleEntity* b)
                              {
+                                 // (2026-12-17) "support pt2": the members of that party first, then its own, each by HP%
+                                 if (ServedFirst(gambit, ally, a) != ServedFirst(gambit, ally, b))
+                                 {
+                                     return ServedFirst(gambit, ally, a);
+                                 }
+
                                  return a->GetHPP() < b->GetHPP();
                              });
         }
@@ -1742,18 +1775,23 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 potentialTargets = PickAdds(reachYalms, sleepingOkay, abilityRule);
             }
 
-            // (alliances, 2026-12-14) a sleep row leaves a monster that the alliance cannot sleep with its kind of sleep for now
-            // (the mark: gambits_member.lua M.sleepResult, from finished casts that failed). (fix 5, review 3-A #3) Not the
-            // monster a "keep asleep <t>" names: the player asked for it by name.
-            if (!byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())
+            // (2026-12-17, the owner) a sleep row leaves only a monster its kind of sleep never lands on (SleepNeverLands); after a resist
+            // it tries again. Not the monster a "keep asleep <t>" names. The player is told once: bots.lua reads GAMBIT_NOSLEEP
+            // (the monster's targid x 2, and 1 for light). Alliances switched off: the release's way
+            if (al::SwitchedOn() && !byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())
             {
                 if (auto* PSleep = RuleSpellSample(gambit.actions.front()); PSleep != nullptr)
                 {
-                    const char*  var = al::NoSleepVar(SleepKindOf(PSleep));
-                    const uint32 now = nowSeconds();
-                    std::erase_if(potentialTargets, [&](const CBattleEntity* PFoe)
+                    const auto kind = SleepKindOf(PSleep);
+                    std::erase_if(potentialTargets, [kind, this](CBattleEntity* PFoe)
                                   {
-                                      return PFoe != nullptr && al::NoSleepNow(PFoe->GetLocalVar(var), now);
+                                      if (PFoe == nullptr || !SleepNeverLands(PFoe, kind))
+                                      {
+                                          return false;
+                                      }
+
+                                      POwner->SetLocalVar("GAMBIT_NOSLEEP", PFoe->targid * 2U + (kind == al::SleepKind::Dark ? 0U : 1U));
+                                      return true;
                                   });
                 }
             }
@@ -2756,6 +2794,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
         }
 
+        // (2026-12-17) its spell does not reach from the Range the player chose: it steps in for it, and the rules after this one wait, as
+        // after a cast
+        if (!executedAnyAction && m_Host->WalkingToCast())
+        {
+            gambit.Note(note::Reason::Walking, tick);
+            co_return;
+        }
+
         // (alliances) an "in turn" rule acted: the other members leave this event to the owner for a moment
         if (executedAnyAction && gambit.in_turn)
         {
@@ -2789,7 +2835,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             const auto now = static_cast<int64_t>(nowSeconds());
             target->SetLocalVar(at::VarBy, POwner->id);
             target->SetLocalVar(at::VarUntil, static_cast<uint32>(now + at::ReserveSeconds));
-            m_AddTries[target->id] = at::RecordTry(m_AddTries[target->id], now);
+            if (!UsesPlans(POwner))
+            {
+                m_AddTries[target->id] = at::RecordTry(m_AddTries[target->id], now);
+            }
+
             // (alliances, 2026-12-14) a sleep row on an add: the mark sleep safety reads, and "cannot sleep the X" once
             if (ally.party != 0 || ally.sleep != 0)
             {
@@ -3721,6 +3771,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::HATE_LT:
             case G_CONDITION::HATE_GTE:
             case G_CONDITION::HATE_LT_TANK:
+            case G_CONDITION::MAIN_TANK_NOT_ON:
             case G_CONDITION::ENEMY_NAMED:
             case G_CONDITION::NOT_ENEMY_NAMED:
             case G_CONDITION::ENEMY_MOVE:
@@ -3739,7 +3790,16 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                     continue;
                 }
 
-                if (predicate.condition == G_CONDITION::HATE_LT || predicate.condition == G_CONDITION::HATE_GTE)
+                if (predicate.condition == G_CONDITION::MAIN_TANK_NOT_ON)
+                {
+                    const auto tanks = ActingMainTanks();
+                    const bool mine  = std::ranges::find(tanks, static_cast<const CBattleEntity*>(POwner)) != tanks.end();
+                    predicateResults.push_back(mine || std::ranges::none_of(tanks, [PEnemy](const CBattleEntity* PTank)
+                                                                            {
+                                                                                return PTank->GetBattleTarget() == PEnemy;
+                                                                            }));
+                }
+                else if (predicate.condition == G_CONDITION::HATE_LT || predicate.condition == G_CONDITION::HATE_GTE)
                 {
                     int64 mine    = 0;
                     int64 highest = 0;
@@ -5376,7 +5436,8 @@ auto CGambitsContainer::PartyHasTank() -> bool
             const auto role    = squadRole(PMember); // XI: Forever Offline (job expansion): an explicit squad party role decides
 
             // (2026-12-01) a role set for the member decides (Tank among them); by job: PLD, RUN and, as before, NIN
-            const bool byJob = role == 0 || role == squad::partyrole::MultiBase;
+            // (2026-12-17) with plans the Tank role alone, as the target Tank: a Ninja counts once it is ticked
+            const bool byJob = (role == 0 || role == squad::partyrole::MultiBase) && !UsesPlans(POwner);
             if (InRole(PMember, squad::partyrole::Tank) || (byJob && jobType == xi::Job::NIN))
             {
                 hasTank = true;
@@ -5499,7 +5560,7 @@ auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> b
     camp.z            = decode(POwner->GetLocalVar("SQUAD_CAMP_Z"));
     // (2026-12-12, Discord blitz) a character the engine runs: the player's Fight radius (bots.lua, every think). A Trust: 20.
     const uint32 own   = POwner->GetLocalVar("SQUAD_CAMP_FIGHT");
-    const float  reach = (own >= 5 && own <= 20) ? static_cast<float>(own) : 20.0f;
+    const float  reach = (own >= 5 && own <= 60) ? static_cast<float>(own) : 20.0f; // (2026-12-17: 60, the Engage distance of a plan)
     return distance(camp, PEntity->loc.p, true) <= reach + PEntity->modelHitboxSize;
 }
 
@@ -6388,6 +6449,18 @@ auto CGambitsContainer::ScopeMembers(const Gambit_t& gambit, const AllyState& al
     return out;
 }
 
+// "support ptN" and a rule left at its own party: is this member of the party it supports (ScopeMembers puts both parties in)?
+auto CGambitsContainer::ServedFirst(const Gambit_t& gambit, const AllyState& ally, const CBattleEntity* PMember) const -> bool
+{
+    if (ally.support < 1 || ally.support > 3 || !gambit.scope_wide || squad::alliance::ScopeOf(gambit.scope) != squad::alliance::Scope::Own)
+    {
+        return false;
+    }
+
+    const auto* PHolder = PMember->PMaster != nullptr ? PMember->PMaster : PMember; // (a trust stands in its player's party)
+    return PHolder->PParty != nullptr && PartyNumber(PHolder->PParty) == ally.support;
+}
+
 // The monsters fighting the owner's side near a point. Outside an alliance: those fighting its player's party, as before
 // (CTrustController::PartyFoes). In an alliance: those fighting any of its parties, each seen by one of its own members.
 auto CGambitsContainer::Foes(const position_t& anchor, const float radius) const -> std::vector<CBattleEntity*>
@@ -6996,7 +7069,7 @@ auto CGambitsContainer::TurnReady(const squad::alliance::Turn turn, const CBattl
                                    {
                                        return gambit.in_turn && !gambit.actions.empty() && RuleTurn(gambit) == turn &&
                                               al::InPlay(gambit.tactics_in, gambit.tactics_not, ally.tactics) &&
-                                              !al::Held(gambit.category, ally.gates, gambit.free_two_hour) && RowCanTake(gambit, PEvent, ally);
+                                              !al::Held(gambit.category, ally.gates, gambit.free_two_hour, gambit.damage_two_hour) && RowCanTake(gambit, PEvent, ally);
                                    });
     }
 
@@ -7019,7 +7092,7 @@ auto CGambitsContainer::TurnReady(const squad::alliance::Turn turn, const CBattl
     for (const auto& gambit : gambits)
     {
         if (!gambit.in_turn || gambit.actions.empty() || RuleTurn(gambit) != turn || !al::InPlay(gambit.tactics_in, gambit.tactics_not, ally.tactics) ||
-            al::Held(gambit.category, ally.gates, gambit.free_two_hour) || now < gambit.last_used + std::chrono::seconds(gambit.retry_delay))
+            al::Held(gambit.category, ally.gates, gambit.free_two_hour, gambit.damage_two_hour) || now < gambit.last_used + std::chrono::seconds(gambit.retry_delay))
         {
             continue;
         }

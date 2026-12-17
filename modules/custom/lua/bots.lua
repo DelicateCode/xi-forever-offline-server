@@ -1206,25 +1206,6 @@ xi.bots.planned = function(bot, leader)
     return calls ~= nil and leader ~= nil and type(calls.plansFor) == 'function' and calls.plansFor(bot, leader) == true
 end
 
--- the monster you are on while you order them to attack this one (its targid; 0: none, or this one). Kept with the order, each
--- its own (st.orderOn; ORDER_WHILE_ON on you for !squad attack): "attack the add" while you fight the boss stands until you turn
--- to a third, whatever you order another party after it
-xi.bots.orderedWhileOn = function(leader, mob)
-    local on = leader:isEngaged() and leader:getTarget() or nil
-    return on ~= nil and on:getID() ~= mob:getID() and on:getTargID() or 0
-end
-
--- you engaged another monster than the one you ordered them to attack. before: what you were on when you gave the order
--- (xi.bots.orderedWhileOn). -> that, and before as it counts from now on (0 once you have left that monster)
-xi.bots.engagedElsewhere = function(leader, mob, before)
-    local on = leader:isEngaged() and leader:getTarget() or nil
-    if on == nil or on:getTargID() ~= before then
-        before = 0
-    end
-
-    return on ~= nil and on:getID() ~= mob:getID() and before == 0, before
-end
-
 -- (2026-12-17, the owner: "stop" held for a second, then Join fights or the camp sent them back) Stop, with plans: the members it
 -- reached take no monster by themselves, not yours, not one that attacks them, not the camp's, until you give them an attack
 -- order, or you put your weapon away and engage again (free: you have it away since). An attack, a pull you order, the camp's
@@ -1252,8 +1233,6 @@ end
 xi.bots.stopMember = function(player, member, st)
     if xi.bots.planned(member, player) then
         st.stopped = { zone = member:getZoneID(), free = not player:isEngaged() }
-        -- (2026-12-17, review) a !squad attack before it is over for this member, also when the stop itself is taken back
-        st.leftOrder, st.backFoe = player:getLocalVar('SQUAD_ATTACK_TARGET'), nil
         member:setLocalVar('SQUAD_FIGHT_ON_HOLD', 0) -- (no 30 seconds: the stop itself holds)
         return true
     end
@@ -1272,14 +1251,19 @@ xi.bots.endStop = function(player)
     end
 end
 
--- a new !squad attack is for every member again, whatever it was told before
+-- a new !squad attack is for every member again, whatever it was told before. (2026-12-17, review) With plans it is the order "attack"
+-- in party chat gives (st.order): the same end, the same line in In force. SQUAD_ATTACK_TARGET on you is for Classic mates alone then
 xi.bots.newSquadAttack = function(player, mob)
     xi.bots.endStop(player)
     local ally = xi.alliance
     for _, member in ipairs(ally ~= nil and type(ally.all) == 'function' and ally.all(player) or {}) do
         local st = xi.bots.state(member:getID())
         if st ~= nil then
-            st.leftOrder, st.backFoe, st.lift = nil, nil, mob ~= nil and mob:getID() or nil
+            st.lift = mob ~= nil and mob:getID() or nil
+            if mob ~= nil and xi.bots.planned(member, player) then
+                st.order = mob:getID()
+                member:setLocalVar('SQUAD_ORDER_TARGET', mob:getTargID())
+            end
         end
     end
 
@@ -1297,24 +1281,18 @@ end
 -- defends the party (xi.bots.defends). The Squads panel shows it in force ("attack <t>", ended by "stop"). While it stands the member carries
 -- SQUAD_ORDER_TARGET, so a kill order leaves its spells on the ordered monster (gambits_container.cpp KillTarget); after
 -- it the kill order counts again.
--- (2026-12-17, "plain meaning") With plans the end of an attack has one rule, the same with Defend the party on or off: the
--- monster is dead, "stop", "follow", "stay", a new attack, or you engage another monster (xi.bots.engagedElsewhere).
+-- (2026-12-17, the owner) With plans it stands until the monster is dead or out of reach, also when you turn to another one: only
+-- "stop", "follow", "stay", a new attack, a reset or its x in In force end it. After it they go by their rows again.
 xi.bots.memberOrder = function(bot, st, leader)
     if st.order == nil then
         return nil
     end
 
     local mob = GetMobByID(st.order)
-    local elsewhere = false
-    if mob ~= nil and xi.bots.planned(bot, leader) then
-        elsewhere, st.orderOn = xi.bots.engagedElsewhere(leader, mob, st.orderOn or 0)
-    end
-
     if
         mob == nil or not mob:isAlive() or
         mob:getZoneID() ~= bot:getZoneID() or
         leader:getZoneID() ~= bot:getZoneID() or
-        elsewhere or
         (not xi.bots.planned(bot, leader) and leader:isEngaged() and leader:getTarget() ~= nil and leader:getTarget():getID() ~= mob:getID() and
             xi.bots.defends(bot, leader))
     then
@@ -1341,6 +1319,97 @@ xi.bots.memberOrder = function(bot, st, leader)
 end
 
 
+-- (2026-12-17, the owner) when a member of a player with plans fights by itself: the row "Join fights" (alliance_calls.lua CALL.join).
+-- 'defend' with you, or if the party is attacked; 'me' with you only; 'order' never by itself
+xi.bots.joins = function(bot, leader)
+    local calls = xi.alliance.calls
+    if calls.planValue(bot, leader, 'assist') == 'off' then
+        return 'order'
+    end
+
+    return calls.planValue(bot, leader, 'defend') == 'off' and 'me' or 'defend'
+end
+
+-- the furthest it goes to fight (the row "Engage distance"), in yalms, and from where: its mark, the camp, else you; when you have
+-- fallen, from where it stands itself (you may lie far from where they were still fighting)
+xi.bots.engageDistance = function(bot, leader)
+    local calls = xi.alliance.calls
+    return calls.planValue(bot, leader, 'engagedist') or calls.ENGAGE.default
+end
+
+xi.bots.placeOf = function(bot, leader, camp)
+    return camp or (leader:isAlive() and leader or bot):getPos()
+end
+
+-- what it fights by itself, at a mark, at the camp and with you alike. -> the monster or nil, and whether it is the one you fight
+--  * 'me': the one you engaged, while you do. What attacks them is ignored, so you can run past a train. When you have fallen
+--    (you cannot engage then) they fight what is on the party;
+--  * 'defend': that, and any monster that attacks the party, whether you fight or not;
+--  * the one it fights already first: one it took within its distance is fought until it is dead (or beyond ORDER_LEASH);
+--  * a monster counts when it stands within the distance, or attacks a member who does. One being pulled counts once it is at
+--    the camp (CAMP_PULL_NEAR), so nobody runs out to it
+xi.bots.planTarget = function(bot, leader, camp)
+    local joins = xi.bots.joins(bot, leader)
+    if joins == 'order' then
+        return nil, false
+    end
+
+    local place, far = xi.bots.placeOf(bot, leader, camp), xi.bots.engageDistance(bot, leader)
+    local yours = leader:isAlive() and leader:isEngaged() and leader:getTarget() or nil
+    local pulled = camp ~= nil and camp.state == 'pulling' and camp.targetEnt or nil
+    local function fits(mob, reach)
+        return mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB and nearCamp(place, mob, reach) and
+            not (pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(camp, mob, CAMP_PULL_NEAR))
+    end
+
+    local isYours = function(mob)
+        return yours ~= nil and yours:getID() == mob:getID()
+    end
+
+    local now = bot:isEngaged() and bot:getTarget() or nil
+    local defends = joins == 'defend' or not leader:isAlive()
+    if fits(now, xi.bots.ORDER_LEASH) and (isYours(now) or (defends and now:getTarget() ~= nil)) then
+        return now, isYours(now)
+    end
+
+    if fits(yours, far) then
+        return yours, true
+    elseif not defends then
+        return nil, false
+    end
+
+    -- the monster the puller brought first (SQUAD_CAMP_FOCUS on you, squad.lua SQUAD_CAMPX.home)
+    local focus = camp ~= nil and leader:getLocalVar('SQUAD_CAMP_FOCUS') or 0
+    local brought = focus ~= 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + focus) or nil
+    if brought ~= nil and brought:getTarget() ~= nil and fits(brought, far) then
+        return brought, false
+    end
+
+    local foes = rawget(_G, 'SquadPartyFoes')
+    local okF, n, _, targid = false, 0, nil, 0
+    if type(foes) == 'function' then
+        okF, n, _, targid = pcall(foes, leader, place.x, place.y or leader:getPos().y, place.z, far)
+    end
+
+    local nearest = okF and n > 0 and targid > 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targid) or nil
+    if fits(nearest, far) then
+        return nearest, false
+    end
+
+    -- one that stands further off and attacks a member within the distance (it shoots or casts)
+    for _, member in pairs(leader:getAlliance() or {}) do
+        local here = member:isAlive() and member:getZoneID() == bot:getZoneID() and nearCamp(place, member, far)
+        for _, mob in pairs(here and member:getNotorietyList() or {}) do
+            local on = mob:getTarget()
+            if on ~= nil and on:getID() == member:getID() and fits(mob, xi.bots.ORDER_LEASH) then
+                return mob, isYours(mob)
+            end
+        end
+    end
+
+    return nil, false
+end
+
 -- whether a member fights the monster it would fight this turn: always, unless it was told to stay; then only the monster
 -- its attack order names (the owner, 2026-12-14: "pt1 stay", "pt1 attack": they began and stopped at once). The order is
 -- set only with alliances switched on, so in the release a member that stays never fights, as before.
@@ -1366,7 +1435,8 @@ xi.bots.killFirst = function(bot, leader, camp)
         mob:getZoneID() ~= bot:getZoneID() or
         mob:getTarget() == nil or
         leader:checkDistance(mob) > xi.bots.ORDER_LEASH or
-        (camp and not nearCamp(camp, mob, camp.fight or CAMP_FIGHT))
+        (camp and not xi.bots.planned(bot, leader) and not nearCamp(camp, mob, camp.fight or CAMP_FIGHT)) or
+        (xi.bots.planned(bot, leader) and not nearCamp(xi.bots.placeOf(bot, leader, camp), mob, xi.bots.engageDistance(bot, leader)))
     then
         return nil
     end
@@ -1483,73 +1553,18 @@ end
 
 -- (alliances, 2026-12-14) Auto-assist on at a mark: the nearest monster you or a member of your party or alliance fights, within
 -- the leash (xi.bots.ORDER_LEASH, 60 yalms, the reach of an attack order) of the mark; nil when there is none
--- (2026-12-17) at a mark too: not your own monster before your first hit (skip, xi.bots.awaitsHit)
-xi.bots.allyFight = function(leader, place, skip)
+xi.bots.allyFight = function(leader, place)
     local okA, members = pcall(function()
         return leader:getAlliance() or leader:getParty() or {}
     end)
 
     local best, bestD = nil, nil
     for _, member in pairs(okA and members or {}) do
-        local mob = not (skip and member:getID() == leader:getID()) and member:isEngaged() and member:getTarget() or nil
+        local mob = member:isEngaged() and member:getTarget() or nil
         if mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB then
             local p = mob:getPos()
             local d = math.sqrt((p.x - place.x) ^ 2 + (p.z - place.z) ^ 2)
             if d <= xi.bots.ORDER_LEASH and (bestD == nil or d < bestD) then
-                best, bestD = mob, d
-            end
-        end
-    end
-
-    return best
-end
-
--- (2026-12-17, plans) Join fights "after my first hit": you are on a monster you have not touched yet. At a camp or a mark too
-xi.bots.awaitsHit = function(bot, leader)
-    local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
-    local mob = leader:isEngaged() and leader:getTarget() or nil
-    if
-        mob == nil or
-        calls == nil or
-        type(calls.planValue) ~= 'function' or
-        calls.planValue(bot, leader, 'engage') ~= 2
-    then
-        return false
-    end
-
-    local okE, acted = pcall(function()
-        return mob:getCE(leader) + mob:getVE(leader) > 0
-    end)
-
-    return okE and not acted
-end
-
--- (2026-12-17, plans) Join fights "only on my order": the monster you fight yourself is no reason to defend the party, only what
--- attacks one of the members is. SquadPartyFoes names the nearest; when that is yours alone, the nearest other monster that
--- fights the party within the radius (the engine's lists of who has enmity on whom), or nil
-xi.bots.foeOnMembers = function(leader, pos, radius, nearest)
-    local yours = leader:isEngaged() and leader:getTarget() or nil
-    if yours == nil or nearest == nil or yours:getID() ~= nearest:getID() then
-        return nearest
-    end
-
-    local on = yours:getTarget()
-    if on ~= nil and on:getID() ~= leader:getID() then
-        return nearest -- (it turned on a member)
-    end
-
-    local best, bestD = nil, radius * radius
-    for _, member in pairs(leader:getAlliance() or {}) do
-        for _, mob in pairs(member:getZoneID() == leader:getZoneID() and member:getNotorietyList() or {}) do
-            local p = mob:getPos()
-            local d = (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2
-            if
-                mob:getObjType() == xi.objType.MOB and
-                mob:isAlive() and
-                mob:getID() ~= yours:getID() and
-                math.abs(p.y - pos.y) <= 14 and -- (another floor is another fight: squad_threat.h MaxHeightGap)
-                d <= bestD
-            then
                 best, bestD = mob, d
             end
         end
@@ -1582,36 +1597,7 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
 
     local ok, n, _, targ = pcall(f, leader, pos.x, pos.y, pos.z, radius)
     if not ok or type(n) ~= 'number' or n == 0 then
-        local st = back and xi.bots.state(bot:getID()) or nil
-        if st ~= nil then
-            st.backFoe = nil -- (nothing on the party in reach any more)
-        end
-
         return nil
-    end
-
-    -- (2026-12-17, plans) back: it joins only on your order, so your own target does not count
-    -- (review: they started and stopped as its hate moved between you and a member) One that attacked a member stays one this
-    -- member fights (st.backFoe) until it is dead, fights nobody or is out of the radius, or Stop, Follow or another order
-    if back and xi.bots.planned(bot, leader) then
-        local st = xi.bots.state(bot:getID()) or {}
-        local kept = st.backFoe ~= nil and GetMobByID(st.backFoe) or nil
-        if kept ~= nil and kept:isAlive() and kept:getZoneID() == bot:getZoneID() and kept:getTarget() ~= nil then
-            local p = kept:getPos()
-            if (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 <= radius * radius then
-                return kept
-            end
-        end
-
-        st.backFoe = nil
-        local near = type(targ) == 'number' and targ > 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ) or nil
-        local foe = xi.bots.foeOnMembers(leader, pos, radius, near)
-        if foe == nil then
-            return nil
-        end
-
-        st.backFoe = foe:getID()
-        return foe
     end
 
     if
@@ -1701,6 +1687,70 @@ xi.bots.raiseWalk = function(bot, st)
     return true
 end
 
+-- (2026-12-17, review) at the start of each turn: no step-in, until the turn comes to castWalk below. A turn that something else owns
+-- (a weakened member that rests, a kite, a pull, a battlefield it waits outside of) never walks it in, and its engine, told that
+-- it may step in, waited for that walk and cured nobody in reach. And one that left your party is not marked any more
+xi.bots.freshMarks = function(bot, leader)
+    if bot:getLocalVar('GAMBIT_CAST_STEPS') ~= 0 then
+        bot:setLocalVar('GAMBIT_CAST_STEPS', 0)
+    end
+
+    if bot:getLocalVar('SQUAD_REST_RULES') ~= 0 and not xi.bots.planned(bot, leader) then
+        bot:setLocalVar('SQUAD_REST_RULES', 0)
+    end
+end
+
+-- (2026-12-17, the owner) with plans a Range the player chose stands, and for a spell that does not reach from there the member steps
+-- in: its engine says where to (gambit_char_controller.cpp WalkToCast: GAMBIT_CAST_TO / _AT every pass, _NEAR = how close, in
+-- tenths of a yalm), casts, and it goes back to its Range as after any step (xi.bots.casterTurn). castSteps marks it for the
+-- engine; castWalk: true = this turn was the walk
+xi.bots.castSteps = function(bot, leader)
+    local chosen = partyPlay ~= nil and type(partyPlay.standOff) == 'function' and xi.bots.planned(bot, leader) and partyPlay.standOff(bot) ~= nil
+    if (bot:getLocalVar('GAMBIT_CAST_STEPS') ~= 0) ~= chosen then
+        bot:setLocalVar('GAMBIT_CAST_STEPS', chosen and 1 or 0)
+    end
+
+    return chosen
+end
+
+xi.bots.castWalk = function(bot, st, leader)
+    if (st.requestUntil or 0) > os.time() then
+        return false -- (what you asked for comes first)
+    end
+
+    local to = bot:getLocalVar('GAMBIT_CAST_TO')
+    if not xi.bots.castSteps(bot, leader) or to == 0 or os.time() - bot:getLocalVar('GAMBIT_CAST_AT') > 4 then
+        return false
+    end
+
+    local whom = GetPlayerByID(to) or GetMobByID(to)
+    if whom == nil or not whom:isAlive() or whom:getZoneID() ~= bot:getZoneID() then
+        bot:setLocalVar('GAMBIT_CAST_TO', 0)
+        return false
+    end
+
+    local id, near = bot:getID(), bot:getLocalVar('GAMBIT_CAST_NEAR') / 10
+    if xi.bots.isCasting(bot) then
+        return true
+    end
+
+    if bot:checkDistance(whom) <= near then
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        return true
+    end
+
+    if st.resting or bot:getAnimation() == xi.animation.HEALING then
+        st.resting = nil
+        BotHeal(id, false)
+    end
+
+    BotFollow(id, whom, math.max(1, near - 0.5))
+    return true
+end
+
 -- (2026-12-06, the user: "are bots dying a lot, and why?") one line per bot death, to count causes: level, job, zone, the
 -- monster and its level, alone / bot party / with a player, party size, whether the gambit engine ran it, the party's HP
 xi.bots.deathLine = function(bot, st)
@@ -1755,6 +1805,30 @@ xi.bots.rideAlong = function(bot, leader)
     end
 end
 
+-- (2026-12-17, the owner) how long a fallen member of a player with plans waits for a Raise before it goes to its Home Point, in
+-- seconds: the minutes of "Wait for Raise" (the row of the Defaults, a tactic, an order). The 30 seconds when nobody near
+-- can raise are gone there: someone may come. nil without plans
+xi.bots.raiseWait = function(bot, leader)
+    if not xi.bots.planned(bot, leader) then
+        return nil
+    end
+
+    local calls = xi.alliance.calls
+    return (calls.planValue(bot, leader, 'raisewait') or calls.RAISE_WAIT.default) * 60
+end
+
+-- (2026-12-17, review) with plans nobody goes to its Home Point while a Raise is offered to it or being cast on it: it came a second too
+-- late (SquadRaiseComing: modules/custom/cpp/squad.cpp, an older map server has none)
+xi.bots.raiseNear = function(bot, leader, offered)
+    if not xi.bots.planned(bot, leader) then
+        return false
+    end
+
+    local coming = rawget(_G, 'SquadRaiseComing')
+    local okC, cast = pcall(coming or function() return false end, bot)
+    return offered == true or (okC and cast == true)
+end
+
 -- a member of the player's party (a character or a squad mate) by id, looked up now; nil when gone
 xi.bots.partyMember = function(playerId, memberId)
     local player = GetPlayerByID(playerId)
@@ -1781,11 +1855,6 @@ end
 
 local function campTarget(leader, c, st, bot)
     local reach = c.fight or CAMP_FIGHT -- (2026-12-12, Discord blitz) your Fight radius, as the mates
-    -- (2026-12-17, plans) Join fights "after my first hit" and Defend the party "off" count at a camp and a mark as well. When you
-    -- have fallen they fight what is on the party whatever Defend says, as away from a camp
-    local planned = bot ~= nil and xi.bots.planned(bot, leader)
-    local awaits = planned and xi.bots.awaitsHit(bot, leader)
-    local defends = not planned or not leader:isAlive() or xi.bots.fightsBack(bot, leader)
     -- (2026-12-12) the monster being pulled is nobody's yet until it is at camp (10 yalms: SQUAD_DRAG.near), as campTick holds
     -- the mates: they ran out to it, and it stopped there
     local pulled = c.state == 'pulling' and c.targetEnt or nil
@@ -1829,11 +1898,6 @@ local function campTarget(leader, c, st, bot)
             return false
         end
 
-        -- (2026-12-17, plans) the pulled monster that stopped short of the camp (xi.squad.campInfo c.short), it alone, out to 20 yalms
-        if c.short ~= nil and c.short == mob:getID() and nearCamp(c, mob, CAMP_FIGHT) then
-            return true
-        end
-
         return nearCamp(c, mob, reach) or (nearCamp(c, mob, reach * CAMP_LEASH) and onParty(mob))
     end
 
@@ -1854,7 +1918,7 @@ local function campTarget(leader, c, st, bot)
     end
 
     for _, m in pairs(leader:getPartyWithTrusts() or {}) do
-        if m:isEngaged() and not (awaits and m:getID() == leader:getID()) then
+        if m:isEngaged() then
             local t = m:getTarget()
             if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
                 return t
@@ -1876,7 +1940,7 @@ local function campTarget(leader, c, st, bot)
     -- (2026-11-30, Discord SprinklesAK "camp ignores monsters attacking the party") a monster on someone in the party
     -- near camp counts too, also before anyone has engaged it (the squad camp's rule: SquadPartyFoes, squad_threat.h)
     local f = rawget(_G, 'SquadPartyFoes')
-    if type(f) == 'function' and defends then
+    if type(f) == 'function' then
         -- (2026-12-16) then out to the leash, for one on a member who left the Fight radius (ours() decides)
         for _, radius in ipairs({ reach, reach * CAMP_LEASH }) do
             local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, radius)
@@ -2459,6 +2523,7 @@ think = function(bot, token)
         end
     end
     local leader = realLeader(bot)
+    xi.bots.freshMarks(bot, leader)
     -- (2026-11-30, Discord SprinklesAK B15 / B18) while you change areas your character is not in the party for a moment,
     -- so the bot found no player: it dropped the Rule Set, role and range you gave it, and ran a tick of its own life
     -- (it started its subjob quest, then dropped it when you came back). A bot still in a party whose player it saw
@@ -2667,26 +2732,29 @@ think = function(bot, token)
             st.raiseSeen = nil
         end
 
-        local wait = leader and (partyCanRaise(bot) and DEAD_WITH_YOU or DEAD_NO_RAISE) or (st.deadWait or math.random(DEAD_ALONE[1], DEAD_ALONE[2]))
+        local wait = leader and (xi.bots.raiseWait(bot, leader) or (partyCanRaise(bot) and DEAD_WITH_YOU or DEAD_NO_RAISE)) or (st.deadWait or math.random(DEAD_ALONE[1], DEAD_ALONE[2]))
         -- (alliances, 2026-12-13, design 4.6) in an alliance, a battlefield or an instance it never goes home by itself: it
         -- could not come back. It waits for a Raise, for "release yes" (st.releaseNow) or for the end of the alliance.
-        if
-            xi.alliance and
-            type(xi.alliance.form) == 'table' and
-            xi.alliance.form.staysDown(bot, leader)
-        then
-            wait = math.huge
+        local since = st.deadAt
+        if xi.alliance and type(xi.alliance.form) == 'table' then
+            local stays = xi.alliance.form.staysDown(bot, leader)
+            wait = stays and math.huge or wait
+            since = xi.alliance.form.waitSince(bot, st, leader, stays, os.time())
         end
 
         if holding then
             wait = math.huge -- (round 7) it holds its Reraise: only the call or the player's release ends that
         end
 
+        if xi.bots.raiseNear(bot, leader, okR and offered) then
+            wait = math.huge
+        end
+
         if st.releaseNow then
             wait, st.releaseNow = 0, nil -- (you said "release" in party chat)
         end
         st.deadWait = wait
-        if os.time() - st.deadAt >= wait and BotHomepoint then
+        if os.time() - since >= wait and BotHomepoint then
             st.deadAt, st.deadWait = nil, nil
             -- (2026-11-30, Discord SprinklesAK "dead bots come back at full HP after 30 s") with a leader it waits at its Home
             -- Point for the squad call timer (as a squad mate does) before it comes back to you
@@ -2836,7 +2904,7 @@ think = function(bot, token)
         end
 
         -- (2026-12-12) and your Fight radius, for its rules on adds (InCampOrRoaming; 0 = the usual 20 yalms)
-        bot:setLocalVar('SQUAD_CAMP_FIGHT', camp and math.floor(camp.fight or 0) or 0)
+        bot:setLocalVar('SQUAD_CAMP_FIGHT', camp and math.floor(xi.bots.planned(bot, leader) and xi.bots.engageDistance(bot, leader) or camp.fight or 0) or 0)
 
         -- (2026-12-06, parity audit gap 9) Actions OFF for this bot (every switch off: SQUAD_IDLE, squad_actions.lua): it stops
         -- following, engaging and keeping its range, as a mate does; it lets go of a fight you are not in
@@ -2856,8 +2924,18 @@ think = function(bot, token)
         end
     end
 
-    -- (2026-12-13) a fallen party member its Raise rule wants to reach
-    if leader and leader:getZoneID() == bot:getZoneID() and bot:getGambitsEnabled() and xi.bots.raiseWalk(bot, st) then
+    -- (2026-12-17, review) an add its sleep rule leaves because it never lands there: you are told once (gambits_member.lua M.tellNoSleep)
+    if bot:getLocalVar('GAMBIT_NOSLEEP') ~= 0 and xi.alliance and type(xi.alliance.tellNoSleep) == 'function' then
+        xi.alliance.tellNoSleep(bot)
+    end
+
+    -- (2026-12-13) a fallen party member its Raise rule wants to reach; (2026-12-17) a cast it steps in for
+    if
+        leader and
+        leader:getZoneID() == bot:getZoneID() and
+        bot:getGambitsEnabled() and
+        (xi.bots.raiseWalk(bot, st) or xi.bots.castWalk(bot, st, leader))
+    then
         schedule(bot, token)
         return
     end
@@ -2874,25 +2952,14 @@ think = function(bot, token)
         -- until its monster is dead or you say !squad stop, also while you fight something else yourself: picking a target
         -- and engaging it is not an order to the squad. Then your own target again. At a camp, within the camp's reach.
         local target = xi.bots.orderedTarget(leader)
-        -- (2026-12-17, plans) not for one you told to stop. And your order has the last word: it goes beyond the camp's Fight radius
-        -- (they come back to the camp after it), and it ends when you engage another monster, as "attack" in party chat does.
-        -- SQUAD_ATTACK_BY_CAMP: no order of yours but the monster the puller brought (squad.lua SQUAD_CAMPX.home)
+        -- (2026-12-17) with plans your order is the member's own (st.order, below: xi.bots.newSquadAttack), and it goes beyond the camp and
+        -- the Engage distance. What stands here then is for Classic mates, or the monster the puller brought (squad.lua
+        -- SQUAD_CAMPX.home), and Join fights decides about that one (xi.bots.planTarget)
         local planned = xi.bots.planned(bot, leader)
         local stopped = xi.bots.stopped(bot, st, leader)
-        local byYou = planned and leader:getLocalVar('SQUAD_ATTACK_BY_CAMP') == 0
-        local elsewhere = false
-        if target and byYou then
-            local before
-            elsewhere, before = xi.bots.engagedElsewhere(leader, target, leader:getLocalVar('ORDER_WHILE_ON'))
-            leader:setLocalVar('ORDER_WHILE_ON', before)
-        end
-
-        if stopped or (target and planned and target:getTargID() == st.leftOrder) then
-            target = nil -- (st.leftOrder: it was told to stop after that order)
-        elseif elsewhere then
-            leader:setLocalVar('SQUAD_ATTACK_TARGET', 0)
+        if planned then
             target = nil
-        elseif target and camp and not byYou and not nearCamp(camp, target, camp.fight or CAMP_FIGHT) then
+        elseif target and camp and not nearCamp(camp, target, camp.fight or CAMP_FIGHT) then
             target = nil
         end
 
@@ -2921,9 +2988,13 @@ think = function(bot, token)
         -- (2026-12-14, the owner: "a party watching a fight 15 yalms away with Auto-assist on looks broken") at a mark,
         -- Auto-assist on: what comes into its reach there, else a fight of yours or of the alliance's within the leash of its
         -- mark (xi.bots.allyFight); it goes, and comes back to its mark after it
-        if target == nil and camp and assist then
-            target = campTarget(leader, camp, st, bot) or
-                (st.markCamp ~= nil and xi.bots.allyFight(leader, camp, planned and xi.bots.awaitsHit(bot, leader)) or nil)
+        if target == nil and planned then
+            -- (2026-12-17, the owner) one row says when they fight, one how far they go (Join fights, Engage distance)
+            if not stopped then
+                target, yours = xi.bots.planTarget(bot, leader, camp)
+            end
+        elseif target == nil and camp and assist then
+            target = campTarget(leader, camp, st, bot) or (st.markCamp ~= nil and xi.bots.allyFight(leader, camp) or nil)
         elseif target == nil and camp then
             target = bot:getGambitsEnabled() and xi.bots.fightOnTarget(bot, leader, camp, true) or nil
         elseif target == nil then
@@ -2957,7 +3028,7 @@ think = function(bot, token)
         end
 
         -- (alliances, 2026-12-14) Assist off: the kill order is an order, so it starts that fight too
-        if target == nil and not assist then
+        if target == nil and not assist and not planned then -- (2026-12-17: with plans only an attack order starts one)
             target = xi.bots.killFirst(bot, leader, camp)
         end
 
@@ -2970,11 +3041,6 @@ think = function(bot, token)
             elseif not yours then
                 target = xi.bots.awakeFoe(bot, leader, target)
             end
-        end
-
-        -- (2026-12-17, plans) told to stop: none of the above is an order, so it stays out
-        if stopped and own == nil then
-            target = nil
         end
 
         -- (alliances, 2026-12-15, play test: tanks kept their Provoke on a kited monster) a monster another member kites is left
@@ -6006,7 +6072,7 @@ end
 -- not come here
 xi.bots.stayOrFollow = function(member, st, word)
     st.mode = word
-    st.order, st.backFoe = nil, nil
+    st.order = nil
     member:setLocalVar('SQUAD_ORDER_TARGET', 0)
 end
 
@@ -6229,7 +6295,7 @@ xi.bots.partyOrder = function(player, text)
         end
 
         local okH, said, problem = pcall(marks.holdHere, player, list, nil)
-        local line = okH and (said or problem) or 'cannot hold here now'
+        local line = okH and (said or problem) or 'cannot take a position here now'
         list[1]:timer(math.random(500, 1500), function(b)
             answer(b, 4, line)
         end)
@@ -6240,7 +6306,7 @@ xi.bots.partyOrder = function(player, text)
     -- (2026-12-15, the owner: "on it" only when it is on it) an attack order that cannot be carried out is not given: one member
     -- says why, nobody moves
     local attackLine = 'on it'
-    -- (2026-12-17, review) "stop" for everyone ends a !squad attack too (for some: each of them leaves it, xi.bots.stopMember)
+    -- (2026-12-17, review) "stop" for everyone ends a !squad attack too (Classic mates read it)
     if
         word == 'stop' and
         read.asked == nil and
@@ -6330,7 +6396,7 @@ xi.bots.partyOrder = function(player, text)
                     if xi.v2.party.alliancesOn() then
                         st.order = t:getID()
                         member:setLocalVar('SQUAD_ORDER_TARGET', t:getTargID())
-                        st.orderOn, st.backFoe, st.lift = xi.bots.orderedWhileOn(player, t), nil, t:getID()
+                        st.lift = t:getID()
                     end
 
                     BotAttack(id, t)
@@ -6406,8 +6472,12 @@ xi.bots.squadOrder = function(player, word, mob)
             local st = state[id] or {}
             state[id] = st
             if word == 'attack' and mob ~= nil then
-                st.attacking, st.order = mob:getID(), nil -- (your !squad attack replaces a party chat order)
-                member:setLocalVar('SQUAD_ORDER_TARGET', 0)
+                st.attacking = mob:getID()
+                if not xi.bots.planned(member, player) then
+                    st.order = nil -- (your !squad attack replaces a party chat order; with plans it is one: newSquadAttack)
+                    member:setLocalVar('SQUAD_ORDER_TARGET', 0)
+                end
+
                 BotAttack(id, mob)
                 BotFollow(id, mob, MELEE_STOP)
             elseif word == 'stop' then
@@ -6426,7 +6496,7 @@ xi.bots.squadOrder = function(player, word, mob)
     local ally = xi.alliance
     for _, member in ipairs(ally ~= nil and type(ally.all) == 'function' and ally.all(player) or {}) do
         local st = state[member:getID()]
-        if st ~= nil and st.order ~= nil then
+        if st ~= nil and st.order ~= nil and (word == 'stop' or not xi.bots.planned(member, player)) then
             st.order = nil
             member:setLocalVar('SQUAD_ORDER_TARGET', 0)
         end

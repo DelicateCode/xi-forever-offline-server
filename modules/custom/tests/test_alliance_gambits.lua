@@ -38,7 +38,7 @@ local ah = readAll(SERVER .. '/src/map/ai/helpers/squad_alliance.h')
 -- 91 and 18
 local ALLY_CONDS = { RULE_SCOPE = 150, TACTIC_IN = 151, TACTIC_NOT = 152, IN_TURN = 153, FREE_TWO_HOUR = 154, ENEMY_WATCH = 155,
                      ENEMY_EFFECTS = 156, ENEMY_KILL_NEXT = 157, NOT_FOUGHT = 158, READYING_MS_AOE = 159, CASTING_MA_AOE = 160,
-                     HATE_LT_TANK = 161 }
+                     HATE_LT_TANK = 161, MAIN_TANK_NOT_ON = 162 }
 for name, number in pairs(ALLY_CONDS) do
     check(ai.c[name] == number, 'gambits.lua ai.c.' .. name)
     check(gh:match(name .. '%s*=%s*(%d+),') == tostring(number), 'gambits_container.h G_CONDITION::' .. name)
@@ -115,13 +115,24 @@ check(xi.squad.ruleNotes.entry({ row = 2, state = 1, arg = 0, used = 3, target =
 check(not has(gc, 'SleepDuty') and not has(gh, 'SleepDuty') and not has(gc, 'GetBestAvailable(xi::SpellFamily::Sleep') and
       not has(gc, 'GetBestAvailable(xi::SpellFamily::FoeLullaby') and not has(gc, 'GetAvailable(xi::Spell::Repose'),
       'no engine code picks a sleep spell outside a rule (SleepDuty is deleted)')
+-- (2026-12-17, the owner) "the main tank is not on this monster" is a condition the player sees; the hidden block is gone with plans
+check(has(gc, 'al::SwitchedOn() && !UsesPlans(POwner) && gambit.category == al::Category::Hate') and has(gc, 'case G_CONDITION::MAIN_TANK_NOT_ON:') and
+      has(gc, 'mine || std::ranges::none_of(tanks,'), 'a hate rule waits for its own conditions alone, and the condition asks whom the target Main tank means')
+check(has(readAll(SERVER .. '/modules/custom/cpp/squad.cpp'), '"SquadMainTankNotOnEngine"'), 'squad.cpp registers SquadMainTankNotOnEngine')
+-- (2026-12-17, audit 46) a sleep row ticked "Also out of combat" needs no tactic
+check(has(gc, '(gambit.tactics_in != 0 || squad::alliance::SwitchedOn())'), 'the Stock sleep rows run for a sleeper that stands back')
+-- (2026-12-17) "support ptN": the lowest HP of that party first
+check(has(gc, 'if (ServedFirst(gambit, ally, a) != ServedFirst(gambit, ally, b))'), 'the target "lowest HP" serves the supported party first')
+check(has(gc, 'role == squad::partyrole::MultiBase) && !UsesPlans(POwner);'), '"Party has a tank" with plans: the role Tank alone')
 check(has(gc, 'AfterSleepOnAdd(gambit, target, now);') and has(gc, 'PAdd->SetLocalVar(al::VarSlept, POwner->id);'),
       'a sleep row\'s cast on an add sets ALLY_SLEPT')
--- (fix 5, review 3-A #3) "cannot sleep it" comes only from finished casts (gambits_member.lua M.sleepResult, section 10): the
--- engine marks nothing when a cast starts, and the monster a "keep asleep <t>" names is never filtered by the mark
-check(not has(gc, 'NoSleepVar(SleepKindOf(PSleep)), static_cast<uint32>(now) + al::NoSleepSeconds') and not has(gc, 'ALLY_SLEEP_FAILED'),
-      'the engine no longer sets the mark at the start of a third cast')
-check(has(gc, 'if (!byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())'), 'keep asleep is exempt from the mark')
+-- (2026-12-17, the owner: keep trying) a sleep row leaves an add alone only when it is immune to that kind of sleep, by the flag the
+-- game's own "completely resists" comes from; no mark and no count of failed casts
+check(has(gc, 'PFoe->hasImmunity(dark ? xi::Immunity::DarkSleep : xi::Immunity::LightSleep)') and
+      has(gc, '(dark ? xi::Mod::DARK_SLEEP_RES_RANK : xi::Mod::LIGHT_SLEEP_RES_RANK) - PFoe->getMod(xi::Mod::SLEEP_IMMUNOBREAK) >= NeverRank') and not has(gc, 'NoSleep') and not has(ah, 'NoSleep'),
+      'the engine asks the immunity flag and the resistance rank of that kind of sleep')
+check(has(gc, 'if (!UsesPlans(POwner))') and has(gc, 'm_AddTries[target->id] = at::RecordTry'), 'with plans three tries in a minute are no pause either')
+check(has(gc, 'if (al::SwitchedOn() && !byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())'), 'keep asleep is exempt, and alliances switched off are the release')
 -- (fix 5, review 3-A #2) the Cure / -na guard passes the member over and the row goes on; only in a formed alliance
 check(has(gc, 'if (targetMatchAllPredicates && ally.party != 0 && HealComing(PFirst, potentialTarget))') and
       not has(gc, '    if (ally.party != 0 && target->objtype != TYPE_MOB && !IsRealAreaSpell(PSpell) &&'),
@@ -201,12 +212,57 @@ check(problems({ target = 'ENEMY_ADD', cond = { 'NOT_FOUGHT', 3 }, action = { 'f
 local nukeRow = function(c) return { target = 'TARGET', conds = { { 'NOT_SC_AVAILABLE' }, c }, action = { 'nuke' } } end
 check(problems(nukeRow({ 'HATE_LT_TANK', 80 }), 'BLM'):find('updated map server', 1, true) ~= nil, 'HATE_LT_TANK needs the map server that has it')
 SquadAllianceHateTankEngine = function() return 1 end
+SquadMainTankNotOnEngine = function() return 1 end
 for _, n in ipairs({ 1, 50, 80, 100 }) do
     local why = problems(nukeRow({ 'HATE_LT_TANK', n }), 'BLM')
     check(why == '', 'HATE_LT_TANK ' .. n .. ' is taken - ' .. why)
 end
 for _, c in ipairs({ { 'HATE_LT_TANK' }, { 'HATE_LT_TANK', 0 }, { 'HATE_LT_TANK', 101 }, { 'HATE_LT_TANK', 'much' }, { 'HATE_LT_TANK', 80, of = 'SELF' } }) do
     check(problems(nukeRow(c), 'BLM') ~= '', 'HATE_LT_TANK ' .. tostring(c[2]) .. (c.of and ' of SELF' or '') .. ' is refused')
+end
+
+-- (2026-12-17) who takes hate without being a tank, as the plan check asks (M.hateRows): the Stock rows ask for a tank themselves
+do
+    local GM2 = dofile('../lua/gambits_member.lua')
+    local who = { getID = function() return 77 end }
+    local RS = require('modules/custom/lua/squad_rulesets')
+    local kept = RS.memberRules
+    local function rows(...) RS.memberRules = { [77] = { ... } } return GM2.hateRows(who) end
+    local plain = { target = 'TARGET', cond = { 'NOT_HAS_TOP_ENMITY' }, action = { 'ja', 'PROVOKE' } }
+    check(rows(plain).any and rows(plain).loose == 'Provoke', 'a Provoke row that asks for nothing: named')
+    for _, cond in ipairs({ { 'IN_ROLE_TANK', of = 'SELF' }, { 'NOT_PT_HAS_TANK' }, { 'MAIN_TANK_NOT_ON' } }) do
+        local found = rows({ target = 'TARGET', conds = { { 'NOT_HAS_TOP_ENMITY' }, cond }, action = { 'ja', 'PROVOKE' } })
+        check(found.any and found.loose == nil, cond[1] .. ': a hate row that minds the tank')
+    end
+
+    check(rows({ target = 'TARGET', cond = { 'ALWAYS' }, action = { 'nuke' } }).any == false, 'no hate row')
+    -- (soak) a Shield Bash on a casting enemy is there to stop it: nothing to warn about, also in the sets that come with the game
+    local bash = { target = 'TARGET', cond = { 'CASTING_MA' }, action = { 'ja', 'SHIELD_BASH' } }
+    check(rows(bash).any and rows(bash).turns == nil and rows(bash).loose == nil, 'Shield Bash on a casting enemy: no row that takes the monster')
+    check(rows({ target = 'TARGET', cond = { 'NOT_HAS_TOP_ENMITY' }, action = { 'ja', 'SHIELD_BASH' } }).turns == 'Shield Bash', 'Shield Bash for hate: named as before')
+    -- (review) only what interrupts, and only a row that can run for nothing else
+    for _, name in ipairs({ 'PROVOKE', 'ANIMATED_FLOURISH', 'FLASH' }) do
+        local found = rows({ target = 'TARGET', cond = { 'CASTING_MA' }, action = { name == 'FLASH' and 'spell' or 'ja', name } })
+        check(found.turns ~= nil and found.loose ~= nil, string.format('%s on a casting enemy stops nothing: named', name))
+    end
+
+    local either = { target = 'TARGET', conds = { { 'CASTING_MA' }, { 'NOT_HAS_TOP_ENMITY', orPrev = true } }, action = { 'ja', 'SHIELD_BASH' } }
+    check(rows(either).turns == 'Shield Bash' and rows(either).loose == 'Shield Bash', 'Shield Bash "casting, or not the top of its hate": named')
+    local both = { target = 'TARGET', conds = { { 'CASTING_MA' }, { 'READYING_MS', orPrev = true }, { 'NOT_HAS_TOP_ENMITY' } }, action = { 'ja', 'SHIELD_BASH' } }
+    check(rows(both).turns == nil, 'Shield Bash "casting or readying a move", and more: not named')
+    check(rows({ target = 'TARGET', conds = { { 'CASTING_MA', of = 'SELF' } }, action = { 'ja', 'SHIELD_BASH' } }).turns ~= nil, 'its own casting is no reason to interrupt: named')
+    local sets = dofile('../lua/squad_default_sets.lua')
+    local seen = 0
+    for job, set in pairs(sets.alliance) do
+        seen = seen + 1
+        local found = rows(unpack(set.rules))
+        check(found.turns == nil, string.format('Stock Alliance set %s: the check does not warn about its %s', tostring(job), tostring(found.turns)))
+    end
+
+    check(seen > 10, string.format('(all Stock Alliance sets: %d)', seen))
+    RS.memberRules = {}
+    check(GM2.hateRows(who) == nil, 'rules not known here: nothing to say')
+    RS.memberRules = kept
 end
 
 -- at most 32 tactics a set
@@ -553,7 +609,7 @@ local edit = G.assemble({ '0,-,WHM,2,Raid_healer;1,PARTY,HPP_LT,50,,,f,CURE,;' .
 check(edit ~= nil and #edit.rules == 2 and edit.rules[2].scope == 'ALLIANCE' and edit.rules[1].scope == nil, 'a save with both kinds of rule')
 check(edit ~= nil and #R.setProblems(setOf(edit.rules)) == 0, 'and the set passes - ' .. table.concat(edit and R.setProblems(setOf(edit.rules)) or {}, ' / '))
 
--- ---------------------------------------------------------------- 10. (fix 5) "cannot sleep it", learned from the results
+-- ---------------------------------------------------------------- 10. (2026-12-17) a sleep that did not hold
 do
     xi.magic = xi.magic or {}
     xi.magic.spell = xi.magic.spell or { SLEEP = 253, SLEEP_II = 259, SLEEPGA = 273, SLEEPGA_II = 274, REPOSE = 98, FOE_LULLABY = 463,
@@ -570,34 +626,59 @@ do
         function e:isMob() return isMob end
         function e:isAlive() return self.alive end
         function e:hasStatusEffect(id) return self.fx[id] == true end
-        function e:getPacketName() return 'Skeleton_Sorcerer' end
+        e.mods = {}
+        function e:getMod(id) return self.mods[id] or 0 end
+        function e:getZoneID() return 1 end
+        function e:getPacketName() return self.name or 'Skeleton_Sorcerer' end
         return e
     end
     local function spell(id) return { getID = function() return id end } end
+    xi.immunity = { LIGHT_SLEEP = 0x800, DARK_SLEEP = 0x1000 }
     local s = xi.magic.spell
     local mob = ent(true)
+    local immune = {}
+    function mob:hasImmunity(id) return immune[id] == true end
     local plain, ally, duty = ent(false), ent(false, { ALLY_PARTY = 2 }), ent(false, { ALLY_SLEEP = 1 })
-    check(GM.sleepResult(plain, mob, spell(s.SLEEP_II), 100) == nil and GM.sleepResult(plain, mob, spell(s.SLEEP_II), 101) == nil and
-          mob:getLocalVar('ALLY_NOSLEEP_DARK') == 0, 'a plain party (no ALLY_PARTY, no sleep safety) counts nothing')
-    check(GM.sleepResult(ally, mob, spell(s.CURE or 1), 100) == nil, 'a spell that is no sleep counts nothing')
-    check(GM.sleepResult(ally, mob, spell(s.SLEEP_II), 100) == 'failed' and mob:getLocalVar('ALLY_NOSLEEP_DARK') == 0, 'one dark failure: no mark yet')
-    check(GM.sleepResult(duty, mob, spell(s.SLEEPGA), 110) == 'marked' and mob:getLocalVar('ALLY_NOSLEEP_DARK') == 110 + GM.NOSLEEP_SECONDS,
-          'a second dark failure, from another member (one with only the sleep safety, ALLY_SLEEP 1): dark sleeps leave it for 180 s')
-    check(mob:getLocalVar('ALLY_NOSLEEP_LIGHT') == 0, 'light sleeps still try (an undead add takes Repose and Lullaby)')
-    check(#said == 1 and said[1] == 'Sleep will not hold the Skeleton Sorcerer', 'said once: ' .. tostring(said[1]))
-    GM.sleepResult(ally, mob, spell(s.SLEEP), 300)
-    GM.sleepResult(ally, mob, spell(s.SLEEP), 301)
-    check(mob:getLocalVar('ALLY_NOSLEEP_DARK') == 301 + GM.NOSLEEP_SECONDS and #said == 1, 'marked again later, not said again')
-    -- light: a landed one starts the count over; failures further apart than the window do not add up
-    check(GM.sleepResult(ally, mob, spell(s.REPOSE), 400) == 'failed', 'a light failure')
+    check(GM.sleepResult(plain, mob, spell(s.SLEEP_II)) == nil, 'a plain party (no ALLY_PARTY, no sleep safety): nothing')
+    check(GM.sleepResult(ally, mob, spell(s.CURE or 1)) == nil, 'a spell that is no sleep: nothing')
+    for _ = 1, 10 do
+        check(GM.sleepResult(ally, mob, spell(s.SLEEP_II)) == 'failed' and GM.sleepResult(duty, mob, spell(s.SLEEPGA)) == 'failed', 'a resist is a resist: they try again')
+    end
+
+    check(#said == 0, 'and nothing is said')
+    immune[xi.immunity.DARK_SLEEP] = true
+    check(GM.sleepResult(ally, mob, spell(s.SLEEP)) == 'immune' and GM.sleepResult(ally, mob, spell(s.SLEEP)) == 'immune' and #said == 1 and
+          said[1] == 'The Skeleton Sorcerer is immune to Sleep', 'immune: said once: ' .. tostring(said[1]))
+    check(GM.sleepResult(ally, mob, spell(s.REPOSE)) == 'failed', 'light sleeps still try (an undead add takes Repose and Lullaby)')
+    immune[xi.immunity.LIGHT_SLEEP] = true
+    check(GM.sleepResult(ally, mob, spell(s.FOE_LULLABY)) == 'immune' and said[2] == 'The Skeleton Sorcerer is immune to Repose and Lullaby', 'immune to both: said once for light')
+    -- (2026-12-17, review) no flag, but a resistance rank at which it never lands: skeletons and dark sleep
+    xi.mod = xi.mod or {}
+    xi.mod.DARK_SLEEP_RES_RANK, xi.mod.LIGHT_SLEEP_RES_RANK, xi.mod.SLEEP_IMMUNOBREAK = 1166, 1165, 261
+    local bones = ent(true)
+    bones.name = 'Fallen_Major'
+    function bones:hasImmunity() return false end
+    bones.mods[1166] = 10
+    check(GM.sleepResult(ally, bones, spell(s.SLEEP)) == 'failed', 'rank 10: it may land, try again')
+    bones.mods[1166] = 11
+    check(GM.sleepResult(ally, bones, spell(s.SLEEP)) == 'immune' and said[3] == 'The Fallen Major is immune to Sleep', 'rank 11: never, said once')
+    check(GM.sleepResult(ally, bones, spell(s.REPOSE)) == 'failed', 'its rank for light sleep is its own')
+    bones.mods[261] = 1
+    check(GM.sleepResult(ally, bones, spell(s.SLEEP)) == 'failed', 'an immunobreak took one off: it may land')
+    bones.mods[261] = 0
+    -- the sleep rule left it alone: the engine notes it, the player is told once for this kind of monster
+    local other = ent(true)
+    other.name, other.mods[1165], other.hasImmunity = 'Fallen_Major', 11, bones.hasImmunity
+    GetMobByID = function(id) return id == 0x1000000 + 4096 + 7 and other or nil end
+    ally.vars.GAMBIT_NOSLEEP = 7 * 2
+    GM.tellNoSleep(ally)
+    check(#said == 3 and ally.vars.GAMBIT_NOSLEEP == 0, 'a second one of the same name: not said again')
+    ally.vars.GAMBIT_NOSLEEP = 7 * 2 + 1
+    GM.tellNoSleep(ally)
+    GM.tellNoSleep(ally)
+    check(#said == 4 and said[4] == 'The Fallen Major is immune to Repose and Lullaby', 'light sleep: said once')
     mob.fx[xi.effect.LULLABY] = true
-    check(GM.sleepResult(ally, mob, spell(s.FOE_LULLABY), 401) == 'landed' and mob:getLocalVar('ALLY_SLEEPFAIL_LIGHT') == 0, 'a Lullaby that lands starts it over')
-    mob.fx[xi.effect.LULLABY] = nil
-    check(GM.sleepResult(ally, mob, spell(s.HORDE_LULLABY), 402) == 'failed' and
-          GM.sleepResult(ally, mob, spell(s.REPOSE), 402 + GM.SLEEP_FAIL_WINDOW + 1) == 'failed' and mob:getLocalVar('ALLY_NOSLEEP_LIGHT') == 0,
-          'two failures further apart than the window are no mark')
-    check(GM.sleepResult(ally, mob, spell(s.REPOSE), 520) == 'marked' and mob:getLocalVar('ALLY_NOSLEEP_LIGHT') == 520 + GM.NOSLEEP_SECONDS and
-          said[2] == 'Repose and Lullaby will not hold the Skeleton Sorcerer', 'light marked, said once for light')
+    check(GM.sleepResult(ally, mob, spell(s.HORDE_LULLABY)) == 'landed', 'one that lands')
     local dead = ent(true)
     dead.alive = false
     check(GM.sleepResult(ally, dead, spell(s.SLEEP), 1) == nil and GM.sleepResult(ally, ent(false), spell(s.SLEEP), 1) == nil, 'a dead monster or a player: nothing')
@@ -608,9 +689,8 @@ do
     check(not has(ahs0, 'ALLY_DMG') and not has(ahs0, 'ALLY_CAREFUL') and not has(ahs0, 'Careful') and not has(gc, 'Careful') and
           not has(gh, 'Careful') and not has(gmSrc, 'ALLY_DMG') and not has(gmSrc, 'WEAPONSKILL_USE'), 'careful: nothing of it in the engine or the listeners')
     check(not has(readAll(SERVER .. '/src/map/ai/helpers/gambits_rule_note.h'), '= 17,'), 'the rule state 17 (careful) is gone')
-    -- the engine reads the same var names: the sleep rows on adds leave a marked monster
     local ahs = readAll(SERVER .. '/src/map/ai/helpers/squad_alliance.h')
-    check(has(ahs, '"ALLY_NOSLEEP_DARK"') and has(ahs, '"ALLY_NOSLEEP_LIGHT"') and has(ahs, 'NoSleepSeconds  = 180'), 'squad_alliance.h: the mark vars and 180 s')
+    check(not has(ahs, 'ALLY_NOSLEEP'), 'squad_alliance.h: no mark, no 180 s')
     check(has(readAll(SERVER .. '/modules/custom/lua/gambits_member.lua'), "member:addListener('MAGIC_USE', 'ALLY_MAGIC_USE'"), 'every bot member judges its finished sleep casts')
 end
 
