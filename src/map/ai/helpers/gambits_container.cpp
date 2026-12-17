@@ -982,6 +982,31 @@ struct GearSetScope
     auto operator=(const GearSetScope&) -> GearSetScope& = delete;
 };
 
+// does the rule have this condition, on any subject?
+auto hasCondition(const Gambit_t& gambit, const G_CONDITION condition) -> bool
+{
+    return std::ranges::any_of(gambit.predicate_groups, [condition](const PredicateGroup_t& group)
+                               {
+                                   return std::ranges::any_of(group.predicates, [condition](const Predicate_t& predicate)
+                                                              {
+                                                                  return squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(condition);
+                                                              });
+                               });
+}
+
+// the window of a rule's TIMER condition: one for each party member the rule looks at, one (0) for every monster together and
+// for an action that reaches the whole party at once
+auto timerKey(const Gambit_t& gambit, const CBattleEntity* PSubject) -> std::string
+{
+    uint32 member = 0;
+    if (PSubject != nullptr && PSubject->objtype != TYPE_MOB)
+    {
+        member = PSubject->id;
+    }
+
+    return fmt::format("{}:{}", gambit.identifier, member);
+}
+
 } // namespace
 
 void CGambitsContainer::RemoveGambit(const std::string& id)
@@ -998,6 +1023,15 @@ void CGambitsContainer::RemoveGambit(const std::string& id)
                   {
                       return kv.first.starts_with(prefix);
                   });
+}
+
+// The rule acted: its TIMER condition ("every n seconds") counts from now, for this member or (nullptr, a monster) for all.
+void CGambitsContainer::StartTimer(const Gambit_t& gambit, const CBattleEntity* PSubject)
+{
+    if (hasCondition(gambit, G_CONDITION::TIMER))
+    {
+        m_timerConditionLastTrigger.insert_or_assign(timerKey(gambit, PSubject), timer::now());
+    }
 }
 
 void CGambitsContainer::RemoveAllGambits()
@@ -1425,7 +1459,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         G_TARGET targetType = gambit.target_selector;
 
-        CBattleEntity* target = nullptr;
+        CBattleEntity* target   = nullptr;
+        CBattleEntity* PMatched = nullptr; // (whom the conditions hold for: not the target of the two TRIGGER_ selectors)
 
         // Capture all potential targets
         std::vector<CBattleEntity*> potentialTargets;
@@ -1813,6 +1848,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
             if (targetMatchAllPredicates)
             {
+                PMatched = potentialTarget;
                 if (gambit.target_selector == G_TARGET::TRIGGER_SELF_ACTION_TARGET)
                 {
                     target = POwner->GetBattleTarget(); // switch back to target before action for correct target selection in actions
@@ -2820,6 +2856,17 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         {
             gambit.last_used = tick;
         }
+
+        if (executedAnyAction)
+        {
+            const CBattleEntity* PTimed = PMatched;
+            if (ruleSpell.has_value() && ruleSpell->radius > 0.0f)
+            {
+                PTimed = nullptr; // (an area action: the whole party had it)
+            }
+
+            StartTimer(gambit, PTimed);
+        }
         // (2026-11-30) a rule of Blood Pacts only leaves the mate's turn free: its avatar acts (squad_pact_rule.h)
         passActed = passActed || (executedAnyAction && !pactOnly);
     }
@@ -3024,13 +3071,15 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                     continue;
                 }
 
-                const auto key      = fmt::format("{}:{}:{}", gambit.identifier, predicateGroupIndex, predicateIndex);
                 const auto interval = std::chrono::seconds(predicate.condition_arg);
                 const auto now      = timer::now();
 
-                // first evaluation is true, then gated by interval. (alliances, review E1) Asked by another member (dryRun): the
-                // window is read, not used up (squad_alliance.h TimerWindow)
-                predicateResults.push_back(squad::alliance::TimerWindow(m_timerConditionLastTrigger, key, now, interval, dryRun));
+                // true at first, then once the interval has passed since the rule last acted (StartTimer): looking at the rule only
+                // reads the window. A rule with a chance (RANDOM) rolls once per interval: there the look itself starts it, unless
+                // another member asks (dryRun, review E1).
+                const bool readOnly = dryRun || !hasCondition(gambit, G_CONDITION::RANDOM);
+                predicateResults.push_back(squad::alliance::TimerWindow(m_timerConditionLastTrigger, timerKey(gambit, nullptr), now, interval, true) &&
+                                           squad::alliance::TimerWindow(m_timerConditionLastTrigger, timerKey(gambit, triggerTarget), now, interval, readOnly));
                 continue;
             }
             case G_CONDITION::JA_ON_COOLDOWN:
@@ -5038,6 +5087,15 @@ auto CGambitsContainer::RuleWeaponSkillNow(const bool fire) -> bool
             {
                 gambit.last_used = now;
                 const auto* PTarget = POwner->GetBattleTarget();
+                if (gambit.target_selector == G_TARGET::TARGET)
+                {
+                    StartTimer(gambit, PTarget);
+                }
+                else
+                {
+                    StartTimer(gambit, POwner);
+                }
+
                 gambit.NoteUsed(now, PTarget != nullptr ? PTarget->getName() : "");
             }
 

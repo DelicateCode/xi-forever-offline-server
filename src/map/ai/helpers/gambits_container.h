@@ -802,7 +802,8 @@ private:
     bool              m_sataPausedWas{ true };
     timer::time_point m_sataPauseUntil{};
 
-    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger;
+    void                                    StartTimer(const Gambit_t& gambit, const CBattleEntity* PSubject);
+    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger; // when each rule with a TIMER last acted, by member
 
     // XI: Forever Offline: area rules that keep acting on a member they do not reach rest for a while (gambits_backoff.h)
     backoff::Guard m_AreaGuard;
