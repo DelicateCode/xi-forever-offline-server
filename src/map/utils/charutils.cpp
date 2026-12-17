@@ -46,11 +46,13 @@
 #include "utils/hardcoreutils.h"
 
 #include "ai/ai_container.h"
+#include "ai/helpers/squad_alliance_on.h"
 #include "ai/states/attack_state.h"
 #include "ai/states/item_state.h"
 #include "ai/states/range_state.h"
 #include "ai/states/weaponskill_state.h"
 
+#include "packets/c2s/0x077_group_change2.h"
 #include "packets/char_status.h"
 #include "packets/char_sync.h"
 #include "packets/s2c/0x009_message.h"
@@ -6582,9 +6584,243 @@ void LeaveParty(CCharEntity* PChar)
     PChar->PParty->RemoveMember(PChar);
 }
 
+// (XI: Forever Offline, alliances co-op, 2026-12-14) A real player whose session ends leaves the party as the game rule
+// says (the lead passes on), and the party lives on in memory while other members are online. When that party holds bot
+// players, its place is kept here: at the next log in the player goes back into the same party (the alliance with it)
+// and gets the party lead, and the alliance lead, back. The party's id changes with its leader, so it is found again
+// through its bot players. Parties of real players only keep no seat: nothing changes for them.
+// (2026-12-14, review) A seat is kept only for a lost connection: a session that ends through leaveGame (/logout,
+// /shutdown, a GM's logoff) is the player's own choice, and keeps none. A seat lasts SEAT_KEEP (the alliance's AWAY_FREE).
+// It is used only in a party whose real players were all in his party when he left (co-op: a visitor's own party is not
+// his seat), and a lead goes back to him only from a bot or from a player who had him as leader then (his party for the
+// party lead, the alliance for the alliance lead). At most SEAT_MAX seats are kept.
+namespace
+{
+
+constexpr auto        SEAT_KEEP = std::chrono::minutes(30);
+constexpr std::size_t SEAT_MAX  = 64;
+
+struct PartySeat
+{
+    std::vector<uint32> bots;
+    std::vector<uint32> party;    // the other real players of his party when he left
+    std::vector<uint32> alliance; // and of his alliance (his party too)
+    timer::time_point   at{};
+    bool                leader{ false };
+    bool                allianceLeader{ false };
+};
+
+std::unordered_map<uint32, PartySeat> partySeats;
+
+auto seatKnows(const std::vector<uint32>& players, const CBattleEntity* PEntity) -> bool
+{
+    return std::find(players.begin(), players.end(), PEntity->id) != players.end();
+}
+
+// a real player, not a bot player
+auto isRealPlayer(CBattleEntity* PEntity) -> bool
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(PEntity);
+    return PChar != nullptr && !hardcoreutils::isBotPlayer(PChar);
+}
+
+void keepPartySeat(CCharEntity* PChar)
+{
+    partySeats.erase(PChar->id);
+
+    // (2026-12-14) none with alliances switched off: the player leaves the party at session end, as before them
+    CParty* PParty = PChar->PParty;
+    if (PParty == nullptr || hardcoreutils::isBotPlayer(PChar) || PChar->GetLocalVar("[seat]leftGame") != 0 || !squad::alliance::SwitchedOn())
+    {
+        return;
+    }
+
+    PartySeat seat{};
+    for (auto* PMember : PParty->members)
+    {
+        if (auto* PBot = dynamic_cast<CCharEntity*>(PMember); PBot != nullptr && PBot != PChar && hardcoreutils::isBotPlayer(PBot))
+        {
+            seat.bots.emplace_back(PBot->id);
+        }
+    }
+
+    if (seat.bots.empty())
+    {
+        return;
+    }
+
+    const std::vector<CParty*> parties = [&]() -> std::vector<CParty*>
+    {
+        if (PParty->m_PAlliance != nullptr)
+        {
+            return PParty->m_PAlliance->partyList;
+        }
+
+        return { PParty };
+    }();
+
+    for (auto* POther : parties)
+    {
+        for (auto* PMember : POther->members)
+        {
+            if (PMember != PChar && isRealPlayer(PMember))
+            {
+                seat.alliance.emplace_back(PMember->id);
+                if (POther == PParty)
+                {
+                    seat.party.emplace_back(PMember->id);
+                }
+            }
+        }
+    }
+
+    const auto now = timer::now();
+    for (auto it = partySeats.begin(); it != partySeats.end();)
+    {
+        if (now - it->second.at > SEAT_KEEP)
+        {
+            it = partySeats.erase(it);
+            continue;
+        }
+
+        ++it;
+    }
+
+    if (partySeats.size() >= SEAT_MAX)
+    {
+        const auto oldest = std::min_element(partySeats.begin(), partySeats.end(), [](const auto& a, const auto& b)
+                                             {
+                                                 return a.second.at < b.second.at;
+                                             });
+        partySeats.erase(oldest);
+    }
+
+    seat.at               = now;
+    seat.leader           = PParty->GetLeader() == PChar;
+    seat.allianceLeader   = seat.leader && PParty->m_PAlliance != nullptr && PParty->m_PAlliance->getMainParty() == PParty;
+    partySeats[PChar->id] = std::move(seat);
+}
+
+// -> true when the player is back in the party
+auto restorePartySeat(CCharEntity* PChar) -> bool
+{
+    const auto it = partySeats.find(PChar->id);
+    if (it == partySeats.end())
+    {
+        return false;
+    }
+
+    const PartySeat seat = it->second;
+    partySeats.erase(it);
+
+    if (PChar->PParty != nullptr || timer::now() - seat.at > SEAT_KEEP)
+    {
+        return false;
+    }
+
+    // the party most of its bot players still stand in
+    std::unordered_map<CParty*, std::size_t> votes;
+    CParty*                                  PParty = nullptr;
+    for (const uint32 botId : seat.bots)
+    {
+        const auto* PBot = zoneutils::GetChar(botId);
+        if (PBot != nullptr && PBot->PParty != nullptr)
+        {
+            const std::size_t count = ++votes[PBot->PParty];
+            if (PParty == nullptr || count > votes[PParty])
+            {
+                PParty = PBot->PParty;
+            }
+        }
+    }
+
+    if (PParty == nullptr || PParty->IsFull() || !monstrosity::CanParty(PChar))
+    {
+        return false;
+    }
+
+    // a real player in that party who was not with him when he left: it is that player's party now (a visitor lined
+    // his bots up), not his seat
+    for (auto* PMember : PParty->members)
+    {
+        if (isRealPlayer(PMember) && !seatKnows(seat.party, PMember))
+        {
+            return false;
+        }
+    }
+
+    PParty->AddMember(PChar);
+    if (PChar->PParty != PParty)
+    {
+        return false;
+    }
+
+    // (a lead goes back to him from a bot, or from a player who had him as leader when he left)
+    auto* PLeader = PParty->GetLeader();
+    if (seat.leader && PLeader != PChar && (PLeader == nullptr || !isRealPlayer(PLeader) || seatKnows(seat.party, PLeader)))
+    {
+        PParty->AssignPartyRole(PChar->getName(), GP_CLI_COMMAND_GROUP_CHANGE2_CHANGEKIND::SetPartyLeader);
+    }
+
+    CAlliance* PAlliance = PParty->m_PAlliance;
+    if (seat.allianceLeader && PAlliance != nullptr && PParty->GetLeader() == PChar && PAlliance->getMainParty() != PParty)
+    {
+        CParty*              PMain       = PAlliance->getMainParty();
+        CBattleEntity* const PMainLeader = [&]() -> CBattleEntity*
+        {
+            if (PMain == nullptr)
+            {
+                return nullptr;
+            }
+
+            return PMain->GetLeader();
+        }();
+
+        if (PMainLeader == nullptr || !isRealPlayer(PMainLeader) || seatKnows(seat.alliance, PMainLeader))
+        {
+            PAlliance->assignAllianceLeader(PChar->getName());
+        }
+    }
+
+    // the lead changes the party's and the alliance's ids: everyone reloads by the new ones
+    if (PParty->m_PAlliance != nullptr)
+    {
+        message::send(ipc::AllianceReload{
+            .allianceId = PParty->m_PAlliance->m_AllianceID,
+        });
+    }
+    else
+    {
+        message::send(ipc::PartyReload{
+            .partyId = PParty->GetPartyID(),
+        });
+    }
+
+    const std::string leaderName = [&]() -> std::string
+    {
+        if (PParty->GetLeader() == nullptr)
+        {
+            return "nobody";
+        }
+
+        return PParty->GetLeader()->getName();
+    }();
+
+    ShowInfoFmt("[party] {} is back in the party of {} after a log out (lead kept: {}, alliance: {})", PChar->getName(), leaderName, seat.leader, PParty->m_PAlliance != nullptr);
+    return true;
+}
+
+} // namespace
+
 void ReloadParty(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
+    if (PChar->PParty == nullptr && restorePartySeat(PChar))
+    {
+        PChar->ReloadPartyDec();
+        return;
+    }
 
     const auto rset = db::preparedStmt("SELECT partyid, allianceid, partyflag & ? AS partyflag "
                                        "FROM accounts_sessions s JOIN accounts_parties p ON "
@@ -7680,6 +7916,8 @@ void removeCharFromZone(CCharEntity* PChar)
     {
         if (PChar->PParty != nullptr)
         {
+            keepPartySeat(PChar); // (only for a party with bot players: back in it at the next log in)
+
             if (PChar->PParty->m_PAlliance != nullptr)
             {
                 if (PChar->PParty->GetLeader() == PChar)
