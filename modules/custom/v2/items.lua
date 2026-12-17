@@ -825,7 +825,9 @@ end
 
 local function groupRequest(player, w, least)
     local bots = {}
-    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+    -- (alliances) the members the line reaches (alliance_calls.lua C.party); nil outside such a line
+    local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
+    for _, member in pairs(calls ~= nil and calls.party(player, 'act') or player:getPartyWithTrusts() or {}) do
         if member:getZoneID() == player:getZoneID() and member:getObjType() == xi.objType.PC and type(BotIsBot) == 'function' and
             BotIsBot(member:getID()) and member:isAlive()
         then
@@ -914,8 +916,10 @@ function IT.partyRequest(player, text, least)
         return groupRequest(player, w, least)
     end
 
+    -- (alliances, 2026-12-13) with an alliance formed: its members (alliance_calls.lua says whom the line can name)
+    local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
     local people, bot = {}, nil
-    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+    for _, member in pairs(calls ~= nil and calls.party(player, 'on') or player:getPartyWithTrusts() or {}) do
         if member:getZoneID() == player:getZoneID() then
             people[string.lower(member:getName())] = member
         end

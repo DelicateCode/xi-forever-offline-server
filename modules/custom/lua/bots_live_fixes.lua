@@ -195,7 +195,24 @@ function L.jobTools(bot)
 end
 
 -- the real player in a bot's party (the party leader when that is a real player, else the first one), or nil
+-- (alliances, 2026-12-13) across the alliance too: the player a member of party 2 or 3 follows (alliance.lua)
 function L.realLeader(bot)
+    if xi.alliance and type(xi.alliance.controllerOf) == 'function' then
+        local okC, controller = pcall(xi.alliance.controllerOf, bot)
+        if okC then
+            -- as bots.lua realLeader: only a player it shares a party or an alliance with. A squadmate on its way to its
+            -- owner, or at home after a fall, has none yet (it is on its own, and buys its supplies)
+            local okA, alliance = pcall(bot.getAlliance, bot)
+            for _, member in pairs(controller ~= nil and okA and alliance or {}) do
+                if member:getID() == controller:getID() then
+                    return controller
+                end
+            end
+
+            return nil
+        end
+    end
+
     local function real(m)
         local okI, mid = pcall(function()
             return m:getID()

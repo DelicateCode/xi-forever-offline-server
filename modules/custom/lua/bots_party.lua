@@ -80,7 +80,11 @@ end
 local function squadRange(bot)
     local leaderId = bot:getLocalVar('GAMBIT_LEADER')
     local leader = leaderId ~= 0 and bot:getGambitsEnabled() and GetPlayerByID(leaderId) or nil
-    local choice = leader and leader:getCharVar('SQUAD_RANGE_' .. settingsId(bot, leader)) or 0
+    -- (2026-12-16, plans) a Range a tactic or an order holds for it now goes first (alliance_calls.lua C.planValue)
+    local alliance = rawget(xi, 'alliance')
+    local calls = type(alliance) == 'table' and rawget(alliance, 'calls') or nil
+    local planned = leader ~= nil and type(calls) == 'table' and type(calls.planValue) == 'function' and calls.planValue(bot, leader, 'range') or nil
+    local choice = planned or (leader and leader:getCharVar('SQUAD_RANGE_' .. settingsId(bot, leader))) or 0
     if choice == 0 or SQUAD_RANGE_SPEC == nil then
         return nil
     end
@@ -233,9 +237,11 @@ local function rulesetsMod()
     return (ok and type(R) == 'table') and R or nil
 end
 
+-- (alliances, 2026-12-13) or in the owner's alliance: the settings and Rule Set a player gave a bot hold in party 2 and 3
+-- too (outside an alliance getAlliance is the party)
 inPartyOf = function(bot, ownerId)
     local ok, party = pcall(function()
-        return bot:getParty()
+        return xi.v2.party.alliancesOn() and bot:getAlliance() or bot:getParty() -- (the party alone with alliances switched off)
     end)
     if ok and type(party) == 'table' then
         for _, m in pairs(party) do
@@ -243,6 +249,15 @@ inPartyOf = function(bot, ownerId)
                 return true
             end
         end
+    end
+
+    -- (alliances, step A6) a member the owner controls in another party of its alliance keeps the Rule Set and the
+    -- settings chosen for it (alliance.lua; nothing changes without an alliance)
+    local alliance = rawget(xi, 'alliance')
+    local owner = type(alliance) == 'table' and type(alliance.controls) == 'function' and GetPlayerByID(ownerId) or nil
+    if owner ~= nil then
+        local okC, controls = pcall(alliance.controls, owner, bot)
+        return okC and controls == true and alliance.partyOf(bot) ~= 1
     end
 
     return false
@@ -333,6 +348,12 @@ function P.setTemp(player, bot, num)
             player:setCharVar(Rs.hashVarName(bot:getID(), bot:getMainJob()), 0)
         end
 
+        -- (fix 10, the owner) and its place in the plan in use, while the plan's sets are in force (plans.handChoice)
+        local plansOff = rawget(xi, 'alliance') and rawget(xi.alliance, 'plans') or nil
+        if type(plansOff) == 'table' and type(plansOff.handChoice) == 'function' then
+            plansOff.handChoice(player, bot:getName(), 'auto')
+        end
+
         return true, bot:getName() .. ' is back on its own job rules.'
     end
 
@@ -355,6 +376,11 @@ function P.setTemp(player, bot, num)
         return false, string.format('%s can use none of the rules of Rule Set %d at level %d.', bot:getName(), num, bot:getMainLvl())
     end
     remember(player, bot, '[BotRS]', num * 100 + bot:getMainJob())
+    -- (fix 10, the owner) and its place in the plan in use, while the plan's sets are in force (plans.handChoice)
+    local plansOn = rawget(xi, 'alliance') and rawget(xi.alliance, 'plans') or nil
+    if type(plansOn) == 'table' and type(plansOn.handChoice) == 'function' then
+        plansOn.handChoice(player, bot:getName(), { num = set.num, hash = R.idHash(set.id), job = set.job, name = set.name })
+    end
 
     local text = string.format('%s uses Rule Set %d (%s) while it is in your party.', bot:getName(), num, tostring(set.name))
     -- (2026-11-30, Discord SprinklesAK) say which rules a bot cannot use, instead of leaving them silently unused

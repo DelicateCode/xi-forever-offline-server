@@ -39,6 +39,8 @@ xi.v2.SHARED =
     campPullEnd      = true,
     lineTaken        = true,
     requestsOn       = true,
+    alliancesOn      = true, -- (2026-12-14) the master switch of alliances (squad.lua): bots.lua, bots_party.lua, pace.lua ask it
+    requestsMore     = true, -- (2026-12-14) "!sqreq more": bots.lua asks it before a Teleport in party chat costs the shout's price (G11)
     requestTaken     = true,
     requestClaim     = true, -- (2026-12-12) a bot took it: no Classic squad mate casts it too
     requestRelease   = true,
@@ -55,6 +57,8 @@ xi.v2.SHARED =
     gearOffer        = true, -- (2026-12-12) gear offered to a squad mate: stays with the giver, or is used up
     gearTaken        = true, -- (2026-12-12) that gear was used up: it is the squad's now
     grantExp         = true,
+    command          = true, -- (2026-12-14) !squad for a job asked in chat: the record changes as from the menu (bot_job_request.lua)
+    jobAllowed       = true, -- (2026-12-14) whether !squad job / sub would take a job: a request is checked whole first
 }
 
 local warned = {}
