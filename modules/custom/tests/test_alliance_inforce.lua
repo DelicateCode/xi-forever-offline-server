@@ -436,6 +436,19 @@ end
 check(C.command(you, 'engage', { 'normal' }, said) and C.command(you, 'follow', { 'far', 'pt2' }, said) and C.command(you, 'fighton', { 'off' }, said) and
     C.command(you, 'idlerest', { 'on' }, said) and C.command(you, 'defend', { 'default', 'pt3' }, said), 'engage, follow, fighton, idlerest, defend: row edits')
 check(table.concat(rowSet, ';') == '|join|join defend;pt2|place|follow far;|join|join me;|rest|rest 100;pt3|join|nil', 'the rows: ' .. table.concat(rowSet, ';'))
+-- (2026-12-17) !squad defend with members that wait for my order: an answer, the row stays
+do
+    local rowsKept, told = #rowSet, nil
+    local planNow = A.plan(you)
+    local keptRows = planNow.defaultCalls
+    planNow.defaultCalls = { 'follow', 'join order' }
+    check(C.command(you, 'defend', { 'on' }, function(_, text) told = text end) and #rowSet == rowsKept and told:find('only on your order', 1, true) ~= nil, '!squad defend on, "on my order": says so, changes nothing')
+    planNow.defaultCalls = { 'follow', 'join me' }
+    C.command(you, 'defend', { 'on' }, function() end)
+    check(#rowSet == rowsKept + 1, '... from "with me only" it changes the row')
+    planNow.defaultCalls = keptRows
+end
+
 check(not C.command(you, 'engage', { 'sideways' }, said), 'a word with no such value: the release answers')
 PLANS = false
 check(not C.command(you, 'engage', { 'normal' }, said), 'without plans: the release command')

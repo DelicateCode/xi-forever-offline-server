@@ -4741,6 +4741,21 @@ function C.command(player, action, args, say)
         type(plans.setRow) == 'function'
     then
         local kind = C.ROW_WORDS[action].kind
+        -- (2026-12-17) "defend on | off" moves between "with me, or if attacked" and "with me only": not those that wait for an order
+        local whose = party ~= nil and string.format('pt%d', party) or ''
+        local now = nil
+        for _, row in ipairs(A.plan(player).defaultCalls or {}) do
+            local okR, _, rowKind, _, who, said = pcall(C.rowKey, row)
+            if okR and rowKind == 'join' and (who == whose or (who == '' and now == nil)) then
+                now = said
+            end
+        end
+
+        if (action == 'defend' or action == 'fighton') and call ~= nil and now == 'join order' then
+            say(player, 'They fight only on your order (the row Join fights). "With me, or if attacked" lets them defend the party: /p join defend, or change the row in Plan > Defaults.')
+            return true
+        end
+
         plans.setRow(player, party ~= nil and string.format('pt%d', party) or '', kind, call)
         return true
     end

@@ -3256,6 +3256,10 @@ plans.baseFromSettings = function(player, plan)
     end
 
     plan.defaultCalls = rows
+    if player:getCharVar('TrustEngageType') == 2 then
+        plan.joinWas = { first = true } -- (2026-12-17: the check points to a member's Wait)
+    end
+
     -- (2026-12-16, F5) and the members' own Rest in fights (the release's setting of each, alliance_members.lua S.restSetting) as
     -- the base row and their rows: nothing changes in play
     local members = rawget(xi.alliance, 'memberSettings')
@@ -4070,7 +4074,7 @@ plans.check = function(player)
 
     -- (2026-12-17) what one row Join fights says otherwise than the two rows of before
     if plan.joinWas ~= nil and plan.joinWas.first then
-        add('Joining "after my first hit" is gone: give a member a Wait (Plan > Members) to let it join later', 'defaults')
+        add('Joining "after my first hit" is no choice any more: give a member a Wait (Plan > Members) to let it join later', 'defaults')
     end
 
     if plan.joinWas ~= nil and plan.joinWas.back then
