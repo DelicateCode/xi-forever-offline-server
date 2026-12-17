@@ -1764,12 +1764,16 @@ think = function(bot, token)
             pcall(partyPlay.learn, bot)
         end
 
-        if partyPlay.setLook then
-            pcall(partyPlay.setLook, bot, st)
-        end
         if partyPlay.setBlue then
             pcall(partyPlay.setBlue, bot, st)
         end
+    end
+
+    -- a squad mate's body shows the look its owner chose (!squad lockstyle), whatever its job (bots_party.lua P.setLook).
+    -- (2026-12-17, Discord Syfin: "Lockstyle Mates Not Working": it sat in the Blue Mage block above, so only a mate with
+    -- BLU as main or support job was ever locked; a WAR/NIN mate showed every gear set swap)
+    if partyPlay and partyPlay.setLook then
+        pcall(partyPlay.setLook, bot, st)
     end
 
     -- (2026-12-11, Gambits on bot bodies B) a squad mate's body: a WS gear set still on after an interrupted weapon skill
