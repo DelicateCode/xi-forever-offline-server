@@ -171,17 +171,17 @@ local CAMPS =
 {
     [ZONE.EAST_RONFAURE] =
     {
-        key = 'Bison', name = 'Stampeding Bison', record = 230, helpers = { 17191563, 17191572 },
+        key = 'Bison', name = 'Stampeding Bison', record = 230, helpers = { 17191564, 17191573 },
         look = '0x010000088C108C207A30F3408C50006000700000', pos = { 79.690, -59.999, 236.672, 37 },
     },
     [ZONE.SOUTH_GUSTABERG] =
     {
-        key = 'Cloud', name = 'Wandering Cloud', record = 270, helpers = { 17216218, 17216227 },
+        key = 'Cloud', name = 'Wandering Cloud', record = 270, helpers = { 17216219, 17216228 },
         look = '0x010008088C108C207A30F3408C50006000700000', pos = { 179.934, 0.264, -185.454, 64 },
     },
     [ZONE.EAST_SARUTABARUTA] =
     {
-        key = 'Tortoise', name = 'Whispering Tortoise', record = 240, helpers = { 17253114, 17253123 },
+        key = 'Tortoise', name = 'Whispering Tortoise', record = 240, helpers = { 17253115, 17253124 },
         look = '0x01000D088C108C207A30F3408C50006000700000', pos = { -99.551, -4.974, -532.998, 180 },
     },
 }
