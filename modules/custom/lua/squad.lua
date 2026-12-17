@@ -7226,59 +7226,6 @@ restTick = function(mob)
 end
 -- V1 END: idle life and idle rest of a Trust, its rest tick
 
--- (2026-12-17) The option Idle (!squad idle) for a squadmate that is out as a character, asked once a second by the bots'
--- own emotes (bots_social.lua, through xi.v2.party): out of a fight, once its owner has stood still a while, one emote for
--- the whole squad every EMOTE_GAP seconds. When the next one is due is kept on the owner, in the same variables as for Classic
--- squadmates, so a mixed squad does not emote twice as often. Does nothing for anybody who is no squadmate.
--- play(name): does the emote now, true when it did.
-SQUAD_IDLE_CALM = { 'BOW', 'WAVE', 'JOY', 'STAGGER', 'SIGH', 'THINK', 'HURRAY' } -- (the names of SQUAD_IDLEFUN.EMOTES)
-xi.squad = xi.squad or {}
-xi.squad.idleEmote = function(body, play)
-    local recruits = xi.recruits
-    if recruits == nil or recruits.mateOf == nil or recruits.mateOf(body:getID()) == nil then
-        return
-    end
-
-    local owner = GetPlayerByID(recruits.ownerOf(body:getID()) or 0)
-    local now = os.time()
-    if
-        owner == nil or
-        not owner:isAlive() or
-        owner:getZoneID() ~= body:getZoneID() or
-        not SQUAD_IDLEFUN.on(owner) or
-        not SQUAD_IDLEREST.playerStill(owner, now)
-    then
-        return
-    end
-
-    local inParty = false
-    for _, member in pairs(body:getParty() or {}) do
-        inParty = inParty or member:getID() == owner:getID()
-        if member:isEngaged() then
-            return
-        end
-    end
-
-    if not inParty or SQUAD_F18.partyFighting(owner) then
-        return
-    end
-
-    local stillAt = owner:getLocalVar('SQUAD_STILL_AT')
-    if owner:getLocalVar('SQUAD_IDLE_EMOTE_FOR') ~= stillAt then
-        owner:setLocalVar('SQUAD_IDLE_EMOTE_FOR', stillAt)
-        owner:setLocalVar('SQUAD_IDLE_EMOTE_AT', stillAt + SQUAD_IDLEFUN.EMOTE_AFTER + math.random(0, 15))
-    end
-
-    -- (half the time the next one's turn: not always the same squadmate)
-    if now < owner:getLocalVar('SQUAD_IDLE_EMOTE_AT') or math.random(1, 2) == 1 then
-        return
-    end
-
-    if play(SQUAD_IDLE_CALM[math.random(1, #SQUAD_IDLE_CALM)]) then
-        owner:setLocalVar('SQUAD_IDLE_EMOTE_AT', now + math.random(SQUAD_IDLEFUN.EMOTE_GAP[1], SQUAD_IDLEFUN.EMOTE_GAP[2]))
-    end
-end
-
 -- V1 BEGIN: calling the squad again after a level change (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Called from each mate's tick: when your level no longer matches the level the squad came out at, or a mate who is out
 -- levelled up (SQUAD_RELEVEL = their new level, set by grantSquadExp), call everyone again once the fight is over
@@ -7354,6 +7301,59 @@ resyncSquad = function(mob)
     end
 end
 -- V1 END: calling the squad again after a level change
+
+-- (2026-12-17) The option Idle (!squad idle) for a squadmate that is out as a character, asked once a second by the bots'
+-- own emotes (bots_social.lua, through xi.v2.party): out of a fight, once its owner has stood still a while, one emote for
+-- the whole squad every EMOTE_GAP seconds. When the next one is due is kept on the owner, in the same variables as for Classic
+-- squadmates, so a mixed squad does not emote twice as often. Does nothing for anybody who is no squadmate.
+-- play(name): does the emote now, true when it did.
+SQUAD_IDLE_CALM = { 'BOW', 'WAVE', 'JOY', 'STAGGER', 'SIGH', 'THINK', 'HURRAY' } -- (the names of SQUAD_IDLEFUN.EMOTES)
+xi.squad = xi.squad or {}
+xi.squad.idleEmote = function(body, play)
+    local recruits = xi.recruits
+    if recruits == nil or recruits.mateOf == nil or recruits.mateOf(body:getID()) == nil then
+        return
+    end
+
+    local owner = GetPlayerByID(recruits.ownerOf(body:getID()) or 0)
+    local now = os.time()
+    if
+        owner == nil or
+        not owner:isAlive() or
+        owner:getZoneID() ~= body:getZoneID() or
+        not SQUAD_IDLEFUN.on(owner) or
+        not SQUAD_IDLEREST.playerStill(owner, now)
+    then
+        return
+    end
+
+    local inParty = false
+    for _, member in pairs(body:getParty() or {}) do
+        inParty = inParty or member:getID() == owner:getID()
+        if member:isEngaged() then
+            return
+        end
+    end
+
+    if not inParty or SQUAD_F18.partyFighting(owner) then
+        return
+    end
+
+    local stillAt = owner:getLocalVar('SQUAD_STILL_AT')
+    if owner:getLocalVar('SQUAD_IDLE_EMOTE_FOR') ~= stillAt then
+        owner:setLocalVar('SQUAD_IDLE_EMOTE_FOR', stillAt)
+        owner:setLocalVar('SQUAD_IDLE_EMOTE_AT', stillAt + SQUAD_IDLEFUN.EMOTE_AFTER + math.random(0, 15))
+    end
+
+    -- (half the time the next one's turn: not always the same squadmate)
+    if now < owner:getLocalVar('SQUAD_IDLE_EMOTE_AT') or math.random(1, 2) == 1 then
+        return
+    end
+
+    if play(SQUAD_IDLE_CALM[math.random(1, #SQUAD_IDLE_CALM)]) then
+        owner:setLocalVar('SQUAD_IDLE_EMOTE_AT', now + math.random(SQUAD_IDLEFUN.EMOTE_GAP[1], SQUAD_IDLEFUN.EMOTE_GAP[2]))
+    end
+end
 
 -- Trading gear to a squad mate: every new piece of equipment is kept by the squad for good and every mate can
 -- wear it (the same collection !squad give fills). Called from squad.cpp when you trade with one of your mates.
