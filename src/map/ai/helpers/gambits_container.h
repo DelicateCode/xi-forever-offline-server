@@ -579,6 +579,9 @@ public:
     // XI: Forever Offline (2026-12-14, gear swaps): the gear set number of the rule with this identifier (Gambit_t::gear_set)
     auto SetGearSet(const std::string& id, uint16 gearSet) -> bool;
     void RemoveAllGambits();
+
+    // the owner finished casting (CBattleEntity::OnCastFinished; not called for an interrupted cast): a rule's TIMER starts
+    void CastFinished(xi::Spell spell);
     // XI: Forever Offline (2026-12-13): every rule's state now, in their order (the editor asks every few seconds)
     auto RuleReports() -> std::vector<RuleReport_t>;
     // XI: Forever Offline (alliances, 2026-12-13): could this member take a turn of that kind now (an "in turn" rule of the
@@ -812,7 +815,9 @@ private:
     bool              m_sataPausedWas{ true };
     timer::time_point m_sataPauseUntil{};
 
-    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger;
+    void                                    StartTimer(const Gambit_t& gambit, const CBattleEntity* PSubject);
+    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger; // when each rule with a TIMER last acted, by member
+    Maybe<std::pair<xi::Spell, std::string>> m_timerOfCast;               // the spell a rule with a TIMER is casting now, and its key above
 
     // XI: Forever Offline: area rules that keep acting on a member they do not reach rest for a while (gambits_backoff.h)
     backoff::Guard m_AreaGuard;
