@@ -36,18 +36,21 @@ local H = xi.hardcore
 
 H.IRON, H.STEEL, H.SILVER, H.RANDOM = 1, 2, 3, 4
 -- (2026-12-14, Era mode step P1) Era = 6 (5 is the rates row of a Randomized permadeath character). Not hardcore: normal
--- deaths, no shield, no title, no milestone rewards. Its rules: level cap 75, 1x rates in every world, no Trust magic,
--- no auction house, bazaars, trades or delivery box (hardcore.cpp), and bot players pay it nothing. Nobody checks them
--- at this step, so every line that names the mode says H.ERA_LABEL, never "verified".
+-- deaths and no milestone rewards, but (2026-12-17, the team: "a mode like Iron/Steel/Silver") its own shield (the
+-- hourglass) and title (Keeper of the Bygone Age), lost to the character editor or mods like the others. Its rules:
+-- level cap 75, 1x rates in every world, no Trust magic, no auction house, bazaars, trades or delivery box
+-- (hardcore.cpp), parties only with Era characters and bot players (hardcoreutils::canGroup), and bot players pay it
+-- nothing.
 -- NOT TESTED IN THE GAME YET: only by modules/custom/tests/hardcore/hardcore_era_test.lua.
 H.ERA = 6
-H.ERA_LABEL = 'Era rules (self-reported)'
+H.ERA_LABEL = 'Era rules' -- (2026-12-17, the team) a mode like Iron, Steel and Silver: no more "(self-reported)"
 H.ERA_LEVEL_CAP = 75
 H.NAMES = { [1] = 'Iron', [2] = 'Steel', [3] = 'Silver', [4] = 'Randomized', [6] = 'Era' }
 H.GIFTS = { [1] = 1, [2] = 2, [3] = 3, [4] = 3 } -- cosmetics per milestone (Randomized: 3, the user, 2026-11-24)
 -- each mode's own title, always worn (the C++ side keeps it on: charutils::setTitle, hardcoreutils::modeTitle). The
 -- client's title list has empty slots 1078 - 1115; the launcher writes these names into the game's title file.
 H.TITLES = { [1] = 1078, [2] = 1079, [3] = 1080, [4] = 1081, [6] = 1082 }
+H.TITLE_FIRST, H.TITLE_LAST = 1078, 1082 -- every mode title, worn or kept
 H.TITLE_NAMES =
 {
     [1] = 'Forged in Solitude',
@@ -279,6 +282,7 @@ end
 H.modeName = function(mode)
     return H.NAMES[mode] or 'normal'
 end
+
 
 local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG',
                     'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
@@ -534,7 +538,7 @@ local function becomeHardcore(player, mode, entry)
         [4] = 'Fate picks your looks and your jobs; every drop, chest and casket is a surprise. Your squad can still learn any job. Your auction house is your own: its stock changes every 6 hours and its prices swing up to 20% more.',
     }
     if mode == H.ERA then
-        tell(player, string.format('You are now an Era character. %s: level cap %d, 1x rates, no Trusts, no auction house, bazaars, trades or delivery box, and bot players give you nothing.',
+        tell(player, string.format('You are now an Era character. %s: level cap %d, 1x rates, no Trusts, no auction house, bazaars, trades or delivery box, and bot players give you nothing. You party only with other Era characters and bot players.',
             H.ERA_LABEL, H.ERA_LEVEL_CAP))
         announce(player, string.format('%s has begun an Era journey (%s).', player:getName(), H.ERA_LABEL))
     elseif mode == H.RANDOM then
@@ -565,7 +569,7 @@ local function becomeHardcore(player, mode, entry)
         -- only sends when the costume really changes), so the shield used to show only after the next zone
         player:recalculateStats()
     end)
-    if H.TITLE_NAMES[mode] ~= nil then
+    if H.TITLES[mode] ~= nil and H.TITLE_NAMES[mode] ~= nil then
         tell(player, string.format('Your title is now "%s". It stays on as long as you play this mode.', H.TITLE_NAMES[mode]))
     end
 
@@ -677,7 +681,7 @@ H.wearTitle = function(player, mode)
         if now ~= want then
             player:setTitle(want)
         end
-    elseif now >= H.TITLES[1] and now <= H.TITLES[H.ERA] then
+    elseif now >= H.TITLE_FIRST and now <= H.TITLE_LAST then
         player:setTitle(0)
     end
 end
@@ -703,7 +707,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     -- backups at PLAY). Iron, Steel and Silver then become a regular character: shield and title off, regular rules.
     -- The launcher's next PLAY moves its own XITrove items into the account's trove. A fallen Silver stays fallen;
     -- Randomized is not a hardcore mode and is left alone. (2026-12-15) An edited Era character becomes a regular one too:
-    -- "Era rules" is only a claim, and an edited character can't make it. Not tested in the game.
+    -- an edited character can't claim the era's rules. Not tested in the game.
     if ((mode >= 1 and mode <= 3) or mode == H.ERA) and player:getCharVar('[HC]Edited') > 0
         and not (mode == 3 and player:getCharVar(VAR_DEAD) > 0) then
         player:setCharVar(VAR_MODE, 0)
@@ -851,7 +855,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         end
 
         if not zoning then
-            tell(player, string.format('%s. Deaths: %d. Era for %s.', H.ERA_LABEL, player:getCharVar(VAR_DEATHS), H.survivalText(survived(player))))
+            tell(player, string.format('Era for %s. Deaths: %d.', H.survivalText(survived(player)), player:getCharVar(VAR_DEATHS)))
         end
 
         player:timer(4000, function(entity)
