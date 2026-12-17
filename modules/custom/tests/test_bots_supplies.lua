@@ -29,7 +29,7 @@ xi.msg = { channel = { SYSTEM_3 = 29 } }
 xi.item = { SHIHEI = 1179, FIRE_CARD = 2176, ICE_CARD = 2177, WIND_CARD = 2178, EARTH_CARD = 2179, THUNDER_CARD = 2180,
     WATER_CARD = 2181, LIGHT_CARD = 2182, DARK_CARD = 2183 }
 xi.jobAbility = {}
-for line in io.lines(SERVER .. '/scripts/enum/job_ability.lua') do
+for line in io.lines(SERVER .. '/scripts/enum/job_ability.codegen.lua') do
     local k, v = line:match('^%s*([%u_]+_ROLL)%s*=%s*(%d+)')
     if k then xi.jobAbility[k] = tonumber(v) end
 end
