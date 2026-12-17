@@ -1309,8 +1309,13 @@ function C.rosterNames(player)
         names[name] = true
     end
 
+    -- (2026-12-17: and "slot12", place 2 of party 1, of a shared plan whose place nobody has yet: alliance_plans.lua plans.rowWords)
     local c = A.record(player)
     for party = 1, 3 do
+        for place = 1, 6 do
+            names[string.format('slot%d%d', party, place)] = true
+        end
+
         for _, name in ipairs(c ~= nil and c.plan.lineup[party] or {}) do
             names[name] = true
         end
@@ -1349,6 +1354,10 @@ local function reachOf(player, text, inside)
         if at > from then
             local okR, rest = pcall(readWho, player, toks, at, all, true)
             okW, who = true, (okR and rest) or {}
+        else
+            -- (2026-12-17, review) a name nobody here has (a row for a member that left): nobody, and never everyone
+            local okK, key = pcall(C.rowKey, text, true)
+            who = (okK and C.whoStrength(string.match(key or '', '^(.-)|')) == 3) and {} or nil
         end
     end
 

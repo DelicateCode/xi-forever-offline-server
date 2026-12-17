@@ -1189,6 +1189,62 @@ say('tactic wide off')
 start(true)
 check(say('stack') and orders() == 'all|spread' and say('follow') and A.call(m.Koten, 'stack') == nil and orders() == '',
     'my own "stack up", then "follow": the stack is over and not in force any more: ' .. orders())
+
+-- (review of round 4) a shared plan names places, never members; a row of a place nobody has, or of somebody who is not here, reaches nobody
+start(true)
+defaults({ 'gone spacing 9', 'slot12 spacing 8' })
+check(A.call(m.Oriel, 'spacing') == 3 and A.call(m.Mira, 'spacing') == 3, 'a row for a place nobody has, or for a name that is not here, reaches nobody')
+check(C.check(you, 'slot12 spacing 8') == nil, 'and such a row of a place is no mistake')
+local mine = plans.clean({ rowOrder = 1, attackWords = 1, lineup = { { 'oriel', 'mira' }, { 'koten' }, {} },
+    slots = { { { name = 'oriel', job = 'PLD' }, { name = 'mira', job = 'WHM' } }, { { name = 'koten', job = 'NIN' } }, {} },
+    partyNames = { 'alpha' },
+    defaultCalls = { 'follow', 'join defend', 'mira rangedpos behind', 'oriel and koten spacing 6', 'alpha hold 2hr', 'stranger mb fire', 'pt2 healers rest 50' },
+    tactics = { burn = { on = { 'koten autoattack off', 'support oriel', 'tank swap koten', 'mages spacing 6' } } },
+    macros = { '/p koten provoke', '/p hold' } }, true)
+local shared = plans.toShare(mine, function(name) return ({ oriel = { name = 'oriel', job = 'PLD', party = 1 }, mira = { name = 'mira', job = 'WHM', party = 1 },
+    koten = { name = 'koten', job = 'NIN', party = 2 } })[name] end)
+local sharedText = assert(plans.fileText(shared))
+for _, name in ipairs({ 'oriel', 'mira', 'koten', 'stranger' }) do
+    check(string.find(sharedText, name, 1, true) == nil, 'a shared plan does not say ' .. name)
+end
+
+check(string.find(own(shared.defaultCalls), 'slot12 rangedpos behind', 1, true) ~= nil and string.find(own(shared.defaultCalls), 'alpha hold 2hr', 1, true) ~= nil and
+    string.find(own(shared.defaultCalls), 'pt2 healers rest 50', 1, true) ~= nil, 'its rows name places; parties, jobs and roles stay: ' .. own(shared.defaultCalls))
+local theirs = assert(plans.parse(assert(plans.encode(shared))))
+plans.fill(theirs, { { name = 'zora', job = 'WHM', party = 1 }, { name = 'ysolde', job = 'PLD', party = 1 }, { name = 'xeno', job = 'NIN', party = 2 } })
+check(string.find(own(theirs.defaultCalls), 'zora rangedpos behind', 1, true) ~= nil and string.find(own(theirs.defaultCalls), 'ysolde and xeno spacing 6', 1, true) ~= nil and
+    J(theirs.tactics.burn.on) == 'xeno autoattack off;support ysolde;tank swap xeno;mages spacing 6', 'and they are for who sits there: ' .. own(theirs.defaultCalls) .. ' | ' .. J(theirs.tactics.burn.on))
+check(string.find(own(mine.defaultCalls), 'mira rangedpos behind', 1, true) ~= nil, 'the plan itself keeps its names')
+local nine = {}
+for n = 1, 9 do
+    nine[n] = string.format('slot%d%d', math.floor((n - 1) / 6) + 1, (n - 1) % 6 + 1)
+end
+
+local long = plans.rowWords(table.concat(nine, ' ') .. ' meleepos side', 9, function(word)
+    return string.match(word, '^slot') and 'abcdefghijklmno' or word
+end)
+check(#long == 2 and string.match(long[1], ' meleepos side$') ~= nil and string.match(long[2], ' meleepos side$') ~= nil, 'names too long for one row: two rows')
+
+-- and a Position no row could be made of is kept for the check, until the player edits his rows
+local oldPlan = plans.clean({ lineup = { { 'oriel', 'mira' }, {}, {} }, defaultCalls = { 'follow' },
+    slots = { { { name = 'oriel', job = 'PLD', s = { PLD = { pos = 6 }, THF = { pos = 2 } } }, { name = 'mira', s = { WHM = { pos = 1 } } }, { job = 'WAR', s = { WAR = { pos = 1 } } } }, {}, {} } }, true)
+check(oldPlan.joinWas.lost == 'oriel THF,mira WHM,slot13 WAR' and oldPlan.joinWas.attack == true, 'Positions without a row are named: ' .. tostring(oldPlan.joinWas.lost))
+check(plans.clean(oldPlan, true).joinWas.lost == oldPlan.joinWas.lost and plans.clean(oldPlan, true).joinWas.attack == true, 'also when it is read again')
+check(string.find(assert(plans.fileText(plans.toShare(oldPlan))), 'oriel', 1, true) == nil, 'and they do not leave with a share')
+do
+    start(true)
+    local inUse = plans.working(you)
+    local before, attackNow, jobs = inUse.joinWas, A.attackNow, { Mira = 'off', Wabu = 'off', Koten = 'ranged', Oriel = 'melee' }
+    m.Koten.job = 17
+    A.attackNow = function(e) return { mode = jobs[e.name] or 'melee', chosen = e.name == 'Lina', rules = true, value = 0 } end
+    inUse.joinWas = { lost = 'oriel THF,slot13 WAR', attack = true }
+    local said = table.concat(plans.check(you), '\n')
+    check(string.find(said, 'is no row now: Oriel (THF), party 1 place 3 (WAR)', 1, true) ~= nil, 'Check names them: ' .. said)
+    check(string.find(said, '"by job" is new: Mira no longer hits (', 1, true) ~= nil and string.find(said, '"by job" is new: Koten shoots and no longer hits.', 1, true) ~= nil,
+        'Check says who hits or shoots otherwise now; a Black Mage did not hit before')
+    inUse.joinWas, A.attackNow, m.Koten.job = before, attackNow, JOB.NIN
+end
+check(plans.clean(mine, true).joinWas == nil or plans.clean(mine, true).joinWas.attack == nil, 'a plan of now says nothing about Attack')
 xi.bots.partyWords = before
 
 print = realPrint
