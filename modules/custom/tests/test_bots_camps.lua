@@ -117,6 +117,13 @@ check(wa == 2, '2. an Alternate spot with monsters at its highest level: 1 x 2',
 -- 3. a spot another party camps at (within 60 yalms), or by a real player (80), is not free
 check(C.spotWeight(snip, sp, { 13, 19, 16, 16 }, { { x = sp.x + 30, z = sp.z } }, {}, {}) == nil, '3. another party camps there: taken')
 check(C.spotWeight(snip, sp, { 13, 19, 16, 16 }, { { x = sp.x + 90, z = sp.z } }, {}, {}) ~= nil, '3. another party 90 yalms off: free')
+-- (2026-12-17) other parties within CROWD_NEAR (200) yalms make a spot weigh less, so parties spread over the zone
+local w1 = C.spotWeight(snip, sp, { 13, 19, 16, 16 }, { { x = sp.x + 90, z = sp.z } }, {}, { at_night = false })
+local w2 = C.spotWeight(snip, sp, { 13, 19, 16, 16 }, { { x = sp.x + 90, z = sp.z }, { x = sp.x, z = sp.z + 150 } }, {}, { at_night = false })
+local wFar = C.spotWeight(snip, sp, { 13, 19, 16, 16 }, { { x = sp.x + 250, z = sp.z } }, {}, { at_night = false })
+check(w1 == 2, '3b. one party 90 yalms off: the weight halved (4 / 2)', w1)
+check(w2 and math.abs(w2 - 4 / 3) < 1e-9, '3b. two parties within 200 yalms: a third (4 / 3)', w2)
+check(wFar == 4, '3b. a party 250 yalms off: full weight', wFar)
 check(C.spotWeight(snip, sp, { 13, 19, 16, 16 }, {}, { { x = sp.x, z = sp.z + 50 } }, {}) == nil, '3. you 50 yalms away: not there')
 
 -- 4. dangers: one 6+ over the guard keeps a party out; one of the night only at night

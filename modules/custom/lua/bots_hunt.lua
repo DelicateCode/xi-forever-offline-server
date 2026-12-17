@@ -1329,6 +1329,13 @@ function H.farLook(bot, h, party)
         return false
     end
 
+    local foe = H.farDanger(bot, h, party, os.time())
+    if foe then
+        print(string.format("[bots] %s's party does not send its puller far out: %s Lv%d roams near its camp",
+            bot:getName(), foe:getName(), foe:getMainLvl()))
+        return false
+    end
+
     h.far = h.camp
     print(string.format("[bots] %s's party looks farther out for a pull (up to %d yalms) before it gives its camp up",
         bot:getName(), H.PULL_FAR))
@@ -1341,6 +1348,10 @@ function H.farCamps(bot, h, party)
         return nil
     end
 
+    if H.farDanger(bot, h, party, os.time()) then
+        return nil -- (it looks as usual meanwhile)
+    end
+
     local others = {}
     for _, c in ipairs(campsIn(bot:getZoneID())) do
         if c ~= h.camp then
@@ -1349,6 +1360,89 @@ function H.farCamps(bot, h, party)
     end
 
     return others
+end
+
+-- (2026-12-17, the 11:35 session: far pulls (60+ yalms) ended with a party death 2.9% of the time, near ones about
+-- 1%: Lv12-15 parties' pullers ran out through Jugner's Lv24-25 Forest Tigers, 29 bots killed. Meli: "Yes, all
+-- three") no far look while an aggressive monster FAR_SAFE_OVER+ levels over the party's guard is alive within
+-- PULL_FAR + FAR_SAFE_MARGIN yalms of its camp, as a player checks for the tiger before running out. Looked at once per
+-- FAR_SAFE_EVERY s.
+H.FAR_SAFE_OVER, H.FAR_SAFE_MARGIN, H.FAR_SAFE_EVERY = 6, 30, 10
+function H.farDanger(bot, h, party, t)
+    if h.farDangerAt and t < h.farDangerAt and h.farDangerOf == h.camp then
+        local m = h.farDangerId and GetMobByID(h.farDangerId) or nil
+        return (m and m:isAlive()) and m or nil
+    end
+
+    h.farDangerAt, h.farDangerOf, h.farDangerId = t + H.FAR_SAFE_EVERY, h.camp, nil
+    local levels = H.partyLevels(party, h)
+    local low = nil
+    for _, m in ipairs(party) do
+        local ok, lv = pcall(function()
+            return m:getMainLvl()
+        end)
+        if ok and type(lv) == 'number' then
+            low = math.min(low or lv, lv)
+        end
+    end
+
+    local guard = (levels and levels.guard) or low
+    if not guard or not h.camp then
+        return nil
+    end
+
+    local okZ, zone = pcall(function()
+        return bot:getZone()
+    end)
+    if not okZ or not zone then
+        return nil
+    end
+
+    local r = H.PULL_FAR + H.FAR_SAFE_MARGIN
+    for _, m in ipairs(mobsOf(zone)) do
+        local ok, hit = pcall(function()
+            return m:isAlive() and isEnemy(m) and m:getMainLvl() >= guard + H.FAR_SAFE_OVER and
+                d2(m:getPos(), h.camp) <= r * r and (not senses or senses.aggroesOn(m, low))
+        end)
+        if ok and hit then
+            h.farDangerId = m:getID()
+            return m
+        end
+    end
+
+    return nil
+end
+
+-- (2026-12-17, the 11:35 session: 16 bots killed again by the monster that had just killed them, Beneaine 3 times in
+-- 3 minutes: a bot back from its Home Point is set down at its party's camp, and the Forest Tiger was still there) its
+-- killer is noted when it falls; back from its Home Point it waits there while that monster, BACK_OVER+ levels over it,
+-- is alive within BACK_NEAR yalms of the camp, BACK_WAIT_MAX s at most, looking again every BACK_LOOK s
+H.BACK_OVER, H.BACK_NEAR, H.BACK_WAIT_MAX, H.BACK_LOOK = 2, 60, 300, 15
+function H.noteKiller(bot, st)
+    st.killer = nil
+    local k = xi.bots and type(xi.bots.killerOf) == 'function' and xi.bots.killerOf(bot, st.lastFoe) or nil
+    if k then
+        local ok, id, lv = pcall(function()
+            return k:getID(), k:getMainLvl()
+        end)
+        if ok and id and lv then
+            st.killer = { id = id, lvl = lv }
+        end
+    end
+end
+
+-- the killer still at the camp (in its zone): the monster, else nil
+function H.killerAtCamp(bot, st, zoneId, camp)
+    local k = st.killer
+    if not k or not camp or k.lvl < bot:getMainLvl() + H.BACK_OVER then
+        return nil
+    end
+
+    local m = GetMobByID(k.id)
+    local ok, there = pcall(function()
+        return m and m:isAlive() and m:getZoneID() == zoneId and d2(m:getPos(), camp) <= H.BACK_NEAR * H.BACK_NEAR
+    end)
+    return (ok and there) and m or nil
 end
 
 -- a monster at mp (dc: its squared distance to our camp) inside another party's hunting circle and nearer to that camp
@@ -3872,6 +3966,10 @@ function H.think(bot, st)
             deathLoopTurn(bot, h, nil, t) -- (2026-12-05: counted, a camp where the party keeps falling is given up)
         end
 
+        if not h.deadAt then
+            H.noteKiller(bot, st)
+        end
+
         h.deadAt = h.deadAt or t
         if h.target then
             claimed[h.target] = nil
@@ -3950,10 +4048,23 @@ function H.think(bot, st)
             return
         end
 
-        h.backAt = nil
         local lead = bot:getPartyLeader()
         local lh = lead and lead:getID() ~= id and state[lead:getID()] and state[lead:getID()].hunt or nil
         local zoneId, camp = (lh and lh.zone) or h.zone, (lh and lh.camp) or h.camp
+        local foe = H.killerAtCamp(bot, st, zoneId, camp)
+        h.backSince = h.backSince or t
+        if foe and t - h.backSince < H.BACK_WAIT_MAX then
+            if not h.backSaid then
+                h.backSaid = true
+                print(string.format('[bots] %s waits at its Home Point: %s Lv%d that killed it is still at its party\'s camp',
+                    bot:getName(), foe:getName(), foe:getMainLvl()))
+            end
+
+            h.backAt = t + H.BACK_LOOK
+            return
+        end
+
+        h.backAt, h.backSince, h.backSaid, st.killer = nil, nil, nil, nil
         if bot:getPartySize() <= 1 or not camp or t >= (h.untilT or 0) then
             st.hunt = nil -- (its party has finished meanwhile: it stays in town)
             if bot:getPartySize() > 1 then

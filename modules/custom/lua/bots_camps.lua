@@ -38,6 +38,7 @@ C.MIN_FIT = 3      -- monsters of the spot up now that the party would pull, at 
 C.BLOCK_DEATHS, C.BLOCK_WINDOW, C.BLOCK_FOR = 4, 600, 1800
 -- (2026-12-11, Meli: "We want zones to be diversified"; the table now holds 262 spots in 29 zones) was 3
 C.STANDARD_W = 2   -- a Standard camp's weight (Alternate: 1)
+C.CROWD_NEAR, C.CROWD_W = 200, 1 -- yalms; each other party's camp that near: the weight / (1 + CROWD_W a camp)
 C.TRIES = 6        -- spots tried (drawn) before the old finder
 
 local data -- the table, read once
@@ -125,7 +126,17 @@ function C.spotWeight(camp, spot, win, others, players, time)
         w = w * 2
     end
 
-    return w
+    -- (2026-12-17, the 11:35 session: half the Valkurm camps on its east side, 10% by Selbina, where the table has
+    -- fewer spots. Meli: "Yes, all three") each other party camped within CROWD_NEAR yalms makes a spot weigh less, so
+    -- the parties spread over the zone (a spot is never closed for it: the safety rules above still decide)
+    local crowd = 0
+    for _, c in ipairs(others) do
+        if d2(c, at) <= C.CROWD_NEAR * C.CROWD_NEAR then
+            crowd = crowd + 1
+        end
+    end
+
+    return w / (1 + crowd * C.CROWD_W)
 end
 
 -- the spots of one zone (zoneId) or all zones (nil) that fit, with their weights
