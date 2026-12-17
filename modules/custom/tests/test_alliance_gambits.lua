@@ -673,6 +673,22 @@ do
     check(mode(3, 6, true) == 'melee chosen' and mode(5, 6, true) == 'off chosen' and mode(4, 1) == 'ranged chosen rules', 'chosen: Melee and Off win over such a rule, Ranged shoots')
     check(mode(1, 1) == 'melee chosen' and mode(1, 11) == 'ranged chosen rules' and mode(2, 1, false) == 'off chosen' and mode(2, 1, true) == 'ranged chosen rules',
         'on and off of before: Melee (a Ranger: Ranged), Off (one that shot by a rule: Ranged)')
+    -- (review) can it shoot: what the engine asks (range_state.cpp): an instrument in the ranged slot shoots nothing, also with something
+    -- to throw in the other; a throwing weapon needs no ammunition
+    local function shot(ranged, skillOf, ammo, ammoSkill)
+        local e = { getEquipID = function(_, slot) return slot == xi.slot.RANGED and ranged or ammo end,
+            getWeaponSkillType = function(_, slot) return slot == xi.slot.RANGED and skillOf or ammoSkill end }
+        return GM.shotProblem(e)
+    end
+
+    local slotBefore, skillBefore = xi.slot, xi.skill
+    xi.slot, xi.skill = { RANGED = 2, AMMO = 3 }, { WIND_INSTRUMENT = 42, ARCHERY = 25, MARKSMANSHIP = 26, THROWING = 27 }
+    local sk = xi.skill
+    check(shot(1, sk.THROWING, 0, 0) == nil and shot(0, 0, 2, sk.THROWING) == nil, 'a boomerang alone, a shuriken alone: it can throw')
+    check(shot(1, sk.ARCHERY, 2, sk.ARCHERY) == nil and shot(1, sk.ARCHERY, 0, 0) == 'no ammunition', 'a bow: with arrows only')
+    check(shot(1, sk.WIND_INSTRUMENT, 2, sk.THROWING) == 'no ranged weapon' and shot(0, 0, 2, sk.ARCHERY) == 'no ranged weapon' and
+        shot(0, 0, 0, 0) == 'no ranged weapon', 'a flute, arrows alone, nothing: no ranged weapon')
+    xi.slot, xi.skill = slotBefore, skillBefore
     -- in the rules put into its engine
     local put, hits, value, withRule = nil, nil, 0, false
     local quiet = setmetatable({}, { __index = function() return function() return 0 end end })

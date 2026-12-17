@@ -499,6 +499,52 @@ compare('!squad (no word)', function(W)
     W.commands.squad.onTrigger(W.player)
 end)
 
+-- (2026-12-17, review) Attack values only plans write (3 Melee, 4 Ranged, 5 Off), left behind when alliances are switched off: 3 reads as
+-- the release's on, 4 and 5 as its off, in what it shows and in what a member does
+local attackSaid = {}
+for value, was in pairs({ [0] = 0, 1, 2, 1, 2, 2 }) do
+    local function set(W)
+        W.player.vars.SQUAD_AUTOATK_48 = W == rel and was or value
+        W.player.vars.SQUAD_AUTOATK_21000009 = W == rel and was or value
+    end
+
+    compare(string.format('Attack %d: !squad autoattack 1', value), function(W)
+        set(W)
+        W.commands.squad.onTrigger(W.player, 'autoattack', '1')
+        attackSaid[string.format('said%d', value)] = W == off and table.concat(W.out, ' ') or attackSaid[string.format('said%d', value)]
+    end)
+    compare(string.format('Attack %d: the Squads menu', value), function(W)
+        set(W)
+        pcall(W.commands.squad.onTrigger, W.player, 'panel')
+        local out = {}
+        for _, line in ipairs(W.out) do
+            out[#out + 1] = string.find(line, 'squadpanel:atk', 1, true) and line or nil
+        end
+
+        W.out = out
+        attackSaid[string.format('panel%d', value)] = W == off and out[1] or attackSaid[string.format('panel%d', value)]
+    end)
+    compare(string.format('Attack %d: does a bot that joined hit', value), function(W)
+        set(W)
+        local hits, G = {}, W.E
+        G.BotIsBot = function() return true end
+        G.BotAutoAttack = function(_, on) hits[#hits + 1] = tostring(on) end
+        local bot = newEntity(W, { id = 21000009, name = 'Sten', kind = G.xi.objType.PC, job = 1 })
+        local GM = G.require('modules/custom/lua/gambits_member')
+        GM.autoAttack(bot, W.player, false)
+        W.out[#W.out + 1] = table.concat(hits, ' ')
+        attackSaid[string.format('bot%d', value)] = W == off and hits[1] or attackSaid[string.format('bot%d', value)]
+    end)
+end
+
+for _, W in ipairs({ rel, off, on }) do
+    W.player.vars.SQUAD_AUTOATK_48, W.player.vars.SQUAD_AUTOATK_21000009, W.E.BotIsBot, W.E.BotAutoAttack = nil, nil, nil, nil
+end
+
+check(attackSaid.panel3 == 'squadpanel:atk|1|1' and attackSaid.panel4 == 'squadpanel:atk|1|2' and attackSaid.panel5 == 'squadpanel:atk|1|2' and
+    string.find(attackSaid.said3, 'auto-attack on', 1, true) ~= nil and string.find(attackSaid.said5, 'auto-attack off', 1, true) ~= nil and
+    attackSaid.bot3 == 'true' and attackSaid.bot4 == 'false' and attackSaid.bot5 == 'false', 'Melee left by a plan reads on, Ranged and Off read off')
+
 -- ---------------------------------------------------------------- 2. !gsq, the Gambits editor
 local SET = 'WHM,1,My_set;1,PARTY,HPP_LT,50,,,f,CURE,0'
 local GSQ = { 'hello 1', 'ping 2 x', 'mates 3', 'mates 4 m1', 'list 5 WHM', 'get 6 1', 'cat 7 WHM', 'catm 8 1', 'catm 9 1 jmfsohg', 'chk 10 1 1',

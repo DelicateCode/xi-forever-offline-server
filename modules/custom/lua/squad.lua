@@ -152,6 +152,15 @@ function SQUAD_SWITCHES.autoAttack(choice, jobId)
     return jobId ~= 4 and jobId ~= 11 -- (by its job: a Black Mage and a Ranger do not)
 end
 
+-- (2026-12-17) the choice as a player without plans reads it: 0 by its job, 1 on, 2 off
+function SQUAD_SWITCHES.attackShown(choice)
+    if choice == 3 then
+        return 1
+    end
+
+    return (choice == 4 or choice == 5) and 2 or choice
+end
+
 -- (owner, 2026-12-07) weapon skills only by rules: the Stock sets are there and the map server honours it
 function SQUAD_SWITCHES.wsByRules()
     return SQUAD_SWITCHES.stockSets() and type(rawget(_G, 'SquadWsOnlyRulesEngine')) == 'function'
@@ -8423,7 +8432,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, string.format('squadpanel:pos|%d|%d', mate.slot, xi.squad.positionOf(player, mate.id)))
             -- (owner, 2026-12-07) atk|<slot>|<0 by its job, 1 on, 2 off>: the mate's auto-attack (!squad autoattack); an older
             -- menu ignores the line
-            say(player, string.format('squadpanel:atk|%d|%d', mate.slot, player:getCharVar('SQUAD_AUTOATK_' .. mate.id)))
+            local attack = player:getCharVar('SQUAD_AUTOATK_' .. mate.id)
+            say(player, string.format('squadpanel:atk|%d|%d', mate.slot, xi.squad.plansOn(player) and attack or SQUAD_SWITCHES.attackShown(attack)))
             -- (F18, 2026-11-27) rf|<slot>|<0 off, else the MP % under which it rests in fights>|<Wake to act rules of the mate
             -- that is out, -1 when it is not out>: the menu warns when a mate out has none; an older menu ignores the line
             local wakeRules = -1
@@ -11093,7 +11103,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local choice  = choices[string.lower(arg2 or '')]
         if choice == nil then
             say(player, string.format('%s: auto-attack %s. !squad autoattack <slot> auto | on | off', mate.name,
-                words[player:getCharVar('SQUAD_AUTOATK_' .. mate.id)] or words[0]))
+                words[SQUAD_SWITCHES.attackShown(player:getCharVar('SQUAD_AUTOATK_' .. mate.id))] or words[0]))
             return
         end
 

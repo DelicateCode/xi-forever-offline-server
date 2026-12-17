@@ -544,18 +544,21 @@ function M.shootsByRule(member)
     return false
 end
 
--- can it shoot: a bow, a gun or a throwing weapon, and ammunition for the first two. -> nil, or what is missing
+-- can it shoot? Asked as the engine does (range_state.cpp CanUseRangedAttack): what is in the ranged slot decides, the ammunition slot only
+-- when that one is empty; a bow and a gun need ammunition, a throwing weapon none. An instrument in the ranged slot shoots nothing,
+-- whatever is in the other one. -> nil, or what is missing
 function M.shotProblem(member)
-    local okS, skill = pcall(member.getWeaponSkillType, member, xi.slot.RANGED)
+    local okR, ranged = pcall(member.getEquipID, member, xi.slot.RANGED)
+    local slot = (okR and ranged == 0) and xi.slot.AMMO or xi.slot.RANGED
+    local okS, skill = pcall(member.getWeaponSkillType, member, slot)
     if not okS or skill == xi.skill.THROWING then
         return nil
     elseif skill ~= xi.skill.ARCHERY and skill ~= xi.skill.MARKSMANSHIP then
-        local okT, thrown = pcall(member.getWeaponSkillType, member, xi.slot.AMMO)
-        return not (okT and thrown == xi.skill.THROWING) and 'no ranged weapon' or nil
+        return 'no ranged weapon'
     end
 
     local okA, ammo = pcall(member.getEquipID, member, xi.slot.AMMO)
-    return okA and ammo == 0 and 'no ammunition' or nil
+    return (slot == xi.slot.AMMO and 'no ranged weapon') or (okA and ammo == 0 and 'no ammunition') or nil
 end
 
 function M.autoAttack(member, leader, tuned)
@@ -576,7 +579,9 @@ function M.autoAttack(member, leader, tuned)
     -- character does: auto by its job, on, off
     local plansOn = type(xi.squad.plansOn) == 'function' and xi.squad.plansOn(leader)
     if not card and not on and not plansOn then
-        on = leader:getCharVar('SQUAD_AUTOATK_' .. M.memberId(member, leader)) ~= 2
+        -- (2026-12-17: Melee, 3, is on and Ranged and Off, 4 and 5, are off once plans are switched off again)
+        local choice = leader:getCharVar('SQUAD_AUTOATK_' .. M.memberId(member, leader))
+        on = choice ~= 2 and choice ~= 4 and choice ~= 5
     end
 
     BotAutoAttack(member:getID(), on)
