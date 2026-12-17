@@ -855,6 +855,11 @@ xi.squad.command = function(player, action, ...)
         return
     end
 
+    if (action == 'autoattack' or action == 'position') and xi.squad.plansOn(player) then
+        say(player, xi.alliance.memberSettings[action == 'position' and 'position' or 'attack'](player, mate, a2)) -- (as squad.lua does with plans)
+        return
+    end
+
     if action == 'ruleset' then
         local ref, num = a2 == 'off' and 'auto' or a2, tonumber(a2)
         if num ~= nil then
@@ -1030,14 +1035,14 @@ local p = A.plan(me)
 check(p.general == true and p.name == 'general' and stored('general') ~= nil, 'the first plan command makes General and keeps it')
 local pt1 = table.concat(p.lineup[1], ',')
 check(pt1 == 'oriel,mira,koten,kelin' or (#p.lineup[1] == 4 and pt1:find('kelin', 1, true) ~= nil), 'General: the members out are party 1 (' .. pt1 .. ')')
-check(table.concat(p.defaultCalls, ';', 1, 8) == 'follow close;join me;engagedist 20;raisewait 3;getup now;weakness act;rest off;restfight off',
+check(table.concat(p.defaultCalls, ';', 1, 12) == 'follow close;join me;engagedist 20;tankpos front;meleepos behind;rangedpos any;spacing 3;raisewait 3;getup now;weakness act;rest off;restfight off',
     'General\'s six base rows are the player\'s own settings: ' .. table.concat(p.defaultCalls, ';'))
 local so = slotOf(p, 'oriel')
 check(so ~= nil and so.job == 'PLD' and so.s and so.s.PLD and so.s.PLD.range == 1, 'Oriel\'s slot: PLD, its Range melee')
 local sm = slotOf(p, 'mira')
 check(sm ~= nil and sm.s.WHM.range == 2 and sm.s.WHM.rest == 40 and type(sm.gambits) == 'table' and type(sm.gambits.WHM) == 'table' and
     sm.gambits.WHM.num == 3, 'Mira\'s slot: WHM, Range mid, Rest in fights 40, the gambit it runs (Heals)')
-check(slotOf(p, 'koten').s.NIN.pos == 1 and slotOf(p, 'kelin').s.WAR.attack == 1, 'Koten behind the enemy, Kelin (a bot player) Attack on')
+check(slotOf(p, 'koten').s.NIN.pos == nil and table.concat(p.defaultCalls, ';'):find('koten meleepos behind', 1, true) ~= nil and slotOf(p, 'kelin').s.WAR.attack == 1, 'Koten behind the enemy: a row of the Defaults, Kelin (a bot player) Attack on')
 local same = true
 for k, v in pairs(before) do
     same = same and me:getCharVar(k) == v
@@ -1085,7 +1090,7 @@ check(slotOf(A.plan(me), 'mira').gambits.WHM.num == 6 and R.choice(me, mira, mir
     'Use for: Heals two is in the plan, in force, and on her row')
 plan(string.format('member Kelin attack off'))
 lines = panel()
-check(me:getCharVar(string.format('SQUAD_AUTOATK_%d', kelin.id)) == 2 and slotOf(A.plan(me), 'kelin').s.WAR.attack == 2 and rowOf(lines, 'Kelin')[13] == '2',
+check(me:getCharVar(string.format('SQUAD_AUTOATK_%d', kelin.id)) == 5 and slotOf(A.plan(me), 'kelin').s.WAR.attack == 5 and rowOf(lines, 'Kelin')[13] == '5',
     'a bot player\'s Attack off: in force, in the plan, on its row')
 plan('role me healer')
 lines = panel()
@@ -1109,7 +1114,7 @@ ally('add Wabu pt2')
 check(#A.plan(me).lineup[2] == 2 and recruits[pakuka.id].out == 0, 'two more lined up in pt2, nobody called')
 plan('default add pt2 follow far')
 lines = panel()
-check(A.plan(me).defaultCalls[9] == 'pt2 follow far' and lines.aldf ~= nil and #lines.aldf == #A.plan(me).defaultCalls, 'a Defaults row for pt2 (at the top of the own rows), the aldf lines')
+check(A.plan(me).defaultCalls[13] == 'pt2 follow far' and lines.aldf ~= nil and #lines.aldf == #A.plan(me).defaultCalls, 'a Defaults row for pt2 (at the top of the own rows), the aldf lines')
 -- (Check proposes "when safe" for an alliance whose After a Raise is at once; a party row for it says otherwise)
 local function proposed()
     plan('check ui')
@@ -1126,7 +1131,7 @@ plan('default add pt2 getup safe')
 check(not proposed(), 'a party row for After a Raise: no proposal')
 plan('default remove 8')
 panel()
-check(plans.blank(me).defaultCalls[5] == 'getup now' and plans.blank(me).defaultCalls[6] == 'weakness rest', 'a new plan\'s After a Raise: at once (the release in a party)')
+check(plans.blank(me).defaultCalls[9] == 'getup now' and plans.blank(me).defaultCalls[10] == 'weakness rest', 'a new plan\'s After a Raise: at once (the release in a party)')
 plan('tactic rush')
 plan('tactic rush add follow far')
 plan('tactic rush pin')
@@ -1163,7 +1168,7 @@ end
 
 check(found ~= nil, 'Check: a gambit kept for another job is a line of the part members, for Oriel')
 slotOf(A.plan(me), 'oriel').gambits = nil
-check(#A.newDefaults(me) == 8 and #A.newDefaults(nil) == 2, 'a new plan\'s Defaults: eight rows with plans (alliance.lua A.newDefaults), two without (2026-12-16: no sleep adds)')
+check(#A.newDefaults(me) == 12 and #A.newDefaults(nil) == 2, 'a new plan\'s Defaults: twelve rows with plans (alliance.lua A.newDefaults), two without (2026-12-16: no sleep adds)')
 
 -----------------------------------
 -- 4. an order by hand, a tactic, the hand order over it, tactic off, a chip removed, reset all
@@ -1231,7 +1236,7 @@ lines = panel()
 check(lines.alr ~= nil and lines.alrl ~= nil and lines.alok ~= nil and lines.alok[#lines.alok][1] == 'turn',
     '!squad role tanks: the alr and alrl lines, then alok|turn|1 (what the menu waits for)')
 squad('getup call')
-check(A.plan(me).defaultCalls[5] == 'getup call' and value(oriel, 'getup') == 'call', '!squad getup call: the Defaults row After a Raise')
+check(A.plan(me).defaultCalls[9] == 'getup call' and value(oriel, 'getup') == 'call', '!squad getup call: the Defaults row After a Raise')
 squad('getup Oriel safe')
 squad('getup')
 check(me:getCharVar(string.format(S.GETUP, orielRow.id)) == 3 and table.concat(me.told, ' '):find('Exceptions: Oriel when safe', 1, true) ~= nil,
@@ -1335,7 +1340,7 @@ check(said:find('Could not come, still in the plan: Koten (in a Mog House)', 1, 
     (said:match('Could not come[^|]*') or said:sub(1, 200)))
 lines = rowsNow()
 check(rowOf(lines, 'Koten') ~= nil and rowOf(lines, 'Koten')[21] == 'cannot:in a Mog House' and rowOf(lines, 'Koten')[13] == '0' and
-    rowOf(lines, 'Koten')[14] == '1', 'a member that cannot come: still a row, with its settings, and why (' ..
+    rowOf(lines, 'Koten')[14] == '-', 'a member that cannot come: still a row, with its settings, and why (' ..
     tostring(rowOf(lines, 'Koten') and rowOf(lines, 'Koten')[21]) .. ')')
 blockCall = nil
 panel()

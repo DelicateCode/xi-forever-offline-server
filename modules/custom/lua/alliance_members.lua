@@ -9,7 +9,7 @@
 -- use (load, new, log in). Only for a player with plans (xi.squad.plansOn: the switch on and New squadmates).
 --
 --   !squad plan member <Name> <field> <value> [<field> <value> ...]    one member's row of Plan > Members (also field=value)
---     fields: range auto|melee|close|near|mid|long|far   attack auto|on|off   pos normal|behind|ta|withyou|tank|front|side
+--     fields: range auto|melee|close|near|mid|long|far   attack auto|melee|ranged|off   pos normal|any|behind|side|front|ta|withyou|tank (a row of the Defaults)
 --             rest off|10-100   wait job|0-10   getup default|safe|now|call   job <JOB>   sub <JOB>|none
 --             gambit auto|alliance|<number>
 --   !squad plan role <Name|me> <tank|melee|mage|ranged|healer|auto>[,...]   its party roles for its main job
@@ -49,8 +49,8 @@ S.FIGHT_MAX   = 900               -- looks at most (half an hour)
 S.VALUES =
 {
     range  = { auto = 0, melee = 1, close = 4, near = 5, mid = 2, long = 6, far = 3 },
-    attack = { auto = 0, on = 1, off = 2 },
-    pos    = { normal = 0, behind = 1, ta = 2, withyou = 3, tank = 4, front = 5, side = 6 },
+    attack = { auto = 0, job = 0, melee = 3, ranged = 4, off = 5, on = 1 }, -- (2026-12-17; on: the word of before)
+    pos    = { normal = 0, behind = 1, ta = 2, withyou = 3, tank = 4, front = 5, side = 6, any = 7 },
     getup  = { default = 0, safe = 3, now = 2, call = 1 },
 }
 S.WORD =
@@ -60,7 +60,7 @@ S.WORD =
 }
 -- the order the fields of one command are done in: the jobs first (the settings are kept per main job)
 S.ORDER = { job = 1, sub = 2, gambit = 3, range = 4, attack = 5, pos = 6, rest = 7, wait = 8, getup = 9 }
-S.VARS = { range = 'SQUAD_RANGE_%d', attack = 'SQUAD_AUTOATK_%d', pos = 'SQUAD_POS_%d', rest = 'SQUAD_RESTFIGHT_%d' }
+S.VARS = { range = 'SQUAD_RANGE_%d', attack = 'SQUAD_AUTOATK_%d', rest = 'SQUAD_RESTFIGHT_%d' }
 
 S.watch    = S.watch or {}    -- [player id] = the second until which almb lines are pushed
 S.hits     = S.hits or {}     -- [player id] = changes told by the setters (a command sees whether its word changed anything)
@@ -708,6 +708,73 @@ S.changed = function(player, who, field)
     S.push(player, rec)
 end
 
+-- (2026-12-17) "!squad autoattack <name> auto | melee | ranged | off" with plans (squad.lua). -> the answer
+S.ATTACK_SAID = { [0] = 'attacks as its job does (RNG and COR shoot; WHM, BLM, BRD and SMN do neither; the others hit)',
+    [3] = 'hits when it is in reach and does not shoot', [4] = 'shoots and does not hit', [5] = 'neither hits nor shoots (its other rules go on)' }
+S.attack = function(player, who, word)
+    local rec = S.recordOf(player, who)
+    local value = S.VALUES.attack[word == 'default' and 'auto' or word]
+    if rec == nil or rec.kind == 'y' or value == nil then
+        local now = rec ~= nil and rec.kind ~= 'y' and S.attackShown(rec, S.read(player, rec.id).attack) or 0
+        return string.format('%s %s. !squad autoattack <name> auto | melee | ranged | off', rec ~= nil and rec.shown or 'It', S.ATTACK_SAID[now])
+    end
+
+    if value == 1 then
+        value = S.attackShown(rec, 1) -- ("on": Melee, for a Ranger and a Corsair Ranged)
+    end
+
+    player:setCharVar(string.format(S.VARS.attack, rec.id), value)
+    S.changed(player, who, 'attack')
+    return string.format('%s %s.', rec.shown, S.ATTACK_SAID[value])
+end
+
+-- (2026-12-17, the owner) "!squad position <name> any | behind | side | front" with plans: the row of the Defaults for that person, the
+-- kind by its Range now; "normal" takes its rows out again. -> the answer
+S.position = function(player, who, word)
+    local rec = S.recordOf(player, who)
+    local direction = S.VALUES.pos[word] ~= nil and word or nil
+    if rec == nil or rec.kind == 'y' then
+        return 'Where you stand yourself is yours to play.'
+    elseif direction == nil then
+        return '!squad position <name> any | behind | side | front: its own row in Plan > Defaults. normal: no row of its own. Stand back is an order: /p <name> away 15'
+    end
+
+    local kind = S.standsBack(player, rec) and 'rangedpos' or 'meleepos'
+    local rows = plans.working(player).defaultCalls or {}
+    for _, one in ipairs(direction == 'normal' and { 'meleepos', 'rangedpos' } or { kind }) do
+        local call = direction == 'normal' and rows[plans.baseAt(one)] or string.format('%s %s', one, direction)
+        local okR, why = pcall(plans.memberRow, player, rec.name, one, call)
+        if not okR or why ~= nil then
+            return string.sub(string.format('The plan\'s Defaults did not take it: %s.', tostring(why)), 1, plans.LINE)
+        end
+    end
+
+    S.changed(player, who, 'pos')
+    return direction == 'normal' and string.format('%s goes by the rows for everyone again.', rec.shown) or
+        string.format('A row of the plan\'s Defaults: %s %s %s.', rec.name, kind, direction)
+end
+
+-- does this member stand back (its Range is not Melee)? out: as it plays; else by its Range, and by its job with Range auto
+S.standsBack = function(player, rec)
+    local okP, party = pcall(require, 'modules/custom/lua/bots_party')
+    if rec.entity ~= nil and okP and type(party) == 'table' and type(party.stayBack) == 'function' then
+        return party.stayBack(rec.entity) == true
+    end
+
+    return plans.backByRange(player:getCharVar(string.format(S.VARS.range, rec.id)), plans.JOBS[S.jobOf(rec)])
+end
+
+-- a member's Position as the release keeps it (SQUAD_POS_<id>), its Range and its job, by the name a plan keeps it under: what General
+-- made now seeds its rows from
+S.oldPosition = function(player, name)
+    local rec = S.find(player, name)
+    if rec == nil or rec.kind == 'y' then
+        return 0, 0, nil
+    end
+
+    return player:getCharVar(string.format('SQUAD_POS_%d', rec.id)), player:getCharVar(string.format(S.VARS.range, rec.id)), plans.JOBS[S.jobOf(rec)]
+end
+
 -- (2026-12-16, F5) the member's Rest in fights (the release's char var, just set by !squad restfight) as its own row of the
 -- plan's Defaults (alliance_plans.lua plans.memberRow); a refusal is said in chat (the release's answer stands)
 S.restRow = function(player, rec)
@@ -982,6 +1049,20 @@ S.flagsOf = function(player, rec, slot)
     return #flags > 0 and table.concat(flags) or '-'
 end
 
+-- (2026-12-17) Attack as the menu shows it: 0 by job, 3 melee, 4 ranged, 5 off; "on" and "off" of before (1, 2) as they are read now
+-- (gambits_member.lua M.attackMode)
+S.attackShown = function(rec, value)
+    local okG, G = pcall(require, 'modules/custom/lua/gambits_member')
+    if value ~= 1 and value ~= 2 then
+        return value
+    elseif not okG or type(G) ~= 'table' or type(G.attackMode) ~= 'function' then
+        return value == 1 and 3 or 5
+    end
+
+    local shoots = rec.entity ~= nil and G.shootsByRule(rec.entity) or false
+    return ({ melee = 3, ranged = 4, off = 5 })[G.attackMode(value, S.jobOf(rec), shoots).mode]
+end
+
 -- almb|<party>|<place>|<Name>|<kind>|<gid>|<state>|<JOB>|<lvl>|<SUB>|<slvl>|<gambit>|<range>|<attack>|<pos>|<rest>|<wait>|
 -- <getup>|<proles>|<roles>|<flags>
 S.line = function(player, plan, rec, slot, party, place)
@@ -1006,7 +1087,8 @@ S.line = function(player, plan, rec, slot, party, place)
         local getup = S.GETUP_WORD[player:getCharVar(string.format(S.GETUP, rec.id))] or '-'
         -- (2026-12-16, F5) rest: the Rest in fights in force (a row of the Defaults with plans)
         local rest = plans.on(player) and S.restInForce(player, rec, party) or s.rest
-        fields = { s.range, s.attack, s.pos, rest, s.wait >= 0 and s.wait or 'j', getup }
+        -- (2026-12-17) its Position is a row of the Defaults now: no value here
+        fields = { s.range, S.attackShown(rec, s.attack), '-', rest, s.wait >= 0 and s.wait or 'j', getup }
     end
 
     local name = string.gsub(string.sub(tostring(rec.shown), 1, 15), '|', '/')

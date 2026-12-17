@@ -207,18 +207,18 @@ xi.bots.thiefTurn = function(bot, target, leader)
         end
 
         local spot = okF and flank ~= 0 and thiefSpot(bot, target, flank, leader) or nil
-        -- (2026-12-17, plans) nothing is being prepared: it stands where its Position says (behind, or your Trick Attack partner). A
-        -- Position was never read with such a rule in the set
+        -- (2026-12-17, plans) nothing is being prepared: it stands where its Position says: your Trick Attack partner here, a direction
+        -- by alliance_stand.lua (below in its turn). A Position was never read with such a rule in the set
         local pos = bot:getLocalVar('SQUAD_POSITION')
         if
             spot == nil and
             okF and
             flank == 0 and
-            (pos == 1 or pos == 2) and
+            pos == 2 and
             not (tank ~= nil and tank:getID() == id) and
             xi.bots.planned(bot, leader)
         then
-            spot = thiefSpot(bot, target, pos == 1 and 1 or 3, leader)
+            spot = thiefSpot(bot, target, 3, leader)
         end
 
         if spot == nil then
@@ -231,8 +231,9 @@ xi.bots.thiefTurn = function(bot, target, leader)
     end
 
     -- (2026-12-06, parity audit gap 4) !squad position <bot> behind | ta, as for a squad mate: always behind the target, or
-    -- your Trick Attack partner spot
+    -- your Trick Attack partner spot (with plans "behind" is a direction like the others: alliance_stand.lua)
     local pos = bot:getLocalVar('SQUAD_POSITION')
+    pos = (pos == 1 and leader ~= nil and xi.bots.planned(bot, leader)) and 0 or pos
     if pos == 1 or pos == 2 then
         local spot = thiefSpot(bot, target, pos == 1 and 1 or 3, leader)
         if spot and not (tank ~= nil and tank:getID() == id) then
@@ -521,7 +522,9 @@ xi.bots.fightPause = function(bot, st, leader, target)
 end
 
 -- stands: (2026-12-17, plans) the player chose this distance (Range): a White Mage does not step in to its Cure range then
-xi.bots.casterTurn = function(bot, st, target, keep, stands)
+-- place: (2026-12-17, plans) asked with the yalms it keeps now: true when it placed the member itself (its direction and its room:
+-- alliance_stand.lua)
+xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
     local C, id = xi.bots.CASTER, bot:getID()
     if target == nil or not target:isAlive() then
         return
@@ -562,7 +565,9 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands)
     end
 
     local me = bot:getPos()
-    local dist = math.sqrt((me.x - fp.x) ^ 2 + (me.z - fp.z) ^ 2)
+    -- (2026-12-17, plans) the yalms are counted from the edge of a large monster, not from its middle
+    local edge = place ~= nil and math.max(0, target:getHitboxSize() - 1) or 0
+    local dist = math.sqrt((me.x - fp.x) ^ 2 + (me.z - fp.z) ^ 2) - edge
 
     -- a White Mage in cure reach of the one the monster is on
     if job == 3 and not stands then
@@ -591,6 +596,10 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands)
     end
 
     sp.walking = false
+    if place ~= nil and place(sp.want + edge) then
+        return
+    end
+
     if (dist < sp.want - C.tolerance or dist > sp.want + C.tolerance) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
         st.casterMoveAt = now + C.every
         local dx, dz = me.x - fp.x, me.z - fp.z
@@ -600,11 +609,18 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands)
         end
 
         sp.walking = true
-        local x, z = fp.x + dx / len * sp.want, fp.z + dz / len * sp.want;
+        local x, z = fp.x + dx / len * (sp.want + edge), fp.z + dz / len * (sp.want + edge);
         (BotCombatMoveTo or BotMoveTo)(id, x, me.y, z)
     elseif not BotIsMoving(id) then
         face()
     end
+end
+
+-- (2026-12-17) who decides where this member stands: alliance_stand.lua for a player with plans (nil: the release's ways)
+xi.bots.standBy = function(bot, leader)
+    local ally = rawget(xi, 'alliance')
+    local stand = type(ally) == 'table' and rawget(ally, 'stand') or nil
+    return type(stand) == 'table' and xi.bots.planned(bot, leader) and stand or nil
 end
 
 -- Where one that stays back stands in a fight. (2026-11-30) the squad mates' rules (casterTurn above): its job's squad range, or
@@ -614,7 +630,12 @@ xi.bots.backTurn = function(bot, st, leader, target, camp, play)
     -- (alliances) a position call places it: at its mark, away, at the side, spread ... (alliance_marks.lua)
     -- (not while it walks to the enemy of an ability you asked for, st.requestWalk)
     local ally = rawget(xi, 'alliance')
-    if (st.requestWalk or 0) <= os.time() and ally and ally.marks and ally.marks.turn(bot, st, leader, target, true) then
+    local stand = xi.bots.standBy(bot, leader)
+    if (st.requestWalk or 0) > os.time() then
+        -- (below)
+    elseif stand ~= nil and stand.first(bot, st, leader, target, true) then
+        return
+    elseif stand == nil and ally and ally.marks and ally.marks.turn(bot, st, leader, target, true) then
         return
     end
 
@@ -628,7 +649,9 @@ xi.bots.backTurn = function(bot, st, leader, target, camp, play)
     elseif xi.bots.behindTankTurn(bot, target, keep or (xi.bots.CASTER.rows[bot:getMainJob()] or xi.bots.CASTER.default)[1], false) then
         -- (2026-12-10) !squad position <bot> tank: behind the tank, on the line from the monster
     else
-        xi.bots.casterTurn(bot, st, target, keep, keep ~= nil and xi.bots.planned(bot, leader))
+        xi.bots.casterTurn(bot, st, target, keep, keep ~= nil and xi.bots.planned(bot, leader), stand ~= nil and function(yalms)
+            return stand.back(bot, st, leader, target, yalms, camp)
+        end or nil)
     end
 end
 
@@ -3108,9 +3131,12 @@ think = function(bot, token)
                 end
 
                 -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate)
+                local stand = xi.bots.standBy(bot, leader)
                 if (st.requestWalk or 0) > os.time() then
                     -- (2026-12-14) it walks to the enemy of an ability you asked for (abilityRequest)
-                elseif xi.alliance and xi.alliance.marks and xi.alliance.marks.turn(bot, st, leader, target, false) then
+                elseif stand ~= nil and stand.first(bot, st, leader, target, false) then
+                    -- (2026-12-17, plans) a tank swap, the tank's mark, a mark of its own, gathered on the tank (alliance_stand.lua)
+                elseif stand == nil and xi.alliance and xi.alliance.marks and xi.alliance.marks.turn(bot, st, leader, target, false) then
                     -- (alliances) a position call placed it: away, at the side, in front, spread (alliance_marks.lua)
                 elseif xi.bots.campTankTurn(bot, st, camp, target) then
                     -- (2026-12-16, the owner) the camp's tank brings its monster back to the middle of the camp
@@ -3124,7 +3150,9 @@ think = function(bot, token)
                 elseif xi.bots.behindTankTurn(bot, target, MELEE_STOP, true) then
                     -- (2026-12-10) !squad position <bot> tank: at the tank's side, so the monster does not turn for it
                 elseif
-                    not xi.bots.thiefTurn(bot, target, leader) and not xi.bots.flankTurn(bot, target, MELEE_STOP)
+                    not xi.bots.thiefTurn(bot, target, leader) and
+                    not (stand ~= nil and stand.melee(bot, st, leader, target)) and -- (its direction: alliance_stand.lua)
+                    not xi.bots.flankTurn(bot, target, MELEE_STOP)
                 then
                     BotFollow(id, target, MELEE_STOP)
                 end

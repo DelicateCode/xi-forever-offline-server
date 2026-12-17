@@ -1866,7 +1866,9 @@ end
 
 -- the next tank alive (or the named member) becomes the first of the tanks; the main tank until now goes to the end of
 -- the list. -> the new main tank, or nil and why
-function A.swap(controller, name)
+-- (2026-12-17) with plans the new tank walks to the old one first and takes the hate from there, so the monster hardly turns
+-- (alliance_stand.lua S.startSwap; A.tickRecord ends it). Until then nothing changes: -> the new tank and 'coming'. now: it is there
+function A.swap(controller, name, now)
     if controller == nil then
         return nil, 'no tanks'
     end
@@ -1914,6 +1916,11 @@ function A.swap(controller, name)
         return nil, string.format('%s is weak after a Raise: it cannot take the monster now', new:getName())
     elseif key ~= nil and new:getZoneID() ~= controller:getZoneID() then
         return nil, string.format('%s is not in this area', new:getName())
+    end
+
+    local stand = rawget(A, 'stand')
+    if not now and type(stand) == 'table' and type(stand.startSwap) == 'function' and stand.startSwap(controller, current, new) then
+        return new, 'coming'
     end
 
     -- (2026-12-14) no list named and the new main tank is a tank by its job or its Gambits party role: the order read
@@ -2717,6 +2724,11 @@ end
 -- one controller's second: monsters that died leave the kill order, a member that came out gets its state, one that
 -- left the alliance is let go
 function A.tickRecord(controller, c, t)
+    local stand = rawget(A, 'stand')
+    if type(stand) == 'table' and type(stand.swapTick) == 'function' then
+        stand.swapTick(controller) -- (2026-12-17: the new tank of a swap is there, or took too long)
+    end
+
     local kept = {}
     for _, mobId in ipairs(c.kill) do
         if living(controller, mobId) then

@@ -163,7 +163,7 @@ local function mate(id, name, slot, charId, charName, owner)
             seen = os.time(), on = 'x', mn = name, lk = 257 }
     end
 end
-local BASE = { 'follow', 'join defend', 'engagedist 20', 'raisewait 3', 'getup now', 'weakness rest', 'rest on', 'restfight off' }
+local BASE = { 'follow', 'join defend', 'engagedist 20', 'tankpos front', 'meleepos behind', 'rangedpos any', 'spacing 3', 'raisewait 3', 'getup now', 'weakness rest', 'rest on', 'restfight off' }
 -- a plan that names `who` in every place a plan has, beside Koten and Paku
 local function planOf(who, name)
     local rows = {}
@@ -186,7 +186,7 @@ local function text(plan)
         end
     end
     for _, role in ipairs({ 'healers', 'raisers', 'tanks' }) do out[#out + 1] = string.format('%s:%s', role, table.concat(plan.roles[role] or {}, ',')) end
-    for n = 9, #plan.defaultCalls do out[#out + 1] = plan.defaultCalls[n] end
+    for n = 13, #plan.defaultCalls do out[#out + 1] = plan.defaultCalls[n] end
     out[#out + 1] = table.concat((plan.tactics.air or { on = {} }).on, ';')
     out[#out + 1] = table.concat(plan.macros, ';')
     return table.concat(out, ' | ')
@@ -282,7 +282,7 @@ keep(31, third)
 check(R.nameBack(16000101, st[16000101], you, {}, nil) == true and bots[16000101].name == 'Mira' and bots[16000300].name == 'Mirao', '(Mira has its own name, the bot is Mirao): ' .. bots[16000300].name)
 local mine = A.plan(you)
 check(mine.lineup[1][2] == 'mira' and mine.lineup[3][1] == 'mirao' and mine.slots[3][1].name == 'mirao' and mine.slots[1][2].name == 'mira' and mine.slots[1][2].getup == 'call' and
-    mine.roles.sleepers[1] == 'mirao' and mine.roles.healers[1] == 'mira' and mine.defaultCalls[#mine.defaultCalls] == 'mirao hold' and mine.defaultCalls[9] == 'mira restfight 40',
+    mine.roles.sleepers[1] == 'mirao' and mine.roles.healers[1] == 'mira' and mine.defaultCalls[#mine.defaultCalls] == 'mirao hold' and mine.defaultCalls[13] == 'mira restfight 40',
     'the player\'s plan has both: each keeps its own places under its new name: ' .. text(mine))
 check(text(kept(30, 'sea')) == expected('mirao')('mira'), 'another player, away: the plan follows the bot')
 check(text(kept(31, 'dyna')) == expected('mira')('mira'), 'a player whose squadmate is meant: nothing changes')

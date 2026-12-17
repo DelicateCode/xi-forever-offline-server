@@ -655,6 +655,52 @@ do
     check(#said == 4 and said[4] == 'The Fallen Major is immune to Repose and Lullaby', 'light sleep: said once')
     mob.fx[xi.effect.LULLABY] = true
     check(GM.sleepResult(ally, mob, spell(s.HORDE_LULLABY)) == 'landed', 'one that lands')
+    -- (2026-12-17, the owner) Attack: by job, Melee, Ranged, Off
+    local function mode(value, job, shoots)
+        local a = GM.attackMode(value, job, shoots)
+        return string.format('%s%s%s', a.mode, a.chosen and ' chosen' or '', a.rules and ' rules' or '')
+    end
+
+    check(mode(0, 11) == 'ranged rules' and mode(0, 17) == 'ranged rules', 'by job: a Ranger and a Corsair shoot')
+    check(mode(0, 3) == 'off rules' and mode(0, 4) == 'off rules' and mode(0, 10) == 'off rules' and mode(0, 15) == 'off rules', 'by job: WHM, BLM, BRD, SMN neither')
+    check(mode(0, 5) == 'melee rules' and mode(0, 6, true) == 'melee rules', 'by job: a Red Mage and a Thief hit, and the Thief\'s own Ranged attack rule shoots')
+    check(mode(3, 6, true) == 'melee chosen' and mode(5, 6, true) == 'off chosen' and mode(4, 1) == 'ranged chosen rules', 'chosen: Melee and Off win over such a rule, Ranged shoots')
+    check(mode(1, 1) == 'melee chosen' and mode(1, 11) == 'ranged chosen rules' and mode(2, 1, false) == 'off chosen' and mode(2, 1, true) == 'ranged chosen rules',
+        'on and off of before: Melee (a Ranger: Ranged), Off (one that shot by a rule: Ranged)')
+    -- in the rules put into its engine
+    local put, hits, value, withRule = nil, nil, 0, false
+    local quiet = setmetatable({}, { __index = function() return function() return 0 end end })
+    local bot = setmetatable({ getID = function() return 21000009 end, getMainJob = function() return 1 end, getName = function() return 'Sten' end,
+        addGambit = function(_, _, _, action) put[#put + 1] = action end }, { __index = quiet })
+    local squadBefore, isBot = xi.squad, BotIsBot
+    BotIsBot = function() return true end
+    BotAutoAttack = function(_, on) hits = on end
+    xi.squad = { plansOn = function() return true end, spawnRules = function(proxy)
+        proxy:addGambit(0, {}, { 2, 0, 5 })
+        if withRule then
+            proxy:addGambit(0, {}, { 1, 0, 0 })
+        end
+    end }
+    local leader = { getCharVar = function() return value end, getID = function() return 4 end }
+    local function shots(v, rule)
+        value, withRule, put, hits = v, rule, {}, nil
+        pcall(GM.install, bot, leader)
+        local n = 0
+        for _, action in ipairs(put) do n = n + (action[1] == 1 and 1 or 0) end
+        return n, hits, put[#put] ~= nil and put[#put][1] == 1
+    end
+
+    local n, hit, last = shots(4, false)
+    check(n == 1 and hit == false and last, 'Ranged without such a rule: one shot rule, after all others; no hits')
+    n, hit = shots(4, true)
+    check(n == 1 and hit == false, 'Ranged with a rule that shoots: that rule alone, nothing doubles')
+    n, hit = shots(3, true)
+    check(n == 0 and hit == true, 'Melee: its Ranged attack rule is not put in, it hits')
+    n, hit = shots(5, true)
+    check(n == 0 and hit == false and #put == 1, 'Off: neither; its other rules stay')
+    n, hit = shots(0, true)
+    check(n == 1 and hit == true, 'by job, a Warrior with such a rule: hits and shoots')
+    xi.squad, BotIsBot = squadBefore, isBot
     local dead = ent(true)
     dead.alive = false
     check(GM.sleepResult(ally, dead, spell(s.SLEEP), 1) == nil and GM.sleepResult(ally, ent(false), spell(s.SLEEP), 1) == nil, 'a dead monster or a player: nothing')

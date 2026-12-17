@@ -50,8 +50,8 @@ local okAssist, whyAssist = pcall(function()
     local kept = plans.saved(plans.readStore(), 4, 'assisted')
     check(kept ~= nil and kept.plan.defaults[2] == nil and #kept.plan.defaultCalls == #plans.BASE, 'plan save: no Assist taken from the moment, the Defaults as they are')
     local old = plans.clean({ defaults = { [2] = { assist = 0, engage = 1 }, [3] = { assist = 1 } } }, true)
-    check(old.defaultCalls[1] == 'follow' and old.defaultCalls[9] == 'pt2 join order' and
-        #old.defaultCalls == 9 and next(old.defaults) == nil, 'a plan saved with pt2 Assist off: a Defaults row "pt2 join order" (its engage said nothing then), the old value dropped: ' ..
+    check(old.defaultCalls[1] == 'follow' and old.defaultCalls[13] == 'pt2 join order' and
+        #old.defaultCalls == 13 and next(old.defaults) == nil, 'a plan saved with pt2 Assist off: a Defaults row "pt2 join order" (its engage said nothing then), the old value dropped: ' ..
         table.concat(old.defaultCalls, ';'))
     A.partyAssist = nil
     T.disk[plans.PATH] = nil -- (the store as it was: the cases below start with no saved plan)
@@ -239,6 +239,27 @@ do
     check(not table.concat(plans.check(player), '\n'):find(turnsText, 1, true), 'check: its rows ask: nothing to say')
     A2.role = order
     A2.hateRows, A2.hasRole = hateBefore, roleBefore
+
+    -- (2026-12-17) Attack against the rules and the weapon
+    local attack = nil
+    A2.attackNow = function(member) return member:getID() == first:getID() and attack or nil end
+    local function says(a, line)
+        attack = a
+        return table.concat(plans.check(player), '\n'):find(string.format('%s: %s', first:getName(), line), 1, true) ~= nil
+    end
+
+    check(says({ mode = 'melee', chosen = true, rule = true, rules = false, value = 3 }, 'Attack is Melee, so its rule "Ranged attack" is not used'), 'check: a chosen Melee against a rule that shoots')
+    check(says({ mode = 'ranged', chosen = true, rules = true, value = 4, missing = 'no ammunition' }, 'Attack is Ranged and it has no ammunition: it neither shoots nor hits'), 'check: Ranged without ammunition')
+    check(says({ mode = 'ranged', chosen = true, rules = true, value = 1 }, 'Attack "on" is Ranged now'), 'check: the "on" of a Ranger from before')
+    check(not says({ mode = 'melee', chosen = false, rule = true, rules = true, value = 0 }, 'Attack'), 'check: by job nothing to say')
+    A2.attackNow = nil
+    local planNow = plans.working(player)
+    planNow.joinWas = { placed = true, gather = true, away = true, persons = true, shots = true }
+    text = table.concat(plans.check(player), '\n')
+    check(text:find('Melee position "behind", Ranged position "any" and Ranged spacing 3', 1, true) ~= nil and text:find('Ranged spacing 0 (close together)', 1, true) ~= nil and
+        text:find('set their Range instead', 1, true) ~= nil and text:find('The Position of a member is a row', 1, true) ~= nil and text:find('A tactic sets Attack to Off', 1, true) ~= nil,
+        'check: what became of an old plan')
+    planNow.joinWas = nil
 
     -- a camp with a puller, and members that do not take what is brought
     local campBefore, callsBefore = xi.squad.campInfo, A2.calls

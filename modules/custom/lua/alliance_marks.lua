@@ -72,6 +72,7 @@ M.NEAR_MELEE  = 0.8  -- the same for one that fights up close (its spot is 2 yal
 M.AWAY        = { 3, 30 } -- the least and the most "away <n>" takes
 M.POS_FRONT   = 5    -- !squad position <slot> front (SQUAD_POS_<id>, after normal 0, behind 1, ta 2, withyou 3, tank 4)
 M.POS_SIDE    = 6    -- !squad position <slot> side
+M.POS_ANY     = 7    -- !squad position <slot> any: no direction counts for it, whatever the plan's rows say (with plans)
 M.POS_AWAY    = 100  -- !squad position <slot> away <n>: 100 + n
 M.FAN         = { 0, 20, -20, 40, -40 } -- degrees: several members on one side or in front fan out
 M.BRING       = { at = 2.5, near = 8, lead = 10, wait = 20, giveUp = 180, held = 10 }
@@ -1065,6 +1066,8 @@ M.positionChoice = function(word, arg)
         return M.POS_FRONT
     elseif word == 'side' then
         return M.POS_SIDE
+    elseif word == 'any' then
+        return M.POS_ANY
     elseif word ~= 'away' then
         return nil
     end
@@ -1082,6 +1085,8 @@ M.positionWord = function(value)
         return 'front'
     elseif value == M.POS_SIDE then
         return 'side'
+    elseif value == M.POS_ANY then
+        return 'any'
     elseif value >= M.POS_AWAY then
         return string.format('away %d', value - M.POS_AWAY)
     end
@@ -1095,6 +1100,8 @@ M.positionText = function(value)
         text = 'stands in front of the monster in a fight, where the tank stands'
     elseif value == M.POS_SIDE then
         text = 'stands at the monster\'s side in a fight'
+    elseif value == M.POS_ANY then
+        text = 'stands in any direction of the monster in a fight'
     elseif value >= M.POS_AWAY then
         text = string.format('keeps at least %d yalms from the monster in a fight (a healer still steps in to reach who it must cure)',
             value - M.POS_AWAY)
@@ -1194,8 +1201,12 @@ M.slots = function(controller)
             counts[name] = (counts[name] or 0) + 1
             local gap = M.GAP
             local spread = xi.alliance.number(xi.alliance.call(member, 'spread'))
+            -- (2026-12-17, plans) the row Ranged spacing counts at a mark too; 0: close together
+            local spacing = xi.alliance.number(xi.alliance.call(member, 'spacing'))
             if xi.alliance.call(member, 'stack') ~= nil then
                 gap = M.STACK_GAP
+            elseif spacing ~= nil then
+                gap = math.max(spacing, M.STACK_GAP)
             elseif spread ~= nil and spread > gap then
                 gap = spread
             end
@@ -1506,6 +1517,15 @@ M.modeOf = function(bot)
     local away, side, front = call(bot, 'away'), call(bot, 'side'), call(bot, 'front')
     local spread, stack = call(bot, 'spread'), call(bot, 'stack')
     local setting = bot:getLocalVar('SQUAD_POSITION')
+    -- (2026-12-17) with plans a direction and the room between them are alliance_stand.lua's; here only "stand back" and "stack"
+    local calls = rawget(xi.alliance, 'calls')
+    local byRows = rawget(xi.alliance, 'stand') ~= nil and type(calls) == 'table' and type(calls.plansFor) == 'function' and
+        calls.plansFor(bot, xi.alliance.controllerOf(bot)) == true
+    if byRows then
+        side, front, spread = nil, nil, nil
+        setting = setting >= M.POS_AWAY and setting or 0
+    end
+
     if away == nil and setting >= M.POS_AWAY then
         away = setting - M.POS_AWAY
     end
@@ -3298,6 +3318,8 @@ M.planCheck = function(controller)
     for _, member in ipairs(call and all or {}) do
         need(call(member, 'to'), member:getName())
         need(call(member, 'bring'), member:getName())
+        local tankpos = call(member, 'tankpos')
+        need(tankpos ~= 'front' and tankpos or nil, 'Tank position')
         local kite = call(member, 'kite')
         if type(kite) == 'table' and kite.around ~= nil then
             need(kite.around, member:getName())

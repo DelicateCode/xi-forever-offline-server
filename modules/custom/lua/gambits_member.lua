@@ -495,8 +495,77 @@ end
 -- (2026-12-12, Discord blitz) the Auto-attack setting on a character (BotAutoAttack, bots.cpp; bots only, never a player). A
 -- squad mate's character follows it as a Trust does (tuned: what the rule build chose, by its job unless you chose). An
 -- invited bot stops its normal attacks only when you chose Off for it.
+-- (2026-12-17, the owner) with plans Attack has the values by job, melee, ranged, off: which normal attacks a member does. Weapon
+-- skills, abilities and spells are not touched by it. value: 0 by job, 3 Melee, 4 Ranged, 5 Off; 1 and 2 are "on" and "off" of before:
+-- on is Melee (a Ranger and a Corsair shot too then: Ranged), off ended the hits alone: Ranged for one whose rules shoot.
+-- by job: Ranged for a Ranger and a Corsair, Off for WHM, BLM, BRD and SMN (a hit feeds the monster TP), Melee for the rest
+-- -> { mode = 'melee' | 'ranged' | 'off', chosen = the player chose it, rules = its Ranged attack rules count }
+M.SHOOTERS  = { [11] = true, [17] = true }
+M.NO_SWINGS = { [3] = true, [4] = true, [10] = true, [15] = true }
+function M.attackMode(value, jobId, shoots)
+    if value == 4 or (value == 1 and M.SHOOTERS[jobId]) or (value == 2 and (shoots or M.SHOOTERS[jobId])) then
+        return { mode = 'ranged', chosen = true, rules = true }
+    elseif value == 1 or value == 3 then
+        return { mode = 'melee', chosen = true, rules = false }
+    elseif value == 2 or value == 5 then
+        return { mode = 'off', chosen = true, rules = false }
+    end
+
+    return { mode = (M.SHOOTERS[jobId] and 'ranged') or (M.NO_SWINGS[jobId] and 'off') or 'melee', chosen = false, rules = true }
+end
+
+-- the value in force for this member (a tactic or an order first, then its own setting), or nil for one Attack is not read for here:
+-- a player without plans, your own character
+function M.attackValue(member, leader)
+    if
+        leader == nil or
+        not (type(BotIsBot) == 'function' and BotIsBot(member:getID())) or
+        type(xi.squad.plansOn) ~= 'function' or
+        not xi.squad.plansOn(leader)
+    then
+        return nil
+    end
+
+    local now = type(xi.squad.settingNow) == 'function' and xi.squad.settingNow(leader, member, 'autoattack') or nil
+    return now or leader:getCharVar('SQUAD_AUTOATK_' .. M.memberId(member, leader))
+end
+
+-- does one of its current rules shoot (a Ranged attack row that is on)?
+function M.shootsByRule(member)
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    local rows = okR and type(R) == 'table' and type(R.memberRules) == 'table' and R.memberRules[member:getID()] or {}
+    for _, rule in ipairs(rows) do
+        local action = type(rule) == 'table' and rule.on ~= false and type(rule.action) == 'table' and rule.action[1] or nil
+        if action == 'ranged' or action == 'shot' then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- can it shoot: a bow, a gun or a throwing weapon, and ammunition for the first two. -> nil, or what is missing
+function M.shotProblem(member)
+    local okS, skill = pcall(member.getWeaponSkillType, member, xi.slot.RANGED)
+    if not okS or skill == xi.skill.THROWING then
+        return nil
+    elseif skill ~= xi.skill.ARCHERY and skill ~= xi.skill.MARKSMANSHIP then
+        local okT, thrown = pcall(member.getWeaponSkillType, member, xi.slot.AMMO)
+        return not (okT and thrown == xi.skill.THROWING) and 'no ranged weapon' or nil
+    end
+
+    local okA, ammo = pcall(member.getEquipID, member, xi.slot.AMMO)
+    return okA and ammo == 0 and 'no ammunition' or nil
+end
+
 function M.autoAttack(member, leader, tuned)
     if type(rawget(_G, 'BotAutoAttack')) ~= 'function' or not (type(BotIsBot) == 'function' and BotIsBot(member:getID())) then
+        return
+    end
+
+    local value = M.attackValue(member, leader)
+    if value ~= nil then
+        BotAutoAttack(member:getID(), M.attackMode(value, member:getMainJob(), M.shootsByRule(member)).mode == 'melee')
         return
     end
 
@@ -536,7 +605,18 @@ function M.install(member, leader)
             -- (2026-12-12, the owner: option 1) the items of its "Use item" rules: the Supplies perk keeps them in its bag from
             -- now on (squad_recruit_kit.lua K.wantItems), not only after a rule asked for one once
             local ruleItems = {}
+            -- (2026-12-17, plans) Attack: a value the player chose wins over a Ranged attack rule (the plan check names it); by job none
+            local value, shots = M.attackValue(member, leader), 0
+            local attack = value ~= nil and M.attackMode(value, member:getMainJob(), true) or nil
             proxy.addGambit = function(self, target, condition, action, ...)
+                if attack ~= nil and type(action) == 'table' and action[1] == ai.r.RATTACK then
+                    if not attack.rules then
+                        return nil
+                    end
+
+                    shots = shots + 1
+                end
+
                 count = count + 1
                 -- (the action only: { ai.r.ITEM, ai.s.SPECIFIC, item id }, squad.lua; never a condition)
                 if type(action) == 'table' and ai.r.ITEM ~= nil and action[1] == ai.r.ITEM and tonumber(action[3]) then
@@ -557,6 +637,12 @@ function M.install(member, leader)
             end
 
             xi.squad.spawnRules(proxy)
+            -- (2026-12-17, plans) Attack Ranged and no rule that shoots: it shoots after all its rules (they go first, as Barrage does),
+            -- every three seconds at most, as the Stock Ranger's row
+            if attack ~= nil and shots == 0 and M.attackMode(value, member:getMainJob(), false).mode == 'ranged' then
+                proxy:addGambit(ai.t.TARGET, { ai.c.ALWAYS, 0 }, { ai.r.RATTACK, 0, 0 }, 3)
+            end
+
             -- (2026-12-12) "Ranged attack with <ammunition>" rules: custom/v2/ammo.lua puts it on when the engine asks
             local v2 = rawget(xi, 'v2')
             if type(v2) == 'table' and type(rawget(v2, 'ammo')) == 'table' then
@@ -805,6 +891,7 @@ function M.allyApply(member, leader)
         -- (and the raid roles read from rules: a sleeper is a member with a sleep row, A.ableTo)
         ally.roleChecker = M.canRole
         ally.tellNoSleep = M.tellNoSleep
+        ally.attackNow = M.attackNow -- (the plan check: Attack against the rules and the weapon)
         ally.hateRows = M.hateRows -- (the plan check: who takes hate without being a tank, and a tank that cannot)
         -- (fix 11) and the rows of the set a member is given, for the lines after "plan load" (alliance.lua A.noRuleLines)
         ally.chosenRules = M.chosenRules
@@ -955,6 +1042,20 @@ function M.sleepResult(member, target, spell)
 
     M.sayNoSleep(member, target, kind)
     return 'immune'
+end
+
+-- (2026-12-17, the plan check) -> what Attack means for this member now: M.attackMode's table, value = the number kept, rule = it has a Ranged
+-- attack rule, missing = why it cannot shoot; nil when Attack is not read for it
+function M.attackNow(member, leader)
+    local value = M.attackValue(member, leader)
+    if value == nil then
+        return nil
+    end
+
+    local rule = M.shootsByRule(member)
+    local out = M.attackMode(value, member:getMainJob(), rule)
+    out.value, out.rule, out.missing = value, rule, M.shotProblem(member)
+    return out
 end
 
 -- (Squadmates V2, 2026-12-11, parity P2/P3) the mate-bodies in the player's party that play one of its squad mates' cards
