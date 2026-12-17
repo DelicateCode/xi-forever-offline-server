@@ -1246,17 +1246,22 @@ do
     end
 
     check(xi.squad.alliancesOn() == true, 'switch on: xi.squad.alliancesOn')
+    check(words():find(',tankyou1,', 1, true) == nil, 'switch on, nothing that counts the player as the main tank: the editor is not told tankyou1')
+    local allianceBefore = rawget(xi, 'alliance')
+    rawset(xi, 'alliance', { stand = { tellEngine = function() end } })
     local on = words()
-    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'maintank1', 'allyset1' }) do
+    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'maintank1', 'tankyou1', 'allyset1' }) do
         check(on:find(string.format(',%s,', word), 1, true) ~= nil, string.format('switch on: the editor is told %s', word))
     end
 
     xi.settings.main.SQUAD_ALLIANCES = 0
     check(xi.squad.alliancesOn() == false, 'switch off: xi.squad.alliancesOn')
     local off = words()
-    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'maintank1', 'allyset1' }) do
+    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'maintank1', 'tankyou1', 'allyset1' }) do
         check(off:find(string.format(',%s,', word), 1, true) == nil, string.format('switch off: the editor is not told %s', word))
     end
+
+    rawset(xi, 'alliance', allianceBefore)
 
     local said = {}
     local deps = { say = function(_, text) said[#said + 1] = text end, findMate = function() return { id = 49, mjob = xi.job.WHM, name = 'Mira', slot = 2 } end,
