@@ -125,6 +125,13 @@ return function(root)
         return true
     end
 
+    -- the attack of bots.lua itself (xi.bots.attackTurn)
+    local f = assert(io.open(string.format('%s/modules/custom/lua/bots.lua', root), 'rb'))
+    local brain = f:read('*a'):gsub('\r\n', '\n')
+    f:close()
+    local from = assert(brain:find('xi.bots.ENGAGE_REACH = ', 1, true), 'bots.lua: xi.bots.attackTurn')
+    assert(loadstring(brain:sub(from, select(2, brain:find('\nend\n', from, true)))))()
+
     -- the area: everything is walkable unless F.walkable says no; F.blocked(a, b) cuts a way
     F.zone = { id = 100, name = 'Test_Zone' }
     F.walkable = function()
@@ -276,6 +283,10 @@ return function(root)
 
         function e:getPos()
             return { x = self.x, y = self.y, z = self.z, rot = self.rot }
+        end
+
+        function e:hasPreventActionEffect()
+            return self.stunned == true
         end
 
         function e:checkDistance(other)

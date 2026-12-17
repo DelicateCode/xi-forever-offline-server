@@ -2302,14 +2302,7 @@ M.kiteTurn = function(bot, st, leader)
 
     -- engaged, so its own hate rules run on the monster (the Kiting gate: ALLY_GATES, written by alliance.lua)
     st.resting = nil
-    if
-        not xi.bots.isCasting(bot) and
-        (st.attacking ~= mob:getID() or (not bot:isEngaged() and now >= (st.attackAt or 0)))
-    then
-        st.attackAt = now + 3
-        BotHeal(id, false)
-        st.attacking = BotAttack(id, mob) and mob:getID() or nil
-    end
+    xi.bots.attackTurn(bot, st, mob)
 
     -- (2026-12-15, play test) while it takes the monster nothing holds it back (the Kiting gate waits for `taken`): one that
     -- fights up close goes into melee range and swings, one that stays back casts from where its spells reach
