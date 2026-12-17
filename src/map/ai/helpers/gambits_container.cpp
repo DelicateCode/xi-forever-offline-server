@@ -1316,6 +1316,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     namespace al         = squad::alliance;
     const AllyState ally = ReadAlly();
 
+    const bool restRules = wakeOnly && POwner->GetLocalVar("SQUAD_REST_RULES") != 0;
+
     // Didn't WS/MS, go for other Gambits
     for (auto& gambit : gambits)
     {
@@ -1353,7 +1355,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // (B3b) out of combat: the support rules only, in their written order. (F18) resting in a fight: the "Wake to act"
         // rules only, whatever kind they are
         // (2026-12-13) a Raise rule too: a resting mate gets up for a fallen member (it stays seated when the spell cannot start)
-        if (wakeOnly ? !(IsWakeGambit(gambit) || IsFallenGambit(gambit)) : (supportOnly && !IsSupportGambit(gambit)))
+        // (2026-12-17) with a plan's rest rows its cures, status cures and buffs too (SQUAD_REST_RULES: bots.lua xi.bots.restRules)
+        const bool seated = wakeOnly && !IsWakeGambit(gambit) && !IsFallenGambit(gambit) && !(restRules && IsSupportGambit(gambit));
+        if (seated || (supportOnly && !wakeOnly && !IsSupportGambit(gambit)))
         {
             gambit.Note(wakeOnly ? note::Reason::Resting : note::Reason::OnlyFight, tick);
             continue;

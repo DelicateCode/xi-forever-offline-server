@@ -1065,6 +1065,18 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
 
         auto* host = static_cast<CharHost*>(m_Host);
         host->SetWaking(true);
+        // (2026-12-17, the owner: "if they aren't executing a gambit they should rest") a plan's row lets it rest (bots.lua
+        // xi.bots.restRules) and no fight is on: its rules run as for a member that stands; one that can act stands it up, one that
+        // cannot leaves it seated
+        if (PChar->GetLocalVar("SQUAD_REST_RULES") != 0 && m_Gambits->WakeTarget == nullptr)
+        {
+            WatchMaster(tick);
+            host->StepInTick();
+            co_await m_Gambits->Tick(tick, true);
+            host->SetWaking(false);
+            co_return;
+        }
+
         co_await m_Gambits->Tick(tick, false, true);
         host->SetWaking(false);
         m_Gambits->WakeTarget = nullptr;
@@ -1075,17 +1087,24 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     const bool engaged = PChar->PAI->IsEngaged();
     if (!engaged)
     {
-        const auto* PMaster = m_Gambits->Master();
-        if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f)
-        {
-            m_MasterStillPos   = PMaster->loc.p;
-            m_MasterStillSince = tick;
-        }
-        m_Gambits->MasterMoving = tick - m_MasterStillSince < MasterStillSecs;
+        WatchMaster(tick);
     }
 
     static_cast<CharHost*>(m_Host)->StepInTick(); // (an area spell it walked in for: cast once it stands right)
     co_await m_Gambits->Tick(tick, !engaged);
+}
+
+// "Out of combat" rules wait while the player walks (as for a squad mate)
+void CGambitCharController::WatchMaster(const timer::time_point tick)
+{
+    const auto* PMaster = m_Gambits->Master();
+    if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f)
+    {
+        m_MasterStillPos   = PMaster->loc.p;
+        m_MasterStillSince = tick;
+    }
+
+    m_Gambits->MasterMoving = tick - m_MasterStillSince < MasterStillSecs;
 }
 
 auto CGambitCharController::Gambits() const -> gambits::CGambitsContainer*
