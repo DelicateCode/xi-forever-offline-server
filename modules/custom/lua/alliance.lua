@@ -1929,7 +1929,7 @@ function A.swap(controller, name, now)
     if not now and stand ~= nil and stand.startSwap(controller, byPlayer and controller or current, new) then
         return new, 'coming'
     elseif stand ~= nil then
-        stand.handOver(controller)
+        stand.handOver(controller, new)
     end
 
     if byPlayer then

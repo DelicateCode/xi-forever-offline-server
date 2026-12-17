@@ -325,7 +325,7 @@ local function start(tank)
         F.moves[e.id], F.follows[e.id], F.moving[e.id], F.casting[e.id] = nil, nil, false, nil
     end
 
-    stand.mobs, stand.seconds, stand.swaps, stand.held, M.cache, M.toldFar, others = {}, {}, {}, {}, {}, {}, {}
+    stand.mobs, stand.seconds, stand.swaps, stand.held, stand.given, M.cache, M.toldFar, others = {}, {}, {}, {}, {}, {}, {}, {}
     me.engaged, me.target, me.alive, me.vars.SQUAD_ROLE = false, nil, true, 2
     A.setRole(me, 'tanks', { 'Koten', 'Oriel' })
     camp, F.said, lastFront = nil, {}, nil
@@ -422,6 +422,148 @@ check(A.mainTank(me) == oriel and dragon.target == oriel, '(the swap is done)')
 ranged('after the swap')
 run(30)
 check(cones() == '' and moved() == 0, 'after the swap nobody in a cone: ' .. cones() .. ' ' .. moved())
+
+-----------------------------------
+-- (soak of round 4) Koten, Oriel, Koten, Oriel on a mark, more than a minute between: each is on it at once, and the dragon hardly turns
+-----------------------------------
+-- swaps to the other tank. -> the seconds until it has the monster on the mark, the most degrees the front was off, and the yalms the new
+-- tank walked from the moment it was the main tank until the hate was its own
+local function swapOver(mark)
+    local old, looks = dragon.target, front()
+    local new = old == koten and oriel or koten
+    A.swap(me)
+    local n, worst, hop, from, at = 0, 0, 0, nil, nil
+    while n < 60 and at == nil do
+        n = n + 1
+        second()
+        worst = math.max(worst, math.deg(turned(front(), looks)))
+        if dragon.target == old and A.mainTank(me) == new then
+            from = from or { x = new.x, z = new.z }
+            hop = math.max(hop, far(new, from))
+        end
+
+        if dragon.target == new and far(new, mark) <= 3 then
+            at = n
+        end
+    end
+
+    for _ = 1, 20 do
+        second()
+        worst = math.max(worst, math.deg(turned(front(), looks)))
+    end
+
+    return at or 99, worst, hop
+end
+
+start(koten)
+rows('tank', 'side', 'side', 4)
+hate = provoke()
+run(45)
+for n = 1, 5 do
+    local took, worst, hop = swapOver({ x = 0, z = 0 })
+    check(took <= 12 and worst <= 15 and hop < 0.3, string.format('swap %d on a mark: there after %d s, the front at most %d degrees off, no place in between (%.1f yalms)', n, took, worst, hop))
+    check(far(dragon.target, { x = 0, z = 0 }) <= 3.1, string.format('swap %d: it stands on the mark (%.1f yalms)', n, far(dragon.target, { x = 0, z = 0 })))
+    run(70)
+end
+
+-- the same while I fight it too, and with Tank position "front"
+for _, place in ipairs({ 'tank', 'front' }) do
+    start(koten)
+    rows(place, 'side', 'side', 4)
+    me.engaged, me.target = true, dragon
+    hate = provoke()
+    run(45)
+    for n = 1, 3 do
+        local spot = place == 'tank' and { x = 0, z = 0 } or { x = dragon.target.x, z = dragon.target.z }
+        local took, worst, hop = swapOver(spot)
+        check(took <= 12 and worst <= 20 and hop < 0.3, string.format('I fight it, Tank position %s, swap %d: %d s, the front at most %d degrees off, %.1f yalms in between', place, n, took, worst, hop))
+        run(70)
+    end
+end
+
+me.engaged, me.target = false, nil
+
+-- the old tank was not at the mark: the new one goes there from his place
+start(koten)
+rows('tank', 'side', 'any', 4)
+hate = provoke()
+run(45)
+A.swap(me)
+run(80)
+A.setCall(me, { koten }, 'tankpos', 'front')
+A.setCall(me, { oriel }, 'tankpos', 'front')
+F.put(oriel, 0, 25)
+run(30)
+F.put(oriel, 0, 25)
+F.put(dragon, 0, 31)
+run(20)
+A.setCall(me, all, 'tankpos', 'tank')
+A.swap(me)
+run(30)
+check(dragon.target == koten and far(koten, { x = 0, z = 0 }) <= 3.1, string.format('a tank for the second time, away from the mark: he takes it there (%.1f yalms)', far(koten, { x = 0, z = 0 })))
+
+-- hate that bounces for a second or two does not start the clock again: he gives up as before
+start(koten)
+rows('tank', 'side', 'any', 4)
+dragon.still = true
+local there, calm = 0, nil
+for n = 1, 400 do
+    dragon.target = n % 8 < 2 and sten or koten
+    second()
+    there = there + (far(koten, { x = 0, z = 0 }) <= 3 and 1 or 0)
+end
+
+check(there == 0 and F.heard('does not come to'), string.format('the hate bounces each few seconds: he still gives up the mark and says so (%d s there)', there))
+orders = {}
+for n = 1, 60 do
+    dragon.target = n % 8 < 2 and sten or koten
+    second()
+end
+
+check(far(koten, dragon) <= dragon.hitbox + 2.4, 'and holds it where it is')
+
+-- a bound one at his second turn: he stays by it, and takes it to the mark when it is free
+start(koten)
+rows('tank', 'side', 'any', 4)
+hate = provoke()
+run(45)
+A.swap(me)
+run(80)
+F.put(dragon, 14, 0)
+F.put(oriel, 8.5, 0)
+dragon.still, dragon.effects[xi.effect.BIND] = true, true
+A.swap(me)
+run(30)
+check(dragon.target == koten and far(koten, dragon) <= dragon.hitbox + 2.4, string.format('a bound one at his second turn: he stays by it (%.1f yalms)', far(koten, dragon)))
+dragon.still, dragon.effects[xi.effect.BIND] = nil, nil
+run(12)
+check(far(koten, { x = 0, z = 0 }) <= 3.1, string.format('free again: to the mark at once (%.1f yalms)', far(koten, { x = 0, z = 0 })))
+
+-- no way to the mark: that stays, also at his second turn, and is said once
+start(koten)
+rows('tank', 'side', 'any', 4)
+F.walkable = function(pos) return far(pos, { x = 0, z = 0 }) > 6 end
+hate = provoke()
+run(60)
+local function saidNoWay(id)
+    local k = 0
+    for _, line in ipairs(F.said) do
+        k = k + ((line.text:find('no way to', 1, true) and line.id == id) and 1 or 0)
+    end
+
+    return k
+end
+
+local noWays = saidNoWay(koten.id)
+check(noWays >= 1, '(no way to the mark is said)')
+A.swap(me)
+run(80)
+local both = saidNoWay(koten.id)
+A.swap(me)
+run(80)
+check(dragon.target == koten and saidNoWay(koten.id) == both and states[koten.id].tankMark.noWay == true and far(koten, dragon) <= dragon.hitbox + 2.4,
+    'no way to the mark: not tried again at his second turn, he holds it where the fight is')
+F.walkable = function() return true end
 
 -----------------------------------
 -- a swap never hangs

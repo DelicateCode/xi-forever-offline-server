@@ -63,13 +63,15 @@ S.LONGEST   = 15                                       -- seconds for the way to
 S.SPELL     = 26                                       -- yalms from the edge of the monster: what a spell reaches (gambits_reach.h SquadSpellRange)
 S.SHOT      = 25                                       -- yalms from its middle: what a shot reaches
 S.MARK      = { at = 1.5, off = 3, lead = 6, wait = 6, giveUp = 60, again = 40, fails = 3, tries = 2 } -- the tank's mark: yalms, seconds, times
-S.SWAP      = { beside = 2.5, most = 12 }              -- a tank swap: yalms beside the old tank, and the longest the new one may take (s)
+S.SWAP      = { beside = 2.5, most = 12, take = 6 }    -- a tank swap: yalms beside the old tank, the longest the new one may take (s), and how long it waits there for the hate
+S.MOMENT    = 3                                        -- seconds: a member that was not the active tank for longer begins anew
 S.HELD      = 3                                        -- seconds the monster must be on somebody before that counts as holding it
 S.KEEP      = 60                                       -- seconds a monster nobody asks about is remembered
 
 S.seconds = S.seconds or {} -- [player id] = { at, tank, back }: worked out once a second for all the members of a player
 S.mobs    = S.mobs or {}    -- [player id .. monster id] = what the monster does (S.watch)
 S.held    = S.held or {}    -- [player id] = who holds the player's monster (S.byPlayer)
+S.given   = S.given or {}   -- [player id] = { id, at }: the member a tank swap gave the monster to (S.handOver)
 S.swaps   = S.swaps or {}   -- [player id] = { new, old, mob, at }: a tank swap whose new tank is on its way
 
 -- an angle from 0 to a full turn; the shortest way between two, -pi to pi
@@ -127,7 +129,8 @@ S.byPlayer = function(leader)
     h.ticked = ticked
     local long = now - h.since >= S.HELD
     local byTank = on ~= id and hated ~= nil and A.hasRole(hated, 'tanks')
-    if byTank and long then
+    local given = S.givenTo(leader, mob)
+    if byTank and long and (given == nil or given == on) then
         h.player, h.member, h.had = false, on, true
     elseif h.told and not (ticked and h.had) then
         h.player = false -- (a member was told to take it)
@@ -140,8 +143,22 @@ S.byPlayer = function(leader)
     return h.player == true, h.member
 end
 
--- a tank swap: from now on it is the member's, also while the monster still looks at the player
-S.handOver = function(leader)
+-- the member a tank swap gave this monster to some seconds ago, or nil. (2026-12-17, soak: until the hate was its own the old tank counted as
+-- the active one, and the new one was sent to a place up close)
+S.givenTo = function(leader, mob)
+    local g = S.given[leader:getID()]
+    local member = (g ~= nil and GetSystemTime() - g.at <= S.SWAP.most) and GetPlayerByID(g.id) or nil
+    local fights = member ~= nil and member:isAlive() and member:isEngaged() and member:getTarget() or nil
+    return (fights ~= nil and fights:getID() == mob:getID()) and g.id or nil
+end
+
+-- a tank swap: from now on it is the member's (new), also while the monster still looks at the player or at the old tank
+S.handOver = function(leader, new)
+    S.given[leader:getID()] = new ~= nil and { id = new:getID(), at = GetSystemTime() } or nil
+    for _, m in pairs(S.mobs) do
+        m.tankAt = nil -- (asked again in this second)
+    end
+
     local h = S.held[leader:getID()]
     if h ~= nil then
         h.told, h.had, h.player, h.member = true, nil, false, nil
@@ -226,7 +243,10 @@ S.tankOn = function(leader, target)
         end
     end
 
-    if hated ~= nil and on ~= m.tank and now.at - m.onSince >= S.HELD and hated:isAlive() and on ~= leader:getID() and A.hasRole(hated, 'tanks') then
+    local given = S.givenTo(leader, target)
+    if given ~= nil then
+        m.tank = given
+    elseif hated ~= nil and on ~= m.tank and now.at - m.onSince >= S.HELD and hated:isAlive() and on ~= leader:getID() and A.hasRole(hated, 'tanks') then
         m.tank = on
     end
 
@@ -553,7 +573,8 @@ local function walk(bot, st, point, exact)
 
     local go = exact and BotMoveTo or BotCombatMoveTo or BotMoveTo
     local ok = go(id, point.x, point.y, point.z) == true
-    st.standWalk = { x = point.x, z = point.z, at = now, ok = ok, fails = ok and 0 or (last ~= nil and last.fails or 0) + 1 }
+    local again = last ~= nil and apart(last, point) <= 0.5 -- (what was refused elsewhere says nothing of this point)
+    st.standWalk = { x = point.x, z = point.z, at = now, ok = ok, fails = ok and 0 or (again and last.fails or 0) + 1 }
     return ok
 end
 
@@ -693,6 +714,32 @@ local function canFollow(target)
     return type(target.getSpeed) ~= 'function' or target:getSpeed() > 0
 end
 
+-- what this member is on this monster now (S.of), and since when it is the active tank (nil: it is not). One that begins to tank, or stops,
+-- starts from nothing: no place, walk or pause of its time before is left. (2026-12-17, soak: the second time a tank took the
+-- same monster, the clock of its first time had long run out, so it did not go to its mark for 40 s and the dragon turned.) A change
+-- of a moment is none. Of the mark only "no way there" stays
+S.roleNow = function(bot, st, leader, back, target)
+    local now, role = GetSystemTime(), S.of(bot, leader, back, target)
+    local r = st.standRole
+    if r == nil or r.mob ~= target:getID() then
+        r = { mob = target:getID(), seen = {} }
+        st.standRole = r
+    end
+
+    local is = role == 'tank' and 'tank' or 'other'
+    if r.seen[is] == nil or now - r.seen[is] > S.MOMENT then
+        st.stand, st.standWalk, st.standStill, st.gather, st.backWay, st.noWay, st.noRoom = nil, nil, nil, nil, nil, nil, nil
+        S.watch(leader, target).places[bot:getID()] = nil
+        r.since = is == 'tank' and now or r.since
+        if is == 'tank' and st.tankMark ~= nil and not st.tankMark.noWay then
+            st.tankMark = { mob = st.tankMark.mob, name = st.tankMark.name, x = st.tankMark.x, z = st.tankMark.z, said = st.tankMark.said }
+        end
+    end
+
+    r.seen[is] = now
+    return role, is == 'tank' and r.since or nil
+end
+
 -- the monster is on it and its row names a mark: it walks there with the monster after it, and stands there. A monster that does not
 -- come (bound, asleep, rooted, it fights from afar) is not left for long: the tank goes back to it, tries again after a while, longer
 -- each time, and after S.MARK.tries it holds it where the fight is and says so. -> true while the mark decides where it is
@@ -704,20 +751,27 @@ S.holdMark = function(bot, st, leader, target)
         return false
     end
 
+    local away, dist = apart(bot:getPos(), mark), bot:checkDistance(target)
     local t = st.tankMark
-    if t == nil or t.mob ~= target:getID() or t.name ~= name then
-        t = { mob = target:getID(), name = name, since = now, failed = 0 }
+    if t == nil or t.mob ~= target:getID() or t.name ~= name or apart(t, mark) > 1 then
+        t = { mob = target:getID(), name = name, x = mark.x, z = mark.z }
         st.tankMark = t
     end
 
-    if now < (t.gaveUntil or 0) then
+    if t.since == nil then
+        t.since, t.failed, t.seen = now, 0, now
+        t.there = away <= K.off or nil -- (it took it over beside one that stood there: it stays)
+    end
+
+    -- (its time runs while the monster is on it: what it spent on somebody else does not count)
+    t.since, t.seen = t.since + math.max(0, now - t.seen - 1), now
+    if t.noWay or now < (t.gaveUntil or 0) then
         return false
     end
 
-    local away, dist = apart(bot:getPos(), mark), bot:checkDistance(target)
     local reach = math.max(bot:getMeleeRange(target), target:getHitboxSize() + 1)
     local out = dist > reach
-    if not out and not canFollow(target) and away > K.at then
+    if not canFollow(target) and away > (t.there and K.off or K.at) then
         return false -- (it fights on beside it until it can come along)
     end
 
@@ -731,7 +785,11 @@ S.holdMark = function(bot, st, leader, target)
         t.since = t.gaveUntil
         if t.failed >= K.tries then
             t.gaveUntil = now + 3600 -- (this monster)
-            A.say(bot, string.format('it does not come to %s: I hold it here', A.marks.shown(name)))
+            if not t.said then
+                A.say(bot, string.format('it does not come to %s: I hold it here', A.marks.shown(name)))
+            end
+
+            t.said = true
         end
 
         return false
@@ -747,7 +805,7 @@ S.holdMark = function(bot, st, leader, target)
 
     if not walk(bot, st, mark, true) and st.standWalk.fails >= K.fails then
         A.say(bot, string.format('no way to %s: I hold it here', A.marks.shown(name)))
-        t.gaveUntil = now + 3600
+        t.noWay = true
         return false
     end
 
@@ -817,7 +875,7 @@ S.swapTick = function(controller)
     S.swaps[controller:getID()] = nil
     local new = GetPlayerByID(w.new)
     if state == 'go' then
-        S.handOver(controller)
+        S.handOver(controller, new)
         A.swap(controller, new, true)
         S.seconds[controller:getID()] = nil
     elseif new ~= nil then
@@ -914,12 +972,23 @@ end
 -- first in its turn, also before the camp's own ways: a tank swap, the tank's mark, a mark of its own, gathered on the tank.
 -- -> true: it is placed
 S.first = function(bot, st, leader, target, back)
+    local role, since = S.roleNow(bot, st, leader, back, target)
     if swapWalk(bot, st, leader) then
         return true
     end
 
-    if S.of(bot, leader, back, target) == 'tank' then
-        return onIt(bot, target) and not xi.bots.isCasting(bot) and S.holdMark(bot, st, leader, target)
+    if role == 'tank' and onIt(bot, target) then
+        return not xi.bots.isCasting(bot) and S.holdMark(bot, st, leader, target)
+    elseif role == 'tank' then
+        -- (2026-12-17, soak: the new tank of a swap went to a place up close first and turned the dragon) beside the one that held it, it
+        -- waits there for the hate; from there it goes to its mark
+        local old = target:getTarget()
+        local swapped = old ~= nil and old:isAlive() and (old:getID() == leader:getID() or A.hasRole(old, 'tanks'))
+        if swapped and GetSystemTime() - since <= S.SWAP.take and apart(bot:getPos(), old:getPos()) <= S.SWAP.beside + 1 then
+            return xi.bots.isCasting(bot) or stay(bot, st, target)
+        end
+
+        return false
     elseif st.markCamp ~= nil then
         return A.marks.turn(bot, st, leader, target, back)
     elseif S.value(bot, leader, 'stack') ~= nil then
