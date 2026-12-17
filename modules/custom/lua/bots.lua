@@ -6280,14 +6280,14 @@ xi.bots.partyOrder = function(player, text)
     -- (alliances, 2026-12-14, the owner) "attack" after "hold" (hold, hold melee, hold magic): the later call wins, the hold
     -- ends for the members the attack reached. "hold" after an attack still stops its damage, as before
     -- (only where a call could stand: a player with no alliance record has no hold, and gets no record from this)
-    local ally = xi.alliance
+    -- (2026-12-17) only a hold you gave as an order: one of the plan's Defaults or of a tactic stays (alliance_calls.lua
+    -- C.endHandHolds)
     if
         #attackers > 0 and
-        ally ~= nil and
-        type(ally.record) == 'function' and
-        ally.record(player) ~= nil
+        calls ~= nil and
+        type(calls.endHandHolds) == 'function'
     then
-        ally.clearCall(player, attackers, 'hold')
+        calls.endHandHolds(player, attackers)
     end
 
     -- (alliances, 2026-12-17, the owner) an attack for everyone also sets the primary target; stop and follow for everyone

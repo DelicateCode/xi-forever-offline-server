@@ -26,7 +26,7 @@
 --   spread <n> / stack   at least n yalms between those members / close together
 --   bring to <mark>      the main tank (or the named member) walks the monster to the mark
 --   <name> kite <t> <route>   /   kite <t> around <mark> <radius>   /   kite off
---   ended by "<call> off", or "follow" for every position call (xi.alliance.follow)
+--   ended by "<call> off"; "follow" ends to, layout, stack and bring, not how they stand in a fight (xi.alliance.follow)
 --
 -- How it reaches a member (bots.lua think, small hooks):
 --   M.begin(bot, st, leader)   once a turn: st.markHold (it holds a place of its own: no pace, no "cut off from its leader"),
@@ -2798,7 +2798,7 @@ M.CALLS.front = function(controller, members, args, who)
     end
 
     if type(xi.alliance.POSITION) == 'table' then
-        xi.alliance.POSITION.front = true -- ("follow" ends it with the other position calls)
+        xi.alliance.POSITION.front = true -- (a position call as "side" is)
     end
 
     clear(controller, members, { 'side' })

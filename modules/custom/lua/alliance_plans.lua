@@ -4474,7 +4474,7 @@ plans.keepDefaults = function(player, plan, list)
 end
 
 -- (2026-12-16, F5) the rule of the Defaults and of a tactic's list, said above the list
-plans.ROW_RULE = 'Read from the top: for each member the first row that fits it decides. The rows for everyone come last.'
+plans.ROW_RULE = 'Read from the top: for each member the first row that fits it decides. Hold rows add up. The rows for everyone come last.'
 
 -- the rows of the plan's Defaults in the order they are read, numbered as the player reads them (plans.rowNumbers):
 -- { { n, call, base = true for a base row, at = its place in the list } }

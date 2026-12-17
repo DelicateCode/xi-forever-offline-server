@@ -433,8 +433,9 @@ A.setCall(me, { paku }, 'to', 'wall')
 A.setCall(me, { paku, wabu }, 'spread', 8)
 fired = {}
 A.follow(me, { paku, wabu, mira })
-check(A.call(paku, 'to') == nil and A.call(wabu, 'spread') == nil and A.call(paku, 'kite') ~= nil and A.call(mira, 'support') == 2, 'follow ends the position calls only')
-check(count('calls') == 2, 'follow: one calls event per position call that was on')
+check(A.call(paku, 'to') == nil and A.call(wabu, 'spread') == 8 and A.call(paku, 'kite') ~= nil and A.call(mira, 'support') == 2, 'follow ends where they are, not how they stand')
+check(count('calls') == 1, 'follow: one calls event per call that ended')
+A.clearCall(me, { paku, wabu }, 'spread')
 A.clearCall(me, { paku }, 'hold2hr')
 check(paku.vars.ALLY_GATES == 11 and A.call(paku, 'hold2hr') == nil, 'a call is ended')
 

@@ -2092,9 +2092,12 @@ function A.endPlaces(controller)
     refresh(controller)
 end
 
--- "follow": ends every position call
+-- "follow": ends what keeps them somewhere: a mark, a layout, bringing a monster, stacking on one of them. (2026-12-17, "plain
+-- meaning") Not how they stand in a fight (away, side, front, spread): that is no place, and a "stand back" of the Defaults or
+-- of a tactic was gone, unseen, until "reset all"
+A.FOLLOW_ENDS = { to = true, layout = true, bring = true, stack = true }
 function A.follow(controller, members)
-    A.endCalls(controller, members, A.POSITION)
+    A.endCalls(controller, members, A.FOLLOW_ENDS)
 end
 
 -- "reset" in its three forms (fix 6; see the start of the function). Roles always stay. The 'reset' event

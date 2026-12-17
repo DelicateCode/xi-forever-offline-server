@@ -271,18 +271,24 @@ check(A.call(m.Wabu, 'defend') == 'off' and A.call(m.Oriel, 'defend') == 'off', 
 rows({}, { 'wabu defend on', 'pt1 defend off' })
 check(A.call(m.Wabu, 'defend') == 'on' and A.call(m.Oriel, 'defend') == 'off', 'the member row above it decides for the member')
 
--- holds no longer add up across rows: the first fitting row is the hold
+-- (2026-12-17) holds add up, melee and magic each by the first row that speaks of it
 start(false)
 rows({}, { 'wabu hold melee', 'hold magic' })
-check(held(m.Wabu) == 'm-' and held(m.Oriel) == '-g', 'holds: the first fitting row is the hold (Wabu melee only, the others magic): ' .. held(m.Wabu))
+check(held(m.Wabu) == 'mg' and held(m.Oriel) == '-g', 'holds add up: Wabu holds melee and magic, the others magic: ' .. held(m.Wabu))
+rows({}, { 'wabu hold off', 'hold magic' })
+check(held(m.Wabu) == '--' and held(m.Oriel) == '-g', '"wabu hold off" above "hold magic": Wabu holds nothing: ' .. held(m.Wabu))
+rows({}, { 'wabu hold melee off', 'hold' })
+check(held(m.Wabu) == '-g' and held(m.Oriel) == 'mg', '"wabu hold melee off" above "hold": Wabu holds magic only: ' .. held(m.Wabu))
+rows({}, { 'hold magic', 'wabu hold off' })
+check(held(m.Wabu) == '-g', '"hold magic" above "wabu hold off": it holds for Wabu too: ' .. held(m.Wabu))
 
 -- ================================================================ a tactic's list: read from the top too
 start(false)
 rows({}, {})
 tactic('t', { 'wabu hold melee', 'hold magic' })
-check(say('tactic t') and held(m.Wabu) == 'm-' and held(m.Oriel) == '-g' and held(m.Mira) == '-g', 'tactic: the first call that fits a member decides: ' ..
+check(say('tactic t') and held(m.Wabu) == 'mg' and held(m.Oriel) == '-g' and held(m.Mira) == '-g', 'tactic: its holds add up: ' ..
     held(m.Wabu) .. held(m.Oriel))
-check(say('reset') and held(m.Wabu) == 'm-' and held(m.Oriel) == '-g', 'tactic: made again after a bare reset (C.restore), by the same rule')
+check(say('reset') and held(m.Wabu) == 'mg' and held(m.Oriel) == '-g', 'tactic: made again after a bare reset (C.restore), by the same rule')
 check(say('tactic t off') and held(m.Wabu) == '--' and held(m.Oriel) == '--', 'tactic off: back to the Defaults (no hold)')
 tactic('u', { 'pt1 to ledge', 'wabu to camp' })
 check(say('tactic u') and at(m.Wabu) == 'ledge' and at(m.Oriel) == 'ledge', 'tactic: a call above covers Wabu: "wabu to camp" is not made for it')
@@ -1000,6 +1006,70 @@ check(disk[plans.PATH]:find('rest on', 1, true) ~= nil and logIn() == true and w
     'written back once at the log in: ' .. writes)
 check(logIn() == true and writes == 0, '... and not again: ' .. writes)
 plans.writeStore = write
+
+-- ================================================================ (2026-12-17, the "plain meaning" audit) holds, attack, follow
+-- bots.lua's part of "attack": the members the line reached lose the hold the player gave them as an order
+local before = xi.bots.partyWords
+xi.bots.partyWords = function(player, line)
+    before(player, line)
+    if line:find('attack', 1, true) then
+        C.endHandHolds(player, C.party(nil, 'act'))
+    end
+end
+
+start(true)
+rows({}, { 'mages hold magic' })
+check(say('pt1 hold melee') and held(m.Wabu) == 'mg' and held(m.Oriel) == 'm-', 'my order "hold melee" adds to the mages\' row "hold magic"')
+check(say('pt1 attack tiamat') and held(m.Oriel) == '--' and held(m.Wabu) == '-g', 'attack: my own hold is over, the row of my Defaults still holds the mages\' magic: ' ..
+    held(m.Oriel) .. held(m.Wabu))
+check(orders() == '', 'and no hold is left in force as an order: ' .. orders())
+check(say('hold off') and held(m.Wabu) == '--' and say('attack tiamat') and held(m.Wabu) == '--', 'my "hold off" over that row, then attack: still no hold')
+say('reset')
+check(say('kill tiamat') and held(m.Wabu) == '-g', 'a primary target does not end that row either')
+tactic('careful', { 'hold melee' })
+say('tactic careful')
+check(held(m.Koten) == 'm-' and held(m.Wabu) == 'mg', '(a tactic holds melee, and adds to the row)')
+say('attack tiamat')
+check(held(m.Koten) == 'm-' and held(m.Wabu) == 'mg', 'attack while my tactic holds melee: it still does')
+say('hold')
+check(held(m.Koten) == 'mg' and held(m.Oriel) == 'mg', '(I hold everything)')
+say('kill tiamat')
+check(held(m.Koten) == 'm-' and held(m.Wabu) == 'mg', 'a primary target ends that order, the tactic holds melee again: ' .. held(m.Koten) .. held(m.Wabu))
+say('tactic careful off')
+check(held(m.Koten) == '--' and held(m.Wabu) == '-g', 'the tactic off: the Defaults again')
+
+-- two rows
+start(false)
+local two = rows({}, { 'pt1 hold melee', 'mages hold magic' })
+check(held(m.Wabu) == 'mg' and held(m.Oriel) == 'm-', 'Defaults "pt1 hold melee" and "mages hold magic": the Black Mage of pt1 holds both')
+check(C.defaultSaid(you, A.record(you), 'hold', m.Wabu.id) == 'hold' and C.defaultSaid(you, A.record(you), 'hold', m.Oriel.id) == 'hold melee',
+    'and C.defaultSaid says the same')
+local said, row = C.rowFor(you, 'hold', { name = 'wabu', jobId = JOB.BLM, party = 1, id = m.Wabu.id })
+check(said == 'hold' and row == 'pt1 hold melee', 'C.rowFor, for a member at home: the sum, and the first row of it: ' .. tostring(said))
+check(say('wabu hold') and orders() == '', 'an order that says what the rows say together is no order')
+PLANS = false
+say('hold')
+C.endHandHolds(you, { m.Oriel })
+check(held(m.Oriel) == '--', 'without plans an attack ends every hold, as before')
+PLANS = true
+
+-- follow
+start(true)
+rows({}, { 'mages away 20', 'pt2 stack' })
+tactic('wide', { 'pt1 spread 8', 'pt3 to camp' })
+say('tactic wide')
+check(say('follow') and A.call(m.Wabu, 'away') == '20' and A.call(m.Oriel, 'spread') == '8', 'follow: the Defaults\' "stand back 20" and the tactic\'s "spread" stay')
+check(at(m.Sten) == 'nil' and A.call(m.Koten, 'stack') == nil, 'follow: the mark and the stack end: they come to me')
+check(orders() == 'all|place', 'In force: follow')
+C.pruneOrders(you)
+check(orders() == 'all|place', '... for as long as it holds the stack or the mark off')
+C.cancelOrder(you, 'all', 'place')
+check(at(m.Sten) == 'camp' and A.call(m.Koten, 'stack') == true, 'follow taken out of In force: the tactic\'s mark and the Defaults\' stack are back')
+say('tactic wide off')
+start(true)
+check(say('stack') and orders() == 'all|spread' and say('follow') and A.call(m.Koten, 'stack') == nil and orders() == '',
+    'my own "stack up", then "follow": the stack is over and not in force any more: ' .. orders())
+xi.bots.partyWords = before
 
 print = realPrint
 print(string.format('test_alliance_row_order: %d passed, %d failed', passed, failed))

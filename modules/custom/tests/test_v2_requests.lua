@@ -480,9 +480,10 @@ check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') == 0, 'and "attack" ends that')
 do
     local cleared = {}
     local keptAlliance = xi.alliance
-    xi.alliance = { record = function() return {} end, clearCall = function(_, members, key)
-        for _, member in ipairs(members) do cleared[#cleared + 1] = string.format('%s:%s', member.name, key) end
-    end }
+    -- (2026-12-17) which holds end is alliance_calls.lua's (C.endHandHolds, test_alliance_plain_holds.lua)
+    xi.alliance = { calls = { line = function() return false end, party = function() return nil end, endHandHolds = function(_, members)
+        for _, member in ipairs(members) do cleared[#cleared + 1] = string.format('%s:hold', member.name) end
+    end } }
     fight() say('Sten attack crab') run(3)
     check(#cleared == 1 and cleared[1] == 'Sten:hold', '"Sten attack crab" ends Sten\'s hold (and nobody else\'s)')
     cleared = {}
