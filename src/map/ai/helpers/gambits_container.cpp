@@ -680,7 +680,7 @@ auto RuleCategory(const Gambit_t& gambit) -> squad::alliance::Category
         case G_REACTION::PACT:
         {
             // (a Ward is support; a Rage, the Burst pact and the Weakness pacts are damage)
-            const auto* PPact = ability::GetAbility(static_cast<uint16>(action.select_arg));
+            const auto* PPact = ability::GetAbility(static_cast<xi::JobAbility>(action.select_arg));
             if (PPact != nullptr && PPact->getRecastId() == xi::Recast::BloodPactWard)
             {
                 return al::Category::Other;
@@ -705,31 +705,31 @@ auto RuleCategory(const Gambit_t& gambit) -> squad::alliance::Category
                 return al::Category::Other;
             }
 
-            if (IsTwoHourAbility(ability::GetAbility(static_cast<uint16>(action.select_arg))))
+            if (IsTwoHourAbility(ability::GetAbility(static_cast<xi::JobAbility>(action.select_arg))))
             {
                 return al::Category::TwoHour;
             }
 
             switch (action.select_arg)
             {
-                case ABILITY_PROVOKE:
-                case ABILITY_SHIELD_BASH:
-                case ABILITY_ANIMATED_FLOURISH:
+                case std::to_underlying(xi::JobAbility::Provoke):
+                case std::to_underlying(xi::JobAbility::ShieldBash):
+                case std::to_underlying(xi::JobAbility::AnimatedFlourish):
                     return al::Category::Hate;
-                case ABILITY_JUMP:
-                case ABILITY_HIGH_JUMP:
-                case ABILITY_WEAPON_BASH:
-                case ABILITY_CHI_BLAST:
-                case ABILITY_QUICKSTEP:
-                case ABILITY_BOX_STEP:
-                case ABILITY_STUTTER_STEP:
-                case ABILITY_FEATHER_STEP:
+                case std::to_underlying(xi::JobAbility::Jump):
+                case std::to_underlying(xi::JobAbility::HighJump):
+                case std::to_underlying(xi::JobAbility::WeaponBash):
+                case std::to_underlying(xi::JobAbility::ChiBlast):
+                case std::to_underlying(xi::JobAbility::Quickstep):
+                case std::to_underlying(xi::JobAbility::BoxStep):
+                case std::to_underlying(xi::JobAbility::StutterStep):
+                case std::to_underlying(xi::JobAbility::FeatherStep):
                     return al::Category::Melee;
                 default:
                     break;
             }
 
-            if (action.select_arg >= ABILITY_FIRE_SHOT && action.select_arg <= ABILITY_DARK_SHOT)
+            if (action.select_arg >= std::to_underlying(xi::JobAbility::FireShot) && action.select_arg <= std::to_underlying(xi::JobAbility::DarkShot))
             {
                 return al::Category::Magic; // (Quick Draw)
             }
@@ -772,7 +772,7 @@ auto RuleScopeWide(const Gambit_t& gambit) -> bool
 
     if (action.reaction == G_REACTION::JA && action.select == G_SELECT::SPECIFIC)
     {
-        const auto* PAbility = ability::GetAbility(static_cast<uint16>(action.select_arg));
+        const auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(action.select_arg));
         return PAbility != nullptr && wide(PAbility->getValidTarget());
     }
 
@@ -2050,7 +2050,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 }
 
                 // (alliances: sleep safety) an area Blood Pact that would reach a guarded sleeping monster
-                const auto* PPact = ability::GetAbility(static_cast<uint16>(action.select_arg));
+                const auto* PPact = ability::GetAbility(static_cast<xi::JobAbility>(action.select_arg));
                 if (canExecute[i] && PPact != nullptr && PPact->isAoE() && target != nullptr && target->objtype == TYPE_MOB)
                 {
                     const CBattleEntity* PKill = KillTarget(ally);
@@ -6920,7 +6920,7 @@ auto CGambitsContainer::RowCanTake(const Gambit_t& gambit, const CBattleEntity* 
 
         if (action.select == G_SELECT::SPECIFIC)
         {
-            if (const auto* PAbility = ability::GetAbility(static_cast<uint16>(action.select_arg)); PAbility != nullptr)
+            if (const auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(action.select_arg)); PAbility != nullptr)
             {
                 range = PAbility->getRange();
             }

@@ -2858,7 +2858,7 @@ class SquadModule : public CPPModule
                            {
                                if (kind == 1)
                                {
-                                   if (const auto* PAbility = ability::GetAbility(id); PAbility != nullptr)
+                                   if (const auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(id)); PAbility != nullptr)
                                    {
                                        return static_cast<uint16>(PAbility->getValidTarget());
                                    }

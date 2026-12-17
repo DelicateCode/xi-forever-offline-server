@@ -11555,7 +11555,7 @@ local function addJA(mob, minLevel, jaName, target, condition, arg)
         return
     end
 
-    local jaId = xi.ja[jaName]
+    local jaId = (xi.jobAbility or xi.ja)[jaName]
     if jaId == nil then
         print(string.format('[squad] unknown job ability %s - skipped', jaName))
         return
@@ -11910,7 +11910,7 @@ local function ruleCondition(spec, isSub)
     -- a status effect)
     -- (2026-12-16) and so does JA_READY
     if spec[1] == 'JA_ON_COOLDOWN' or spec[1] == 'JA_READY' then
-        local jaId = type(spec[2]) == 'string' and xi.ja[spec[2]] or nil
+        local jaId = type(spec[2]) == 'string' and (xi.jobAbility or xi.ja)[spec[2]] or nil
         if jaId == nil then
             print(string.format('[squad] unknown job ability %s for %s - rule skipped', tostring(spec[2]), spec[1]))
             return nil
@@ -12035,7 +12035,7 @@ local function ruleAction(spec)
     elseif kind == 'family' then
         return family(spec[2])
     elseif kind == 'ja' then
-        local id = xi.ja[spec[2]]
+        local id = (xi.jobAbility or xi.ja)[spec[2]]
         if id == nil then
             print(string.format('[squad] unknown job ability %s - rule skipped', tostring(spec[2])))
             return nil

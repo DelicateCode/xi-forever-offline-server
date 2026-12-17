@@ -916,8 +916,8 @@ function R.scopeWide(action)
         targets = ask(0, xi.magic.spell[name])
     elseif kind == 'family' and xi.magic.spellFamily[name] ~= nil then
         targets = ask(2, xi.magic.spellFamily[name])
-    elseif kind == 'ja' and xi.ja[name] ~= nil then
-        targets = ask(1, xi.ja[name])
+    elseif kind == 'ja' and (xi.jobAbility or xi.ja)[name] ~= nil then
+        targets = ask(1, (xi.jobAbility or xi.ja)[name])
     end
 
     if type(targets) ~= 'number' then
