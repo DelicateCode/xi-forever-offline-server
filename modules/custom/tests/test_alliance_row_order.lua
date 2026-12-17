@@ -1189,6 +1189,16 @@ say('tactic wide off')
 start(true)
 check(say('stack') and orders() == 'all|spread' and say('follow') and A.call(m.Koten, 'stack') == nil and orders() == '',
     'my own "stack up", then "follow": the stack is over and not in force any more: ' .. orders())
+-- (2026-12-17, soak: the line left the list and everybody stayed stacked)
+check(say('stack') and A.call(m.Koten, 'stack') == true and C.cancelOrder(you, 'all', 'spread') ~= nil and
+    A.call(m.Koten, 'stack') == nil and A.call(m.Wabu, 'stack') == nil and orders() == '', 'a stack taken out of In force ends for everyone')
+check(say('pt2 stack') and orders() == 'pt2|spread' and C.cancelOrder(you, 'pt2', 'spread') ~= nil and A.call(m.Koten, 'stack') == nil and
+    orders() == '', '... and one for a party')
+tactic('near', { 'pt2 stack' })
+say('tactic near')
+check(say('stack') and A.call(m.Wabu, 'stack') == true and C.cancelOrder(you, 'all', 'spread') ~= nil and A.call(m.Wabu, 'stack') == nil and
+    A.call(m.Koten, 'stack') == true, '... and the stack of a tactic is back for those it names')
+say('tactic near off')
 
 -- (review of round 4) a shared plan names places, never members; a row of a place nobody has, or of somebody who is not here, reaches nobody
 start(true)

@@ -2622,7 +2622,10 @@ function C.cancelOrder(player, who, kind)
         stacks[id] = stackEnded(player, c, id) or nil
     end
 
-    back.spread = next(stacks) ~= nil and stacks or nil
+    if next(stacks) ~= nil then
+        back.spread = stacks -- (a cancelled stack is of this kind itself: without one, what it gives back stays)
+    end
+
     local done, problems = C.restore(player, back, nil, true)
     takeOrders(player, c, takes, done, problems)
     strip(c, function(entry)
