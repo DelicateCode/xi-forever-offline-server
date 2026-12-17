@@ -1785,7 +1785,7 @@ xi.bots.rideAlong = function(bot, leader)
 end
 
 -- (2026-12-17, the owner) how long a fallen member of a player with plans waits for a Raise before it goes to its Home Point, in
--- seconds: the minutes of "Wait for Raise" (an order, a tactic, a row of the Defaults), else 3. The 30 seconds when nobody near
+-- seconds: the minutes of "Wait for Raise" (the row of the Defaults, a tactic, an order). The 30 seconds when nobody near
 -- can raise are gone there: someone may come. nil without plans
 xi.bots.raiseWait = function(bot, leader)
     if not xi.bots.planned(bot, leader) then

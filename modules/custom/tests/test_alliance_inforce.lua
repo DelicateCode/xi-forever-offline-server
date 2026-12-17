@@ -199,7 +199,7 @@ local function standIn(sent)
     return stand
 end
 
-local BASE = { 'follow', 'join defend', 'engagedist 20', 'getup now', 'rest 100' }
+local BASE = { 'follow', 'join defend', 'engagedist 20', 'raisewait 3', 'getup now', 'weakness rest', 'rest 100' }
 local function defaults(rows)
     local list = {}
     for _, row in ipairs(BASE) do list[#list + 1] = row end
@@ -417,7 +417,7 @@ local bases = {}
 for _, entry in ipairs(list) do
     bases[#bases + 1] = entry.base and entry.kind or nil
 end
-check(table.concat(bases, ',') == 'place,place,place,place,join,engagedist,getup,rest,restfight', 'the base entries: the six kinds of the Defaults (2026-12-16: no sleep adds): ' .. table.concat(bases, ','))
+check(table.concat(bases, ',') == 'place,place,place,place,join,engagedist,raisewait,getup,weakness,rest,restfight', 'the base entries: the eight kinds of the Defaults (2026-12-16: no sleep adds): ' .. table.concat(bases, ','))
 check(C.orderOf('stay') == 'here' and select(2, C.orderOf('to ledge')) == 'ledge' and C.orderOf('to marks') == 'tomarks' and select(2, C.orderOf('pt2 join order')) == 'order',
     'C.orderOf: a row read back as an order and a value (a mark by its name)')
 check(plans.rowFields('pt2 join order') == 'pt2|join|join|order' and plans.rowFields('follow') == 'all|place|follow|normal' and

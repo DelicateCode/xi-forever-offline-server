@@ -982,7 +982,7 @@ check(F.turn(dax, st, me) == true and healing[dax.id] == true, 'nobody down: it 
 do
     local callsBefore, said = A.calls, nil
     A.calls = setmetatable({ planValue = function(_, _, key) return key == 'weakness' and said or nil end }, { __index = callsBefore or {} })
-    check(F.weakness(dax, me) == 'rest', 'Weakness, no row: it rests in an alliance')
+    check(F.weakness(dax, me) == 'rest', 'without plans: it rests in an alliance, as before')
     said = 'act'
     check(F.turn(dax, st, me) == false and st.allyRecover == nil and healing[dax.id] == false, 'Weakness "act": it gets up and fights on')
     F.raised(dax, st, me)
@@ -990,7 +990,10 @@ do
     local formed = A.formed
     A.formed = function() return false end
     said = nil
-    check(F.weakness(dax, me) == 'act', 'Weakness, no row, in a plain party: it acts, as before')
+    check(F.weakness(dax, me) == 'act', 'without plans, in a plain party: it acts, as before')
+    A.calls.plansFor = function() return true end
+    check(F.weakness(dax, me) == 'rest', '... with plans a member the rows have not reached yet: a new plan\'s row, in a plain party too')
+    A.calls.plansFor = nil
     said = 'rest'
     F.raised(dax, st, me)
     check(st.allyRecover ~= nil and F.turn(dax, st, me) == true and healing[dax.id] == true, 'Weakness "rest" in a plain party: it rests too')

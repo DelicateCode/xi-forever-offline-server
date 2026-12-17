@@ -145,7 +145,7 @@ plans.RULE_TEXT   = 300   -- characters of one carried rule (gambits_squad.lua w
 plans.MAX_TACTICS  = 32   -- tactics of one plan
 plans.TACTIC_ABOUT = 80   -- characters of what a tactic is for
 plans.TACTIC_CALLS = 8    -- calls in a tactic's list
-plans.DEFAULT_CALLS = 16  -- rows of a plan's Defaults: the seven rows of plans.BASE and the player's own (2026-12-16: 12 with six)
+plans.DEFAULT_CALLS = 18  -- rows of a plan's Defaults: the eight rows of plans.BASE and ten of the player's own
 plans.CALL_TEXT    = 100  -- characters of one call in such a list (a party chat line, without "/p ")
 
 plans.ROLE_ORDER = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'pullers', 'raisers', '2hr' }
@@ -523,8 +523,8 @@ end
 -- removes them; a plan read without one gets a new plan's row there. The player's own rows follow ("pt2 to ledge", "hold
 -- 2hr", "pt3 assist off"). Nothing else is in force unless a row says so. Applied at form, at a plan loaded or started, and
 -- by "reset all" (alliance_calls.lua C.applyDefaults); a tactic turned off gives back to them what it changed.
--- (2026-12-16, the owner) six rows, for everyone, in this order: Follow me, Join fights, Engage distance, After a Raise, Rest
--- between fights, Rest in fights ("Sleep adds" was one until the switch went, 2026-12-16). A value for each member (alliance_calls.lua C.restore makes them), which bots.lua reads before
+-- (2026-12-16, the owner; 2026-12-17: nothing is in force that no row shows) eight rows, for everyone, in the order things happen:
+-- Follow me, Join fights, Engage distance, Wait for Raise, After a Raise, Weakness, Rest between fights, Rest in fights ("Sleep adds" was one until the switch went, 2026-12-16). A value for each member (alliance_calls.lua C.restore makes them), which bots.lua reads before
 -- the player's own setting (!squad follow, engage, defend, getup, idlerest: with plans those words change these rows)
 plans.BASE =
 {
@@ -532,29 +532,33 @@ plans.BASE =
     -- (2026-12-17, the owner) one row with Defend the party in it; the third row says how far they go
     { new = 'join defend', kind = 'join', about = 'Join fights: join defend (with me, or if attacked) | join me (with me only) | join order (on my order)' },
     { new = 'engagedist 20', kind = 'engagedist', about = 'Engage distance: engage distance <5-60> (yalms from their mark, the camp, else me)' },
+    -- (2026-12-17) a member that fell: how long it waits for a Raise, when it gets up, what it does while it is weakened
+    { new = 'raisewait 3', kind = 'raisewait', about = 'Wait for Raise: raisewait <minutes>, then to its Home Point' },
     -- (2026-12-16, glue: at once, as the release in a party; when safe is the release's default only in an alliance, and
     -- plans.check proposes it there)
     { new = 'getup now', kind = 'getup', about = 'After a Raise: getup now | safe | call' },
+    { new = 'weakness rest', kind = 'weakness', about = 'Weakness: weakness rest | act (after a Raise, until it is over)' },
     { new = 'rest 100', kind = 'rest', about = 'Rest between fights: rest off or rest <10-100> (below that HP or MP %)' },
     -- (2026-12-16, F5: the owner) Rest in fights is a row of the Defaults too (it was a member's own value): off, as the release
     { new = 'restfight off', kind = 'restfight', about = 'Rest in fights: restfight off or restfight <10-100> (below that MP %)' },
 }
 plans.NOTHING_ELSE = 'Nothing else is in force unless a row above says so: no holds, no primary target, no support, no burst element.'
 
--- which of the base rows a call is (1 to 6), told from its words alone: nil for any other call (one with a who in front is
+-- which of the base rows a call is (1 to 8), told from its words alone: nil for any other call (one with a who in front is
 -- never a base row). (code review 2026-12-15) "to off" and "layout off" are not ("follow" is), as the launcher reads them
 -- (launcher_plans.py base_kind)
 plans.BASE_WORDS =
 {
     ['follow'] = 1, ['follow normal'] = 1, ['follow close'] = 1, ['follow far'] = 1, ['stay'] = 1, ['to marks'] = 1,
     ['join defend'] = 2, ['join me'] = 2, ['join order'] = 2,
-    ['getup safe'] = 4, ['getup now'] = 4, ['getup call'] = 4,
-    ['rest off'] = 5,
-    ['restfight off'] = 6,
+    ['getup safe'] = 5, ['getup now'] = 5, ['getup call'] = 5,
+    ['weakness rest'] = 6, ['weakness act'] = 6,
+    ['rest off'] = 7,
+    ['restfight off'] = 8,
 }
 plans.REST_LOW, plans.REST_HIGH = 10, 100 -- (% of Rest between fights and Rest in fights: alliance_calls.lua C.REST)
 
--- (2026-12-16) the place of the base row of this kind in a plan's Defaults (1 to 6), or nil
+-- (2026-12-16) the place of the base row of this kind in a plan's Defaults (1 to 8), or nil
 plans.baseAt = function(kind)
     for n, row in ipairs(plans.BASE) do
         if row.kind == kind then
@@ -572,16 +576,21 @@ plans.baseOf = function(call)
         return 1
     end
 
-    -- (2026-12-17) "rest 80", "restfight 50": rows 5 and 6, from 10 to 100 %
+    -- (2026-12-17) "rest 80", "restfight 50": rows 7 and 8, from 10 to 100 %
     local word, below = string.match(call, '^(rest%a*) (%d+)$')
     below = tonumber(below)
     if below ~= nil and below >= plans.REST_LOW and below <= plans.REST_HIGH then
-        return ({ rest = 5, restfight = 6 })[word]
+        return ({ rest = 7, restfight = 8 })[word]
     end
 
     local yalms = tonumber(string.match(call, '^engagedist (%d+)$'))
     if yalms ~= nil and yalms >= 5 and yalms <= 60 then
         return 3
+    end
+
+    local minutes = tonumber(string.match(call, '^raisewait (%d+)$'))
+    if minutes ~= nil and minutes >= 1 and minutes <= 999 then
+        return 4
     end
 
     return plans.BASE_WORDS[call]
@@ -1383,10 +1392,27 @@ plans.clean = function(raw, keepMore)
         rows[#rows + 1] = string.format('engagedist %d', radius)
     end
 
+    -- (2026-12-17, the owner: no hidden state) a plan saved before the rows Weakness and Wait for Raise gets them once: what its
+    -- members did, a plain party acted on while weakened, an alliance rested; and 3 minutes. The check says so
+    local weak = nil
+    local filled = raw.parties == 3 or #plan.lineup[2] + #plan.lineup[3] > 0
+    if type(raw.defaultCalls) == 'table' or type(raw.lineup) == 'table' or type(raw.slots) == 'table' then
+        weak = filled and 'rest' or 'act'
+        for _, row in ipairs(rows) do
+            weak = not string.match(string.lower(tostring(row)), '^weakness %a+$') and weak or nil
+        end
+    end
+
+    if weak ~= nil then
+        rows[#rows + 1] = string.format('weakness %s', weak)
+        plans.converted = plans.converted + 1
+    end
+
     plan.defaultCalls = plans.cleanDefaults(plans.joinRows(rows, true, joinWas), left, ownSettings, sleepGone)
     -- what the check says about it, until the player changes a Join fights row (plans.keepDefaults)
     local kept = type(raw.joinWas) == 'table' and raw.joinWas or {}
-    plan.joinWas = { first = (joinWas.first or kept.first == true) or nil, back = (joinWas.back or kept.back == true) or nil }
+    plan.joinWas = { first = (joinWas.first or kept.first == true) or nil, back = (joinWas.back or kept.back == true) or nil,
+        weak = weak or ((kept.weak == 'act' or kept.weak == 'rest') and kept.weak or nil) }
     plan.joinWas = next(plan.joinWas) ~= nil and plan.joinWas or nil
     plan.defaults = {}
     local notes = {}
@@ -3246,7 +3272,9 @@ plans.baseFromSettings = function(player, plan)
         ({ [1] = 'follow close', [2] = 'follow far' })[player:getCharVar('SQUAD_FOLLOW')] or 'follow',
         (player:getCharVar('SQUAD_FIGHT_OFF') == 1 and player:getCharVar('SQUAD_FIGHT_ON') == 0) and 'join me' or 'join defend',
         (own >= 5 and own <= 20) and string.format('engagedist %d', own) or 'engagedist 20',
-        getup,
+        'raisewait 3',
+        getup or 'getup now',
+        'weakness rest',
         player:getCharVar('SQUAD_IDLEREST_OFF') == 1 and 'rest off' or 'rest 100',
     }
     for n, row in ipairs(plans.BASE) do
@@ -4081,6 +4109,11 @@ plans.check = function(player)
         add('Join fights "On my order": they no longer fight back by themselves. "With me, or if attacked" does', 'defaults')
     end
 
+    if plan.joinWas ~= nil and plan.joinWas.weak ~= nil then
+        add(string.format('Two new rows for everyone: Weakness "%s", as this plan did until now, and Wait for Raise 3 minutes',
+            plan.joinWas.weak == 'act' and 'Act normally' or 'Rest'), 'defaults')
+    end
+
     -- (2026-12-17) hold rows add up now: who holds more than its first row says, in one line
     local grown, also = {}, {}
     local calls = rawget(xi.alliance, 'calls')
@@ -4630,6 +4663,11 @@ plans.keepDefaults = function(player, plan, list)
         end
 
         plan.joinWas = (same or not string.match(row, 'join %a+$')) and plan.joinWas or nil
+    end
+
+    if plan.joinWas ~= nil then
+        plan.joinWas.weak = nil -- (any edit: the player has seen his rows)
+        plan.joinWas = next(plan.joinWas) ~= nil and plan.joinWas or nil
     end
 
     plan.defaultCalls = list

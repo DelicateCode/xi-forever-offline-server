@@ -127,10 +127,10 @@ C.MEMBER_KINDS = set('range autoattack') -- (the kinds of a member's own setting
 -- off, or below this %: between fights HP or MP, in a fight MP (HP is the healers' there). 100: whenever it is not full
 C.REST        = { low = 10, high = 100 }
 
--- (2026-12-17, the owner) two more rows about a fallen member, no base rows: "weakness rest | act" (once raised, until the weakness
--- is over: it stays out of the fight and sits, its cures and Raises go on; or it acts as always) and "raisewait <minutes>" (how
--- long it waits for a Raise before it goes to its Home Point). With no row: rest in an alliance and act in a plain party, as
--- before; 3 minutes (alliance_form.lua F.weakness, bots.lua xi.bots.raiseWait)
+-- (2026-12-17, the owner) two more base rows, about a fallen member: "weakness rest | act" (once raised, until the weakness is over:
+-- it stays out of the fight and sits, its cures and Raises go on; or it acts as always) and "raisewait <minutes>" (how long it
+-- waits for a Raise before it goes to its Home Point). The same in a plain party and in an alliance (alliance_form.lua
+-- F.weakness, bots.lua xi.bots.raiseWait)
 C.WEAKNESS    = { rest = 'rests until the weakness is over', act = 'acts normally while weakened' }
 C.RAISE_WAIT  = { low = 1, high = 999, default = 3 }
 
@@ -1402,10 +1402,10 @@ local function runList(ctx, name, run)
     return done, problems
 end
 
--- (2026-12-16) the kinds of the six rows every plan's Defaults start with (alliance_plans.lua plans.BASE), in order: where
+-- (2026-12-16) the kinds of the eight rows every plan's Defaults start with (alliance_plans.lua plans.BASE), in order: where
 -- they stand and how close they follow, when they join a fight, how far they go for one, after a Raise, rest between fights, rest in
 -- fights (2026-12-16: "sleep adds" is no row any more)
-C.BASE_KINDS = { 'place', 'join', 'engagedist', 'getup', 'rest', 'restfight' }
+C.BASE_KINDS = { 'place', 'join', 'engagedist', 'raisewait', 'getup', 'weakness', 'rest', 'restfight' }
 
 -- (2026-12-16) what a kind is when no row of the Defaults speaks of it: the word that ends it (an order by hand that says
 -- this is no difference from the Defaults)
@@ -4501,7 +4501,7 @@ COMMAND.getup = function(player, args, say)
         type(plans.setRow) == 'function'
     if #args == 0 then
         if planned then
-            local row = plans.working(player).defaultCalls[plans.baseAt('getup') or 4]
+            local row = plans.working(player).defaultCalls[plans.baseAt('getup') or 5]
             local mode = string.match(tostring(row), '^getup (%a+)$')
             say(player, string.format('After a Raise (the plan\'s Defaults): %s.', C.getUpText(xi.bots.GETUP_WORDS[mode] ~= nil and mode or 'now')))
         else
@@ -5007,7 +5007,7 @@ end
 -- entry each, with the call it makes ({v}: the value; "<marks>": the marks of this area, which the menu fills in). An entry with
 -- no values is "on" as its call and "off" with " off" after it. Its kind is read from the call itself (C.rowKey, the rule one
 -- row per who and kind), never written here: the menu greys a choice by it, and nothing keeps a copy. base: an order of one of
--- the six rows every plan's Defaults hold (Follow me is four entries of the kind place).
+-- the eight rows every plan's Defaults hold (Follow me is four entries of the kind place).
 -----------------------------------
 C.ORDER_LIST =
 {
@@ -5017,9 +5017,9 @@ C.ORDER_LIST =
     { id = 'tomark', label = 'Go to mark', call = 'to {v}', values = '<marks>', base = true },
     { id = 'join', label = 'Join fights', call = 'join {v}', values = 'defend,me,order', base = true },
     { id = 'engagedist', label = 'Engage distance', call = 'engagedist {v}', values = '5,10,15,20,25,30,40,50,60', base = true },
+    { id = 'raisewait', label = 'Wait for Raise', call = 'raisewait {v}', values = '1,3,5,10,30,60', base = true },
     { id = 'getup', label = 'After a Raise', call = 'getup {v}', values = 'safe,now,call', base = true },
-    { id = 'weakness', label = 'Weakness', call = 'weakness {v}', values = 'rest,act' },
-    { id = 'raisewait', label = 'Wait for Raise', call = 'raisewait {v}', values = '1,3,5,10,30,60' },
+    { id = 'weakness', label = 'Weakness', call = 'weakness {v}', values = 'rest,act', base = true },
     { id = 'rest', label = 'Rest between fights', call = 'rest {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },
     { id = 'restfight', label = 'Rest in fights', call = 'restfight {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },
     { id = 'hold', label = 'Hold', call = 'hold {v}', values = 'all,melee,magic,off' },

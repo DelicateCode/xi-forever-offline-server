@@ -693,11 +693,15 @@ F.staysDown = function(bot, leader)
 end
 
 -- (bots.lua, the dead branch) it was raised in an alliance: weak, it does not go back into the fight by itself
--- (2026-12-17, the owner) 'rest' or 'act': what a raised member does while it is weakened. An order, a tactic or a row of the
--- Defaults ("weakness rest | act"), else as before: it rests in a formed alliance, and acts as always in a plain party
+-- (2026-12-17, the owner) 'rest' or 'act': what a raised member does while it is weakened, by the row "Weakness" of the Defaults, a
+-- tactic or an order, the same in a plain party and in an alliance. Without plans as before: it rests in a formed alliance
 F.weakness = function(bot, leader)
     local calls = rawget(A, 'calls')
     local said = type(calls) == 'table' and type(calls.planValue) == 'function' and calls.planValue(bot, leader, 'weakness') or nil
+    if said == nil and type(calls) == 'table' and type(calls.plansFor) == 'function' and calls.plansFor(bot, leader) then
+        said = 'rest' -- (one the rows have not reached yet: a new plan's row)
+    end
+
     return said or (type(A.formed) == 'function' and A.formed(leader) and 'rest' or 'act')
 end
 

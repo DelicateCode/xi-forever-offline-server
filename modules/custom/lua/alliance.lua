@@ -222,7 +222,7 @@ end
 -- (alliance_plans.lua plans.BASE); "reset all", form and a plan loaded make them so (alliance_calls.lua C.applyDefaults)
 A.NEW_DEFAULTS = { 'follow', 'assist on' }
 
--- (2026-12-16, glue) a new plan's Defaults for this player: with plans (xi.squad.plansOn) the six rows of alliance_plans.lua
+-- (2026-12-16, glue) a new plan's Defaults for this player: with plans (xi.squad.plansOn) the eight rows of alliance_plans.lua
 -- plans.BASE, else the three above. controller nil (its player is away): the three
 function A.newDefaults(controller)
     local plans = rawget(A, 'plans')

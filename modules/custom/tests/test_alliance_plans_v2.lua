@@ -206,7 +206,7 @@ check(plans.cleanCamp({ range = 1 / 0, want = 'a|b', wait = 1 }).range == nil an
 do
     local function converted(rows, camp)
         local plan = plans.clean({ rowOrder = 1, defaultCalls = rows, camp = camp }, true)
-        return table.concat(plan.defaultCalls, ';', 2, 3) .. (#plan.defaultCalls > 6 and ';' .. table.concat(plan.defaultCalls, ';', 7) or ''), plan
+        return table.concat(plan.defaultCalls, ';', 2, 3) .. (#plan.defaultCalls > 8 and ';' .. table.concat(plan.defaultCalls, ';', 9) or ''), plan
     end
 
     local E, D = { 'join engage', 'join first', 'join order' }, { 'defend on', 'defend off' }
@@ -219,7 +219,7 @@ do
     text, plan = converted({ 'follow', E[3], D[1] })
     check(text == 'join order;engagedist 20' and plan.joinWas.back, 'on my order + defend on: on my order, and Check says they no longer fight back')
     text, plan = converted({ 'follow', E[3], D[2] })
-    check(text == 'join order;engagedist 20' and plan.joinWas == nil, 'on my order + defend off: the same, nothing to say')
+    check(text == 'join order;engagedist 20' and not plan.joinWas.back and not plan.joinWas.first, 'on my order + defend off: the same, nothing to say')
     check(converted({ 'follow', E[1], D[1], 'pt2 defend off', 'mages join order' }) == 'join defend;engagedist 20;mages join order;pt2 join me', 'rows of a party and a role')
     check(converted({ 'follow', E[1], D[2], 'pt2 join first', 'pt2 defend on' }) == 'join me;engagedist 20;pt2 join defend', 'two rows of one party: one row')
     check(converted({ 'follow', E[3], D[1], 'pt2 defend off' }) == 'join order;engagedist 20', 'Defend of a party that waits for my order said nothing: gone')
@@ -230,6 +230,23 @@ do
     check(table.concat(tactic, ';') == 'pt1 join defend;pt2 join me;hold', 'a tactic too: ' .. table.concat(tactic, ';'))
     local again = plans.clean(select(2, converted({ 'follow', E[3], D[1] })), true)
     check(again.joinWas ~= nil and again.joinWas.back and again.defaultCalls[2] == 'join order', 'read again: the same, the Check line stays until a Join fights row is changed')
+end
+
+-- ================================================================ (2026-12-17) Weakness and Wait for Raise are rows everyone sees
+do
+    local rows = { 'follow', 'join defend', 'engagedist 20', 'getup safe', 'rest 100', 'restfight off', 'pt2 hold' }
+    local solo = plans.clean({ rowOrder = 1, defaultCalls = rows, lineup = { { 'mira' }, {}, {} } }, true)
+    check(table.concat(solo.defaultCalls, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup safe;weakness act;rest 100;restfight off;pt2 hold' and solo.joinWas.weak == 'act',
+        'a saved plan of one party: its members acted while weakened, the row says so: ' .. table.concat(solo.defaultCalls, ';'))
+    local big = plans.clean({ rowOrder = 1, defaultCalls = rows, lineup = { { 'mira' }, { 'koten' }, {} } }, true)
+    check(big.defaultCalls[6] == 'weakness rest' and big.defaultCalls[4] == 'raisewait 3' and big.joinWas.weak == 'rest', 'one with a second party: they rested')
+    local before = plans.converted
+    local again = plans.clean(solo, true)
+    check(plans.converted == before and again.defaultCalls[6] == 'weakness act' and again.joinWas.weak == 'act', 'once: read again nothing is added, and Check still says it')
+    solo.defaultCalls[6] = 'weakness rest'
+    check(plans.clean(solo, true).defaultCalls[6] == 'weakness rest', 'and what the player makes of it stays')
+    local new = plans.empty()
+    check(new.defaultCalls[6] == 'weakness rest' and new.defaultCalls[4] == 'raisewait 3' and new.joinWas == nil, 'a new plan: rest, 3 minutes, nothing to say')
 end
 
 -- ================================================================ plans saved before (plan format 1)

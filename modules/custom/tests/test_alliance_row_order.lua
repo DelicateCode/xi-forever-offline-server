@@ -199,7 +199,7 @@ local function standIn(sent)
     return stand
 end
 
-local BASE = { 'follow', 'join defend', 'engagedist 20', 'getup now', 'rest 100', 'restfight off' }
+local BASE = { 'follow', 'join defend', 'engagedist 20', 'raisewait 3', 'getup now', 'weakness rest', 'rest 100', 'restfight off' }
 local function defaults(rows)
     local list = {}
     for _, row in ipairs(BASE) do list[#list + 1] = row end
@@ -492,27 +492,27 @@ local errorsBefore = plans.errors or 0
 -- a plan saved before (no rowOrder): put in the order that gives every member what it had
 local old = plans.clean({ defaultCalls = { 'follow', 'assist on', 'sleep adds', 'mb thunder', 'pt2 mb ice', 'mages hold', 'wabu hold magic' },
     tactics = { x = { on = { 'hold', 'pt2 hold magic', 'attack' } } } }, true)
-check(table.concat(old.defaultCalls, ';') == 'follow;join defend;engagedist 20;getup now;rest 100;restfight off;pt2 mb ice;mb thunder;wabu hold magic;mages hold',
+check(table.concat(old.defaultCalls, ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness act;rest 100;restfight off;pt2 mb ice;mb thunder;wabu hold magic;mages hold',
     'old plan: of each kind the narrowest first, in the places that kind had: ' .. table.concat(old.defaultCalls, ';'))
 check(table.concat(old.tactics.x.on, ';') == 'pt2 hold magic;hold;attack' and old.rowOrder == plans.ROW_ORDER, 'old plan: a tactic\'s list the same, the once call in its place; marked')
 local again = plans.clean(old, true)
 check(table.concat(again.defaultCalls, ';') == table.concat(old.defaultCalls, ';') and table.concat(again.tactics.x.on, ';') == 'pt2 hold magic;hold;attack',
     'a plan marked rowOrder is read as it is (no second sort)')
 local equal = plans.clean({ defaultCalls = { 'follow', 'mages hold', 'sleepers hold magic' } }, true)
-check(table.concat(equal.defaultCalls, ';', 7) == 'sleepers hold magic;mages hold', 'old plan: equal whos, the later first (it won before)')
+check(table.concat(equal.defaultCalls, ';', 9) == 'sleepers hold magic;mages hold', 'old plan: equal whos, the later first (it won before)')
 local slotsPlan = plans.clean({ lineup = { { 'mira', 'wabu' } },
     slots = { { { name = 'mira', job = 'WHM', s = { WHM = { rest = 0 } } }, { name = 'wabu', job = 'BLM', s = { BLM = { rest = 40 }, WHM = { rest = 70 } } } } } }, true)
-check(table.concat(slotsPlan.defaultCalls, ';', 6) == 'restfight off;wabu restfight 40', 'old plan: a member\'s own Rest in fights (its slot\'s job) is a row for it: ' ..
+check(table.concat(slotsPlan.defaultCalls, ';', 8) == 'restfight off;wabu restfight 40', 'old plan: a member\'s own Rest in fights (its slot\'s job) is a row for it: ' ..
     table.concat(slotsPlan.defaultCalls, ';'))
 
 -- the release word and the Members setter with plans: the member's own row (plans.memberRow)
 start(false)
 plans.working(you).defaultCalls = stored({}, { 'mages restfight 50' })
 check(plans.memberRow(you, 'wabu', 'restfight', 'restfight 20') == nil, 'memberRow: kept')
-check(table.concat(plans.working(you).defaultCalls, ';', 7) == 'wabu restfight 20;mages restfight 50' and A.call(m.Wabu, 'restfight') == 20,
-    'memberRow: its row at the top, in force at once: ' .. table.concat(plans.working(you).defaultCalls, ';', 7))
+check(table.concat(plans.working(you).defaultCalls, ';', 9) == 'wabu restfight 20;mages restfight 50' and A.call(m.Wabu, 'restfight') == 20,
+    'memberRow: its row at the top, in force at once: ' .. table.concat(plans.working(you).defaultCalls, ';', 9))
 plans.memberRow(you, 'wabu', 'restfight', 'restfight 60')
-check(table.concat(plans.working(you).defaultCalls, ';', 7) == 'wabu restfight 60;mages restfight 50' and A.call(m.Wabu, 'restfight') == 60,
+check(table.concat(plans.working(you).defaultCalls, ';', 9) == 'wabu restfight 60;mages restfight 50' and A.call(m.Wabu, 'restfight') == 60,
     'memberRow again: the one row changes, no second row')
 plans.working(you).defaultCalls = stored({}, {})
 plans.memberRow(you, 'wabu', 'restfight', 'restfight off')
@@ -529,7 +529,7 @@ plans.working(you).defaultCalls = stored({}, {})
 local wabuRec = { kind = 'b', id = m.Wabu.id, name = 'wabu', shown = 'Wabu', entity = m.Wabu }
 you.charVars[string.format('SQUAD_RESTFIGHT_%d', m.Wabu.id)] = 70
 local okC, whyC = pcall(S.changed, you, wabuRec, 'rest')
-check(okC and table.concat(plans.working(you).defaultCalls, ';', 7) == 'wabu restfight 70' and A.call(m.Wabu, 'restfight') == 70,
+check(okC and table.concat(plans.working(you).defaultCalls, ';', 9) == 'wabu restfight 70' and A.call(m.Wabu, 'restfight') == 70,
     'S.changed rest: the value just set is the member\'s row, in force: ' .. tostring(whyC) .. ' ' .. table.concat(plans.working(you).defaultCalls, ';'))
 check(S.restInForce(you, wabuRec, 1) == 70 and S.restInForce(you, { kind = 'm', id = 999, name = 'zed', mate = { mjob = JOB.BLM } }, 1) == 0,
     'S.restInForce: a member out by its calls, one at home by the rows (the base row off)')
@@ -694,7 +694,7 @@ local filled = plans.working(you).defaultCalls
 for i = #filled + 1, plans.DEFAULT_CALLS do
     filled[i] = string.format('m%s hold', string.rep('y', i))
 end
-check(tostring(plans.memberRow(you, 'mira', 'restfight', 'restfight 40')):find('16 rows at most: remove a row first', 1, true) ~= nil,
+check(tostring(plans.memberRow(you, 'mira', 'restfight', 'restfight 40')):find('18 rows at most: remove a row first', 1, true) ~= nil,
     'finding 8d: the refusal at the limit says what to do')
 start(false)
 plans.working(you).defaultCalls = stored({}, { 'benched restfight 50', 'mira and benched hold' })
@@ -988,7 +988,7 @@ for _, e in ipairs(C.catalogue()) do
     end
 end
 check(A.describe.rest(80) == 'rest between fights below 80% HP or MP' and A.describe.restfight(40) == 'rest in fights below 40% MP' and A.describe.restfight(0) == 'no rest in fights', 'the status says it in the same words')
-check(table.concat(plans.cleanDefaults({ 'follow', 'rest on', 'mages rest on', 'pt2 rest off' }), ';') == 'follow;join defend;engagedist 20;getup now;rest 100;restfight off;mages rest 100;pt2 rest off' and
+check(table.concat(plans.cleanDefaults({ 'follow', 'rest on', 'mages rest on', 'pt2 rest off' }), ';') == 'follow;join defend;engagedist 20;raisewait 3;getup now;weakness rest;rest 100;restfight off;mages rest 100;pt2 rest off' and
     plans.cleanTactic({ on = { 'wabu rest on' } }).on[1] == 'wabu rest 100', 'a plan from before: "rest on" is "rest 100", in every row and list')
 -- the file of plans from before is written back once, at the log in
 plans.keep(you.id, 'general', plans.clean({ name = 'general', rowOrder = 1, defaultCalls = { 'rest 100', 'mages rest 100' } }, true))
@@ -1127,7 +1127,7 @@ A.plan(you).tactics.both = nil
 start(true)
 rows({}, { 'mages weakness act', 'weakness rest', 'pt2 raisewait 10' })
 check(A.call(m.Wabu, 'weakness') == 'act' and A.call(m.Oriel, 'weakness') == 'rest', 'Weakness: the mages act, everyone else rests')
-check(A.call(m.Koten, 'raisewait') == 10 and A.call(m.Oriel, 'raisewait') == nil, 'Wait for Raise: 10 minutes for pt2, the others have no row (3)')
+check(A.call(m.Koten, 'raisewait') == 10 and A.call(m.Oriel, 'raisewait') == 3, 'Wait for Raise: 10 minutes for pt2, 3 for the others (the row for everyone)')
 check(say('raisewait 7') and A.call(m.Koten, 'raisewait') == 7 and orders() == 'all|raisewait', 'any whole number, as an order too')
 check(C.check(you, 'raisewait 0') ~= nil and C.check(you, 'raisewait 2000') ~= nil and C.check(you, 'weakness sit') ~= nil, 'not 0 minutes, not a word it does not know')
 check(select(1, C.orderOf('raisewait 7')) == 'raisewait' and select(2, C.orderOf('raisewait 7')) == '7' and select(2, C.orderOf('pt2 weakness rest')) == 'rest',

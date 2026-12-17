@@ -50,8 +50,8 @@ local okAssist, whyAssist = pcall(function()
     local kept = plans.saved(plans.readStore(), 4, 'assisted')
     check(kept ~= nil and kept.plan.defaults[2] == nil and #kept.plan.defaultCalls == #plans.BASE, 'plan save: no Assist taken from the moment, the Defaults as they are')
     local old = plans.clean({ defaults = { [2] = { assist = 0, engage = 1 }, [3] = { assist = 1 } } }, true)
-    check(old.defaultCalls[1] == 'follow' and old.defaultCalls[7] == 'pt2 join order' and
-        #old.defaultCalls == 7 and next(old.defaults) == nil, 'a plan saved with pt2 Assist off: a Defaults row "pt2 join order" (its engage said nothing then), the old value dropped: ' ..
+    check(old.defaultCalls[1] == 'follow' and old.defaultCalls[9] == 'pt2 join order' and
+        #old.defaultCalls == 9 and next(old.defaults) == nil, 'a plan saved with pt2 Assist off: a Defaults row "pt2 join order" (its engage said nothing then), the old value dropped: ' ..
         table.concat(old.defaultCalls, ';'))
     A.partyAssist = nil
     T.disk[plans.PATH] = nil -- (the store as it was: the cases below start with no saved plan)
@@ -200,6 +200,19 @@ plan.roles.kiters = { 'oriel' }
 plan.watchlists.stun = { 'absolute terror' }
 player.target = T.entity({ id = 17000001, name = 'Tiamat', mob = true, immune = xi.immunity.STUN })
 xi.alliance.marks = { planCheck = function() return { 'mark ledge is missing in this zone' } end }
+-- (2026-12-17) the two new rows are named by the check until the player changes his rows
+do
+    local planNow = plans.working(player)
+    planNow.joinWas = { weak = 'act' }
+    local function named() return table.concat(plans.check(player), '\n'):find('Two new rows for everyone: Weakness "Act normally", as this plan did until now, and Wait for Raise 3 minutes', 1, true) ~= nil end
+    check(named(), 'check: the new rows, once for the plan')
+    local list = {}
+    for i, row in ipairs(planNow.defaultCalls) do list[i] = row end
+    list[plans.baseAt('raisewait')] = 'raisewait 5'
+    plans.keepDefaults(player, planNow, list)
+    check(not named() and planNow.joinWas == nil, 'check: gone once he changed a row')
+end
+
 -- (2026-12-17) hate without being a tank, and a tank without a hate tool
 do
     local A2 = xi.alliance
