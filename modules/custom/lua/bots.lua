@@ -3274,6 +3274,24 @@ think = function(bot, token)
                     hunt.lookForParty(bot, st)
                 end
 
+                -- (2026-12-17, Meli: "bots without room do other things like HELM or try to make money for upgrading
+                -- their stuff or do quests solo or with small parties or do missions") every zone for its level holds
+                -- its parties (bots_hunt.lua H.bandFull): its own things instead, a quest or mission trip included
+                if hunt.noRoom and hunt.noRoom(bot, st) then
+                    local other = 'quest'
+                    for _ = 1, 6 do
+                        local p = craft and craft.choose(bot) or 'quest'
+                        if p ~= 'hunt' then
+                            other = p
+                            break
+                        end
+                    end
+
+                    print(string.format('[bots] %s (Lv%d) finds no room for a party: it goes to %s', bot:getName(),
+                        bot:getMainLvl(), other))
+                    plan = other
+                end
+
                 -- (2026-12-11, Meli: "Over level 15, solo becomes inefficient so why are they soloing at all?") from
                 -- Lv15, seeking a party: something else meanwhile (no quest: a quest keeps a party from taking it)
                 if hunt.soloBlocked and hunt.soloBlocked(bot, st) then

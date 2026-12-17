@@ -1249,6 +1249,60 @@ end
 H.SPREAD_NEAR = 2 -- levels (partyArea)
 H.partyArea = partyArea
 
+-- (2026-12-17, Meli: "bots without room do other things like HELM or try to make money for upgrading their stuff or do
+-- quests solo or with small parties or do missions") the 16:11 session had 25 parties in Jugner (it holds 4) and 18-20
+-- in La Theine, Konschtat, Buburimu and Valkurm: with every zone full partyArea still sends a party to the least full.
+-- Now: every zone a party of `lvl` may go to (its band and the bands next to it, as partyArea draws them) holds its
+-- full count of parties: no new party forms for it (formParty), and a bot that would look for one goes on with its
+-- day instead for ROOM_WAIT (H.lookForParty, bots.lua H.noRoom). Returns full, the parties there, the zones
+H.ROOM_EVERY, H.ROOM_WAIT = 30, 20 * 60
+H.roomCache = H.roomCache or {}
+function H.bandFull(lvl, t)
+    t = t or now()
+    local c = H.roomCache[lvl]
+    if c and t < c[1] then
+        return c[2], c[3], c[4]
+    end
+
+    local caps = {}
+    for _, a in ipairs(PARTY_AREAS) do
+        if lvl >= a[1] - H.SPREAD_NEAR and lvl <= a[2] + H.SPREAD_NEAR then
+            local cap = a[4] >= 25 and ZONE_FULL_BIG or ZONE_FULL_SMALL
+            caps[a[3]] = math.max(caps[a[3]] or 0, cap)
+        end
+    end
+
+    local full, n, zones = true, 0, 0
+    for zoneId, cap in pairs(caps) do
+        local p = partiesIn(zoneId)
+        n, zones = n + p, zones + 1
+        if p < cap then
+            full = false
+        end
+    end
+
+    if zones == 0 then
+        full = false
+    end
+
+    H.roomCache[lvl] = { t + H.ROOM_EVERY, full, n, zones }
+    return full, n, zones
+end
+
+-- a bot told "no room" lately (H.lookForParty, formParty): it does something else than hunting (bots.lua)
+function H.noRoom(bot, st)
+    return st ~= nil and st.noRoomUntil ~= nil and now() < st.noRoomUntil and bot:getMainLvl() >= PARTY_MIN_LVL
+end
+
+-- (2026-12-17, Meli: "Add the line for parties") a bot party's end, so a session shows how long parties last
+function H.partyEndSay(bot, h, party, t, why)
+    local okZ, zName = pcall(function()
+        return GetZone(h.zone):getName()
+    end)
+    print(string.format("[bots] %s's party ends after %d min in %s (%d members, %s): everyone goes back to town",
+        bot:getName(), math.floor((t - (h.startedAt or t)) / 60 + 0.5), okZ and zName or ('zone ' .. tostring(h.zone)), #party, why))
+end
+
 -- (2026-12-06) a zone and a camp for a party: the drawn zone; no camp there (none safe from strong roamers, no
 -- monsters it would pull, no room): the next draw among the band's zones not tried yet; then its usual zone.
 -- Returns zoneId, camp, chance, parties there (chance nil: its usual camp) - camp nil: nowhere
@@ -1898,6 +1952,18 @@ function H.lookForParty(bot, st)
 
     want = want * (SOLO_JOBS[jobOf(bot)] or 1)
     if want <= 0 or math.random() >= want then
+        return false
+    end
+
+    if st.noRoomUntil and t < st.noRoomUntil then
+        return false
+    end
+
+    local full, n, zones = H.bandFull(lvl, t)
+    if full then
+        st.noRoomUntil = t + H.ROOM_WAIT
+        print(string.format('[bots] %s (Lv%d %s) would look for a party, but every zone for its level is full (%d parties in %d zones): it does something else',
+            bot:getName(), lvl, jobOf(bot), n, zones))
         return false
     end
 
@@ -4274,6 +4340,9 @@ function H.think(bot, st)
 
     -- time is up: back to town (the party breaks up)
     if t >= h.untilT and not bot:isEngaged() then
+        if #party > 1 then
+            pcall(H.partyEndSay, bot, h, party, t, 'its time is up')
+        end
         for _, m in ipairs(party) do
             if m:getID() ~= id and state[m:getID()] then
                 state[m:getID()].hunt = nil
@@ -5311,6 +5380,20 @@ formParty = function(leader, free, t)
         all[#all + 1] = m
     end
 
+    -- (2026-12-17) no room for one more party of these levels anywhere: it does not form (H.bandFull); the one who
+    -- led it stops looking and goes on with its day
+    local full, nIn, zonesIn = H.bandFull(huntLvl, t)
+    if full then
+        lst0.seek, lst0.noRoomUntil = nil, t + H.ROOM_WAIT
+        if t >= (H.roomSaid or 0) then
+            H.roomSaid = t + 60
+            print(string.format('[bots] a Lv%d party does not form: every zone for its level is full (%d parties in %d zones): its bots go on with their day',
+                huntLvl, nIn, zonesIn))
+        end
+
+        return false
+    end
+
     local zoneId, camp, chance, there = H.partyCamp(huntLvl, #members + 1, lowest, nil, not sync and H.partyLevels(all) or nil)
 
     if not camp then
@@ -5371,7 +5454,7 @@ formParty = function(leader, free, t)
     prepare(leader)
     BotHeal(leader:getID(), false)
     lst.life = nil
-    lst.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = t + rnd(45, 120) * 60, scanAt = t + 30, leaderOf = true, invite = {},
+    lst.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = t + rnd(45, 120) * 60, startedAt = t, scanAt = t + 30, leaderOf = true, invite = {},
                  syncTo = sync and lowest:getID() or nil, sync = sync or nil, huntLvl = huntLvl,
                  size = target < PARTY_FULL and target or nil } -- (2026-12-05: under Lv12 it may want fewer than 6)
     for _, m in ipairs(members) do
@@ -5493,7 +5576,7 @@ function H.missionParty(leader, minutes, what)
     end
 
     lst.life = nil
-    lst.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = t + minutes * 60, scanAt = t + 30, leaderOf = true, invite = {},
+    lst.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = t + minutes * 60, startedAt = t, scanAt = t + 30, leaderOf = true, invite = {},
                  huntLvl = huntLvl, mission = true }
     for _, m in ipairs(members) do
         local mst = state[m:getID()]
@@ -5585,7 +5668,7 @@ function H.questParty(leader, members, minutes, what)
     end
 
     lst.life, lst.seek = nil, nil
-    lst.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = t + minutes * 60, scanAt = t + 30, leaderOf = true, invite = {},
+    lst.hunt = { zone = zoneId, camp = camp, phase = 'find', untilT = t + minutes * 60, startedAt = t, scanAt = t + 30, leaderOf = true, invite = {},
                  huntLvl = huntLvl, questGroup = true }
     for _, m in ipairs(members) do
         local mst = state[m:getID()]
