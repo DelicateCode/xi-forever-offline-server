@@ -313,7 +313,7 @@ start(false)
 rows({}, {})
 say('wabu hold melee')
 say('hold magic')
-check(held(m.Wabu) == 'mg' and held(m.Oriel) == '-g' and orders() == 'all|hold', 'hand orders: as before (holds by hand add up; the later order for everyone takes the kind): ' ..
+check(held(m.Wabu) == 'mg' and held(m.Oriel) == '-g' and orders() == 'all|hold,wabu|hold', 'hand orders: holds by hand add up, and both stay in force: ' ..
     held(m.Wabu) .. ' ' .. orders())
 check(C.whoStrength('wabu') == 3 and C.whoStrength('mages') == 2 and C.whoStrength('pt2') == 1 and C.whoStrength('') == 0, 'C.whoStrength as before')
 

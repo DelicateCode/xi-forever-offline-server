@@ -6900,7 +6900,7 @@ plans.chips = function(player, c, list)
     for _, key in ipairs(keys) do
         local order = c.orders[key]
         local here = false
-        for id in pairs(order.ids) do
+        for id in pairs(ally.calls ~= nil and ally.calls.orderIds(c, order) or order.ids) do
             here = here or out[id] == true
         end
 
