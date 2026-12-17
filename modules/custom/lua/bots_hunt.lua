@@ -1322,6 +1322,47 @@ local function campsIn(zoneId)
     return out
 end
 
+-- (2026-12-16) the far look before a party gives its camp up (see the pull scan): yalms out, once per camp
+H.PULL_FAR = 90
+function H.farLook(bot, h, party)
+    if #party < 2 or not h.camp or h.far == h.camp then
+        return false
+    end
+
+    h.far = h.camp
+    print(string.format("[bots] %s's party looks farther out for a pull (up to %d yalms) before it gives its camp up",
+        bot:getName(), H.PULL_FAR))
+    return true
+end
+
+-- the far look on: the other parties' camps in the zone (nil: it looks as usual)
+function H.farCamps(bot, h, party)
+    if #party < 2 or not h.camp or h.far ~= h.camp or (h.empty or 0) < 3 then
+        return nil
+    end
+
+    local others = {}
+    for _, c in ipairs(campsIn(bot:getZoneID())) do
+        if c ~= h.camp then
+            others[#others + 1] = c
+        end
+    end
+
+    return others
+end
+
+-- a monster at mp (dc: its squared distance to our camp) inside another party's hunting circle and nearer to that camp
+function H.inOtherCamp(mp, dc, others)
+    for _, c in ipairs(others) do
+        local d = d2(mp, c)
+        if d <= CAMP_RADIUS * CAMP_RADIUS and d < dc then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- (2026-12-05, 14:34: a party of bots "all standing there doing nothing": its camp moved 8
 -- times in 3 minutes, anywhere in the zone, a pull was tried 608 yalms from it) `near`: a spot ({x, y, z}): monsters
 -- within NEAR_CAMP of it first (a camp a party can walk to); none there: anywhere, as before
@@ -4528,12 +4569,23 @@ function H.think(bot, st)
     -- (2026-12-06: "fix camp hopping") a party that found nothing for 3 looks in a row looks 15 yalms farther
     -- out before it thinks of a new camp
     local reach = CAMP_RADIUS + (((h.empty or 0) >= 3 and #party > 1) and 15 or 0)
+    -- (2026-12-16, the 20:35 session: 219 camps given up for "nothing to pull here", 170 of them right after the
+    -- respawn wait: the monsters here respawn anywhere in their area - 130 to 240 yalms wide in Valkurm, Jugner,
+    -- Konschtat, La Theine - out of the 45-60 yalms a party looked. Meli: "Yes, pull farther") a party about to give its
+    -- camp up looks out to PULL_FAR first (H.farLook), as the era's pullers ran out for one; from then on at this camp
+    -- every quiet spell ends with a look that far. A monster in another party's hunting circle stays theirs.
+    local others = H.farCamps(bot, h, party)
+    if others then
+        reach = H.PULL_FAR
+    end
+
     for _, mob in ipairs(mobs) do
         local ml = mob:getMainLvl()
         if ml >= lo and ml <= hi then
             local mp = mob:getPos()
             local dc = d2(mp, h.camp)
-            if dc <= reach * reach and not (h.skip and (h.skip[mob:getID()] or 0) > t) and freeMob(mob, bot, players, partyIds) then
+            if dc <= reach * reach and not (h.skip and (h.skip[mob:getID()] or 0) > t) and
+                not (others and H.inOtherCamp(mp, dc, others)) and freeMob(mob, bot, players, partyIds) then
                 local fit = 0
                 if sizeProbe then
                     fit = partyFit(sizeProbe, mob, #party, lvl, levels)
@@ -4729,6 +4781,8 @@ function H.think(bot, st)
                     bot:getName(), h.risky))
             end
         end
+    elseif h.empty >= 6 and H.farLook(bot, h, party) then
+        h.empty, h.waitSaid = 3, nil -- (3 more looks, PULL_FAR out)
     elseif h.empty >= 6 then
         h.empty, h.waitSaid = 0, nil
         local wasRisky = (h.risky or 0) > 0
