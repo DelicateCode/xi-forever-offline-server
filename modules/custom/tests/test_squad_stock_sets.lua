@@ -30,7 +30,7 @@ setmetatable(xi, { __index = function(t, k) local v = setmetatable({}, { __index
 dofile(SERVER .. '/scripts/enum/effect.codegen.lua')
 dofile(SERVER .. '/scripts/enum/mob_mod.codegen.lua')
 dofile(SERVER .. '/scripts/enum/magic.lua')
-dofile(SERVER .. '/scripts/enum/job_ability.lua')
+dofile(SERVER .. '/scripts/enum/job_ability.codegen.lua')
 -- (2026-12-11) the Phoenix update moved enums into generated files (xi.magic.spellFamily, xi.magic.spell ...): every
 -- scripts/enum/*.codegen.lua is loaded, so the rule build finds them (before, squadSpawn stopped at squad.lua's spellFamily)
 do
@@ -209,7 +209,7 @@ end
 local function jaCount(t, name)
     local n = 0
     for _, g in ipairs(t.gambits) do
-        if g.action[1] == ai.r.JA and g.action[3] == xi.ja[name] then n = n + 1 end
+        if g.action[1] == ai.r.JA and g.action[3] == xi.jobAbility[name] then n = n + 1 end
     end
 
     return n
@@ -256,7 +256,7 @@ do
     check(jaCount(thf, 'SNEAK_ATTACK') == 1 and jaCount(thf, 'TRICK_ATTACK') == 1 and thf:getLocalVar('SQUAD_SATA_MANAGED') == 1,
           'a Thief: Sneak / Trick Attack are rules of its Stock set (managed by the set)')
     -- (owner, 2026-12-07: SATA with the weapon skill) they ask for 1000 TP, so the weapon skill is paired with them
-    check(thf:getLocalVar('SQUAD_SATA_WSHOLD') == 1 and thf.gambits[1].action[1] == ai.r.JA and thf.gambits[1].action[3] == xi.ja.SNEAK_ATTACK
+    check(thf:getLocalVar('SQUAD_SATA_WSHOLD') == 1 and thf.gambits[1].action[1] == ai.r.JA and thf.gambits[1].action[3] == xi.jobAbility.SNEAK_ATTACK
           and thf.gambits[3].action[1] == ai.r.WS, 'a Thief: Sneak Attack first, paired with the weapon skill (SQUAD_SATA_WSHOLD), then the weapon skill rows')
     local pairSrc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
     check(has(pairSrc, 'if (WeaponSkillsByRules() ? RuleWeaponSkillNow(true) : TryTrustSkill())') and has(pairSrc, 'return POwner->health.tp >= 1000 && RuleWeaponSkillNow(false);')
@@ -494,7 +494,7 @@ end
 
 -- ---------------------------------------------------------------- 4. the comparison with the built-in lists
 local function rev(t) local out = {} for k, v in pairs(t) do if type(v) == 'number' and out[v] == nil then out[v] = k end end return out end
-local TN, CN, EFF, JAN, SPN, FAMN = rev(ai.t), rev(ai.c), rev(xi.effect), rev(xi.ja), rev(xi.magic.spell), rev(xi.magic.spellFamily)
+local TN, CN, EFF, JAN, SPN, FAMN = rev(ai.t), rev(ai.c), rev(xi.effect), rev(xi.jobAbility), rev(xi.magic.spell), rev(xi.magic.spellFamily)
 local SUBJECT = { [0] = '', ' of itself', ' of its enemy', ' of its enemy\'s target' }
 local function condText(c)
     if type(c) ~= 'table' then return '?' end

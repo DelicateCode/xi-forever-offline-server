@@ -330,7 +330,8 @@ function J.rollId(name)
         return nil
     end
 
-    return xi and xi.ja and xi.ja[name] or nil
+    local ids = xi and (xi.jobAbility or xi.ja) -- (Phoenix 2026-12: xi.ja is gone)
+    return ids and ids[name] or nil
 end
 
 -- a rule's target as roles on an entry { all, roles, filters } (the songs' shape); true when the rule names roles
