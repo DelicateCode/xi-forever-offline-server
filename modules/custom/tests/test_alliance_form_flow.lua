@@ -730,6 +730,21 @@ check(F.keepsLead(mira, me) == true and F.keepsLead(dax, me) == true, 'the leade
 check(F.staysDown(dax, me) == true, 'in the alliance a fallen member does not go home by itself')
 check(F.refuseClassic(me, { name = 'Old' }) == true and told(me):find('Classic squadmate and cannot join an alliance. For New squadmates: set Squadmates to New', 1, true) ~= nil,
     'a Classic squadmate is refused while the alliance stands, and how to get New ones is said')
+-- (2026-12-17, server run) a Classic squad's New characters stay home: not found by name, not offered to the line-up
+do
+    local was, pid = xi.recruits.newBodies, me.id
+    local id = 21000777
+    recruits[id] = { owner = pid, name = 'Homebody', mn = 'Homebody', mate = 0 }
+    xi.recruits.newBodies = function() return false end
+    local who, why = F.find(me, 'homebody')
+    check(who == nil and why == 'Homebody is a New squadmate and stays home in a Classic squad. For New squadmates: ' .. xi.squad.howNew() .. '.', 'Classic: the New character is not found, and how to get New ones is said: ' .. tostring(why))
+    check(F.staysHome(me, id) and not F.staysHome(me, oriel.id), 'one that is here with the player is here')
+    xi.recruits.newBodies = function() return true end
+    who = F.find(me, 'homebody')
+    check(who ~= nil and who.kind == 'recruit' and not F.staysHome(me, id), 'New: found, as before')
+    xi.recruits.newBodies, recruits[id] = was, nil
+end
+
 -- (2026-12-17) a New squad whose squadmate's character could not be made: the launcher's setting is no answer
 do
     local was = xi.recruits.newBodies
@@ -1708,6 +1723,21 @@ F.command(rally, { 'form' })
 check(told(rally):find('Nobody is lined up for pt2 or pt3: nobody was called.', 1, true) ~= nil and F.runs[rally.id] == nil and homeOut() == 0,
     'form with nothing lined up: nobody is called, nothing formed')
 check(#A.plan(rally).lineup[1] == 0 and #A.plan(rally).lineup[2] == 0, 'and the line-up stays empty')
+
+-- (2026-12-17, server run) a Classic squad: fill and form bring none of its New characters
+do
+    local was, comesWas = xi.recruits.newBodies, xi.recruits.comesNew
+    xi.recruits.newBodies, xi.recruits.comesNew = function() return false end, function() return false end
+    F.command(rally, {})
+    local listed = told(rally)
+    check(listed:find('Rblm', 1, true) == nil and listed:find('Rwhmb', 1, true) == nil, 'Classic: the New characters at home are not offered: ' .. listed)
+    F.command(rally, { 'fill' })
+    local classicFill = told(rally)
+    check(classicFill:find('Rblm', 1, true) == nil and classicFill:find('For New squadmates: set Squadmates to New in the launcher', 1, true) ~= nil and homeOut() == 0,
+        'Classic: fill leaves them home and says how to get New squadmates: ' .. classicFill)
+    A.records[rally.id], F.filled[rally.id] = nil, nil
+    xi.recruits.newBodies, xi.recruits.comesNew = was, comesWas
+end
 
 F.command(rally, { 'fill' })
 local offer = told(rally)

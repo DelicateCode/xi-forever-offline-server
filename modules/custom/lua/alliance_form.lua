@@ -248,6 +248,23 @@ F.partyName = function(controller, n)
     return string.format('pt%d', n)
 end
 
+-- (2026-12-17, server run: "fill" and "form" brought the 17 New characters of a Classic squad) does this character of the player stay home,
+-- as in a Classic squad every New one does (squad_recruits.lua R.stayHome)? One that is in the world with the player is here
+F.staysHome = function(controller, id)
+    local recruits = type(xi.recruits) == 'table' and xi.recruits or {}
+    if type(recruits.newBodies) ~= 'function' or recruits.newBodies(controller) == true then
+        return false
+    end
+
+    for _, member in pairs(controller:getParty() or {}) do
+        if member:getID() == id then
+            return false
+        end
+    end
+
+    return true
+end
+
 -- who a word names for this player: one of its New squadmates or recruits (by the name of the character or of the
 -- squadmate), a squadmate that is not a character yet, or a bot player.
 -- -> { id, name, show, kind = 'recruit' | 'mate' | 'bot', mate, alt }, or nil and why (alt: a recruit's name as a squadmate)
@@ -257,16 +274,16 @@ F.find = function(controller, word)
         return nil, 'Nobody was named.'
     end
 
-    local pid = controller:getID()
+    local pid, home = controller:getID(), nil
     local recruits = type(xi.recruits) == 'table' and xi.recruits or {}
     if type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
         local st = recruits.loadState()
         for _, id in ipairs(recruits.of(pid)) do
             local e = st[id]
-            if
-                e ~= nil and
-                (string.lower(tostring(e.name)) == key or string.lower(tostring(e.mn or '')) == key)
-            then
+            local named = e ~= nil and (string.lower(tostring(e.name)) == key or string.lower(tostring(e.mn or '')) == key)
+            if named and F.staysHome(controller, id) then
+                home = tostring(e.name)
+            elseif named then
                 return { id = id, name = string.lower(tostring(e.name)), show = tostring(e.name), kind = 'recruit',
                     alt = string.lower(tostring(e.mn or '')), altShow = tostring(e.mn or '') }
             end
@@ -280,6 +297,10 @@ F.find = function(controller, word)
                 return { name = key, show = tostring(mate.name), kind = 'mate', mate = mate }
             end
         end
+    end
+
+    if home ~= nil then
+        return nil, string.format('%s is a New squadmate and stays home in a Classic squad. For New squadmates: %s.', home, xi.squad.howNew())
     end
 
     for id, row in pairs(BotList()) do
@@ -1853,7 +1874,9 @@ local function pool(controller, lineup)
 
     for _, id in ipairs(type(recruits.of) == 'function' and recruits.of(pid) or {}) do
         local e = st[id]
-        add({ id = id, name = string.lower(tostring(e.name)), show = tostring(e.name), kind = 'recruit', alt = string.lower(tostring(e.mn or '')) }, nil)
+        if not F.staysHome(controller, id) then
+            add({ id = id, name = string.lower(tostring(e.name)), show = tostring(e.name), kind = 'recruit', alt = string.lower(tostring(e.mn or '')) }, nil)
+        end
     end
 
     for _, mate in ipairs(squad) do
@@ -2032,7 +2055,9 @@ F.fillByJob = function(controller, sure)
     local entries, classic = pool(controller, lineup)
     local parties, placed, left, problem, tanks = F.arrange(entries, realInParty(controller), cap)
     if problem ~= nil then
-        return { problem }, false
+        -- (2026-12-17) in a Classic squad the New ones that stay home are the reason: how to get them
+        local hint = classic > 0 and not comesAsNew(controller)
+        return { problem, hint and string.format('Classic squadmates cannot join an alliance. For New squadmates: %s.', xi.squad.howNew()) or nil }, false
     end
 
     -- who stands in the player's party goes first in its line-up, then who was placed
