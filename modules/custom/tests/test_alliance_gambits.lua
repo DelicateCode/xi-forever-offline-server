@@ -236,6 +236,19 @@ do
     end
 
     check(rows({ target = 'TARGET', cond = { 'ALWAYS' }, action = { 'nuke' } }).any == false, 'no hate row')
+    -- (soak) a Shield Bash on a casting enemy is there to stop it: nothing to warn about, also in the sets that come with the game
+    local bash = { target = 'TARGET', cond = { 'CASTING_MA' }, action = { 'ja', 'SHIELD_BASH' } }
+    check(rows(bash).any and rows(bash).turns == nil and rows(bash).loose == nil, 'Shield Bash on a casting enemy: no row that takes the monster')
+    check(rows({ target = 'TARGET', cond = { 'NOT_HAS_TOP_ENMITY' }, action = { 'ja', 'SHIELD_BASH' } }).turns == 'Shield Bash', 'Shield Bash for hate: named as before')
+    local sets = dofile('../lua/squad_default_sets.lua')
+    local seen = 0
+    for job, set in pairs(sets.alliance) do
+        seen = seen + 1
+        local found = rows(unpack(set.rules))
+        check(found.turns == nil, string.format('Stock Alliance set %s: the check does not warn about its %s', tostring(job), tostring(found.turns)))
+    end
+
+    check(seen > 10, string.format('(all Stock Alliance sets: %d)', seen))
     RS.memberRules = {}
     check(GM2.hateRows(who) == nil, 'rules not known here: nothing to say')
     RS.memberRules = kept
