@@ -468,6 +468,185 @@ do
     check(b3.vars.SQUAD_ITEM_USED == 0, 'C: no kit: nothing used')
 end
 
+-- ---------------------------------------------------------------- F: one Save (plans, cap savenow1)
+-- (2026-12-16) a save in the Gambits editor reaches every member that runs the set at once, where it stands: the bodies of
+-- the player's squadmates, the bots of the party and the player (with !gambits on). Members on another set are not touched,
+-- nobody is called again or sent off (a cast under way goes on). Real gambits_squad.lua and gambits_member.lua; the Rule Set
+-- choice (squad_rulesets.lua R.choice / R.findChosen) and the store are stand-ins.
+do
+    local SETS = { [5] = { num = 5, id = 'set-five', job = 'WHM', rules = {} }, [6] = { num = 6, id = 'set-six', job = 'WHM', rules = {} } }
+    local picks = {} -- [member id] = set number its choice names (0 = Stock)
+    local R = { MAX_RULES = 32 }
+    function R.load() return { byNum = SETS, list = { SETS[5], SETS[6] } } end
+    function R.idHash(id) return #id end
+    function R.varName(id, job) return string.format('SQUAD_RS_%s_%s', tostring(id), tostring(job)) end
+    function R.hashVarName(id, job) return string.format('SQUAD_RSH_%s_%s', tostring(id), tostring(job)) end
+    function R.choice(_, _, mateId) return { num = picks[mateId] or 0, hash = 0, kind = 'stock' } end
+    function R.findChosen(num, _, _, store) if (num or 0) <= 0 then return nil, nil end return (store or R.load()).byNum[num], nil end
+    package.loaded['modules/custom/lua/squad_rulesets'] = R
+    package.loaded['modules/custom/lua/squad_rulesets_store'] = { rev = function() return '3' end, recover = function() return {} end }
+    package.loaded['modules/custom/lua/gambits_member'] = GM
+    xi.objType = { PC = 1, TRUST = 2 }
+    local plansOn = true
+    xi.squad.plansOn = function() return plansOn end
+    local G = dofile(SERVER .. '/modules/custom/lua/gambits_squad.lua')
+    G.capsMore, G.capsMore2, G.caps = function() return '-' end, function() return '-' end, function() return 'live' end
+    G.assemble = function() return { op = 'save', num = 5, rules = {} } end
+    local saving = SETS[5]
+    G.save = function() return saving end
+    local dismissed = 0
+    SquadDismissMate = function() dismissed = dismissed + 1 end
+
+    local realCardOf = xi.v2.member.cardOf
+    xi.v2.member.cardOf = function(e) if e.card then return e.card, 4 end return nil, nil end
+
+    local me = player(4)
+    local lines = {}
+    me.printToPlayer = function(_, text) lines[#lines + 1] = text end
+    me.vars, me.gambitsOn = {}, true
+    function me:getName() return 'Leader' end
+    function me:getMainJob() return xi.job.WHM end
+    function me:getMainLvl() return 75 end
+    function me:getSubJob() return 0 end
+    function me:getSubLvl() return 0 end
+    function me:getZoneID() return 100 end
+    function me:getObjType() return xi.objType.PC end
+    function me:getLocalVar(k) return self.vars[k] or 0 end
+    function me:setLocalVar(k, v) self.vars[k] = v end
+    function me:getGambitsEnabled() return self.gambitsOn end
+
+    local function member(id, name, card)
+        local b = bot({ id = id, job = xi.job.WHM, card = card })
+        function b:getName() return name end
+        function b:getSubJob() return 0 end
+        function b:getSubLvl() return 0 end
+        function b:getZoneID() return 100 end
+        function b:getObjType() return xi.objType.PC end
+        b.casting = true -- (a cast under way)
+        return b
+    end
+
+    local mira, wabu, tol = member(16000101, 'Mirabody', 7), member(16000102, 'Wabubody', 8), member(16000103, 'Tolbody', 9)
+    local botX, botY = member(16000201, 'Botx'), member(16000202, 'Boty')
+    local party = { me, mira, wabu, tol, botX, botY }
+    function me:getParty() return party end
+    function me:getPartyWithTrusts() return party end
+    GetSquad = function() return { { id = 7, slot = 1, name = 'Mira', mjob = xi.job.WHM }, { id = 8, slot = 2, name = 'Wabu', mjob = xi.job.WHM },
+                                   { id = 9, slot = 3, name = 'Tol', mjob = xi.job.WHM }, { id = 10, slot = 4, name = 'Home', mjob = xi.job.WHM } } end
+    -- Mira, Wabu, Botx and you run set 5; Tol runs set 6, Boty the Stock set; Home is not out
+    picks[7], picks[8], picks[9], picks[10] = 5, 5, 6, 5
+    picks[botX:getID()], picks[xi.squad.MEMBER_ID_ME] = 5, 5
+
+    local keyBefore = GM.settingsKey(me, mira)
+    local function rebuilt(e) return e:getLocalVar('GAMBIT_REBUILD') end
+
+    lines = {}
+    G.handle(me, 'w 11 1 1 data')
+    check(lines[1] == 'GSQ|11|ok|5|3|set-five', 'F: the save answers ok as before (' .. tostring(lines[1]) .. ')')
+    check(lines[2] == 'GSQ|11|now|4|Mira,Wabu,Leader,Botx', 'F: then the now line names who took it, in the editor\'s order (' .. tostring(lines[2]) .. ')')
+    check(#lines == 2, 'F: two lines, nothing else said')
+    check(rebuilt(mira) == 1 and rebuilt(wabu) == 1 and rebuilt(botX) == 1 and rebuilt(me) == 1,
+        'F: every body, bot and you running the set rebuild where they stand')
+    check(rebuilt(tol) == 0 and rebuilt(botY) == 0, 'F: a body on another set and a bot on the Stock set are not rebuilt')
+    check(GM.settingsKey(me, mira) ~= keyBefore, 'F: the rebuild key notices the save (the engine puts the rules in again)')
+    check(mira.casting and botX.casting and dismissed == 0, 'F: nobody is sent off or called again; a cast under way is not cut')
+
+    -- the same last part again (a lost answer): the same two lines, no second rebuild
+    lines = {}
+    G.handle(me, 'w 11 1 1 data')
+    check(lines[1] == 'GSQ|11|ok|5|3|set-five' and lines[2] == 'GSQ|11|now|4|Mira,Wabu,Leader,Botx' and rebuilt(mira) == 1,
+        'F: a repeated last part gets ok and now again, without another rebuild')
+
+    -- you with !gambits off: not running anything
+    me.gambitsOn = false
+    lines = {}
+    G.handle(me, 'w 12 1 1 data')
+    check(lines[2] == 'GSQ|12|now|3|Mira,Wabu,Botx' and rebuilt(me) == 1, 'F: you with !gambits off are not counted nor rebuilt')
+    me.gambitsOn = true
+
+    -- nobody runs it: count 0, still said
+    saving = { num = 12, id = 'set-new', job = 'WHM', rules = {} }
+    lines = {}
+    G.handle(me, 'w 13 1 1 data')
+    check(lines[2] == 'GSQ|13|now|0|-', 'F: nobody runs a new set: now with 0 (' .. tostring(lines[2]) .. ')')
+
+    -- one user
+    saving = SETS[6]
+    lines = {}
+    G.handle(me, 'w 14 1 1 data')
+    check(lines[2] == 'GSQ|14|now|1|Tol' and rebuilt(tol) == 1 and rebuilt(mira) == 2, 'F: one user (' .. tostring(lines[2]) .. ')')
+
+    -- the now line's length: 0, 1, 2, 6 and 17 users with 15-letter names, a long token
+    local long = {}
+    for i = 1, 17 do
+        long[i] = string.format('Abcdefghijklm%02d', i)
+    end
+
+    for _, n in ipairs({ 0, 1, 2, 6, 17 }) do
+        local names = {}
+        for i = 1, n do
+            names[i] = long[i]
+        end
+
+        local f = G.nowLine('1234567890', n, names)
+        local line = table.concat({ 'GSQ', f[1], f[2], tostring(f[3]), f[4] }, '|')
+        local shown, more = 0, 0
+        for name in string.gmatch(f[4], '[^,]+') do
+            local base, plus = string.match(name, '^(.-)%+(%d+)$')
+            if plus then
+                more = tonumber(plus)
+                shown = shown + (base ~= '' and 1 or 0)
+            elseif name ~= '-' then
+                shown = shown + 1
+            end
+        end
+
+        check(#line <= 140 and f[3] == n and shown + more == n and (n == 0 or shown >= 1),
+            string.format('F: now line with %d users: %d bytes, %d named + %d (%s)', n, #line, shown, more, line))
+    end
+
+    check(G.nowLine('1', 17, long)[4]:find('%+%d+$') ~= nil, 'F: 17 users: the rest counted as +k')
+
+    -- switched off (or a Classic player): the release's save answer and hello, nobody rebuilt
+    plansOn = false
+    saving = SETS[5]
+    local before = rebuilt(mira)
+    lines = {}
+    G.handle(me, 'w 15 1 1 data')
+    check(#lines == 1 and lines[1] == 'GSQ|15|ok|5|3|set-five' and rebuilt(mira) == before, 'F off: only the ok, nobody rebuilt')
+    lines = {}
+    G.handle(me, 'hello 16')
+    check(#lines == 1 and lines[1]:find('^GSQ|16|hello|') ~= nil, 'F off: hello without a savenow1 caps line')
+    plansOn = true
+    lines = {}
+    G.handle(me, 'hello 17')
+    check(lines[1] == 'GSQ|17|caps|savenow1' and lines[2]:find('^GSQ|17|hello|') ~= nil, 'F: hello with plans: caps savenow1 before it')
+    -- (2026-12-16, speed) chan1 on the same line when the map server takes the addon channel packet
+    rawset(xi, 'addonChannel', { version = 1 })
+    lines = {}
+    G.handle(me, 'hello 18')
+    check(lines[1] == 'GSQ|18|caps|savenow1,chan1', 'F: with the addon channel: caps savenow1,chan1')
+    plansOn = false
+    lines = {}
+    G.handle(me, 'hello 19')
+    check(#lines == 1 and lines[1]:find('^GSQ|19|hello|') ~= nil, 'F off: no caps line, also with the addon channel')
+    plansOn = true
+    rawset(xi, 'addonChannel', nil)
+
+    -- "Use for <member>" (!squad ruleset <slot> <num>, R.select writes SQUAD_RS_<id>_<job>; S2 writes the plan, which R.choice
+    -- reads): the rebuild key changes, so the body takes the new choice where it stands without a call or a bump from here
+    local keyUse = GM.settingsKey(me, mira)
+    me.cv[R.varName(7, xi.job.WHM)] = 6
+    check(GM.settingsKey(me, mira) ~= keyUse, 'F: Use for (the hand choice) changes the rebuild key by itself')
+    me.cv[R.varName(7, xi.job.WHM)] = nil
+    picks[7] = 6
+    check(GM.settingsKey(me, mira) ~= keyUse, 'F: ... and so does the plan\'s choice (R.choice)')
+
+    xi.v2.member.cardOf = realCardOf
+    package.loaded['modules/custom/lua/squad_rulesets'] = nil
+    package.loaded['modules/custom/lua/squad_rulesets_store'] = nil
+end
+
 print = realPrint
 for _, l in ipairs(logs) do
     if l:find('failed', 1, true) or l:find('error', 1, true) then

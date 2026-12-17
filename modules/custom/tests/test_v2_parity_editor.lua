@@ -164,7 +164,7 @@ check(#SWAPS == 0, 'P6: Keep: nothing is called')
 local M = { }
 do
     -- gambits_member.lua's reapply part, run on its own (the rest of the file needs the squad)
-    xi.squad = { MEMBER_SLOT_ME = 99, MEMBER_SLOT_BOTS = 100 }
+    xi.squad = { MEMBER_SLOT_ME = 99, MEMBER_SLOT_BOTS = 100, alliancesOn = function() return true end } -- (alliances switched on)
     local okM, mod = pcall(dofile, SERVER .. '/modules/custom/lua/gambits_member.lua')
     M = okM and type(mod) == 'table' and mod or {}
     xi.v2.member.cardOf, xi.v2.member.settingsId = CARD_OF, SETTINGS_ID -- (the real v2/member.lua came in with it)

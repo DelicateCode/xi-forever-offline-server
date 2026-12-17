@@ -317,7 +317,9 @@ package.loaded['modules/custom/lua/squad_gearsets'] = nil
 print('== bots.lua: when its level changes')
 local bots = read('modules/custom/lua/bots.lua')
 local from = assert(bots:find('    local gearLvl = bot:getMainLvl()', 1, true))
-local to = assert(bots:find('    if bot:isDead() and not (st.hunt and hunt) then', from, true))
+-- (alliances, round 7) its Reraise note follows the gear step: the piece ends there when it is in the file
+local to = bots:find('    -- (round 7) whether it had Reraise', from, true) or
+    assert(bots:find('    if bot:isDead() and not (st.hunt and hunt) then', from, true))
 local step = assert(loadstring('local bot, st = ...\n' .. bots:sub(from, to - 1)))
 local calls, answer = 0, true
 K.now = function() calls = calls + 1 return answer end
