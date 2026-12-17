@@ -164,6 +164,8 @@ local state, talked = {}, 0
 -- (2026-12-15) an attack order that cannot be carried out is not given (bots.lua xi.bots.orderProblem, above the cut)
 local problemAt = assert(source:find('xi.bots.orderProblem = function', 1, true))
 assert(loadstring(source:sub(problemAt, select(2, source:find('\nend\n', problemAt, true)))))()
+local stopAt = assert(source:find('xi.bots.planned = function', 1, true)) -- (2026-12-17: Stop with plans; here there are none)
+assert(loadstring(source:sub(stopAt, assert(source:find('-- (alliances, 2026-12-13, soak: "attack <t>" in party chat', stopAt, true)) - 1)))()
 xi.bots.ORDER_LEASH = xi.bots.ORDER_LEASH or 60
 xi.bots.isCasting = function(b) return b.casting ~= nil end
 xi.bots.partyMember = function(_, id) return all[id] end

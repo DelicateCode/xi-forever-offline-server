@@ -2206,7 +2206,7 @@ M.kiteTurn = function(bot, st, leader)
     end
 
     -- a plain "stop" (it holds the member back for a while) ends the kite too
-    if bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > now then
+    if bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > now or st.stopped ~= nil then
         endKite(bot, leader, k.phase == 'run' and 'kite off, bringing it back' or 'kite off')
 
         return false
@@ -2974,6 +2974,10 @@ M.CALLS.kite = function(controller, members, args, who)
     M.kiters[kiter:getID()] = nil
     -- (a plain "stop" holds it back for 30 seconds, and the kite reads that as a stop: this call comes after it)
     kiter:setLocalVar('SQUAD_FIGHT_ON_HOLD', 0)
+    local state = type(xi.bots.state) == 'function' and xi.bots.state(kiter:getID()) or nil
+    if state ~= nil then
+        state.stopped = nil
+    end
 
     -- (2026-12-15) what will happen, in the player's words: it takes the monster first (its own rules, nothing held), then runs
     -- with it; the others leave it alone meanwhile (M.leaveAlone)

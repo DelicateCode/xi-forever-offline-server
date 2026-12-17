@@ -179,10 +179,11 @@ C.plansOn = plansOn
 -- plans are asked of that record's player, whose plan gave the value; the leader the bot follows stands in while that player
 -- is away
 C.PLANS_EVERY = 5
-function C.planValue(bot, leader, key)
+-- (2026-12-17) C.plansFor: the test itself, for what differs from the release only for a player who uses plans
+function C.plansFor(bot, leader)
     local c = leader ~= nil and bot ~= nil and A.recordOf(bot) or nil
     if c == nil then
-        return nil
+        return false
     end
 
     local now = GetSystemTime()
@@ -191,7 +192,11 @@ function C.planValue(bot, leader, key)
         c.plansOn, c.plansAt = plansOn(owner), now
     end
 
-    if not c.plansOn then
+    return c.plansOn == true
+end
+
+function C.planValue(bot, leader, key)
+    if not C.plansFor(bot, leader) then
         return nil
     end
 

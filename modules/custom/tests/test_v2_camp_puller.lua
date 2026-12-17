@@ -144,7 +144,7 @@ local SPOT, CASTS, CAST_OK, CASTING = nil, {}, true, false
 BotMoveTo = function(id, x, y, z) DID[#DID + 1] = 'BotMoveTo ' .. id; SPOT = { x = x, y = y, z = z }; return true end
 BotIsMoving = function() return false end
 BotCast = function(_, spell) if CAST_OK then CASTS[#CASTS + 1] = spell end return CAST_OK end
-rawset(xi, 'bots', { isCasting = function() return CASTING end })
+rawset(xi, 'bots', { isCasting = function() return CASTING end, planned = function() return false end })
 local TALK = {}
 local function did(name) for _, d in ipairs(DID) do if d:find(name .. ' ', 1, true) then return true end end return false end
 local src
