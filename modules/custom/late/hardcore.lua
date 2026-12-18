@@ -857,6 +857,13 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             pcall(H.randomLogin, entity)
         end)
         if not zoning then
+            -- (2026-12-17) the fifth job of a permadeath character whose four jobs were all 75 already: it has no
+            -- level up left to bring it, so it is looked at when it logs in
+            player:timer(4000, function(entity)
+                pcall(H.randomFifth, entity)
+            end)
+        end
+        if not zoning then
             -- (2026-12-03) the mates' rolled looks into their rows (once per mate: afterwards nothing is written)
             player:timer(2000, function(entity)
                 pcall(H.randomSquadKeepLooks, entity)
@@ -916,6 +923,7 @@ end)
 --   * the first login: a random race (one of the 8 models), face and size (the Ancestry Moogle's own change, which
 --     moves you to the area again so the model loads) and one random job of the 18 era jobs
 --   * another random job when the highest of its jobs reaches 18, 33 and 65 ([HC]Grants counts them)
+--   * (2026-12-17) with permadeath: a fifth job once all four have reached 75 ([HC]Grants goes to 4)
 --   * only the rolled jobs can be played ([HC]Jobs, a bit per job). A job unlock quest done by a Randomized character
 --     does not unlock it for the character: it goes to [HC]SquadJobs, for the squad mates (squad.lua asks
 --     xi.hardcore.squadJob). The six starting jobs are always open to the squad, as for everyone.
@@ -1223,6 +1231,57 @@ H.randomGrants = function(player)
         announce(player, string.format('%s (Randomized) was given %s at level %d.', player:getName(), jobName(job), GRANT_AT[grants]))
         writeOut('grant', player, H.RANDOM, job, GRANT_AT[grants], '')
     end
+
+    pcall(H.randomFifth, player)
+end
+
+-- (2026-12-17, Hurami: "for permadeath Randomized, when they get all 4 jobs to level 75 it unlocks a 5th") a Randomized
+-- character made with permadeath whose four jobs have all reached 75 is given one more random job, once: [HC]Grants
+-- goes from 3 to 4. A job counts once it has reached 75 (H.jobSafe: its level, or the mark it got when it got there),
+-- so a level sync or a capped area never holds it back. Like the other jobs, the new one is not safe from the
+-- permadeath penalty until it reaches 75 itself. Only a fifth: there is no sixth.
+H.FIFTH_AT = H.SAFE_LEVEL
+
+H.randomFifthDue = function(player)
+    if H.mode(player) ~= H.RANDOM or player:getCharVar(VAR_PERMA) ~= 1 then
+        return false
+    end
+
+    if player:getCharVar(VAR_GRANTS) ~= #GRANT_AT then
+        return false                               -- (still on the way to four jobs, or the fifth was given)
+    end
+
+    local rolled = player:getCharVar(VAR_JOBS)
+    if jobCount(rolled) < #GRANT_AT + 1 then
+        return false
+    end
+
+    for job = 1, ERA_JOBS do
+        if hasBit(rolled, job) and not H.jobSafe(player, job) then
+            return false
+        end
+    end
+
+    return true
+end
+
+H.randomFifth = function(player)
+    if not H.randomFifthDue(player) then
+        return false
+    end
+
+    local job = rollJob(player:getCharVar(VAR_JOBS))
+    if job == nil then
+        return false
+    end
+
+    player:setCharVar(VAR_GRANTS, #GRANT_AT + 1)
+    giveJob(player, job, false)
+    tell(player, string.format('All four of your jobs have reached %d. Fate has one more path for you: %s! Change jobs at a Moogle to try it. Like the others, it is not safe until it reaches %d.',
+        H.FIFTH_AT, jobName(job), H.FIFTH_AT))
+    announce(player, string.format('%s (Randomized, permadeath) brought all four jobs to %d and was given a fifth: %s.', player:getName(), H.FIFTH_AT, jobName(job)))
+    writeOut('grant', player, H.RANDOM, job, H.FIFTH_AT, '')
+    return true
 end
 
 -- squad.lua asks: may a squad mate of this player be this job? (the starting six and the player's own jobs are asked
