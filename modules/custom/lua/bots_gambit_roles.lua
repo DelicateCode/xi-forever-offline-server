@@ -56,6 +56,21 @@ function B.botOnlyParty(bot)
         end
     end
 
+    -- (2026-12-18, the owner's alliance test) a party of a player's alliance is not a bot party, though no player stands in it:
+    -- parties 2 and 3 hold his squadmates and bots, and they keep what he chose (the Stock set, the Stock Alliance set or a
+    -- Rule Set of his) and the roles he gave. They got the Gambit Library and new party roles here before. Outside an
+    -- alliance getAlliance is the party again.
+    local okA, alliance = pcall(function()
+        return bot:getAlliance()
+    end)
+    if okA and type(alliance) == 'table' then
+        for _, m in pairs(alliance) do
+            if not isBot(m) then
+                return nil
+            end
+        end
+    end
+
     return party
 end
 
