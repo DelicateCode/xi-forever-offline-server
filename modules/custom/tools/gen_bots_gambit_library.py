@@ -59,7 +59,7 @@ xi = rawget(_G, 'xi') or {}
 dofile(SERVER_ROOT .. '/scripts/enum/effect.codegen.lua')
 dofile(SERVER_ROOT .. '/scripts/enum/mod.codegen.lua')
 dofile(SERVER_ROOT .. '/scripts/enum/magic.lua')
-dofile(SERVER_ROOT .. '/scripts/enum/job_ability.lua')
+dofile(SERVER_ROOT .. '/scripts/enum/job_ability.codegen.lua')
 xi.msg = { channel = { SYSTEM_3 = 121 } }
 xi.settings = { main = {} }
 package.preload['modules/custom/lua/squad_rulesets'] = function() return dofile(LUA_DIR .. '/squad_rulesets.lua') end
