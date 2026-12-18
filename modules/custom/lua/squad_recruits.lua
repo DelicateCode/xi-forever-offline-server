@@ -99,6 +99,9 @@ R.JOIN_TRIES   = 12  -- passes a called recruit keeps trying to join before it g
 R.LOGIN_EVERY  = 20  -- seconds between two tries to log a called recruit in
 R.MOVE_EVERY   = 15  -- seconds between two tries to bring a called recruit to its owner's area
 R.SYNC_EVERY   = 60  -- seconds between two looks at the owner's level cap and weapon skills, and at the record
+-- (2026-12-18, Discord tealeah "Apply Not Working for Squad Mate") seconds before a job change that waits for the end of a
+-- fight is looked at again (else up to R.SYNC_EVERY after the fight)
+R.JOB_AFTER_FIGHT = 5
 R.SETTLE_S     = 2   -- seconds a character is in the world before its row is put on it (its log in is finished first;
                      -- 4 until step 5b. BotLogin logs it in at once, so this waits only for what the log in sets off.
                      -- Every call writes its times to the log: "[recruits] <name> called: ...")
@@ -1505,6 +1508,12 @@ local function syncRecord(bot, owner, e, cache, why)
     then
         local okD, fallen = pcall(bot.isDead, bot)
         if bot:isEngaged() or (okD and fallen) then
+            -- (2026-12-18, Discord tealeah) a job change waits for the end of the fight: looked at again in a few seconds
+            local r = run[bot:getID()]
+            if newJobs and not (okD and fallen) and r ~= nil then
+                r.syncAt = math.min(r.syncAt or 0, os.time() + R.JOB_AFTER_FIGHT)
+            end
+
             return false
         end
 

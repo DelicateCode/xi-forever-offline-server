@@ -1123,11 +1123,22 @@ function M.reapplyBodies(player, arg)
         end
     end
 
+    -- (2026-12-18, Discord tealeah "Apply Not Working for Squad Mate") a job change on its card is looked at now as well: the
+    -- rules were built again for the job it was still on, and "Apply needed" stayed
+    local mates = {}
+    for _, m in ipairs((GetSquad and GetSquad(player:getID())) or {}) do
+        mates[m.id] = m
+    end
+
+    local recruits = rawget(xi, 'recruits')
     local names = {}
     for _, b in ipairs(M.mateBodies(player)) do
         if all or b.mateId == mateId then
             b.entity:setLocalVar('GAMBIT_REBUILD', b.entity:getLocalVar('GAMBIT_REBUILD') + 1)
             names[#names + 1] = b.entity:getName()
+            if mates[b.mateId] ~= nil and type(recruits) == 'table' and type(recruits.lookNow) == 'function' then
+                pcall(recruits.lookNow, player, mates[b.mateId])
+            end
         end
     end
 
