@@ -278,17 +278,19 @@ xi.settings.main =
         START                       = { DAY = 6,  MONTH = 4 },
         FINISH                      = { DAY = 17, MONTH = 4 },
 
-        -- Default era is 2005
-        ERA_2006 = false, -- Orphic Egg
-        ERA_2007 = false, -- Jeweled Egg and Egg Helm
-        ERA_2008 = false, -- Tier 2 nation eggs, allows trading Hard-Boiled Eggs
-        ERA_2009 = false, -- Egg Buffet set
+        -- Phoenix's default era is 2005 (every year below false).
+        -- XI: Forever Offline (2026-12-17, the owner): every year's additions are on, out of era ones included
+        -- ("more items, I am OK with them being out of era").
+        ERA_2006 = true,  -- Orphic Egg
+        ERA_2007 = true,  -- Jeweled Egg and Egg Helm
+        ERA_2008 = true,  -- Tier 2 nation eggs, allows trading Hard-Boiled Eggs
+        ERA_2009 = true,  -- Egg Buffet set
         -- 2009, 2010, 2011 and 2012 are identical
-        ERA_2013 = false, -- Prinseggstarta
-        ERA_2014 = false, -- Hatchling Shield, Copse Candy, Cracker
-        ERA_2015 = false, -- Rabbit Cap, show Rabbit Cap wearing NPCs
-        ERA_2018 = false, -- Allows trading Sairui-Ran x99 and Imperial Egg
-        ERA_2019 = false, -- Allows trading Apkallu Egg
+        ERA_2013 = true,  -- Prinseggstarta
+        ERA_2014 = true,  -- Hatchling Shield, Copse Candy, Cracker
+        ERA_2015 = true,  -- Rabbit Cap, show Rabbit Cap wearing NPCs
+        ERA_2018 = true,  -- Allows trading Sairui-Ran x99 and Imperial Egg
+        ERA_2019 = true,  -- Allows trading Apkallu Egg
 
         -- Consolation prizes for repeating combinations where
         -- the player has already received the relevant reward
