@@ -11365,6 +11365,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     end
 
     save(player, mate)
+    -- (2026-12-18, Discord tealeah "Apply Not Working for Squad Mate") a New squadmate that is out takes its new jobs now, not
+    -- up to a minute later (squad_recruits.lua R.lookNow). Until it had, its rules stayed those of the old job and the Gambits
+    -- window said "Apply needed" whatever Apply did.
+    if (action == 'job' or action == 'sub') and type(rawget(xi, 'recruits')) == 'table' and type(xi.recruits.lookNow) == 'function' then
+        pcall(xi.recruits.lookNow, player, mate)
+    end
+
     -- (2026-12-16, the plan menu) a job change: the plan in use keeps the jobs and swaps to its values for the new job, and a
     -- squadmate that is out changes in seconds (alliance_members.lua; R.lookNow)
     if
