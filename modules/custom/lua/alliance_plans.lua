@@ -3810,10 +3810,31 @@ local function tell(player, text)
         record.answer(player, text)
     end
 
+    -- (2026-12-18) while the plan's answer is made in parts (plans.UI.same below), its lines are kept until it is complete
+    local parts = plans.capture
+    if parts ~= nil then
+        local lines = parts.lines[parts.part]
+        if lines == nil then
+            lines = {}
+            parts.lines[parts.part] = lines
+            parts.order[#parts.order + 1] = parts.part
+        end
+
+        lines[#lines + 1] = text
+        return
+    end
+
     player:printToPlayer(text)
 end
 
 plans.tell = tell
+
+-- (2026-12-18) the part of the plan's answer the next lines belong to (plans.UI.same)
+plans.part = function(name)
+    if plans.capture ~= nil then
+        plans.capture.part = name
+    end
+end
 
 -- A heading and a list, said in as many lines as it needs (a chat line is cut after 150 bytes)
 local function sayList(player, head, items, joiner)
@@ -7040,7 +7061,9 @@ plans.panelState = function(player, c, list)
         tell(player, string.sub(text, 1, plans.LINE))
     end
 
+    plans.part('turns')
     local inRole = plans.sayTurnLines(player, c)
+    plans.part('raid')
 
     -- the tanks, the adds and the kill order
     local tanks, alive = try(A.role, player, 'tanks') or {}, 0
@@ -7160,7 +7183,9 @@ plans.panelState = function(player, c, list)
     end
 
     -- (2026-12-16) what differs from the plan's Defaults now, as chips (plans.chips)
+    plans.part('chips')
     plans.chips(player, c, list)
+    plans.part('markdist')
 
     -- the marks of this area, with how far and which way from where you stand
     if type(marks) == 'table' and type(marks.list) == 'function' then
@@ -7414,6 +7439,7 @@ plans.UI[''] = function(player)
         end
     end
 
+    plans.part('members')
     for party = 1, 3 do
         for place = 1, plans.PARTY_ROOM[party] do
             local slot = plan.slots[party][place]
@@ -7431,6 +7457,7 @@ plans.UI[''] = function(player)
         end
     end
 
+    plans.part('roles')
     for _, role in ipairs(plans.SHOWN_ROLES) do
         if plan.roles[role] ~= nil then
             tell(player, string.sub(string.format('squadpanel:alr|%s|%s', role, table.concat(plan.roles[role], ',')), 1, plans.LINE))
@@ -7438,9 +7465,12 @@ plans.UI[''] = function(player)
     end
 
     -- (2026-12-15, cap word alliance7) the plan's Defaults, then the tactics with each call's whether it happens once
+    plans.part('defaults')
     plans.sayDefaults(player, plan)
+    plans.part('tactics')
     plans.sayTactics(player, plan, c)
 
+    plans.part('places')
     local zone = plan.zones[player:getZoneID()] or { marks = {}, layouts = {} }
     for _, pair in ipairs({ { 'layouts', 'all' }, { 'marks', 'alk' } }) do
         local here = {}
@@ -7458,6 +7488,7 @@ plans.UI[''] = function(player)
         mates[#mates + 1] = not shown[string.lower(mate.name)] and plans.who(mate.name) and mate.name or nil
     end
 
+    plans.part('others')
     sayNames(player, 'alx', mates)
     -- (2026-12-14, alliance3) who could come and is not lined up, nor out in the alliance: the Setup view's list to line
     -- members up from (form calls none of them). 1 = out here, 2 = out in another area, 0 = at home. Then whether a Fill by
@@ -7474,6 +7505,7 @@ plans.UI[''] = function(player)
         tell(player, string.format('squadpanel:alfill|%s', form.fillState(player)))
     end
 
+    plans.part('state')
     local okState, why = pcall(plans.panelState, player, c, list)
     if not okState then
         print(string.format('[alliance] plans: the raid bar state for %s: %s', player:getName(), tostring(why)))
@@ -7481,6 +7513,7 @@ plans.UI[''] = function(player)
 
     -- (2026-12-15, alliance5) Getting up: the squad's choice (algu|safe|call|now) and the members with one of their own
     -- (alge|<Name>:<choice>,..., in parts): the Setup view and the member menu (bots.lua xi.bots.getUpMode)
+    plans.part('getup')
     if type(xi.bots) == 'table' and type(xi.bots.squadGetUp) == 'function' then
         -- (review, 2026-12-15) a second field: 1 the player chose it, 0 it is the default (when safe in an alliance, at
         -- once in a plain party). A menu that knows one field reads the first.
@@ -7499,7 +7532,75 @@ plans.UI[''] = function(player)
         sayNames(player, 'alge', own)
     end
 
+    plans.part('end')
     tell(player, string.format('squadpanel:alend|%d', count))
+end
+
+-----------------------------------
+-- (2026-12-18) The plan's answer in parts: "!squad plan ui same <n>"
+-----------------------------------
+-- The menu asks for the plan every 9 to 60 s, and the answer is a chat line per member, row and tactic: about 80 lines with
+-- 18 members out. The game sends a player one packet of chat lines at a time (about 1300 bytes), so such an answer held back
+-- fights and moves for seconds, again and again. A menu that keeps the parts of its last answer says which one it holds
+-- (n; 0 none), and a part that is the same as in that answer is one line:
+--   squadpanel:alseq|<new n>                    the answer begins
+--   squadpanel:alpart|<part>                    the part's lines follow, as always
+--   squadpanel:alsame|<part>,<part>,...         these parts as in answer n: read again from there, in this order
+--   squadpanel:alsend|<new n>|<lines>           the answer is complete; lines = all its lines, the repeated ones counted
+-- A part with no lines is left out. A menu that holds another answer (or none) gets every part. An older server reads the word
+-- "same" as no word and gives the whole answer; without it the answer is as before.
+plans.sent = plans.sent or {} -- [character id] = { n, parts = { [part] = its lines, joined } }: the last answer in parts
+plans.sentNo = plans.sentNo or os.time() % 1000000 * 100 -- (a restarted server never repeats a number a menu still holds)
+
+plans.UI.same = function(player, words)
+    local id = player:getID()
+    local held = plans.sent[id]
+    local base = held ~= nil and held.n == tonumber(words[3] or '') and held.parts or {}
+    plans.capture = { part = 'head', order = {}, lines = {} }
+    local ok, err = pcall(plans.UI[''], player, words)
+    local made = plans.capture
+    plans.capture = nil
+    if not ok then
+        -- (what was made goes out as before, then the error)
+        for _, part in ipairs(made.order) do
+            for _, line in ipairs(made.lines[part]) do
+                player:printToPlayer(line)
+            end
+        end
+
+        error(err, 0)
+    end
+
+    plans.sentNo = plans.sentNo + 1
+    local now = { n = plans.sentNo, parts = {} }
+    local same, total = {}, 0
+    local function saySame()
+        if #same > 0 then
+            player:printToPlayer(string.format('squadpanel:alsame|%s', table.concat(same, ',')))
+            same = {}
+        end
+    end
+
+    player:printToPlayer(string.format('squadpanel:alseq|%d', now.n))
+    for _, part in ipairs(made.order) do
+        local lines = made.lines[part]
+        local joined = table.concat(lines, '\n')
+        now.parts[part] = joined
+        total = total + #lines
+        if base[part] == joined then
+            same[#same + 1] = part
+        else
+            saySame()
+            player:printToPlayer(string.format('squadpanel:alpart|%s', part))
+            for _, line in ipairs(lines) do
+                player:printToPlayer(line)
+            end
+        end
+    end
+
+    saySame()
+    player:printToPlayer(string.format('squadpanel:alsend|%d|%d', now.n, total))
+    plans.sent[id] = now
 end
 
 -- (2026-12-16, glue) words of '!squad plan' other files add (alliance_members.lua: member, role): COMMANDS[word] =
