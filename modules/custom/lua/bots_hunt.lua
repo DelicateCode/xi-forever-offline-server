@@ -978,6 +978,25 @@ function H.soloBlocked(bot, st)
     return st ~= nil and st.seek ~= nil and bot:getMainLvl() >= H.SOLO_STOP and bot:getMainJob() ~= 9
 end
 
+-- (2026-12-17) a bot that waits for a party (H.soloBlocked) or finds no room for one (H.noRoom) may go farming instead,
+-- as players did while they looked for a group: alone, on easy prey under its level (H.soloCheckCap), for the drops and
+-- the gil they sell for, FARM_MINUTES at most. A party that forms still takes a bot that seeks one from its farm.
+H.FARM_CHANCE, H.FARM_MINUTES = 0.4, { 20, 40 }
+function H.farmPick(bot)
+    return bot:getMainLvl() >= PARTY_MIN_LVL and math.random() < H.FARM_CHANCE
+end
+
+function H.farm(bot, st)
+    print(string.format('[bots] %s (Lv%d %s) goes farming: easy prey alone for drops and gil, until a party wants it',
+        bot:getName(), bot:getMainLvl(), jobOf(bot)))
+    local zoning = H.start(bot, st, rnd(H.FARM_MINUTES[1], H.FARM_MINUTES[2]))
+    if st.hunt then
+        st.hunt.farm = true
+    end
+
+    return zoning
+end
+
 -- how well a monster fits a party of `size` (`lvl`: its lowest member's level): nil too tough or too easy, else its
 -- levels over the weakest member (lower first: the lowest monsters are taken first)
 local function partyFit(probe, mob, size, lvl, levels)
