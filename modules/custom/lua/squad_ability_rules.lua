@@ -78,14 +78,14 @@ function A.reload()
     abilities, lastProblem, logged = nil, nil, {}
 end
 
--- The id of a job ability name (xi.ja), or nil
+-- The id of a job ability name (xi.jobAbility; xi.ja up to v0.4.29), or nil
 function A.idOf(name)
-    local jaIds = type(xi) == 'table' and rawget(xi, 'ja') or nil
+    local jaIds = type(xi) == 'table' and (rawget(xi, 'jobAbility') or rawget(xi, 'ja')) or nil
     return type(jaIds) == 'table' and type(name) == 'string' and jaIds[name] or nil
 end
 
 local function nameOf(id)
-    local jaIds = type(xi) == 'table' and rawget(xi, 'ja') or nil
+    local jaIds = type(xi) == 'table' and (rawget(xi, 'jobAbility') or rawget(xi, 'ja')) or nil
     if type(jaIds) == 'table' then
         for name, value in pairs(jaIds) do
             if value == id then

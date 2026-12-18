@@ -2601,7 +2601,7 @@ requests.cat = function(player, w)
     -- checks each one when the mate is called (level, sub job, merits)
     lists.j = {}
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
-    local ids = xi and rawget(xi, 'ja')
+    local ids = xi and (rawget(xi, 'jobAbility') or rawget(xi, 'ja'))
     if okData and type(data) == 'table' and type(data.abilities) == 'table' and type(ids) == 'table' then
         local names = {}
         for name, id in pairs(ids) do
@@ -2784,7 +2784,7 @@ function G.mateAbilities(player, mjob, main, sub, subLevel)
     local out = {}
     local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
-    local ids = xi and rawget(xi, 'ja')
+    local ids = xi and (rawget(xi, 'jobAbility') or rawget(xi, 'ja'))
     if not okA or type(A) ~= 'table' or type(A.reason) ~= 'function' or not okData or type(data) ~= 'table'
         or type(data.abilities) ~= 'table' or type(ids) ~= 'table' then
         return out -- fail closed: nothing offered without the rules
@@ -2940,7 +2940,7 @@ requests.awd = function(player, w)
     end
 
     local lists = { f = {}, s = {}, j = {} }
-    for kind, from in pairs({ f = { 'family', xi.magic.spellFamily }, s = { 'spell', xi.magic.spell }, j = { 'ja', xi.ja } }) do
+    for kind, from in pairs({ f = { 'family', xi.magic.spellFamily }, s = { 'spell', xi.magic.spell }, j = { 'ja', xi.jobAbility or xi.ja } }) do
         for name, id in pairs(type(from[2]) == 'table' and from[2] or {}) do
             -- (spell ids from 896 on are Trusts: their names are people, not spells)
             if type(name) == 'string' and type(id) == 'number' and (kind ~= 's' or id < 896) and R.scopeWide({ from[1], name }) then
