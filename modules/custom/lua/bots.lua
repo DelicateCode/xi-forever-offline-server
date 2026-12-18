@@ -422,16 +422,17 @@ end
 --  * its distance from the monster: its job's squad range (SQUAD_SPACE: WHM / BLM 15, RDM 9, SCH / GEO 14 ...), or the
 --    mid / far distance set in the Bots tab (`keep`); it moves only when that drifts more than 4 yalms, at most every 3 s;
 --  * (2026-12-18, Discord Tetsu "Mages/Healers Still Don't Prio Distance") where: the spot it can really stand on that is
---    nearest to that distance. Its own line to the monster first (it keeps its side), then other angles around the monster
---    (`angles`), all at the full distance; only when none is free, 3 yalms nearer at a time, to the job's lowest and then
---    to `last` as a last resort. A spot the server refuses (in a wall, off the ground, no way there, a member on it) is
---    skipped, and so is one it walked to and got nowhere. In a corridor its spot was in the wall: the walk was refused,
---    and the step down (counted per second, reset by every second without a walk) never came, so it stayed in melee;
+--    nearest to that distance (casterSpot). From the monster, the ground is followed outwards in `dirs` directions
+--    (GetFurthestValidPosition: the navmesh's moveAlongSurface, a cheap surface query that stops at walls and ledges, no
+--    path search), and the spot that gets furthest out, up to its distance, wins; between spots within a yalm of each other
+--    the one nearest its own line (it keeps its side). Only that spot (and the next `tries` - 1 if the server refuses one:
+--    another member on it, no way there) is asked for a path. In a corridor its old spot on its own line was in the wall:
+--    the walk was refused, and the step down to a shorter range (counted per second, reset by every second without a walk)
+--    never came, so it stayed in melee;
 --  * a White Mage stays within cure reach (17 yalms) of whoever the monster is attacking (the range comes in 2 at a time);
---  * after 40 s the full range and every skipped spot are tried again.
+--  * a spot it walked to and got nowhere is left out; after 40 s the full range and every spot are tried again.
 -- st.space holds its range for this monster.
-xi.bots.CASTER = { tolerance = 4, every = 3, cure = 17, step = 3, retry = 40, last = 4,
-                   angles = { 0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180 },
+xi.bots.CASTER = { tolerance = 4, every = 3, cure = 17, step = 3, retry = 40, dirs = 12, tries = 3, tie = 1,
                    rows = { [3] = { 15, 8 }, [4] = { 15, 8 }, [5] = { 9, 6 }, [11] = { 12, 7 }, [15] = { 15, 9 }, [17] = { 10, 6 },
                             [20] = { 14, 8 }, [21] = { 14, 8 } }, default = { 14, 8 } }
 -- (2026-12-17, soak) a member that stays back and has no way to its spot goes nearer to the monster, as those up close do (BotFollow finds
@@ -712,7 +713,7 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         end
 
         sp.order = nil
-        if xi.bots.casterSpot(bot, sp, fp, me) then
+        if xi.bots.casterSpot(bot, sp, target, fp, me) then
             sp.walking = true
         elseif dist < aim - C.tolerance or dist > aim + C.tolerance then
             sp.got = nil
@@ -723,31 +724,9 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
     end
 end
 
--- (casterTurn) the distances it tries, nearest to the one it keeps first: sp.want, 3 yalms less at a time, its job's lowest,
--- then on to CASTER.last
-xi.bots.casterRanges = function(sp)
-    local C = xi.bots.CASTER
-    local list, r = {}, sp.want
-    while r > sp.low do
-        list[#list + 1] = r
-        r = r - C.step
-    end
-
-    list[#list + 1] = math.min(sp.low, sp.want)
-    r = list[#list] - C.step
-    while r >= C.last do
-        list[#list + 1] = r
-        r = r - C.step
-    end
-
-    return list
-end
-
--- (casterTurn) walks to the free spot nearest to its distance: for each distance (casterRanges), the angle that worked last
--- time, then its own line, then the others around the monster (CASTER.angles); the first one the server takes
--- (BotCombatMoveTo: on the ground, a way there, nobody on it). An older map server without that answer: its own line, as
--- before. -> true when it walks (or already stands there)
-xi.bots.casterSpot = function(bot, sp, fp, me)
+-- (casterTurn) walks to the free spot nearest to its distance (CASTER, above). No answer from the navmesh (an area without
+-- one, a monster off it): its own line, as before. -> true when it walks (or stands there)
+xi.bots.casterSpot = function(bot, sp, target, fp, me)
     local C, id = xi.bots.CASTER, bot:getID()
     local move = BotCombatMoveTo or BotMoveTo
     local dx, dz = me.x - fp.x, me.z - fp.z
@@ -755,32 +734,48 @@ xi.bots.casterSpot = function(bot, sp, fp, me)
         dx, dz = 1, 0
     end
 
-    -- directions from the monster, in degrees: the one that worked last time, then its own line, then the others
-    local base = math.deg(math.atan2(dz, dx))
-    local dirs = {}
-    if sp.dir ~= nil then
-        dirs[1] = sp.dir
-    end
-
-    for _, offset in ipairs(C.angles) do
-        dirs[#dirs + 1] = base + offset
-    end
-
-    sp.skip = sp.skip or {}
-    for _, r in ipairs(xi.bots.casterRanges(sp)) do
-        local tried = {}
-        for _, dir in ipairs(dirs) do
-            local key = string.format('%d:%d', r, (math.floor(dir / 10 + 0.5) * 10) % 360)
-            if not tried[key] and not sp.skip[key] then
-                tried[key] = true
-                local angle = math.rad(dir)
-                local x, z = fp.x + math.cos(angle) * r, fp.z + math.sin(angle) * r
-                if move(id, x, me.y, z) ~= false then
-                    sp.got, sp.dir = r, dir
-                    sp.order = { x = me.x, z = me.z, key = key }
-                    return true
+    local own = math.atan2(dz, dx)
+    local spots = {}
+    local furthest = rawget(_G, 'GetFurthestValidPosition')
+    if type(furthest) == 'function' then
+        -- (nearPosition, utils.cpp: the world angle is 2 pi - (the monster's facing + theta))
+        local facing = (fp.rot or 0) / 256 * 2 * math.pi
+        for i = 0, C.dirs - 1 do
+            local dir = own + i * 2 * math.pi / C.dirs
+            local ok, p = pcall(furthest, target, sp.want, -dir - facing)
+            if ok and type(p) == 'table' and p.x ~= nil then
+                local px, pz = p.x - fp.x, p.z - fp.z
+                local reach = math.min(sp.want, math.sqrt(px * px + pz * pz))
+                local key = string.format('%d', (math.floor(math.deg(math.atan2(pz, px)) / 30 + 0.5) * 30) % 360)
+                if not sp.skip[key] then
+                    local off = math.abs((math.atan2(pz, px) - (sp.dir or own) + math.pi) % (2 * math.pi) - math.pi)
+                    spots[#spots + 1] = { x = p.x, y = p.y or me.y, z = p.z, reach = reach, off = off, key = key }
                 end
             end
+        end
+    end
+
+    -- (no navmesh in this area, or the monster stands off it: the query has no answer)
+    if #spots == 0 then
+        spots[1] = { x = fp.x + math.cos(own) * sp.want, y = me.y, z = fp.z + math.sin(own) * sp.want, reach = sp.want, off = 0,
+                     key = 'own' }
+    end
+
+    -- furthest out first; within C.tie yalms of each other, nearest its own line (or the way that worked last time)
+    table.sort(spots, function(p, q)
+        if math.abs(p.reach - q.reach) > C.tie then
+            return p.reach > q.reach
+        end
+
+        return p.off < q.off
+    end)
+
+    for i = 1, math.min(C.tries, #spots) do
+        local p = spots[i]
+        if move(id, p.x, p.y, p.z) ~= false then
+            sp.got, sp.dir = p.reach, math.atan2(p.z - fp.z, p.x - fp.x)
+            sp.order = { x = me.x, z = me.z, key = p.key }
+            return true
         end
     end
 
