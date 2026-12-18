@@ -2234,17 +2234,35 @@ requests.gmodeset = function(player, w)
     modeReply(player, w[2], type(saved) == 'table' and saved or { num = num, job = '' }, gear)
 end
 
-requests.hello = function(player, w)
-    local R = rulesets()
-    local more = G.capsMore()
-    if more ~= '-' then
-        G.reply(player, w[2], 'caps', more)
+-- (2026-12-18, the owner's client test of dev: "The Squad editor needs the server update with !gsq") a caps line longer than
+-- REPLY_MAX was never sent (G.reply), and the editor took the server for an old one and did not open. With alliances on,
+-- the second caps line had grown to 146 bytes. The words go out on as many caps lines as they need: the editor reads
+-- every caps line sent before the hello line (squad_editor.lua, Gambits 0.4.13+), and an older one ignores them.
+function G.replyCaps(player, id, list)
+    if list == nil or list == '-' or list == '' then
+        return
     end
 
-    local more2 = G.capsMore2()
-    if more2 ~= '-' then
-        G.reply(player, w[2], 'caps', more2)
+    local room = REPLY_MAX - #string.format('GSQ|%s|caps|', tostring(id))
+    local line = ''
+    for word in string.gmatch(list, '[^,]+') do
+        if line ~= '' and #line + 1 + #word > room then
+            G.reply(player, id, 'caps', line)
+            line = ''
+        end
+
+        line = line == '' and word or (line .. ',' .. word)
     end
+
+    if line ~= '' then
+        G.reply(player, id, 'caps', line)
+    end
+end
+
+requests.hello = function(player, w)
+    local R = rulesets()
+    G.replyCaps(player, w[2], G.capsMore())
+    G.replyCaps(player, w[2], G.capsMore2())
 
     -- (2026-12-16, plans) savenow1: a save is taken at once by every member running the set and answered with a now line
     -- after the ok (G.afterSave); the request pln. Only for a player with plans: the switch on and New squadmates
