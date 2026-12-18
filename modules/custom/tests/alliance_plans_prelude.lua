@@ -90,7 +90,7 @@ return function(root)
     xi = { job = {}, objType = { PC = 1, MOB = 4 }, immunity = { STUN = 8 }, effect = { WEAKNESS = 1 },
         squad = { alliancesOn = function() return true end,
             -- (2026-12-16) plans for this player (squad.lua: the switch on and New squadmates); T.plansOn = false: a Classic player
-            plansOn = function() return T.plansOn ~= false end, PLANS_CLASSIC = 'Plans need New squadmates.' } }
+            plansOn = function() return T.plansOn ~= false end, plansClassic = function() return 'Plans need New squadmates.' end, howNew = function() return 'how' end } }
     local jobs = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
     for id, name in ipairs(jobs) do
         xi.job[name] = id

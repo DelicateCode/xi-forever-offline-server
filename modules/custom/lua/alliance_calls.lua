@@ -1743,6 +1743,31 @@ function C.pruneOrders(player)
     end
 end
 
+-- (2026-12-17, alliance_plans.lua plans.characterRenamed) a member is called `new` now: the commands the player gave it keep their
+-- key, their who and their text under the new name (the In force chips and what ends them)
+function C.renameMember(c, old, new)
+    C.rosterCache[c.id] = nil
+    local orders = {}
+    for key, order in pairs(c.orders or {}) do
+        local who, hit = {}, false
+        for word in string.gmatch(order.who, '[^_]+') do
+            hit = hit or word == old
+            who[#who + 1] = word == old and new or word
+        end
+
+        if hit then
+            table.sort(who)
+            order.who = table.concat(who, '_')
+            order.line = A.plans.renameInLine(order.line, old, new, true)
+            key = string.format('%s|%s', order.who, order.kind)
+        end
+
+        orders[key] = order
+    end
+
+    c.orders = c.orders ~= nil and orders or nil
+end
+
 -- (2026-12-16, the orders bar's own buttons) a who in the one spelling an order by hand is kept under (C.handOrder, the chips):
 -- its words as C.rowKey reads them, sorted, _ between them ("mira and koten", "koten_mira" -> "koten_mira"; "party 2" -> "pt2"),
 -- "all" for everyone

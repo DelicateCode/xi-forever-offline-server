@@ -724,17 +724,33 @@ S.restRow = function(player, rec)
     end
 end
 
--- (review 2026-12-16) a squadmate deleted (new nil) or renamed: the rows that name it, in every plan of the player's
--- (alliance_plans.lua plans.memberRenamed). Asked by squad.lua before the delete is done (the names it went by)
+-- (review 2026-12-16) a squadmate deleted (new nil) or renamed with !squad rename, asked by squad.lua before it is done.
+-- Deleted: the rows that name it, by every name it went by, go from every plan of the player's (plans.memberGone).
+-- (2026-12-17) Renamed: a plan knows a member by its character's name. A squadmate with no character yet stands in the plans under
+-- its card's name: they take the new one now. One that has its character keeps the character's name until its next log in
+-- (squad_recruits.lua R.followRename, which tells the plans then); a plan that still has it under its card's name takes the
+-- character's, so nothing names it by a name it has no more
 S.mateRenamed = function(player, mate, new)
-    -- (renamed: only its squad name changes, its character keeps its name; deleted: every name it went by)
-    if new ~= nil then
-        plans.memberRenamed(player, { string.lower(tostring(mate.name)) }, string.lower(tostring(new)))
+    if new == nil then
+        local rec = S.forMate(player, mate)
+        plans.memberGone(player, { rec.name, rec.alt or '' })
         return
     end
 
-    local rec = S.forMate(player, mate)
-    plans.memberRenamed(player, { rec.name, rec.alt or '' }, nil)
+    local pid, R = player:getID(), recruits()
+    local st = R ~= nil and type(R.loadState) == 'function' and type(R.of) == 'function' and R.loadState() or {}
+    local bodyId, body = nil, nil
+    for _, id in ipairs(next(st) ~= nil and R.of(pid) or {}) do
+        if st[id] ~= nil and st[id].mate == mate.id then
+            bodyId, body = id, tostring(st[id].name)
+        end
+    end
+
+    local _, clashes = plans.characterRenamed(bodyId, mate.name, body or new, pid, true)
+    if #clashes > 0 then
+        plans.tell(player, string.sub(string.format('Another %s is in your plan %s already: %s keeps its place there under its old name. Take one of them out.',
+            new, table.concat(clashes, ', '), mate.name), 1, plans.LINE))
+    end
 end
 
 -- (review 2026-12-16) a member's own Rest in fights as the release keeps it (SQUAD_RESTFIGHT_<id>), by the name a plan keeps it

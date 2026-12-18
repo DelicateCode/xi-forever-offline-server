@@ -520,7 +520,8 @@ xi.squad = rawget(xi, 'squad') or {}
 xi.squad.alliancesOn = function() return true end
 local withPlans = {} -- [char id] = true: this player has plans (squad.lua xi.squad.plansOn: the switch on and New squadmates)
 xi.squad.plansOn = function(player) return withPlans[player:getID()] == true end
-xi.squad.PLANS_CLASSIC = 'Plans need New squadmates.'
+xi.squad.plansClassic = function() return 'Plans need New squadmates.' end
+xi.squad.howNew = function() return 'how' end
 dofile(root .. '/modules/custom/lua/alliance.lua')
 local A = xi.alliance
 dofile(root .. '/modules/custom/lua/alliance_form.lua')

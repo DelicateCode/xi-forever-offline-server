@@ -1400,6 +1400,21 @@ function A.register(controller, member, party)
     return true
 end
 
+-- (2026-12-17, alliance_plans.lua plans.characterRenamed) a character is called `new` now (lower case both): what this record keeps
+-- by name. named: `old` in this record means this character
+function A.renameMember(c, id, old, new, named)
+    local registered = id ~= nil and c.members[id] or nil
+    if registered ~= nil then
+        registered.name = new
+    end
+
+    for _, map in ipairs({ named and c.roleSet or nil, named and c.roleClear or nil }) do
+        if map[old] ~= nil then
+            map[new], map[old] = map[old], nil
+        end
+    end
+end
+
 -- member: the character or its id
 function A.unregister(member)
     if member == nil then

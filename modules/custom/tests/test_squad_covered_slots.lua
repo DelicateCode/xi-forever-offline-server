@@ -128,8 +128,8 @@ do
     end
     local R, entry, converted, chosen, isReady, others = { BODY_VAR = 'SQUAD_BODYMODE' }, nil, false, 0, true, {}
     R.convertedOn = function() return converted end
-    local chunk = "local R, ready, linked, load = ...\n" .. piece('local function bodyVar(player)', '-- the names of the player')
-        .. piece('R.comesNew = function(player, mate)', '-- what the conversion would do with each')
+    local chunk = "local R, ready, linked, load = ...\n" .. piece('local function bodyVarOf(player, name)', '-- the names of the player')
+        .. piece('R.comesNew = function(player, mate)', '-- The names to try for its character')
     assert(loadstring(chunk, 'comesNew'))(R, function() return isReady end, function() if entry then return 77, entry end end,
         function() return entry and { [77] = entry } or others end)
     local player = { getID = function() return 1 end, getCharVar = function() return chosen end }

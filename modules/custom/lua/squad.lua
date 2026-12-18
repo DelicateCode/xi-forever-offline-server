@@ -243,7 +243,7 @@ end
 
 -- (2026-12-16, plans) plans, the plan menu and everything on its Plan tab: the switch on AND this player's squadmates New
 -- (squad_recruits.lua R.newBodies). For a Classic player the switch is off (design rule 9): no plan capability word is sent
--- and a plan command answers xi.squad.PLANS_CLASSIC
+-- and a plan command answers xi.squad.plansClassic()
 xi.squad.plansOn = function(player)
     if player == nil or not xi.squad.alliancesOn() then
         return false
@@ -277,7 +277,21 @@ local function optionLine(player, which)
     return string.format('squadpanel:chat|%d', player:getCharVar('SQUAD_CHAT_OFF') == 1 and 0 or 1)
 end
 
-xi.squad.PLANS_CLASSIC = 'Plans need New squadmates: Squadmates New in the launcher (on an older launcher: !recruit body new, with everyone at home).'
+-- (2026-12-17) how a player of this world gets New squadmates, as the end of a line: the launcher decides for everyone
+-- (SQUAD_BODIES 1 or 2, squad_recruits.lua R.worldBodies), or each character does (0)
+xi.squad.howNew = function()
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.worldBodies) == 'function' and recruits.worldBodies() ~= nil then
+        return 'set Squadmates to New in the launcher (Rules > Squad), then PLAY'
+    end
+
+    return 'send your squad home, then type !recruit body new'
+end
+
+-- what a plan command answers a player whose squad is Classic
+xi.squad.plansClassic = function()
+    return string.format('Plans need New squadmates: %s.', xi.squad.howNew())
+end
 
 xi.squad.ALLIANCES_OFF = 'Alliances are switched off on this server. Turn on Alliances (test) in the launcher (RULES > Squad), then PLAY.'
 
@@ -1158,6 +1172,23 @@ end
 local function validName(name)
     return type(name) == 'string' and string.match(name, '^%a+$') ~= nil and #name >= 3 and #name <= 15
 end
+
+-- (2026-12-17, the owner) two squadmates of one player never have the same name, capitals aside: a name is how chat, the plans
+-- and the player tell them apart. Asked wherever a card gets a name: !squad new, !squad rename, the card of a recruited bot player
+-- (squad_recruits.lua); a random squad (late/hardcore.lua) rolls names nobody in it has. Cards that share a name from before stay
+-- as they are. squad: the player's cards (GetSquad). mateId: the card that is named (its own name is free to it).
+-- -> true, or false and the name as the other card has it
+xi.squad.nameFree = function(squad, name, mateId)
+    for _, mate in pairs(squad or {}) do
+        if mate.id ~= mateId and string.lower(tostring(mate.name)) == string.lower(tostring(name)) then
+            return false, mate.name
+        end
+    end
+
+    return true
+end
+
+xi.squad.NAME_TAKEN = 'You already have a squadmate named %s. Pick another name.'
 
 local function clampLevel(value)
     return math.max(1, math.min(MAX_LEVEL, math.floor(value)))
@@ -8435,6 +8466,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil) and ',recrow' or '')
             -- (2026-12-11, Squadmates V2 piece 3) bodymode = the Classic / New switch: !recruit body and the body| line
             .. ((xi.recruits ~= nil and xi.recruits.bodyMode ~= nil) and ',bodymode' or '')
+            -- (2026-12-16) bodies1 = the launcher's Squadmates setting decides for everyone (squad_recruits.lua R.worldBodies):
+            -- the menu draws no Bodies toggle. Without the word (an older server, or the setting left to each character) it does.
+            .. ((xi.recruits ~= nil and xi.recruits.worldBodies ~= nil and xi.recruits.worldBodies() ~= nil) and ',bodies1' or '')
             -- (2026-12-13) panelpage = !squad panel <slots> and the page| line; presets1 = !squad preset and the preset| lines
             -- (servermenu 1.75) paneldiff = !squad panel <slots | all> k<id> (servermenu 1.78; with every word this line is 108
             -- bytes of at most 150)
@@ -8866,6 +8900,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         elseif not jobUnlocked(player, job) then
             say(player, lockedMessage(player, job))
+            return
+        end
+
+        local free, other = xi.squad.nameFree(squad, name, nil)
+        if not free then
+            say(player, string.format(xi.squad.NAME_TAKEN, other))
             return
         end
 
@@ -11128,10 +11168,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
+        local free, other = xi.squad.nameFree(squad, arg2, mate.id)
+        if not free then
+            say(player, string.format(xi.squad.NAME_TAKEN, other))
+            return
+        end
+
         local oldName = mate.name
-        -- (2026-12-16, plans) the rows of the plans that name it by its squad name follow the new name
-        if xi.squad.plansOn(player) and rawget(xi, 'alliance') and xi.alliance.memberSettings and xi.alliance.memberSettings.mateRenamed then
-            pcall(xi.alliance.memberSettings.mateRenamed, player, { id = mate.id, slot = mate.slot, name = oldName }, arg2)
+        -- (2026-12-17, plans) the plans that know it by its card's name follow (a Classic squad's plans wait for New: they too)
+        if xi.squad.alliancesOn() and rawget(xi, 'alliance') and xi.alliance.memberSettings and xi.alliance.memberSettings.mateRenamed then
+            local okPlans, whyPlans = pcall(xi.alliance.memberSettings.mateRenamed, player, { id = mate.id, slot = mate.slot, name = oldName }, arg2)
+            if not okPlans then
+                print(string.format('[squad] the alliance plans could not follow %s, now %s: %s', oldName, arg2, tostring(whyPlans)))
+            end
         end
 
         mate.name = arg2

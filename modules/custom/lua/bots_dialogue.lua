@@ -19,6 +19,7 @@
 --     says nothing (answers excepted: they reuse the line used longest ago).
 -----------------------------------
 local D = {}
+local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 
 local DATA_PATH  = 'modules/custom/lua/bots_dialogue_data'
 local STATE_FILE = 'modules/custom/lua/bots_dialogue_state.txt'
@@ -242,6 +243,10 @@ function D.persona(bot)
     end
 
     local name = type(bot) == 'string' and bot or bot:getName()
+    if okBorn then
+        name = type(bot) == 'string' and BORN.ofName(bot) or BORN.of(bot)
+    end
+
     return data.personas[hash(name) % #data.personas + 1]
 end
 
