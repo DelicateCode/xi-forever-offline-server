@@ -12,7 +12,9 @@
 --   Part I   -> Crystal Boy (8100)
 --   Part II  -> Duel Recollection   (8110, plays Forever XI Duel)
 --   Part III -> Moogle Recollection (8111, plays Flappy Moogle)
---   Part IV  -> Folk Recollection   (8112, plays Forever Folk; closed while FOLK_OPEN is false, see below)
+--   Part IV  -> Seasons Recollection (8112, plays Seasons of Vana'diel: Echoes of the Crystal; 2026-12-17, Hurami:
+--               "replace foreverfolk with this one". The same tablet as the Folk Recollection, renamed; Forever Folk
+--               no longer ships. See SEASONS below.)
 --   Part V   -> Spire Recollection  (8113, plays Hex Pop! / Shantotto's Spire; 2026-12-15, see HEXPOP below)
 -- (2026-12-14, Hurami: "keep Forever XI Duel, take out the rest; part 1 is Forever Duel, part 2 is Flappy Moogle, part 3
 -- is Forever Folk"; his parts count the games, so they are Gobbiebag Parts II-IV.) Legend of Jueno and Dragonland no
@@ -138,10 +140,6 @@ local CRYSTAL_BOY = 8100
 -- memory = key item: +1% exp from monsters while Signet is active (one per finished Recollection, they add up)
 local RECOLLECTIONS = {}
 
--- (2026-12-14) Forever Folk is built on Harvest Moon GB and its redistribution isn't cleared, so its ROM does not ship
--- with the kit (crystalboy-games\CREDITS.md). Its part, gift and reward stay closed until this is true.
-local FOLK_OPEN = true -- (2026-12-14, Hurami: its author and Marvelous allow it to ship)
-
 -- The Legend of Jueno memories (key items 1634, 2605, 2841, 2716) that characters earned before 2026-12-14 keep their +1%.
 local MEMORY_KEY_ITEMS = { 1634, 2605, 2841, 2716 }
 
@@ -158,8 +156,11 @@ RECOLLECTIONS[DUEL] =
     story   = 'You fought all the way up the tower? Tell Bluffnix everything! ...The storm, the rivals, the last duel... hmm, hmm... Bluffnix has goosebumps.',
 }
 
--- (2026-12-14) Flappy Moogle and Forever Folk: like the Duel, no key item; [CB]Done8111 / 8112 carry their +1%.
-local FLAPPY, FOLK = 8111, 8112
+-- (2026-12-14) Flappy Moogle and Part IV's game: like the Duel, no key item; [CB]Done8111 / 8112 carry their +1%.
+-- (2026-12-17, Hurami: "replace foreverfolk with this one, remove foreverfolk") Part IV's tablet (8112) plays Seasons
+-- of Vana'diel: Echoes of the Crystal now. Forever Folk's title still counts as finished, so a character that had
+-- earned Part IV's reward by playing it and not logged in since is still paid; nobody is paid twice ([CB]Done8112).
+local FLAPPY, SEASONS = 8111, 8112
 RECOLLECTIONS[FLAPPY] =
 {
     titles  = { 'FLAPPY MOOGLE' },
@@ -170,15 +171,15 @@ RECOLLECTIONS[FLAPPY] =
     var     = '[CB]Done8111',
     story   = 'Across Ronfaure, Gustaberg and Sarutabaruta without touching one crystal? Bluffnix\'s pom is standing straight up!',
 }
-RECOLLECTIONS[FOLK] =
+RECOLLECTIONS[SEASONS] =
 {
-    titles  = { 'FOREVERFOLKN GB' },
-    game    = 'Forever Folk',
+    titles  = { 'VANA SEASONS', 'FOREVERFOLKN GB' },
+    game    = 'Seasons of Vana\'diel',
     memory  = nil,
     items   = { 4198, 15793 },
     gil     = 20000,
     var     = '[CB]Done8112',
-    story   = 'Whole seasons on that island farm? Bluffnix can almost smell the lanterns and the harvest.',
+    story   = 'Season after season in that garden, and every road to the three nations walked? Bluffnix can almost smell the harvest.',
 }
 
 -- (2026-12-15, Hurami: "add this as the 4th crystalboy game from the gobbiebag, dont send it to everyone but if theyve
@@ -198,7 +199,10 @@ RECOLLECTIONS[HEXPOP] =
 }
 
 -- the tablets every character got once by delivery box (duel_recollection_gift.lua), by marker
-local GIFT_MARKER = { [DUEL] = '[CB]DuelGift', [FLAPPY] = '[CB]FlappyGift', [FOLK] = '[CB]FolkGift', [HEXPOP] = '[CB]HexPopGift' }
+-- (2026-12-17) 8112 was sent as the Folk Recollection first ([CB]FolkGift) and, to whoever had none, as the Seasons
+-- Recollection ([CB]SeasonsGift): either one sent means the character has the tablet.
+local GIFT_MARKER = { [DUEL] = { '[CB]DuelGift' }, [FLAPPY] = { '[CB]FlappyGift' }, [SEASONS] = { '[CB]FolkGift', '[CB]SeasonsGift' },
+                      [HEXPOP] = { '[CB]HexPopGift' } }
 
 -- (2026-12-15, Hurami: "make it so the crystalboy and its games can go in and out of the trove") XITrove stores them
 -- (they have no script and no item data, so nothing in xitrove.cpp refuses them), but the game's own hasItem cannot see
@@ -233,7 +237,11 @@ end
 local function owns(player, id)
     if id == nil then return false end
     if player:hasItem(id) then return true end
-    return GIFT_MARKER[id] ~= nil and player:getCharVar(GIFT_MARKER[id]) == 1
+    for _, marker in ipairs(GIFT_MARKER[id] or {}) do
+        if player:getCharVar(marker) == 1 then return true end
+    end
+
+    return false
 end
 
 -- (2026-12-15) the same, the trove included: a tablet stored there is not "lost"
@@ -251,8 +259,8 @@ local parts =
     { file = 'The_Gobbiebag_Part_III',  quest = 'THE_GOBBIEBAG_PART_III',  prev = 'THE_GOBBIEBAG_PART_II',   size = 40, fame = 5, reward = FLAPPY,
       items = { 'SQUARE_OF_BLACK_TIGER_LEATHER', 'GOLD_INGOT', 'SQUARE_OF_VELVET_CLOTH', 'PAINITE' }, recollection = FLAPPY },
     { file = 'The_Gobbiebag_Part_IV',   quest = 'THE_GOBBIEBAG_PART_IV',   prev = 'THE_GOBBIEBAG_PART_III',  size = 45, fame = 5,
-      reward = FOLK_OPEN and FOLK or nil,
-      items = { 'CERMET_CHUNK', 'DARKSTEEL_INGOT', 'SQUARE_OF_SILK_CLOTH', 'GOSHENITE' }, recollection = FOLK_OPEN and FOLK or nil },
+      reward = SEASONS,
+      items = { 'CERMET_CHUNK', 'DARKSTEEL_INGOT', 'SQUARE_OF_SILK_CLOTH', 'GOSHENITE' }, recollection = SEASONS },
     { file = 'The_Gobbiebag_Part_V',    quest = 'THE_GOBBIEBAG_PART_V',    prev = 'THE_GOBBIEBAG_PART_IV',   size = 50, fame = 6, reward = HEXPOP,
       items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' }, recollection = HEXPOP },
     { file = 'The_Gobbiebag_Part_VI',   quest = 'THE_GOBBIEBAG_PART_VI',   prev = 'THE_GOBBIEBAG_PART_V',    size = 55, fame = 6, reward = nil,
@@ -397,21 +405,21 @@ talk.story =
             'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
         },
     },
-    [FOLK] =
+    [SEASONS] =
     {
         found =
         {
-            'Psst! Bluffnix found a tablet in a fishing net at Selbina. It smells of hay and lantern oil.',
-            'A Recollection of a little farm on an island of lanterns: fields, animals, festivals, and folk who become family.',
+            'Psst! Bluffnix found a tablet in a fishing net at Selbina. It smells of hay, rain and first snow.',
+            'A Recollection of a farm that sees every season of Vana\'diel: fields, animals, festivals, and roads to all three nations.',
         },
         mended =
         {
             'There! Mended and shining. Bluffnix can almost hear the rooster.',
-            'This is the Recollection of the Folk. Use it with your Crystal Boy and grow something good!',
+            'This is the Recollection of the Seasons. Use it with your Crystal Boy and grow something good!',
         },
         have =
         {
-            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Folk for you... but you carry one already!',
+            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Seasons for you... but you carry one already!',
             'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
         },
     },
@@ -581,7 +589,7 @@ local AUTO_CHECK = {} -- [player id] = os.time() of the last check while zoning
 
 local function deliverFinished(player)
     for id, r in pairs(RECOLLECTIONS) do
-        if (id ~= FOLK or FOLK_OPEN) and player:getCharVar(r.var) == 0 and finished(player, r) then
+        if player:getCharVar(r.var) == 0 and finished(player, r) then
             local sent = SendItemToDeliveryBox ~= nil
             if not sent and not npcUtil.giveItem(player, r.items) then
                 player:printToPlayer(string.format('%s finished! Make room for two items and log in again for your reward.', r.game),
@@ -1101,7 +1109,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         if g.kind == 'exp' and member:getCharVar(g.var) == 1 then percent = percent + 1 end
     end
 
-    for _, id in ipairs({ DUEL, FLAPPY, FOLK, HEXPOP }) do -- (no key items: see DUEL)
+    for _, id in ipairs({ DUEL, FLAPPY, SEASONS, HEXPOP }) do -- (no key items: see DUEL)
         if member:getCharVar(RECOLLECTIONS[id].var) == 1 then percent = percent + 1 end
     end
 
@@ -1157,7 +1165,7 @@ finishCommand.onTrigger = function(player, arg)
 
     local r = RECOLLECTIONS[id]
     if not r then
-        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Forever Folk, 8113 Hex Pop] [reset]')
+        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Seasons of Vana\'diel, 8113 Hex Pop] [reset]')
         return
     end
 
