@@ -186,6 +186,9 @@ custom/lua/starlight_smilebringers.lua
 # Doll Festival (Feb 23 - Mar 14): festival moogles and rice cakes, decorations, the 2007 delivery (!dollpeek checks the decorations)
 custom/lua/doll_festival.lua
 
+# New Year (Dec 31 - Jan 15): the year's zodiac family, built in phases (!newyear shows it, the launcher's New Year switch)
+custom/lua/new_year.lua
+
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua
 
