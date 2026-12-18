@@ -1058,6 +1058,27 @@ H.RANGED_KIT =
 -- HP: no MP at all until the job has more than 50 (and HP that looked damaged at the first log in).
 H.KIT_NEVER = { [13402] = true } -- Cassie Earring
 
+-- (2026-12-17, Josh: a new Randomized character started with a Debahocho +1, a knife from 2019) nothing from an
+-- expansion this world has switched off. squad_gear_era.lua names each piece's earliest expansion with a source here,
+-- and squadContentOn (squad.lua) is the server's own content check (ENABLE_<TAG>, or RESTRICT_CONTENT off). A piece
+-- that table does not know stays in the set, as before.
+H.kitInEra = function(id)
+    local eraTable = rawget(_G, 'squadGearEraTable')
+    local contentOn = rawget(_G, 'squadContentOn')
+    if type(eraTable) ~= 'function' or type(contentOn) ~= 'function' then
+        return true
+    end
+
+    local okT, era = pcall(eraTable)
+    local tag = okT and type(era) == 'table' and era[id] or nil
+    if tag == nil then
+        return true
+    end
+
+    local okC, on = pcall(contentOn, tag)
+    return not okC or on == true
+end
+
 H.starterGear = function(player, job)
     if type(HardcoreStarterPool) ~= 'function' then
         return {}
@@ -1072,7 +1093,7 @@ H.starterGear = function(player, job)
         if not skip and type(list) == 'table' then
             local choices = {}
             for _, id in ipairs(list) do
-                if not used[id] and not H.KIT_NEVER[id] then
+                if not used[id] and not H.KIT_NEVER[id] and H.kitInEra(id) then
                     choices[#choices + 1] = id
                 end
             end
