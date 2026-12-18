@@ -730,6 +730,21 @@ check(F.keepsLead(mira, me) == true and F.keepsLead(dax, me) == true, 'the leade
 check(F.staysDown(dax, me) == true, 'in the alliance a fallen member does not go home by itself')
 check(F.refuseClassic(me, { name = 'Old' }) == true and told(me):find('Classic squadmate and cannot join an alliance. For New squadmates: set Squadmates to New', 1, true) ~= nil,
     'a Classic squadmate is refused while the alliance stands, and how to get New ones is said')
+-- (2026-12-17, server run) a Classic squad's New characters stay home: not found by name, not offered to the line-up
+do
+    local was, pid = xi.recruits.newBodies, me.id
+    local id = 21000777
+    recruits[id] = { owner = pid, name = 'Homebody', mn = 'Homebody', mate = 0 }
+    xi.recruits.newBodies = function() return false end
+    local who, why = F.find(me, 'homebody')
+    check(who == nil and why == 'Homebody is a New squadmate and stays home in a Classic squad. For New squadmates: ' .. xi.squad.howNew() .. '.', 'Classic: the New character is not found, and how to get New ones is said: ' .. tostring(why))
+    check(F.staysHome(me, id) and not F.staysHome(me, oriel.id), 'one that is here with the player is here')
+    xi.recruits.newBodies = function() return true end
+    who = F.find(me, 'homebody')
+    check(who ~= nil and who.kind == 'recruit' and not F.staysHome(me, id), 'New: found, as before')
+    xi.recruits.newBodies, recruits[id] = was, nil
+end
+
 -- (2026-12-17) a New squad whose squadmate's character could not be made: the launcher's setting is no answer
 do
     local was = xi.recruits.newBodies
@@ -915,6 +930,26 @@ end
 local st = states[dax.id]
 dax.alive = false
 check(F.staysDown(dax, me) == true, 'a dead member of the alliance waits')
+-- (2026-12-17, soak) its player is in another area: it does not lie there for good
+do
+    local zone, planned = me.zone, xi.bots.planned
+    me.zone = zone + 1
+    check(F.staysDown(dax, me) == false, 'its player left the area: its wait ends at its Home Point, and it comes to him')
+    dax.battlefield = {}
+    check(F.staysDown(dax, me) == false, 'also out of a battlefield he has left')
+    me.zone = zone
+    check(F.staysDown(dax, me) == true, 'he is in the area, the alliance stands: it waits')
+    xi.bots.planned = function() return true end
+    check(F.staysDown(dax, me) == false, 'with plans: he is out of the battlefield: Wait for Raise')
+    me.battlefield = {}
+    check(F.staysDown(dax, me) == true, 'with plans: he is in there too, it could not come back: it waits')
+    me.zone = zone + 1
+    check(F.staysDown(dax, me) == false, 'with plans: he left: Wait for Raise')
+    me.zone, me.battlefield, dax.battlefield = zone, nil, nil
+    check(F.staysDown(dax, me) == false, 'with plans in the open: Wait for Raise, in an alliance too')
+    xi.bots.planned = planned
+end
+
 dax.alive = true
 F.raised(dax, st, me)
 dax.effects[xi.effect.WEAKNESS] = true
@@ -963,6 +998,142 @@ do
 end
 
 check(F.turn(dax, st, me) == true and healing[dax.id] == true, 'nobody down: it sits down')
+-- (2026-12-17, the owner) the row "Weakness": rest or act, an order, a tactic or the Defaults; with no row as before
+do
+    local callsBefore, said = A.calls, nil
+    A.calls = setmetatable({ planValue = function(_, _, key) return key == 'weakness' and said or nil end }, { __index = callsBefore or {} })
+    check(F.weakness(dax, me) == 'rest', 'without plans: it rests in an alliance, as before')
+    said = 'act'
+    check(F.turn(dax, st, me) == false and st.allyRecover == nil and healing[dax.id] == false, 'Weakness "act": it gets up and fights on')
+    F.raised(dax, st, me)
+    check(st.allyRecover == nil, '... and does not rest when it is raised')
+    local formed = A.formed
+    A.formed = function() return false end
+    said = nil
+    check(F.weakness(dax, me) == 'act', 'without plans, in a plain party: it acts, as before')
+    A.calls.plansFor = function() return true end
+    check(F.weakness(dax, me) == 'rest', '... with plans a member the rows have not reached yet: a new plan\'s row, in a plain party too')
+    A.calls.plansFor = nil
+    said = 'rest'
+    F.raised(dax, st, me)
+    check(st.allyRecover ~= nil and F.turn(dax, st, me) == true and healing[dax.id] == true, 'Weakness "rest" in a plain party: it rests too')
+    local myPlace = me.pos
+    me.pos = dax.pos
+    -- its rules run while it sits: it is marked for the engine, not disturbed in a cast, and sits again a moment after
+    local marked, casting, castBefore = 0, false, xi.bots.isCasting
+    xi.bots.restRules = function() marked = marked + 1 return true end
+    xi.bots.REST_AGAIN = 4
+    xi.bots.isCasting = function() return casting end
+    casting, healing[dax.id], dax.animation = true, false, xi.animation.NONE
+    check(F.turn(dax, st, me) == true and healing[dax.id] == false and marked == 1, 'it cures somebody: it is left to it')
+    casting = false
+    F.turn(dax, st, me)
+    check(healing[dax.id] == false, '... stays up a moment')
+    clock = clock + 5
+    F.turn(dax, st, me)
+    check(healing[dax.id] == true, '... and sits down again')
+    -- you walk on: it gets up, comes along, and rests again where you stop
+    local follows, followBefore = nil, BotFollow
+    BotFollow = function(_, whom, near) follows = { whom, near } end
+    local oldPos, myPos, engagedBefore = dax.pos, me.pos, me.engaged
+    local zonesBefore = A.plan(me).zones
+    A.plan(me).zones = {}
+    local at = myPos or { x = 0, y = 0, z = 0, rot = 0 }
+    local function away(yalms) dax.pos = { x = at.x + yalms, y = at.y or 0, z = at.z, rot = 0 } end
+    away(8)
+    dax.animation = xi.animation.HEALING
+    healing[dax.id] = true
+    check(F.turn(dax, st, me) == true and follows == nil and healing[dax.id] == true, 'weak, I am 8 yalms away: it rests on')
+    away(20)
+    check(F.turn(dax, st, me) == true and follows ~= nil and follows[1] == me and healing[dax.id] == false, '20 yalms: it gets up and comes along')
+    follows = nil
+    away(8)
+    check(F.turn(dax, st, me) == true and follows ~= nil, '... all the way')
+    follows, dax.animation = nil, xi.animation.NONE
+    away(3)
+    check(F.turn(dax, st, me) == true and follows == nil and healing[dax.id] == true, '... and rests again where I stopped')
+    away(20)
+    st.markHold = true
+    check(F.turn(dax, st, me) == true and follows == nil, 'one with a mark of its own stays there')
+    st.markHold = nil
+    -- (2026-12-17, soak) a recovery mark 34 yalms from me, alive and not fighting: it goes there, sits, and stays. A second a turn, 5 yalms each
+    do
+        local goal, orders, moveBefore, stopBefore, movingBefore = nil, 0, BotMoveTo, BotStop, BotIsMoving
+        BotMoveTo = function(_, x, y, z) goal, orders = { x = x, y = y, z = z, near = 0 }, orders + 1 return true end
+        BotFollow = function(_, whom, near) goal, orders = { whom = whom, near = near }, orders + 1 end
+        BotStop = function() goal = nil end
+        BotIsMoving = function() return goal ~= nil end
+        local function from(to) return math.sqrt((dax.pos.x - to.x) ^ 2 + (dax.pos.z - to.z) ^ 2) end
+        local function turns(n)
+            orders = 0
+            for _ = 1, n do
+                clock = clock + 1
+                F.turn(dax, st, me)
+                dax.animation = healing[dax.id] and xi.animation.HEALING or xi.animation.NONE
+                local to = goal ~= nil and (goal.whom ~= nil and goal.whom.pos or goal) or nil
+                local d = to ~= nil and from(to) or 0
+                if d > (goal ~= nil and goal.near or 0) then
+                    local step = math.min(5, d - goal.near) / d
+                    dax.pos = { x = dax.pos.x + (to.x - dax.pos.x) * step, y = 0, z = dax.pos.z + (to.z - dax.pos.z) * step, rot = 0 }
+                elseif goal ~= nil and goal.whom == nil then
+                    goal = nil
+                end
+            end
+        end
+
+        local mark = { x = at.x + 34, y = 0, z = at.z }
+        local function set(on)
+            A.plan(me).zones = on and { [dax:getZoneID()] = { marks = { recovery = mark }, routes = {}, layouts = {} } } or {}
+        end
+
+        st.allyComes = nil
+        healing[dax.id], dax.animation = false, xi.animation.NONE
+        away(10)
+        set(true)
+        turns(15)
+        check(from(mark) <= F.RECOVER_NEAR and healing[dax.id] == true, string.format('a mark 34 yalms from me: it arrives and sits (%.0f yalms from it)', from(mark)))
+        turns(150)
+        check(orders == 0 and healing[dax.id] == true and from(mark) <= F.RECOVER_NEAR, string.format('... and stays there, sitting, no walk ordered again (%d)', orders))
+        -- the mark goes while it sits there: it comes to me, as without one
+        set(false)
+        turns(20)
+        check(from(at) <= F.WEAK_NEAR + 1 and healing[dax.id] == true, string.format('the mark removed: it comes along and rests by me (%.0f yalms)', from(at)))
+        -- the mark is set while it is on its way to me
+        away(60)
+        turns(3)
+        check(st.allyComes == true and healing[dax.id] == false, '(on its way to me)')
+        set(true)
+        turns(15)
+        check(st.allyComes == nil and from(mark) <= F.RECOVER_NEAR and healing[dax.id] == true, 'the mark set on its way to me: it turns to the mark and rests there')
+        turns(60)
+        check(orders == 0, 'and stays')
+        -- and set where it passes by: it stops there, the follow ends
+        set(false)
+        turns(2)
+        check(st.allyComes == true, '(on its way again)')
+        mark = { x = dax.pos.x, y = 0, z = dax.pos.z }
+        set(true)
+        turns(30)
+        check(goal == nil and orders == 0 and from(mark) <= F.RECOVER_NEAR and healing[dax.id] == true, 'the mark set where it walks: it stops there and sits')
+        -- removed on its way to the mark
+        mark = { x = at.x + 34, y = 0, z = at.z }
+        away(14)
+        turns(2)
+        set(false)
+        turns(20)
+        check(from(at) <= F.WEAK_NEAR + 1 and healing[dax.id] == true, 'the mark removed on the way there: it comes along with me')
+        BotMoveTo, BotStop, BotIsMoving = moveBefore, stopBefore, movingBefore
+        st.allyComes = nil
+    end
+
+    A.plan(me).zones = zonesBefore
+    dax.pos, me.pos, me.engaged, BotFollow = oldPos, myPos, engagedBefore, followBefore
+    me.pos = myPlace
+    xi.bots.restRules, xi.bots.isCasting = nil, castBefore
+    A.calls, A.formed = callsBefore, formed
+    F.raised(dax, st, me)
+end
+
 dax.mp = 0
 F.callIn(dax)
 F.turn(dax, st, me)
@@ -988,9 +1159,9 @@ check(F.turn(dax, st, me) == false and st.allyRecover == nil, 'so does the end o
 local solo = character(2, 'Visitor', false)
 local pal = bot('Pal', true)
 BotJoinParty(pal.id, solo.id)
-pal.battlefield = {}
+pal.battlefield, solo.battlefield = {}, {}
 check(F.staysDown(pal, solo) == true, 'in a battlefield a fallen bot of a single party waits too')
-pal.battlefield = nil
+pal.battlefield, solo.battlefield = nil, nil
 check(F.staysDown(pal, solo) == false, 'outside one, today\'s timers')
 F.raised(pal, states[pal.id], solo)
 check(states[pal.id].allyRecover == nil, 'raised in a single party: no recovery')
@@ -1236,6 +1407,53 @@ told(me)
 F.command(me, { 'form' })
 ticks(4)
 check(A.formed(me) and b2.party.leader == b1, 'a second alliance forms after the first ended: ' .. told(me))
+do
+    -- (review) from when that wait counts: the dead branch of bots.lua, a second a turn. It fell 300 s ago; its wait is 180
+    local branch = cut(botsSrc, '        local wait = leader and %(xi%.bots%.raiseWait', '            st%.deadAt, st%.deadWait = nil, nil\n', 'the dead branch')
+    local turn = assert((loadstring or load)(string.format([[
+        local os, partyCanRaise, DEAD_WITH_YOU, DEAD_NO_RAISE, BotHomepoint, okR, offered, holding = ...
+        return function(bot, st, leader)
+        %s
+                return 'home'
+            end
+            return 'waits'
+        end
+    ]], branch)))({ time = function() return clock end }, function() return true end, 180, 30, function() end, true, false, false)
+    local waitBefore, nearBefore, plans = xi.bots.raiseWait, xi.bots.raiseNear, false
+    local zone, plannedBefore = me.zone, xi.bots.planned
+    xi.bots.planned = function() return plans end
+    xi.bots.raiseWait = function() return plans and 180 or nil end
+    xi.bots.raiseNear = function() return false end
+    local down = {}
+    local function lies(seconds)
+        for n = 1, seconds do
+            clock = clock + 1
+            if turn(b2, down, me) == 'home' then
+                return n
+            end
+        end
+
+        return nil
+    end
+
+    down.deadAt = clock
+    check(lies(300) == nil, 'no plans, its player in the area: it lies there')
+    me.zone = zone + 1
+    check(lies(10) == nil, 'he crosses the zone line for 10 seconds: it lies on, though it fell 310 seconds ago')
+    me.zone = zone
+    check(lies(60) == nil, 'he is back')
+    me.zone = zone + 1
+    check(lies(170) == nil, 'he left again: the wait starts anew')
+    local n = lies(30)
+    check(n ~= nil and n <= 11, 'and ends 180 seconds after he left')
+    me.zone = zone
+    plans, down = true, { deadAt = clock }
+    n = lies(400)
+    check(n == 180, 'with plans: Wait for Raise, from its fall: ' .. tostring(n))
+    xi.bots.raiseWait, xi.bots.raiseNear = waitBefore, nearBefore
+    xi.bots.planned = plannedBefore
+end
+
 local found = realLeader(b2)
 check(found ~= nil and found:getID() == me.id, 'bots.lua realLeader: a bot of party 2 finds its player across the alliance')
 local far = recruit('Far', true, 9)
@@ -1674,6 +1892,21 @@ F.command(rally, { 'form' })
 check(told(rally):find('Nobody is lined up for pt2 or pt3: nobody was called.', 1, true) ~= nil and F.runs[rally.id] == nil and homeOut() == 0,
     'form with nothing lined up: nobody is called, nothing formed')
 check(#A.plan(rally).lineup[1] == 0 and #A.plan(rally).lineup[2] == 0, 'and the line-up stays empty')
+
+-- (2026-12-17, server run) a Classic squad: fill and form bring none of its New characters
+do
+    local was, comesWas = xi.recruits.newBodies, xi.recruits.comesNew
+    xi.recruits.newBodies, xi.recruits.comesNew = function() return false end, function() return false end
+    F.command(rally, {})
+    local listed = told(rally)
+    check(listed:find('Rblm', 1, true) == nil and listed:find('Rwhmb', 1, true) == nil, 'Classic: the New characters at home are not offered: ' .. listed)
+    F.command(rally, { 'fill' })
+    local classicFill = told(rally)
+    check(classicFill:find('Rblm', 1, true) == nil and classicFill:find('For New squadmates: set Squadmates to New in the launcher', 1, true) ~= nil and homeOut() == 0,
+        'Classic: fill leaves them home and says how to get New squadmates: ' .. classicFill)
+    A.records[rally.id], F.filled[rally.id] = nil, nil
+    xi.recruits.newBodies, xi.recruits.comesNew = was, comesWas
+end
 
 F.command(rally, { 'fill' })
 local offer = told(rally)

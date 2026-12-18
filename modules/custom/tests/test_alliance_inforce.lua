@@ -199,7 +199,7 @@ local function standIn(sent)
     return stand
 end
 
-local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest on' }
+local BASE = { 'follow', 'join defend', 'engagedist 20', 'tankpos front', 'meleepos behind', 'rangedpos any', 'spacing 3', 'raisewait 3', 'getup now', 'weakness rest', 'rest 100' }
 local function defaults(rows)
     local list = {}
     for _, row in ipairs(BASE) do list[#list + 1] = row end
@@ -224,15 +224,21 @@ end
 
 -- ================================================================ the six kinds of the plan's Defaults, as standing values
 start(false)
-check(A.call(m.Oriel, 'defend') == 'on' and A.call(m.Mira, 'getup') == 'now' and A.call(m.Wabu, 'rest') == 'on' and A.call(m.Oriel, 'engage') == 1 and
+check(A.call(m.Oriel, 'defend') == 'on' and A.call(m.Mira, 'getup') == 'now' and A.call(m.Wabu, 'rest') == 100 and A.call(m.Oriel, 'engage') == 1 and
     A.assists(m.Oriel), 'a new plan\'s six rows are made for every member out: defend on, getup now, rest on, join engage')
 check(C.planValue(m.Oriel, you, 'defend') == 'on', 'C.planValue: what bots.lua reads first')
-check(say('defend off') and A.call(m.Oriel, 'defend') == 'off' and answered('not defending'), 'defend off: a call (one party too)')
-check(say('join first') and A.call(m.Mira, 'engage') == 2 and A.assists(m.Mira), 'join first: after your first hit')
+check(say('defend off') and A.call(m.Oriel, 'defend') == 'off' and answered('with you only') and A.assists(m.Oriel), 'defend off: from "with me, or if attacked" to "with me only" (one party too)')
+check(say('join first') and A.call(m.Mira, 'engage') == 1 and C.joinOf(m.Mira) == 'defend' and answered('own Wait'), 'join first: gone, the answer names the member\'s Wait')
+check(say('join order') and C.joinOf(m.Mira) == 'order' and not A.assists(m.Mira) and A.call(m.Mira, 'defend') == 'off', 'join order: never by themselves, also not to defend')
+check(say('defend on') and C.joinOf(m.Mira) == 'order' and answered('only on your order: "join defend"'), '"defend on" does not change that, the answer says what does')
+check(say('join me') and C.joinOf(m.Mira) == 'me' and say('defend on') and C.joinOf(m.Mira) == 'defend', 'join me, then defend on: with me, or if attacked')
+check(say('assist off') and C.joinOf(m.Mira) == 'order' and say('assist on') and C.joinOf(m.Mira) == 'defend' and say('join engage') and C.joinOf(m.Mira) == 'defend',
+    'the old words set the same one value')
+check(say('engage distance 35') and A.call(m.Mira, 'engagedist') == 35 and C.check(you, 'engagedist 4') ~= nil and C.check(you, 'engagedist 61') ~= nil, 'engage distance: 5 to 60')
 check(say('join order') and not A.assists(m.Mira) and A.call(m.Mira, 'engage') == nil, 'join order: only on your order (assist off)')
 check(say('assist on') and A.assists(m.Mira), 'assist on: the same kind')
 check(say('mira getup call') and A.call(m.Mira, 'getup') == 'call' and A.call(m.Oriel, 'getup') == 'now', 'getup call for one member')
-check(say('rest off') and A.call(m.Wabu, 'rest') == 'off', 'rest off')
+check(say('rest off') and A.call(m.Wabu, 'rest') == 0, 'rest off')
 check(say('follow far') and A.call(m.Wabu, 'followdist') == 2, 'follow far: the follow distance')
 check(say('wabu stand back 15') and A.call(m.Wabu, 'away') == '15', 'stand back 15: the release\'s Position "Away 15" as an order')
 local _, standKind = C.check(you, 'stand back 20')
@@ -259,9 +265,9 @@ check(A.call(m.Oriel, 'followdist') == 1 and A.call(m.Mira, 'getup') == 'call' a
     A.call(m.Oriel, 'defend') == 'on', 'per-party and per-member rows work in one party (no alliance formed)')
 start(true)
 defaults({ 'pt2 join order', 'pt3 rest off' })
-check(not A.assists(m.Koten) and A.assists(m.Oriel) and A.call(m.Sten, 'rest') == 'off' and A.call(m.Koten, 'rest') == 'on', 'and in a formed alliance')
+check(not A.assists(m.Koten) and A.assists(m.Oriel) and A.call(m.Sten, 'rest') == 0 and A.call(m.Koten, 'rest') == 100, 'and in a formed alliance')
 -- (2026-12-16, review) what bots.lua reads for a member of party 2 or 3: its leader there is the party's leader, not you
-check(C.planValue(m.Sten, m.Sten.party[1], 'rest') == 'off' and C.planValue(m.Paku, m.Koten, 'rest') == 'on',
+check(C.planValue(m.Sten, m.Sten.party[1], 'rest') == 0 and C.planValue(m.Paku, m.Koten, 'rest') == 100,
     'C.planValue for members of parties 2 and 3, asked with their own party leader: the plan\'s rows')
 
 -- ================================================================ item 3: an order given by hand
@@ -270,7 +276,7 @@ start(true)
 tactic('x', { 'pt2 to ledge' })
 check(say('tactic x') and at(m.Koten) == 'ledge', '(tactic x sends pt2 to the mark ledge)')
 check(say('pt2 to camp') and at(m.Koten) == 'camp' and orders() == 'pt2|place', '3: an order by hand stays over a tactic that is on, kept as pt2|place')
-check(say('pt3 defend off') and A.call(m.Sten, 'defend') == 'off' and orders() == 'pt2|place,pt3|defend', '3: and over the Defaults')
+check(say('pt3 defend off') and A.call(m.Sten, 'defend') == 'off' and orders() == 'pt2|place,pt3|join', '3: and over the Defaults')
 -- "Turning OFF a tactic does not undo an order the player gave by hand after it"
 check(say('tactic x off') and at(m.Koten) == 'camp' and at(m.Paku) == 'camp', '3: tactic x off: pt2 keeps the mark camp the player gave by hand')
 -- the owner's example: tactic X sends pt2 to ledge; "pt2 follow"; tactic X off: pt2 keeps following
@@ -301,7 +307,7 @@ say('pt3 to camp')
 check(say('reset') and held(m.Koten) == '--' and orders() == 'pt3|place' and at(m.Sten) == 'camp', '3: a bare reset ends the hold given by hand; the place stays')
 check(say('reset all') and at(m.Sten) == 'nil' and orders() == '', '3: reset all ends every order given by hand')
 say('pt2 defend off')
-check(say('reset') and A.call(m.Koten, 'defend') == 'off' and orders() == 'pt2|defend', '3: a bare reset keeps the Defaults kinds\' orders (defend)')
+check(say('reset') and A.call(m.Koten, 'defend') == 'off' and orders() == 'pt2|join', '3: a bare reset keeps the Defaults kinds\' orders (defend)')
 -- "or until a tactic is turned on that orders the same kind differently"
 start(true)
 say('pt2 to camp')
@@ -314,7 +320,7 @@ tactic('w', { 'pt2 hold' })
 check(say('tactic w') and at(m.Koten) == 'camp' and orders() == 'pt2|place', '3: a tactic of another kind leaves it')
 -- "An edit of the Defaults row of that kind is a newer word and applies"
 start(true)
-check(say('pt2 defend off') and orders() == 'pt2|defend', '(an order by hand: pt2 defend off)')
+check(say('pt2 defend off') and orders() == 'pt2|join', '(an order by hand: pt2 defend off)')
 local edited = defaults()
 local after = { unpack(edited) }
 after[#after + 1] = 'pt2 defend on'
@@ -358,14 +364,14 @@ n, text = chips()
 check(n == 0 and orders() == '', '4: an order that says what the Defaults say is no chip: ' .. text)
 say('pt2 defend off')
 n, text = chips()
-check(n == 1 and text:find('|pt2 defend off|pt2|defend', 1, true) ~= nil, '4: one that differs is')
+check(n == 1 and text:find('|pt2 defend off|pt2|join', 1, true) ~= nil, '4: one that differs is')
 check(say('pt2 defend on') and orders() == '', '4: said back to what the Defaults say: the chip goes')
 -- "Removing a chip cancels just that order: the kind returns, for those members, to the Defaults"
 start(true)
 say('pt2 to camp')
 say('pt2 defend off')
 local done = C.cancelOrder(you, 'pt2', 'place')
-check(done ~= nil and at(m.Koten) == 'nil' and A.call(m.Koten, 'defend') == 'off' and orders() == 'pt2|defend', '4: removing pt2|place: pt2 follows again; its defend off stays')
+check(done ~= nil and at(m.Koten) == 'nil' and A.call(m.Koten, 'defend') == 'off' and orders() == 'pt2|join', '4: removing pt2|place: pt2 follows again; its defend off stays')
 check(C.cancelOrder(you, 'pt2', 'hold') == nil, '4: no such order: nil')
 -- "... and to what a tactic still on says"
 start(true)
@@ -411,7 +417,7 @@ local bases = {}
 for _, entry in ipairs(list) do
     bases[#bases + 1] = entry.base and entry.kind or nil
 end
-check(table.concat(bases, ',') == 'place,place,place,place,join,defend,getup,rest,restfight', 'the base entries: the six kinds of the Defaults (2026-12-16: no sleep adds): ' .. table.concat(bases, ','))
+check(table.concat(bases, ',') == 'place,place,place,place,join,engagedist,tankpos,meleepos,rangedpos,spacing,raisewait,getup,weakness,rest,restfight', 'the base entries: the twelve kinds of the Defaults (2026-12-16: no sleep adds): ' .. table.concat(bases, ','))
 check(C.orderOf('stay') == 'here' and select(2, C.orderOf('to ledge')) == 'ledge' and C.orderOf('to marks') == 'tomarks' and select(2, C.orderOf('pt2 join order')) == 'order',
     'C.orderOf: a row read back as an order and a value (a mark by its name)')
 check(plans.rowFields('pt2 join order') == 'pt2|join|join|order' and plans.rowFields('follow') == 'all|place|follow|normal' and
@@ -429,7 +435,20 @@ end
 
 check(C.command(you, 'engage', { 'normal' }, said) and C.command(you, 'follow', { 'far', 'pt2' }, said) and C.command(you, 'fighton', { 'off' }, said) and
     C.command(you, 'idlerest', { 'on' }, said) and C.command(you, 'defend', { 'default', 'pt3' }, said), 'engage, follow, fighton, idlerest, defend: row edits')
-check(table.concat(rowSet, ';') == '|join|join first;pt2|place|follow far;|defend|defend off;|rest|rest on;pt3|defend|nil', 'the rows: ' .. table.concat(rowSet, ';'))
+check(table.concat(rowSet, ';') == '|join|join defend;pt2|place|follow far;|join|join me;|rest|rest 100;pt3|join|nil', 'the rows: ' .. table.concat(rowSet, ';'))
+-- (2026-12-17) !squad defend with members that wait for my order: an answer, the row stays
+do
+    local rowsKept, told = #rowSet, nil
+    local planNow = A.plan(you)
+    local keptRows = planNow.defaultCalls
+    planNow.defaultCalls = { 'follow', 'join order' }
+    check(C.command(you, 'defend', { 'on' }, function(_, text) told = text end) and #rowSet == rowsKept and told:find('only on your order', 1, true) ~= nil, '!squad defend on, "on my order": says so, changes nothing')
+    planNow.defaultCalls = { 'follow', 'join me' }
+    C.command(you, 'defend', { 'on' }, function() end)
+    check(#rowSet == rowsKept + 1, '... from "with me only" it changes the row')
+    planNow.defaultCalls = keptRows
+end
+
 check(not C.command(you, 'engage', { 'sideways' }, said), 'a word with no such value: the release answers')
 PLANS = false
 check(not C.command(you, 'engage', { 'normal' }, said), 'without plans: the release command')
@@ -483,7 +502,7 @@ check(orders() ~= '', '5: "mira defend off" by hand differs from the row that de
 start(false)
 tactic('nn', { 'mira rest off', 'rest on' })
 say('tactic nn')
-check(A.call(m.Mira, 'rest') == 'off' and A.call(m.Oriel, 'rest') == 'on', '5: in a tactic\'s list too ("mira rest off" before "rest on")')
+check(A.call(m.Mira, 'rest') == 0 and A.call(m.Oriel, 'rest') == 100, '5: in a tactic\'s list too ("mira rest off" before "rest on")')
 check(type(C.whoStrength) == 'function' and C.whoStrength('') == 0 and C.whoStrength('pt2') == 1 and C.whoStrength('pt3 healers') == 2 and C.whoStrength('whm') == 2 and
     C.whoStrength('mira') == 3 and C.whoStrength('koten pt2') == 1, '5: the strength of a who: everyone, a party, a job or role, a name')
 
@@ -525,8 +544,249 @@ say('koten rest off')
 A.register(you, m.Koten, 3)
 check(held(m.Koten) == '--' and held(m.Paku) == '-g' and not A.record(you).orders['pt2|hold'].ids[m.Koten.id],
     '9c: Koten moved to pt3: pt2\'s hold no longer holds for it')
-check(A.call(m.Koten, 'defend') == 'off' and A.call(m.Koten, 'rest') == 'off' and orders() == 'koten|rest,pt2|hold',
+check(A.call(m.Koten, 'defend') == 'off' and A.call(m.Koten, 'rest') == 0 and orders() == 'koten|rest,pt2|hold',
     '9c: pt3\'s row holds for it now; its own order (by name) stays')
+
+-- (soak of round 2) orders over each other: ending one takes only that one away; what is still in force counts again
+start(true)
+say('mages hold')
+say('healers hold')
+check(held(m.Mira) == 'mg' and orders() == 'healers|hold,mages|hold', 'overlap: two orders in force: ' .. orders())
+local said = C.cancelOrder(you, 'healers', 'hold')
+check(held(m.Mira) == 'mg' and held(m.Lina) == 'mg' and held(m.Wabu) == 'mg' and held(m.Oriel) == '--' and orders() == 'mages|hold' and
+    said[#said] == 'mages hold', 'overlap: the x on healers: the White Mages hold as the mages do: ' .. held(m.Mira))
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == '--' and held(m.Wabu) == '--' and orders() == '', 'overlap: the x on mages: all free')
+start(true)
+say('mages hold')
+say('healers hold')
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == 'mg' and held(m.Wabu) == '--' and orders() == 'healers|hold', 'overlap: the x on the wider one: the healers go on holding')
+C.cancelOrder(you, 'healers', 'hold')
+check(held(m.Mira) == '--' and orders() == '', 'overlap: and then they are free')
+start(true)
+say('mages hold magic')
+say('healers hold melee')
+check(held(m.Mira) == 'mg', 'overlap: two kinds of hold add up')
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == 'm-' and held(m.Wabu) == '--', 'overlap: without the mages\' order she holds melee alone: ' .. held(m.Mira))
+start(true)
+say('mages hold magic')
+say('healers hold melee')
+say('mira hold off')
+check(held(m.Mira) == '--', 'overlap: Mira off')
+check(held(m.Lina) == 'mg', 'overlap: Lina on')
+C.cancelOrder(you, 'healers', 'hold')
+check(held(m.Lina) == '-g' and orders():find('mages|hold', 1, true) ~= nil, 'overlap: back to the mages\' hold of magic: ' .. held(m.Lina))
+-- three deep, the middle one ended first
+start(true)
+say('hold magic')
+say('mages hold melee')
+say('mira hold')
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == 'mg' and held(m.Wabu) == '-g', 'overlap: three orders, the middle one ends: ' .. held(m.Mira) .. held(m.Wabu))
+C.cancelOrder(you, 'mira', 'hold')
+check(held(m.Mira) == '-g' and orders() == 'all|hold', 'overlap: ... then hers: she holds as everyone')
+-- the other kinds
+for _, case in ipairs({ { 'mages range far', 'healers range mid', 'range' }, { 'mages position behind', 'healers position side', 'side' }, { 'mages support pt2', 'healers support pt3', 'support' },
+    { 'mages autoattack off', 'healers autoattack melee', 'autoattack' }, { 'mages away 20', 'healers away 12', 'away' }, { 'mages rest 50', 'healers rest 80', 'rest' }, { 'mages spacing 8', 'healers spacing 5', 'spacing' },
+    { 'mages to camp', 'healers to ledge', 'place' } }) do
+    start(true)
+    local function values(e)
+        local out = { tostring(xi.bots.state(e.id) and xi.bots.state(e.id).mode) }
+        for key, value in pairs(A.callsOf(e)) do
+            out[#out + 1] = string.format('%s=%s', key, tostring(value))
+        end
+
+        table.sort(out)
+        return table.concat(out, ' ')
+    end
+
+    local free = values(m.Mira)
+    say(case[1])
+    local one = values(m.Mira)
+    say(case[2])
+    local two, list = values(m.Mira), orders()
+    C.cancelOrder(you, 'healers', case[3])
+    check(one ~= free and two ~= one and values(m.Mira) == one and orders() == string.format('mages|%s', case[3]),
+        string.format('overlap, %s: %s | %s | %s | after the x %s (%s, %s)', case[3], free, one, two, values(m.Mira), list, orders()))
+    C.cancelOrder(you, 'mages', case[3])
+    check(values(m.Mira) == free and orders() == '', string.format('overlap, %s: and all over: %s (%s)', case[3], values(m.Mira), orders()))
+end
+
+-- a tactic below both: it counts again only when both are over
+start(true)
+tactic('ov', { 'hold magic' })
+say('tactic ov')
+say('mages hold off')
+say('healers hold melee')
+C.cancelOrder(you, 'healers', 'hold')
+check(held(m.Mira) == '--' and orders() == 'mages|hold', 'overlap over a tactic: back to the mages\' "hold off": ' .. held(m.Mira))
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == '-g' and orders() == '', 'overlap over a tactic: then to the tactic: ' .. held(m.Mira))
+say('tactic ov off')
+-- a party's order ends for a member that leaves it: what it was under counts again
+start(true)
+say('mages hold magic')
+say('pt2 hold')
+A.register(you, m.Lina, 3)
+check(held(m.Lina) == '-g' and held(m.Koten) == 'mg', 'overlap: Lina moved out of pt2: she holds as the mages do: ' .. held(m.Lina))
+
+-- (2026-12-17) a tactic over an order by hand: off again, the order counts again, for every kind
+start(true)
+tactic('hh', { 'healers hold' })
+say('mages hold')
+say('tactic hh')
+check(held(m.Mira) == 'mg' and orders() == 'mages|hold', 'tactic over an order: both in force: ' .. orders())
+say('tactic hh off')
+check(held(m.Mira) == 'mg' and held(m.Lina) == 'mg' and held(m.Wabu) == 'mg' and held(m.Oriel) == '--' and orders() == 'mages|hold',
+    'tactic over an order: off, the White Mages hold as the mages do: ' .. held(m.Mira))
+C.cancelOrder(you, 'mages', 'hold')
+check(held(m.Mira) == '--' and orders() == '', 'tactic over an order: and the x on mages frees them')
+for _, case in ipairs({ { 'mages range far', 'healers range mid', 'range' }, { 'mages position behind', 'healers position side', 'side' }, { 'mages support pt2', 'healers support pt3', 'support' },
+    { 'mages autoattack off', 'healers autoattack melee', 'autoattack' }, { 'mages away 20', 'healers away 12', 'away' }, { 'mages rest 50', 'healers rest 80', 'rest' }, { 'mages spacing 8', 'healers spacing 5', 'spacing' },
+    { 'mages to camp', 'healers to ledge', 'place' }, { 'mages join order', 'healers join me', 'join' } }) do
+    start(true)
+    local function value(e)
+        local out = {}
+        for key, one in pairs(A.callsOf(e)) do
+            out[#out + 1] = string.format('%s=%s', key, tostring(one))
+        end
+
+        table.sort(out)
+        return table.concat(out, ' ')
+    end
+
+    local free = value(m.Lina)
+    tactic('hh', { case[2] })
+    say(case[1])
+    local one = value(m.Lina)
+    say('tactic hh')
+    local two = value(m.Lina)
+    say('tactic hh off')
+    check(one ~= free and two ~= one and value(m.Lina) == one and orders() == string.format('mages|%s', case[3]),
+        string.format('tactic over an order, %s: %s | %s | %s | off: %s (%s)', case[3], free, one, two, value(m.Lina), orders()))
+    say('tactic hh')
+    C.cancelOrder(you, 'mages', case[3])
+    check(value(m.Lina) == two, string.format('tactic over an order, %s: the order ended under it: the tactic holds on: %s', case[3], value(m.Lina)))
+    say('tactic hh off')
+    check(value(m.Lina) == free and orders() == '', string.format('tactic over an order, %s: all over: %s', case[3], value(m.Lina)))
+end
+
+-- "reset all" for a party, a member that moves, a tactic deleted or renamed
+start(true)
+tactic('hh', { 'healers hold' })
+say('mages hold magic')
+say('tactic hh')
+C.renameTactic(you, 'hh', 'gg')
+A.plan(you).tactics.gg = A.plan(you).tactics.hh
+C.endTactic(you, 'gg')
+check(held(m.Mira) == '-g' and orders() == 'mages|hold', 'a tactic renamed, then deleted: the order counts again: ' .. held(m.Mira))
+start(true)
+tactic('hh', { 'healers hold' })
+say('pt2 hold magic')
+say('tactic hh')
+A.register(you, m.Lina, 3)
+say('tactic hh off')
+check(held(m.Lina) == '--' and held(m.Koten) == '-g', 'Lina left pt2 under the tactic: pt2\'s order is none of hers after it: ' .. held(m.Lina))
+
+-- In force is always true: whatever is said in whatever order, each member has what the newest order or tactic in force says that
+-- names it, else the Defaults (holds: all of them, one after the other)
+do
+    local seed = 7
+    local function random(n)
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        return math.floor(seed / 65536) % n + 1
+    end
+
+    local names = { all = {}, mages = {}, healers = {}, pt1 = {}, pt2 = {}, mira = {}, lina = {}, wabu = {} }
+    local jobMage, party = { Mira = true, Wabu = true, Paku = true, Lina = true, Hera = true }, { Oriel = 1, Mira = 1, Wabu = 1, Koten = 2, Paku = 2, Lina = 2, Sten = 3, Hera = 3 }
+    for name in pairs(party) do
+        names.all[name], names.mages[name], names.healers[name] = true, jobMage[name], (name == 'Mira' or name == 'Lina' or name == 'Hera') or nil
+        names.pt1[name], names.pt2[name] = party[name] == 1 or nil, party[name] == 2 or nil
+    end
+
+    names.mira.Mira, names.lina.Lina, names.wabu.Wabu = true, true, true
+    local whos = { 'all', 'mages', 'healers', 'pt1', 'pt2', 'mira', 'lina', 'wabu' }
+    local wrong, steps = {}, 0
+    local function play(kind, words, first)
+        start(true)
+        local at, clock, tactics, log = {}, 0, {}, {}
+        for n, who in ipairs({ 'healers', 'mages', 'pt2', 'all' }) do
+            local name = string.format('r%s', string.sub('abcd', n, n))
+            tactics[name] = { who = who, call = string.format('%s%s', who == 'all' and '' or who .. ' ', words[n]) }
+            tactic(name, { tactics[name].call })
+        end
+
+        for _ = 1, 25 do
+            clock, steps = clock + 1, steps + 1
+            local pick = random(10)
+            if pick <= 5 then
+                local who = whos[random(#whos)]
+                local line = string.format('%s%s', who == 'all' and '' or who .. ' ', words[random(#words)])
+                at[who], log[#log + 1] = clock, line
+                say(line)
+            elseif pick <= 8 then
+                local name = string.format('r%s', string.sub('abcd', random(4), -1):sub(1, 1))
+                local on = A.playerTactics(m.Oriel)[name]
+                log[#log + 1] = string.format('%s %s', name, on and 'off' or 'on')
+                at[name] = clock
+                say(string.format('tactic %s%s', name, on and ' off' or ''))
+            else
+                local keys = {}
+                for key in pairs(A.record(you).orders or {}) do keys[#keys + 1] = key end
+                table.sort(keys)
+                if #keys > 0 then
+                    local who = keys[random(#keys)]:match('^(.-)|')
+                    log[#log + 1] = 'x ' .. who
+                    C.cancelOrder(you, who, kind)
+                end
+            end
+
+            local inForce = {}
+            for _, order in pairs(A.record(you).orders or {}) do
+                inForce[#inForce + 1] = { at = at[order.who], who = order.who, line = order.line }
+            end
+
+            for name, one in pairs(tactics) do
+                inForce[#inForce + 1] = A.playerTactics(m.Oriel)[name] and { at = at[name], who = one.who, line = one.call } or nil
+            end
+
+            table.sort(inForce, function(a, b) return a.at < b.at end)
+            for name in pairs(party) do
+                local want = first
+                for _, one in ipairs(inForce) do
+                    for line in string.gmatch(names[one.who][name] and one.line or '', '[^;]+') do
+                        if kind ~= 'hold' then
+                            want = string.match(line, '%d+$')
+                        elseif string.find(line, 'off') then
+                            want = '--'
+                        else
+                            local what = string.match(line, 'hold (%a+)')
+                            want = string.format('%s%s', (what ~= 'magic' or want:find('m')) and 'm' or '-', (what ~= 'melee' or want:find('g')) and 'g' or '-')
+                        end
+                    end
+                end
+
+                local has = kind == 'hold' and held(m[name]) or tostring(A.call(m[name], kind))
+                if has ~= want then
+                    wrong[#wrong + 1] = string.format('%s has %s, in force says %s after: %s', name, has, want, table.concat(log, ' / '))
+                end
+            end
+
+            if #wrong > 0 then
+                return
+            end
+        end
+    end
+
+    for _ = 1, 30 do
+        play('rest', { 'rest 11', 'rest 22', 'rest 33', 'rest 44', 'rest 55', 'rest 66' }, '100')
+        play('hold', { 'hold magic', 'hold melee', 'hold', 'hold magic', 'hold off', 'hold melee' }, '--')
+    end
+
+    check(#wrong == 0, string.format('In force is true after %d orders, tactics and ends: %s', steps, tostring(wrong[1])))
+end
 
 -- 7: a tactic renamed or deleted while it is on
 start(true)
@@ -577,8 +837,61 @@ for _, entry in ipairs(C.catalogue()) do
         refused[#refused + 1] = entry.id
     end
 end
-check(offered.here == false and offered.tomarks == false and offered.kill == false and offered.keepasleep == false and offered.sleep == nil and offered.side == true and
+check(offered.here == false and offered.tomarks == false and offered.kill == false and offered.keepasleep == false and offered.sleep == nil and offered.side == nil and offered.spread == nil and offered.stack == true and
     offered.hold2hr == true and offered.twohour == false and #refused == 0, '8: "off" offered only where it is a call: ' .. table.concat(refused, ','))
+
+-- ================================================================ (2026-12-17) Stop is in force until I attack or engage again
+do
+    local function stopChips()
+        you.lines = {}
+        plans.chips(you, A.record(you), (plans.members(you)))
+        local found = {}
+        for _, line in ipairs(you.lines) do
+            found[#found + 1] = line:match('^squadpanel:alin|(.*|stop)$')
+        end
+
+        return table.concat(found, ';')
+    end
+
+    plans.writeStore = function() return true end -- (no store here: the command saves the plan in use)
+    local TEXT = '-|Stopped: until you attack or engage again|'
+    start(true)
+    check(stopChips() == '', 'stop: nobody told to stop: nothing in force')
+    for _, name in ipairs({ 'Koten', 'Paku', 'Lina' }) do
+        xi.bots.state(m[name].id).stopped = { zone = 1 }
+    end
+
+    check(stopChips() == TEXT .. 'pt2|stop', 'stop: "pt2 stop": in force for pt2: ' .. stopChips())
+    xi.bots.state(m.Mira.id).stopped = { zone = 1 }
+    local field = stopChips():match('([^|]+)|stop$')
+    check(field:find('pt2', 1, true) ~= nil and field:lower():find('mira', 1, true) ~= nil, 'stop: and Mira: ' .. field)
+    you.lines = {}
+    plans.command(you, { 'inforce', 'off', 'pt2', 'stop' })
+    check(state[m.Koten.id].stopped == nil and state[m.Paku.id].stopped == nil and state[m.Mira.id].stopped ~= nil, 'stop: its x for pt2: pt2 fights again, Mira is still stopped')
+    plans.command(you, { 'inforce', 'off', 'mira', 'stop' })
+    check(stopChips() == '' and state[m.Mira.id].stopped == nil, 'stop: and Mira: nothing in force any more')
+    you.lines = {}
+    plans.command(you, { 'inforce', 'off', 'pt2', 'stop' })
+    check(table.concat(you.lines, ';'):find('None of them is stopped.', 1, true) ~= nil, 'stop: nobody is stopped: it says so: ' .. table.concat(you.lines, ';'))
+    for _, e in pairs(m) do
+        xi.bots.state(e.id).stopped = { zone = 1 }
+    end
+
+    check(stopChips():find(TEXT, 1, true) == 1, 'stop: for everyone')
+    local whoAll = stopChips():match('([^|]+)|stop$')
+    plans.command(you, { 'inforce', 'off', whoAll, 'stop' })
+    check(stopChips() == '', 'stop: the x of that line ends it for all (' .. whoAll .. ')')
+    -- the x of an attack ends that order alone: no stop
+    for _, e in pairs(m) do
+        xi.bots.state(e.id).order = tiamat.id
+    end
+
+    plans.command(you, { 'inforce', 'off', 'pt2', 'attack' })
+    check(state[m.Koten.id].order == nil and state[m.Koten.id].stopped == nil and state[m.Oriel.id].order == tiamat.id, 'attack: its x for pt2: that order is over, they are not stopped')
+    you:setLocalVar('SQUAD_ATTACK_TARGET', 5)
+    plans.command(you, { 'inforce', 'off', 'all', 'attack' })
+    check(state[m.Oriel.id].order == nil and you:getLocalVar('SQUAD_ATTACK_TARGET') == 0, 'attack: for all: a !squad attack too')
+end
 
 realPrint(string.format('test_alliance_inforce: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

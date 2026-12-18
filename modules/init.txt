@@ -323,6 +323,7 @@ custom/lua/alliance.lua
 custom/lua/alliance_form.lua
 custom/lua/alliance_marks.lua
 custom/lua/alliance_calls.lua
+custom/lua/alliance_stand.lua
 custom/lua/alliance_plans.lua
 custom/lua/alliance_members.lua
 # the session record (!squad record on): one file per session in server/log/alliance-record (alliance_record.lua)

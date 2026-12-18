@@ -50,8 +50,8 @@ local okAssist, whyAssist = pcall(function()
     local kept = plans.saved(plans.readStore(), 4, 'assisted')
     check(kept ~= nil and kept.plan.defaults[2] == nil and #kept.plan.defaultCalls == #plans.BASE, 'plan save: no Assist taken from the moment, the Defaults as they are')
     local old = plans.clean({ defaults = { [2] = { assist = 0, engage = 1 }, [3] = { assist = 1 } } }, true)
-    check(old.defaultCalls[1] == 'follow' and old.defaultCalls[7] == 'pt2 assist off' and old.defaultCalls[8] == 'pt2 join engage' and
-        #old.defaultCalls == 8 and next(old.defaults) == nil, 'a plan saved with pt2 Assist off: a Defaults row "pt2 assist off" (and its engage a row), the old value dropped: ' ..
+    check(old.defaultCalls[1] == 'follow' and old.defaultCalls[13] == 'pt2 join order' and
+        #old.defaultCalls == 13 and next(old.defaults) == nil, 'a plan saved with pt2 Assist off: a Defaults row "pt2 join order" (its engage said nothing then), the old value dropped: ' ..
         table.concat(old.defaultCalls, ';'))
     A.partyAssist = nil
     T.disk[plans.PATH] = nil -- (the store as it was: the cases below start with no saved plan)
@@ -200,6 +200,129 @@ plan.roles.kiters = { 'oriel' }
 plan.watchlists.stun = { 'absolute terror' }
 player.target = T.entity({ id = 17000001, name = 'Tiamat', mob = true, immune = xi.immunity.STUN })
 xi.alliance.marks = { planCheck = function() return { 'mark ledge is missing in this zone' } end }
+-- (2026-12-17) the two new rows are named by the check until the player changes his rows
+do
+    local planNow = plans.working(player)
+    planNow.joinWas = { weak = 'act' }
+    local function named() return table.concat(plans.check(player), '\n'):find('Two new rows for everyone: Weakness "Act normally", as this plan did until now, and Wait for Raise 3 minutes', 1, true) ~= nil end
+    check(named(), 'check: the new rows, once for the plan')
+    local list = {}
+    for i, row in ipairs(planNow.defaultCalls) do list[i] = row end
+    list[plans.baseAt('raisewait')] = 'raisewait 5'
+    plans.keepDefaults(player, planNow, list)
+    check(not named() and planNow.joinWas == nil, 'check: gone once he changed a row')
+end
+
+-- (2026-12-17, soak) no line of the check is cut: the menu's line is at most plans.LINE long, whatever the names
+do
+    local checkBefore, onBefore = plans.check, plans.on
+    local name = 'Celesdeauloisos'
+    local long = string.format('%s and the main tank take the monster from each other by turns: its Animated Flourish needs "The main tank is not on this monster"', name)
+    local many = string.format('%s have no Raise rule', string.rep(name .. ' (WHM), ', 17))
+    plans.on = function() return true end
+    plans.check = function() return { long, many, 'short' }, { { part = 'members', who = name }, { part = 'roles', who = '-' }, { part = 'marks', who = '-' } } end
+    local linesBefore = player.lines
+    player.lines = {}
+    plans.command(player, { 'check', 'ui' })
+    local whole, most, ends, pieces = { '', '' }, 0, nil, 0
+    for _, line in ipairs(player.lines) do
+        most = math.max(most, #line)
+        local text, part = line:match('^squadpanel:alck|(.-)|(%a+)|')
+        local at = part == 'members' and 1 or (part == 'roles' and 2) or nil
+        if at ~= nil then
+            pieces = pieces + 1
+            whole[at] = string.format('%s%s%s', whole[at], whole[at] ~= '' and ' ' or '', (text:gsub('^%.%.%. ', '')))
+        end
+
+        ends = line:match('^squadpanel:alckend|(%d+)') or ends
+    end
+
+    check(whole[1] == long and whole[2] == many and most <= plans.LINE, string.format('check ui: a long line comes whole, in parts (%d, the longest %d)', pieces, most))
+    check(ends == '3', 'check ui: the count is of things, not of lines: ' .. tostring(ends))
+    -- (review) the same without plans, whose line has no part and no who
+    local asked = 0
+    plans.on = function() asked = asked + 1 return asked == 1 end -- (they are switched off while the check runs)
+    player.lines = {}
+    plans.command(player, { 'check', 'ui' })
+    local plain, longest = {}, 0
+    for _, line in ipairs(player.lines) do
+        longest = math.max(longest, #line)
+        local text = line:match('^squadpanel:alck|(.*)$')
+        plain[#plain + 1] = text ~= nil and (text:gsub('^%.%.%. ', '')) or nil
+    end
+
+    check(table.concat(plain, ' ') == string.format('%s %s short', long, many) and longest <= plans.LINE, string.format('check ui without plans: whole too (the longest %d)', longest))
+    plans.on = function() return true end
+    player.lines = {}
+    plans.command(player, { 'check' })
+    check(table.concat(player.lines, ' '):find('monster"', 1, true) ~= nil, 'check in the chat log: whole too')
+    plans.check, plans.on, player.lines = checkBefore, onBefore, linesBefore
+end
+
+-- (2026-12-17) hate without being a tank, and a tank without a hate tool
+do
+    local A2 = xi.alliance
+    local hateBefore, roleBefore, whoHas = A2.hateRows, A2.hasRole, {}
+    local first, second = A2.all(player)[1], A2.all(player)[2]
+    A2.hateRows = function(member) return whoHas[member:getID()] or { any = false } end
+    A2.hasRole = function(member, role) return role == 'tanks' and member:getID() == first:getID() end
+    whoHas[second:getID()] = { any = true, loose = 'Provoke' }
+    local text = table.concat(plans.check(player), '\n')
+    check(text:find(first:getName() .. ' is a tank without Provoke, Flash or another hate tool', 1, true) ~= nil, 'check: a tank with no hate rule')
+    check(text:find(second:getName() .. ' has Provoke but is not in the Tanks', 1, true) ~= nil, 'check: Provoke on a member that is no tank')
+    whoHas = { [first:getID()] = { any = true }, [second:getID()] = { any = true } }
+    text = table.concat(plans.check(player), '\n')
+    check(text:find('hate tool', 1, true) == nil and text:find('not in the Tanks', 1, true) == nil, 'check: nothing to say when the tank has one, and the other\'s rows mind the tank')
+    -- two tanks, the second one's Provoke does not ask who the main tank is on
+    A2.hasRole = function(_, role) return role == 'tanks' end
+    whoHas = { [first:getID()] = { any = true, turns = 'Provoke' }, [second:getID()] = { any = true, turns = 'Provoke' } }
+    local turnsText = 'and the main tank take the monster from each other by turns: its Provoke needs "The main tank is not on this monster"'
+    local order = A2.role
+    A2.role = function(p, role) if role == 'tanks' then return { first, second } end return order(p, role) end
+    text = table.concat(plans.check(player), '\n')
+    check(text:find(second:getName() .. ' ' .. turnsText, 1, true) ~= nil and text:find(first:getName() .. ' ' .. turnsText, 1, true) == nil, 'check: two tanks that take it by turns, said of the second')
+    whoHas[second:getID()] = { any = true }
+    check(not table.concat(plans.check(player), '\n'):find(turnsText, 1, true), 'check: its rows ask: nothing to say')
+    A2.role = order
+    A2.hateRows, A2.hasRole = hateBefore, roleBefore
+
+    -- (2026-12-17) Attack against the rules and the weapon
+    local attack = nil
+    A2.attackNow = function(member) return member:getID() == first:getID() and attack or nil end
+    local function says(a, line)
+        attack = a
+        return table.concat(plans.check(player), '\n'):find(string.format('%s: %s', first:getName(), line), 1, true) ~= nil
+    end
+
+    check(says({ mode = 'melee', chosen = true, rule = true, rules = false, value = 3 }, 'Attack is Melee, so its rule "Ranged attack" is not used'), 'check: a chosen Melee against a rule that shoots')
+    check(says({ mode = 'ranged', chosen = true, rules = true, value = 4, missing = 'no ammunition' }, 'Attack is Ranged and it has no ammunition: it neither shoots nor hits'), 'check: Ranged without ammunition')
+    check(says({ mode = 'ranged', chosen = true, rules = true, value = 1 }, 'Attack "on" is Ranged now'), 'check: the "on" of a Ranger from before')
+    check(not says({ mode = 'melee', chosen = false, rule = true, rules = true, value = 0 }, 'Attack'), 'check: by job nothing to say')
+    A2.attackNow = nil
+    local planNow = plans.working(player)
+    planNow.joinWas = { placed = true, gather = true, away = true, persons = true, shots = true }
+    text = table.concat(plans.check(player), '\n')
+    check(text:find('Melee position "behind", Ranged position "any" and Ranged spacing 3', 1, true) ~= nil and text:find('Ranged spacing 0 (close together)', 1, true) ~= nil and
+        text:find('set their Range instead', 1, true) ~= nil and text:find('The Position of a member is a row', 1, true) ~= nil and text:find('A tactic sets Attack to Off', 1, true) ~= nil,
+        'check: what became of an old plan')
+    planNow.joinWas = nil
+
+    -- a camp with a puller, and members that do not take what is brought
+    local campBefore, callsBefore = xi.squad.campInfo, A2.calls
+    local camp, values = { pullerBot = 21000001 }, {}
+    xi.squad.campInfo = function() return camp end
+    A2.calls = setmetatable({ joinOf = function(member) return values[member:getID()] or 'defend' end }, { __index = callsBefore })
+    check(not table.concat(plans.check(player), '\n'):find('Camp with a puller', 1, true), 'check: a puller, everyone joins: nothing to say')
+    values[first:getID()] = 'me'
+    text = table.concat(plans.check(player), '\n')
+    check(text:find('Camp with a puller, and Join fights "With me only" for ' .. first:getName() .. ': what is brought there waits until you fight it too', 1, true) ~= nil, 'check: "With me only" with a puller')
+    for _, member in ipairs(A2.all(player)) do values[member:getID()] = 'order' end
+    check(table.concat(plans.check(player), '\n'):find('"On my order" for everyone: what is brought there waits until you order an attack', 1, true) ~= nil, 'check: "On my order" with a puller')
+    camp = { puller = 0 }
+    check(not table.concat(plans.check(player), '\n'):find('Camp with a puller', 1, true), 'check: no puller: nothing')
+    xi.squad.campInfo, A2.calls = campBefore, callsBefore
+end
+
 local lines = plans.check(player)
 local all = table.concat(lines, '\n')
 check(lines[1] == 'mark ledge is missing in this zone', 'check: the positions part comes from alliance_marks.lua, first')
@@ -604,7 +727,7 @@ do
     check(T.said(player, '^squadpanel:alin|%-|gone rest off') == nil, 'alin: not for a member that is not out')
     c.orders = nil
     check(T.said(player, '^squadpanel:alin|wabu tactic air off|tactic air|wabu|tactic$') ~= nil, 'alin: a tactic')
-    check(T.said(player, '^squadpanel:alin|pt1 stop|attack Wyvern Add|pt1|attack$') ~= nil, '(2026-12-14) alin: an attack order from party chat, ended by stop')
+    check(T.said(player, '^squadpanel:alin|%-|attack Wyvern Add|pt1|attack$') ~= nil, '(2026-12-14) alin: an attack order from party chat (2026-12-17: its x ends it, with no stop)')
     check(T.said(player, '^squadpanel:alkd|ledge:50:NE,wall:0:here$') ~= nil, 'alkd: the marks here with yalms and direction')
     -- (2026-12-14) the careful setting is gone: no alcf line, also with a careful table left in the plan in use
     check(T.said(player, '^squadpanel:alcf|') == nil, 'no alcf line')

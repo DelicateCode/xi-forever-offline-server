@@ -502,7 +502,7 @@ local function invariants(sess, p, members, foes)
             local resting = xi.animation ~= nil and try(m.getAnimation, m) == xi.animation.HEALING
             local fight = fights[partyKey(m)]
             local waits = type(A.assists) == 'function' and try(A.assists, m) == false
-            local held = A.call(m, 'hold') ~= nil
+            local held = A.call(m, 'hold') ~= nil and (type(A.liftOf) ~= 'function' or (try(A.liftOf, m) or 0) == 0)
             track(sess, id, name, 'idle', fight ~= nil and not engaged and not casting and not moving and not waits and not held and not resting,
                 fight and who(fight) or nil)
             local ordered = st.order and try(GetMobByID, st.order) or nil

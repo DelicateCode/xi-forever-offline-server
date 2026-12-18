@@ -202,6 +202,35 @@ auto resonanceOf(CStatusEffect* PSCEffect) -> std::list<xi::SkillchainType>
     return out;
 }
 
+auto propertiesOf(const TrustSkill_t& skill) -> std::list<xi::SkillchainType>
+{
+    return { static_cast<xi::SkillchainType>(skill.primary), static_cast<xi::SkillchainType>(skill.secondary), static_cast<xi::SkillchainType>(skill.tertiary) };
+}
+
+// the one weapon skill a rule names; 0 = the rule leaves the choice to the member ("Best"), or its action is none
+auto ruleWeaponSkill(const Gambit_t& gambit) -> uint32
+{
+    if (gambit.actions.empty() || gambit.actions.front().reaction != G_REACTION::WS || gambit.actions.front().select != G_SELECT::SPECIFIC)
+    {
+        return 0;
+    }
+
+    return gambit.actions.front().select_arg;
+}
+
+// a row that closes: its first action is a weapon skill and it asks for an open skillchain, on any subject
+auto ruleAsksToClose(const Gambit_t& gambit) -> bool
+{
+    return !gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::WS &&
+           std::ranges::any_of(gambit.predicate_groups, [](const PredicateGroup_t& group)
+                               {
+                                   return std::ranges::any_of(group.predicates, [](const Predicate_t& predicate)
+                                                              {
+                                                                  return squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::SC_AVAILABLE);
+                                                              });
+                               });
+}
+
 // XI: Forever Offline (job expansion): how long after a skillchain forms a mate reacts to it with a magic burst. A burst
 // lands whenever the effect is still on the target (xi.combat.magicBurst.getMagicBurstTier); the old 3 s came from the
 // weapon skill chaining rule (GetSkillChainEffect), which stays 3 s for SC_AVAILABLE and the weapon skill triggers. With the
@@ -228,6 +257,9 @@ static_assert(squad::reaction::IsReactionCondition(static_cast<uint16_t>(G_CONDI
 static_assert(gambits::support::ConditionStatus == static_cast<uint16_t>(G_CONDITION::STATUS) &&
               gambits::support::ConditionStatusFlag == static_cast<uint16_t>(G_CONDITION::STATUS_FLAG) &&
               gambits::support::ReactionMagic == static_cast<uint16_t>(G_REACTION::MA));
+static_assert(gambits::support::ConditionHppLt == static_cast<uint16_t>(G_CONDITION::HPP_LT) &&
+              gambits::support::ConditionHpMissing == static_cast<uint16_t>(G_CONDITION::HP_MISSING) &&
+              gambits::support::ConditionPartyCount == static_cast<uint16_t>(G_CONDITION::PARTY_COUNT));
 
 // XI: Forever Offline (F2): PARTY_COUNT counts the members within this reach of the mate (a party spell's casting range), and
 // the filter value that means "asleep" (Sleep, Sleep II or Lullaby)
@@ -235,6 +267,7 @@ constexpr float  PartyCountReach  = 20.0f;
 constexpr uint32 PartyCountAsleep = 0xFFFE;
 // (2026-11-29) the filter range "below N% HP": PartyCountHpBelow + N, N 1-99 (squad_rulesets.lua R.HP_BELOW_FILTER)
 constexpr uint32 PartyCountHpBelow = 0xF000;
+static_assert(gambits::support::CountHpBelow == PartyCountHpBelow);
 
 // XI: Forever Offline (F18): a rule marked "Wake to act" (it has the always-true WAKE condition)
 auto IsWakeGambit(const Gambit_t& gambit) -> bool
@@ -282,8 +315,28 @@ auto IsFallenGambit(const Gambit_t& gambit) -> bool
     return support::IsFallenRule(static_cast<uint16_t>(gambit.target_selector), static_cast<int>(gambit.actions.size()), static_cast<int>(magic));
 }
 
-auto IsSupportGambit(const Gambit_t& gambit) -> bool
+// XI: Forever Offline (2026-12-17, the owner: "a rule that fires wins") the one switch: does a spell rule on a party member set off by
+// low HP run for this member also while it sits, or stands without fighting itself (gambits_support.h IsHpCondition)? For a
+// member of a player who uses plans (bots.lua xi.bots.restRules sets SQUAD_REST_RULES on those alone). Everybody else as in the
+// release: its HP cures wait until it fights. "return true" here makes it the same for all
+auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool
 {
+    return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;
+}
+
+// (2026-12-17) a member of a player who uses plans (the same mark): what the owner decided for plans alone. No hidden block on hate
+// rules, "Party has a tank" means the Tank role and nothing else, sleeps on an add are tried again after resists
+auto UsesPlans(const CBattleEntity* PMember) -> bool
+{
+    return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;
+}
+
+// hpRules: HpRulesAreSupport of the member whose rule it is
+auto IsSupportGambit(const Gambit_t& gambit, const bool hpRules) -> bool
+{
+    const auto ruleTarget = static_cast<uint16_t>(gambit.target_selector);
+    bool       anyHp      = false;
+
     bool anyStatus   = false;
     bool outOfCombat = false;
     for (const auto& group : gambit.predicate_groups)
@@ -297,6 +350,7 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
             outOfCombat = outOfCombat || base == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT) ||
                           base == static_cast<uint16_t>(G_CONDITION::ALSO_OUT_OF_COMBAT);
             anyStatus       = anyStatus || support::IsStatusCondition(base) || outOfCombat;
+            anyHp           = anyHp || support::IsHpCondition(static_cast<uint16_t>(predicate.condition), predicate.condition_arg, ruleTarget);
         }
     }
 
@@ -316,11 +370,12 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
     const auto actions = static_cast<int>(gambit.actions.size());
     // (2026-11-30, Discord Cove) an "Out of combat" rule may also use job abilities there (Phantom Roll): gambits_support.h
     // (alliances, 2026-12-14) a spell rule on an add that says "Also out of combat": a sleeper standing back sleeps the adds too
-    return support::IsFallenRule(target, actions, magic) || support::IsSupportRule(target, anyStatus, actions, magic) ||
+    return support::IsFallenRule(target, actions, magic) || support::IsSupportRule(target, anyStatus || (hpRules && anyHp), actions, magic) ||
            support::IsOutOfCombatRule(target, outOfCombat, actions, magic, abilities) ||
            // (2026-12-14, soak S) only a row gated on a tactic (the Stock sleep rows: sleepadds): a player's older saved "Enemy add"
            // row with "Also out of combat" runs only in a fight, as before
-           (support::IsAddOutOfCombatRule(target, outOfCombat, actions, magic) && gambit.tactics_in != 0);
+           // (2026-12-17, audit 46) the Stock sleep rows carry no tactic any more: every such row with the tick, where alliances are on
+           (support::IsAddOutOfCombatRule(target, outOfCombat, actions, magic) && (gambit.tactics_in != 0 || squad::alliance::SwitchedOn()));
 }
 
 // XI: Forever Offline (job expansion): a party role set for one character by the squad (local var SQUAD_ROLE: 1 tank,
@@ -594,6 +649,20 @@ auto SleepKindOf(CSpell* PSpell) -> squad::alliance::SleepKind
     }
 
     return squad::alliance::SleepKind::Light;
+}
+
+// (2026-12-17) can this kind of sleep never land on this monster? Its immunity flag, or a resistance rank of 11 or more (skeletons and
+// such; less what an immunobreak took off), at which the spell always fails (scripts/combat/basic/magic_hit_rate.lua)
+auto SleepNeverLands(CBattleEntity* PFoe, const squad::alliance::SleepKind kind) -> bool
+{
+    constexpr int16 NeverRank = 11;
+    const bool      dark      = kind == squad::alliance::SleepKind::Dark;
+    if (PFoe->hasImmunity(dark ? xi::Immunity::DarkSleep : xi::Immunity::LightSleep))
+    {
+        return true;
+    }
+
+    return PFoe->getMod(dark ? xi::Mod::DARK_SLEEP_RES_RANK : xi::Mod::LIGHT_SLEEP_RES_RANK) - PFoe->getMod(xi::Mod::SLEEP_IMMUNOBREAK) >= NeverRank;
 }
 
 // (2026-12-14, soak S) a spell that really hits an area: Sleep, Bind, Blind (Manifestation), the Cures and -na (Accession) and
@@ -929,6 +998,7 @@ auto CGambitsContainer::AddGambit(const Gambit_t& gambit) -> std::string
 
     squad::alliance::DropEmptiedGroups(stored.predicate_groups, hadAny);
     stored.category   = RuleCategory(stored);
+    stored.damage_two_hour = stored.category == squad::alliance::Category::TwoHour && squad::alliance::IsDamageTwoHour(stored.actions.front().select_arg);
     stored.scope_wide = RuleScopeWide(stored);
     gambits.emplace_back(std::move(stored));
     m_wsRuleFlags = -1;
@@ -982,6 +1052,31 @@ struct GearSetScope
     auto operator=(const GearSetScope&) -> GearSetScope& = delete;
 };
 
+// does the rule have this condition, on any subject?
+auto hasCondition(const Gambit_t& gambit, const G_CONDITION condition) -> bool
+{
+    return std::ranges::any_of(gambit.predicate_groups, [condition](const PredicateGroup_t& group)
+                               {
+                                   return std::ranges::any_of(group.predicates, [condition](const Predicate_t& predicate)
+                                                              {
+                                                                  return squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(condition);
+                                                              });
+                               });
+}
+
+// the window of a rule's TIMER condition: one for each party member the rule looks at, one (0) for every monster together and
+// for an action that reaches the whole party at once
+auto timerKey(const Gambit_t& gambit, const CBattleEntity* PSubject) -> std::string
+{
+    uint32 member = 0;
+    if (PSubject != nullptr && PSubject->objtype != TYPE_MOB)
+    {
+        member = PSubject->id;
+    }
+
+    return fmt::format("{}:{}", gambit.identifier, member);
+}
+
 } // namespace
 
 void CGambitsContainer::RemoveGambit(const std::string& id)
@@ -1000,11 +1095,40 @@ void CGambitsContainer::RemoveGambit(const std::string& id)
                   });
 }
 
+// The rule acted: its TIMER condition ("every n seconds") counts from now, for this member or (nullptr, a monster) for all.
+// A spell has only begun here: it counts from the end of the cast (CastFinished), so one that is interrupted uses up nothing.
+void CGambitsContainer::StartTimer(const Gambit_t& gambit, const CBattleEntity* PSubject)
+{
+    if (!hasCondition(gambit, G_CONDITION::TIMER))
+    {
+        return;
+    }
+
+    if (POwner->PAI->IsCurrentState<CMagicState>())
+    {
+        m_timerOfCast = { static_cast<CMagicState*>(POwner->PAI->GetCurrentState())->GetSpell()->getID(), timerKey(gambit, PSubject) };
+        return;
+    }
+
+    m_timerConditionLastTrigger.insert_or_assign(timerKey(gambit, PSubject), timer::now());
+}
+
+void CGambitsContainer::CastFinished(const xi::Spell spell)
+{
+    if (m_timerOfCast && m_timerOfCast->first == spell)
+    {
+        m_timerConditionLastTrigger.insert_or_assign(m_timerOfCast->second, timer::now());
+    }
+
+    m_timerOfCast.reset();
+}
+
 void CGambitsContainer::RemoveAllGambits()
 {
     gambits.clear();
     m_wsRuleFlags = -1;
     m_timerConditionLastTrigger.clear();
+    m_timerOfCast.reset();
     m_AreaGuard.Clear();
     m_sataFollowUp    = false; // (XI: Forever Offline: a new set of rules starts without a pending weapon skill)
     m_sataHeldOpening = {};
@@ -1139,7 +1263,7 @@ auto CGambitsContainer::ReactionPassDue(const bool busy) -> bool
     bool hasReactionRule = false;
     for (const auto& gambit : gambits)
     {
-        if (!al::InPlay(gambit.tactics_in, gambit.tactics_not, ally.tactics) || al::Held(gambit.category, ally.gates, gambit.free_two_hour))
+        if (!al::InPlay(gambit.tactics_in, gambit.tactics_not, ally.tactics) || al::Held(gambit.category, ally.gates, gambit.free_two_hour, gambit.damage_two_hour))
         {
             continue;
         }
@@ -1316,6 +1440,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     namespace al         = squad::alliance;
     const AllyState ally = ReadAlly();
 
+    const bool restRules = wakeOnly && POwner->GetLocalVar("SQUAD_REST_RULES") != 0;
+    const bool hpRules   = HpRulesAreSupport(POwner); // (2026-12-17) its HP cures are support rules
+
     // Didn't WS/MS, go for other Gambits
     for (auto& gambit : gambits)
     {
@@ -1332,7 +1459,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             continue;
         }
 
-        if (al::Held(gambit.category, ally.gates, gambit.free_two_hour))
+        if (al::Held(gambit.category, gambit.target_selector == G_TARGET::ENEMY_ADD ? ally.addGates : ally.gates, gambit.free_two_hour, gambit.damage_two_hour))
         {
             gambit.Note(note::Reason::Held, tick);
             continue;
@@ -1343,7 +1470,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // not one of the tanks leaves the main tank's monster to it as well (HateLeftToTank).
         // (review E6) asked only with alliances switched on: off, no member has a place among the tanks, and the walk over the
         // party for nothing is spared
-        if (al::SwitchedOn() && gambit.category == al::Category::Hate && gambit.target_selector != G_TARGET::ENEMY_ADD &&
+        // (2026-12-17, the owner) not with plans: there a rule waits only for its own conditions, and the Stock rows say it themselves
+        // (MAIN_TANK_NOT_ON)
+        if (al::SwitchedOn() && !UsesPlans(POwner) && gambit.category == al::Category::Hate && gambit.target_selector != G_TARGET::ENEMY_ADD &&
             (ally.gates & al::Gate::Kiting) == 0 && HateLeftToTank(ally))
         {
             gambit.Note(note::Reason::OthersTurn, tick);
@@ -1353,7 +1482,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // (B3b) out of combat: the support rules only, in their written order. (F18) resting in a fight: the "Wake to act"
         // rules only, whatever kind they are
         // (2026-12-13) a Raise rule too: a resting mate gets up for a fallen member (it stays seated when the spell cannot start)
-        if (wakeOnly ? !(IsWakeGambit(gambit) || IsFallenGambit(gambit)) : (supportOnly && !IsSupportGambit(gambit)))
+        // (2026-12-17) with a plan's rest rows its cures, status cures and buffs too (SQUAD_REST_RULES: bots.lua xi.bots.restRules)
+        const bool seated = wakeOnly && !IsWakeGambit(gambit) && !IsFallenGambit(gambit) && !(restRules && IsSupportGambit(gambit, hpRules));
+        if (seated || (supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)))
         {
             gambit.Note(wakeOnly ? note::Reason::Resting : note::Reason::OnlyFight, tick);
             continue;
@@ -1373,7 +1504,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust, then the next gambit") on its way to its
         // spot in a fight a squad mate only cures and fixes (the support rules); nukes, enfeebles and abilities wait until it is there
-        if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))
+        if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules))
         {
             gambit.Note(note::Reason::OutOfPlace, tick);
             continue;
@@ -1420,12 +1551,15 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
                 return 0.0f;
             }();
-            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, std::max(stepIn, reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize)));
+            // (2026-12-17) and one that holds a chosen Range walks in for a cast on one member (CastWalkReach)
+            const float walk = ruleSpell.has_value() && !ruleSpell->selfOnly ? m_Host->CastWalkReach() : 0.0f;
+            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, std::max(stepIn, walk + reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize)));
         };
 
         G_TARGET targetType = gambit.target_selector;
 
-        CBattleEntity* target = nullptr;
+        CBattleEntity* target   = nullptr;
+        CBattleEntity* PMatched = nullptr; // (whom the conditions hold for: not the target of the two TRIGGER_ selectors)
 
         // Capture all potential targets
         std::vector<CBattleEntity*> potentialTargets;
@@ -1511,8 +1645,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 });
             // clang-format on
             std::stable_sort(potentialTargets.begin(), potentialTargets.end(),
-                             [](const CBattleEntity* a, const CBattleEntity* b)
+                             [&](const CBattleEntity* a, const CBattleEntity* b)
                              {
+                                 // (2026-12-17) "support pt2": the members of that party first, then its own, each by HP%
+                                 if (ServedFirst(gambit, ally, a) != ServedFirst(gambit, ally, b))
+                                 {
+                                     return ServedFirst(gambit, ally, a);
+                                 }
+
                                  return a->GetHPP() < b->GetHPP();
                              });
         }
@@ -1641,7 +1781,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             // XI: Forever Offline (alliances, 2026-12-13): from the tanks role (ALLY_TANK on the members: the lowest place
             // alive is the main tank, the others are off tanks in their order). With no tanks role: Main tank = the members
             // with the party role Tank, Off tank = nobody.
-            const uint32 mainPlace = MainTankPlace();
+            // (2026-12-17) on the monster the player holds himself with the role Tank, he is the Main tank, and they are all off tanks
+            const uint32 mainPlace  = MainTankPlace();
+            const uint32 activeTank = ActiveTank(POwner->GetBattleTarget());
             forMembers([&](CBattleEntity* PMember)
                        {
                            if (!isValidMember(target, PMember))
@@ -1654,11 +1796,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                            {
                                if (targetType == G_TARGET::OFF_TANK)
                                {
-                                   // (every other tank: also one before the main tank that is weakened after a Raise)
-                                   return mainPlace != 0 && place != 0 && place != mainPlace;
+                                   return al::IsOffTank(activeTank, PMember->id, mainPlace, place);
                                }
 
-                               return IsMainTank(PMember, mainPlace);
+                               return IsMainTank(PMember, mainPlace, activeTank);
                            }();
                            if (wanted)
                            {
@@ -1719,18 +1860,23 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 potentialTargets = PickAdds(reachYalms, sleepingOkay, abilityRule);
             }
 
-            // (alliances, 2026-12-14) a sleep row leaves a monster that the alliance cannot sleep with its kind of sleep for now
-            // (the mark: gambits_member.lua M.sleepResult, from finished casts that failed). (fix 5, review 3-A #3) Not the
-            // monster a "keep asleep <t>" names: the player asked for it by name.
-            if (!byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())
+            // (2026-12-17, the owner) a sleep row leaves only a monster its kind of sleep never lands on (SleepNeverLands); after a resist
+            // it tries again. Not the monster a "keep asleep <t>" names. The player is told once: bots.lua reads GAMBIT_NOSLEEP
+            // (the monster's targid x 2, and 1 for light). Alliances switched off: the release's way
+            if (al::SwitchedOn() && !byKeepAsleep && RuleTurn(gambit) == al::Turn::Sleep && !gambit.actions.empty())
             {
                 if (auto* PSleep = RuleSpellSample(gambit.actions.front()); PSleep != nullptr)
                 {
-                    const char*  var = al::NoSleepVar(SleepKindOf(PSleep));
-                    const uint32 now = nowSeconds();
-                    std::erase_if(potentialTargets, [&](const CBattleEntity* PFoe)
+                    const auto kind = SleepKindOf(PSleep);
+                    std::erase_if(potentialTargets, [kind, this](CBattleEntity* PFoe)
                                   {
-                                      return PFoe != nullptr && al::NoSleepNow(PFoe->GetLocalVar(var), now);
+                                      if (PFoe == nullptr || !SleepNeverLands(PFoe, kind))
+                                      {
+                                          return false;
+                                      }
+
+                                      POwner->SetLocalVar("GAMBIT_NOSLEEP", PFoe->targid * 2U + (kind == al::SleepKind::Dark ? 0U : 1U));
+                                      return true;
                                   });
                 }
             }
@@ -1813,6 +1959,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
             if (targetMatchAllPredicates)
             {
+                PMatched = potentialTarget;
                 if (gambit.target_selector == G_TARGET::TRIGGER_SELF_ACTION_TARGET)
                 {
                     target = POwner->GetBattleTarget(); // switch back to target before action for correct target selection in actions
@@ -2733,6 +2880,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
         }
 
+        // (2026-12-17) its spell does not reach from the Range the player chose: it steps in for it, and the rules after this one wait, as
+        // after a cast
+        if (!executedAnyAction && m_Host->WalkingToCast())
+        {
+            gambit.Note(note::Reason::Walking, tick);
+            co_return;
+        }
+
         // (alliances) an "in turn" rule acted: the other members leave this event to the owner for a moment
         if (executedAnyAction && gambit.in_turn)
         {
@@ -2766,7 +2921,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             const auto now = static_cast<int64_t>(nowSeconds());
             target->SetLocalVar(at::VarBy, POwner->id);
             target->SetLocalVar(at::VarUntil, static_cast<uint32>(now + at::ReserveSeconds));
-            m_AddTries[target->id] = at::RecordTry(m_AddTries[target->id], now);
+            if (!UsesPlans(POwner))
+            {
+                m_AddTries[target->id] = at::RecordTry(m_AddTries[target->id], now);
+            }
+
             // (alliances, 2026-12-14) a sleep row on an add: the mark sleep safety reads, and "cannot sleep the X" once
             if (ally.party != 0 || ally.sleep != 0)
             {
@@ -2819,6 +2978,17 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         if (executedAnyAction && gambit.retry_delay != 0)
         {
             gambit.last_used = tick;
+        }
+
+        if (executedAnyAction)
+        {
+            const CBattleEntity* PTimed = PMatched;
+            if (ruleSpell.has_value() && ruleSpell->radius > 0.0f)
+            {
+                PTimed = nullptr; // (an area action: the whole party had it)
+            }
+
+            StartTimer(gambit, PTimed);
         }
         // (2026-11-30) a rule of Blood Pacts only leaves the mate's turn free: its avatar acts (squad_pact_rule.h)
         passActed = passActed || (executedAnyAction && !pactOnly);
@@ -3024,13 +3194,15 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                     continue;
                 }
 
-                const auto key      = fmt::format("{}:{}:{}", gambit.identifier, predicateGroupIndex, predicateIndex);
                 const auto interval = std::chrono::seconds(predicate.condition_arg);
                 const auto now      = timer::now();
 
-                // first evaluation is true, then gated by interval. (alliances, review E1) Asked by another member (dryRun): the
-                // window is read, not used up (squad_alliance.h TimerWindow)
-                predicateResults.push_back(squad::alliance::TimerWindow(m_timerConditionLastTrigger, key, now, interval, dryRun));
+                // true at first, then once the interval has passed since the rule last acted (StartTimer): looking at the rule only
+                // reads the window. A rule with a chance (RANDOM) rolls once per interval: there the look itself starts it, unless
+                // another member asks (dryRun, review E1).
+                const bool readOnly = dryRun || !hasCondition(gambit, G_CONDITION::RANDOM);
+                predicateResults.push_back(squad::alliance::TimerWindow(m_timerConditionLastTrigger, timerKey(gambit, nullptr), now, interval, true) &&
+                                           squad::alliance::TimerWindow(m_timerConditionLastTrigger, timerKey(gambit, triggerTarget), now, interval, readOnly));
                 continue;
             }
             case G_CONDITION::JA_ON_COOLDOWN:
@@ -3415,7 +3587,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::SC_PARTNER_READY:
             {
                 // (Gambits-only plan, phase 2b) another party member is ready to close what this member opens now
-                predicateResults.push_back(PotentialCloserReady(POwner->GetBattleTarget()));
+                predicateResults.push_back(PotentialCloserReady(POwner->GetBattleTarget(), ruleWeaponSkill(gambit)));
                 continue;
             }
             case G_CONDITION::NOT_IN_MELEE_REACH:
@@ -3442,23 +3614,11 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // XI: Forever Offline (2026-12-09, Discord Jaymz "squad ws to fast", the owner: continue formed chains) an opening
                 // (tier 0) or a formed level 1-2 skillchain that a weapon skill can still continue, once it is 3 s old (the
                 // server's own rule, battleutils.cpp: earlier, a weapon skill only opens anew). Light / Darkness (tier 3+) end it.
-                // A formed chain counts only when one of the owner's weapon skills continues it: a weapon skill that does not would
-                // replace it with a new opening and take the Magic Burst window away from the mages.
-                auto* PSCEffect = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
-                bool  open      = PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() <= 2;
-                if (open && PSCEffect->GetTier() > 0)
-                {
-                    const std::list<xi::SkillchainType> resonance = resonanceOf(PSCEffect);
-                    open = std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
-                                               {
-                                                   const std::list<xi::SkillchainType> properties = { static_cast<xi::SkillchainType>(skill.primary),
-                                                                                                      static_cast<xi::SkillchainType>(skill.secondary),
-                                                                                                      static_cast<xi::SkillchainType>(skill.tertiary) };
-                                                   return skill.skill_type == G_REACTION::WS &&
-                                                          battleutils::FormSkillchain(resonance, properties) != xi::SkillchainType::None;
-                                               });
-                }
-
+                // Either counts only when one of the owner's weapon skills (the one the rule names, if it names one) closes it: any
+                // other would replace it with a new opening, and the Magic Burst window of a formed one would be lost to the mages.
+                auto*      PSCEffect = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
+                const bool open      = PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() <= 2 &&
+                                       ClosesWith(resonanceOf(PSCEffect), triggerTarget, ruleWeaponSkill(gambit));
                 predicateResults.push_back(open);
                 continue;
             }
@@ -3698,6 +3858,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::HATE_LT:
             case G_CONDITION::HATE_GTE:
             case G_CONDITION::HATE_LT_TANK:
+            case G_CONDITION::MAIN_TANK_NOT_ON:
             case G_CONDITION::ENEMY_NAMED:
             case G_CONDITION::NOT_ENEMY_NAMED:
             case G_CONDITION::ENEMY_MOVE:
@@ -3716,7 +3877,16 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                     continue;
                 }
 
-                if (predicate.condition == G_CONDITION::HATE_LT || predicate.condition == G_CONDITION::HATE_GTE)
+                if (predicate.condition == G_CONDITION::MAIN_TANK_NOT_ON)
+                {
+                    const auto tanks = ActingMainTanks(PEnemy);
+                    const bool mine  = std::ranges::find(tanks, static_cast<const CBattleEntity*>(POwner)) != tanks.end();
+                    predicateResults.push_back(mine || std::ranges::none_of(tanks, [PEnemy](const CBattleEntity* PTank)
+                                                                            {
+                                                                                return PTank->GetBattleTarget() == PEnemy;
+                                                                            }));
+                }
+                else if (predicate.condition == G_CONDITION::HATE_LT || predicate.condition == G_CONDITION::HATE_GTE)
                 {
                     int64 mine    = 0;
                     int64 highest = 0;
@@ -3745,7 +3915,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 else if (predicate.condition == G_CONDITION::HATE_LT_TANK)
                 {
                     // XI: Forever Offline (alliances, 2026-12-14) against the tank's enmity on that monster (HateBelowTank)
-                    const auto tanks = ActingMainTanks();
+                    const auto tanks = ActingMainTanks(PEnemy);
                     int64      mine  = 0;
                     int64      high  = 0;
                     int64      tank  = 0;
@@ -4555,6 +4725,28 @@ auto CGambitsContainer::OpeningWeaponSkill(const CBattleEntity* target) const ->
     return std::nullopt;
 }
 
+// Does one of this member's weapon skills form a skillchain with these properties? `only` = that weapon skill alone (a rule that
+// names it); 0 = any that the closing choice may take (TryRuleWeaponSkill), so not an area one that is never chosen by itself.
+auto CGambitsContainer::ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, const uint32 only) const -> bool
+{
+    const bool byRules = WeaponSkillsByRules(); // (a rule uses weapon skills only, no monster-style skill of a Trust)
+    return std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
+                               {
+                                   if (byRules && skill.skill_type != G_REACTION::WS)
+                                   {
+                                       return false;
+                                   }
+
+                                   const bool allowed = skill.skill_id == only || (only == 0 && AreaWeaponSkillOk(skill, target));
+                                   if (!allowed)
+                                   {
+                                       return false;
+                                   }
+
+                                   return battleutils::FormSkillchain(resonance, propertiesOf(skill)) != xi::SkillchainType::None;
+                               });
+}
+
 // XI: Forever Offline (beta polish): the range test CTrustEntity::OnWeaponSkillFinished applies after the TP is spent, used
 // before the weapon skill starts so an out-of-range attempt keeps the TP instead of wasting it.
 auto CGambitsContainer::InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool
@@ -4588,14 +4780,32 @@ auto CGambitsContainer::ReachesWithWeaponSkill(const CBattleEntity* target) cons
 // XI: Forever Offline (Gambits weapon skill settings): is another party member ready to follow an opening weapon skill?
 // Alive, in the same zone, within 20 yalms of the enemy, with at least 1000 TP, and - for a Trust or squad mate - with
 // a weapon skill that reaches the enemy and a TP setting that closes (not an opener: OPENER / OPEN_AT_TP; AT_TP only once its own threshold is
-// reached). Players (and bots) count when they have the TP: they choose their own weapon skills.
-auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const -> bool
+// reached). Its weapon skill must also form a skillchain with the one this member opens with: `opener`, or 0 = the opening
+// pick. Players (and bots) count when they have the TP: they choose their own weapon skills.
+auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target, const uint32 opener) const -> bool
 {
     auto* PMaster = Master();
     if (PMaster == nullptr || target == nullptr)
     {
         return false;
     }
+
+    Maybe<TrustSkill_t> opening = std::nullopt;
+    if (opener == 0)
+    {
+        opening = OpeningWeaponSkill(target);
+    }
+    else if (const auto it = std::ranges::find(tp_skills, opener, &TrustSkill_t::skill_id); it != tp_skills.end())
+    {
+        opening = *it;
+    }
+
+    if (!opening)
+    {
+        return false; // (this member has nothing to open with)
+    }
+
+    const std::list<xi::SkillchainType> resonance = propertiesOf(*opening);
 
     bool ready = false;
     // XI: Forever Offline (alliances, 2026-12-13): any member of the alliance can close (design 6.1), not only the own party
@@ -4625,7 +4835,11 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             {
                 // (2026-12-08, the owner) and only with a row that closes ("a skillchain is open"): a member that uses its
                 // weapon skill by itself is not a partner
-                ready = other.HasClosingWeaponSkillRule() && other.ReachesWithWeaponSkill(target);
+                ready = other.HasClosingWeaponSkillRule() && other.ReachesWithWeaponSkill(target) &&
+                        std::ranges::any_of(other.gambits, [&](const Gambit_t& gambit)
+                        {
+                            return ruleAsksToClose(gambit) && other.ClosesWith(resonance, target, ruleWeaponSkill(gambit));
+                        });
                 return;
             }
 
@@ -4639,7 +4853,7 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
                 return;
             }
 
-            if (!other.ReachesWithWeaponSkill(target))
+            if (!other.ReachesWithWeaponSkill(target) || !other.ClosesWith(resonance, target, 0))
             {
                 return;
             }
@@ -4671,7 +4885,7 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
     const bool  window    = PSCEffect != nullptr && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() == 0;
     const auto  canOpen   = [&]()
     {
-        return PSCEffect == nullptr && tp >= threshold && PotentialCloserReady(target);
+        return PSCEffect == nullptr && tp >= threshold && PotentialCloserReady(target, 0);
     };
 
     bool fire          = false;
@@ -4800,19 +5014,9 @@ auto CGambitsContainer::WsRuleFlags() const -> int8
             }
         }
 
-        // (a row that closes: its first action is a weapon skill and it asks for an open skillchain, on any subject)
-        if (!gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::WS)
+        if (ruleAsksToClose(gambit))
         {
-            for (const auto& group : gambit.predicate_groups)
-            {
-                for (const auto& predicate : group.predicates)
-                {
-                    if (squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::SC_AVAILABLE))
-                    {
-                        flags |= 2;
-                    }
-                }
-            }
+            flags |= 2;
         }
     }
 
@@ -5038,6 +5242,15 @@ auto CGambitsContainer::RuleWeaponSkillNow(const bool fire) -> bool
             {
                 gambit.last_used = now;
                 const auto* PTarget = POwner->GetBattleTarget();
+                if (gambit.target_selector == G_TARGET::TARGET)
+                {
+                    StartTimer(gambit, PTarget);
+                }
+                else
+                {
+                    StartTimer(gambit, POwner);
+                }
+
                 gambit.NoteUsed(now, PTarget != nullptr ? PTarget->getName() : "");
             }
 
@@ -5353,7 +5566,8 @@ auto CGambitsContainer::PartyHasTank() -> bool
             const auto role    = squadRole(PMember); // XI: Forever Offline (job expansion): an explicit squad party role decides
 
             // (2026-12-01) a role set for the member decides (Tank among them); by job: PLD, RUN and, as before, NIN
-            const bool byJob = role == 0 || role == squad::partyrole::MultiBase;
+            // (2026-12-17) with plans the Tank role alone, as the target Tank: a Ninja counts once it is ticked
+            const bool byJob = (role == 0 || role == squad::partyrole::MultiBase) && !UsesPlans(POwner);
             if (InRole(PMember, squad::partyrole::Tank) || (byJob && jobType == xi::Job::NIN))
             {
                 hasTank = true;
@@ -5476,7 +5690,7 @@ auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> b
     camp.z            = decode(POwner->GetLocalVar("SQUAD_CAMP_Z"));
     // (2026-12-12, Discord blitz) a character the engine runs: the player's Fight radius (bots.lua, every think). A Trust: 20.
     const uint32 own   = POwner->GetLocalVar("SQUAD_CAMP_FIGHT");
-    const float  reach = (own >= 5 && own <= 20) ? static_cast<float>(own) : 20.0f;
+    const float  reach = (own >= 5 && own <= 60) ? static_cast<float>(own) : 20.0f; // (2026-12-17: 60, the Engage distance of a plan)
     return distance(camp, PEntity->loc.p, true) <= reach + PEntity->modelHitboxSize;
 }
 
@@ -5492,6 +5706,18 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
 
     // the party's combat target: yours while you fight; else the one most squad mates fight (a camp you stand back from)
     CBattleEntity* PMain = PMaster->PAI->IsEngaged() ? PMaster->GetBattleTarget() : nullptr;
+    // (2026-12-18, Discord Jaymz "add gambits run on any non-player target") your target is the fight only when it is one of
+    // the party's foes: engaging the wrong monster during a pull made the real pull an "add", and the add rules ran on it.
+    // A monster nobody of the party fights yet is not the fight: the squad's vote below decides, as when you stand back.
+    if (PMain != nullptr)
+    {
+        const auto partyFoes = Foes(PMaster->loc.p, 50.0f);
+        if (std::ranges::find(partyFoes, PMain) == partyFoes.end())
+        {
+            PMain = nullptr;
+        }
+    }
+
     if (PMain == nullptr)
     {
         HashMap<CBattleEntity*, int> votes;
@@ -5557,7 +5783,10 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
         auto& tries = m_AddTries[PFoe->id];
         at::Candidate c;
         c.asleep        = asleep(PFoe);
-        c.isMainTarget  = PFoe == PMain;
+        // (2026-12-18, Discord Jaymz) the monster the camp's puller brought (SQUAD_CAMP_FOCUS, as bots.lua campTarget reads it)
+        // is the fight too, never an add
+        const uint32 campFocus = PMaster->GetLocalVar("SQUAD_CAMP_FOCUS");
+        c.isMainTarget         = PFoe == PMain || (campFocus != 0 && PFoe->objtype == TYPE_MOB && PFoe->targid == campFocus);
         c.inReach       = distance(POwner->loc.p, PFoe->loc.p) <= reach + PFoe->modelHitboxSize;
         c.reservedOther = at::ReservedByOther(PFoe->GetLocalVar(at::VarBy), PFoe->GetLocalVar(at::VarUntil), POwner->id, now);
         c.backedOff     = at::BackedOff(tries, now);
@@ -6159,6 +6388,13 @@ auto CGambitsContainer::InTown() const -> bool
 // XI: Forever Offline (alliances, 2026-12-13, squad_alliance.h; custom/proposals alliances-design.md section 6)
 // ---------------------------------------------------------------------------------------------------------------------------
 
+auto CGambitsContainer::HoldGates() const -> uint32
+{
+    namespace al        = squad::alliance;
+    const auto* PTarget = POwner->GetBattleTarget();
+    return al::LiftedGates(POwner->GetLocalVar(al::VarGates), POwner->GetLocalVar(al::VarLift), PTarget != nullptr ? PTarget->id : 0);
+}
+
 auto CGambitsContainer::ReadAlly() const -> AllyState
 {
     namespace al = squad::alliance;
@@ -6170,7 +6406,8 @@ auto CGambitsContainer::ReadAlly() const -> AllyState
     }
 
     ally.party   = POwner->GetLocalVar(al::VarParty);
-    ally.gates   = POwner->GetLocalVar(al::VarGates);
+    ally.gates   = HoldGates();
+    ally.addGates = POwner->GetLocalVar(al::VarGates);
     ally.tank    = POwner->GetLocalVar(al::VarTank);
     ally.support = POwner->GetLocalVar(al::VarSupport);
     ally.burst   = POwner->GetLocalVar(al::VarBurst);
@@ -6357,6 +6594,18 @@ auto CGambitsContainer::ScopeMembers(const Gambit_t& gambit, const AllyState& al
     return out;
 }
 
+// "support ptN" and a rule left at its own party: is this member of the party it supports (ScopeMembers puts both parties in)?
+auto CGambitsContainer::ServedFirst(const Gambit_t& gambit, const AllyState& ally, const CBattleEntity* PMember) const -> bool
+{
+    if (ally.support < 1 || ally.support > 3 || !gambit.scope_wide || squad::alliance::ScopeOf(gambit.scope) != squad::alliance::Scope::Own)
+    {
+        return false;
+    }
+
+    const auto* PHolder = PMember->PMaster != nullptr ? PMember->PMaster : PMember; // (a trust stands in its player's party)
+    return PHolder->PParty != nullptr && PartyNumber(PHolder->PParty) == ally.support;
+}
+
 // The monsters fighting the owner's side near a point. Outside an alliance: those fighting its player's party, as before
 // (CTrustController::PartyFoes). In an alliance: those fighting any of its parties, each seen by one of its own members.
 auto CGambitsContainer::Foes(const position_t& anchor, const float radius) const -> std::vector<CBattleEntity*>
@@ -6394,7 +6643,7 @@ auto CGambitsContainer::Foes(const position_t& anchor, const float radius) const
 void CGambitsContainer::ApplyHolds()
 {
     namespace al    = squad::alliance;
-    const bool hold = al::SwitchedOn() && (POwner->GetLocalVar(al::VarGates) & (al::Gate::HoldMelee | al::Gate::Kiting)) != 0;
+    const bool hold = al::SwitchedOn() && (HoldGates() & (al::Gate::HoldMelee | al::Gate::Kiting)) != 0;
     if (!hold && !m_holdPaused)
     {
         return;
@@ -6769,21 +7018,66 @@ auto CGambitsContainer::MainTankPlace() const -> uint32
 }
 
 // Whom the target MAIN_TANK means: with a tanks role (ALLY_TANK), the member at the main tank's place (MainTankPlace: the lowest
-// place that stands); with none, the members with the party role Tank. The condition HATE_LT_TANK asks the same.
-auto CGambitsContainer::IsMainTank(const CBattleEntity* PMember, const uint32 mainPlace) const -> bool
+// place that stands); with none, the members with the party role Tank. The condition HATE_LT_TANK asks the same. activeTank: ActiveTank
+auto CGambitsContainer::IsMainTank(const CBattleEntity* PMember, const uint32 mainPlace, const uint32 activeTank) const -> bool
 {
-    return squad::alliance::MeansMainTank(mainPlace, PMember->GetLocalVar(squad::alliance::VarTank), InRole(PMember, squad::partyrole::Tank));
+    return squad::alliance::IsTheMainTank(activeTank, PMember->id, mainPlace, PMember->GetLocalVar(squad::alliance::VarTank),
+                                          InRole(PMember, squad::partyrole::Tank));
+}
+
+// (2026-12-17, the owner: the player may tank himself) the active tank of this enemy as alliance_stand.lua told it on a player of the
+// alliance (S.publish: the one place that decides it); 0 = it told nothing, or that one is down or away, and the order counts.
+// Only for a member of a player who uses plans
+auto CGambitsContainer::ActiveTank(const CBattleEntity* PEnemy) const -> uint32
+{
+    namespace al = squad::alliance;
+    if (!UsesPlans(POwner))
+    {
+        return 0;
+    }
+
+    uint32 enemy = 0;
+    if (PEnemy != nullptr)
+    {
+        enemy = PEnemy->id;
+    }
+
+    uint32 active = 0;
+    ForOwnAlliance([&](CBattleEntity* PMember)
+                   {
+                       if (PMember != nullptr && active == 0)
+                       {
+                           active = al::ActiveTankOf(enemy, PMember->GetLocalVar(al::VarActiveMob), PMember->GetLocalVar(al::VarActiveTank));
+                       }
+                   });
+    if (active == 0)
+    {
+        return 0;
+    }
+
+    bool stands = false;
+    ForOwnAlliance([&](CBattleEntity* PMember)
+                   {
+                       stands = stands || (PMember != nullptr && PMember->id == active && PMember->isAlive() && PMember->loc.zone == POwner->loc.zone);
+                   });
+    if (!stands)
+    {
+        return 0;
+    }
+
+    return active;
 }
 
 // HATE_LT_TANK: the members the target MAIN_TANK would mean now, alive and in this zone, looked for in the whole alliance (a rule's
 // scope does not limit it: the tank may stand in another party; in a plain party that is the party)
-auto CGambitsContainer::ActingMainTanks() const -> std::vector<const CBattleEntity*>
+auto CGambitsContainer::ActingMainTanks(const CBattleEntity* PEnemy) const -> std::vector<const CBattleEntity*>
 {
-    const uint32                      mainPlace = MainTankPlace();
+    const uint32                      mainPlace  = MainTankPlace();
+    const uint32                      activeTank = ActiveTank(PEnemy);
     std::vector<const CBattleEntity*> out;
     ForOwnAlliance([&](CBattleEntity* PMember)
                    {
-                       if (PMember == nullptr || !PMember->isAlive() || PMember->loc.zone != POwner->loc.zone || !IsMainTank(PMember, mainPlace) ||
+                       if (PMember == nullptr || !PMember->isAlive() || PMember->loc.zone != POwner->loc.zone || !IsMainTank(PMember, mainPlace, activeTank) ||
                            std::ranges::find(out, PMember) != out.end())
                        {
                            return;
@@ -6965,7 +7259,7 @@ auto CGambitsContainer::TurnReady(const squad::alliance::Turn turn, const CBattl
                                    {
                                        return gambit.in_turn && !gambit.actions.empty() && RuleTurn(gambit) == turn &&
                                               al::InPlay(gambit.tactics_in, gambit.tactics_not, ally.tactics) &&
-                                              !al::Held(gambit.category, ally.gates, gambit.free_two_hour) && RowCanTake(gambit, PEvent, ally);
+                                              !al::Held(gambit.category, ally.gates, gambit.free_two_hour, gambit.damage_two_hour) && RowCanTake(gambit, PEvent, ally);
                                    });
     }
 
@@ -6988,7 +7282,7 @@ auto CGambitsContainer::TurnReady(const squad::alliance::Turn turn, const CBattl
     for (const auto& gambit : gambits)
     {
         if (!gambit.in_turn || gambit.actions.empty() || RuleTurn(gambit) != turn || !al::InPlay(gambit.tactics_in, gambit.tactics_not, ally.tactics) ||
-            al::Held(gambit.category, ally.gates, gambit.free_two_hour) || now < gambit.last_used + std::chrono::seconds(gambit.retry_delay))
+            al::Held(gambit.category, ally.gates, gambit.free_two_hour, gambit.damage_two_hour) || now < gambit.last_used + std::chrono::seconds(gambit.retry_delay))
         {
             continue;
         }

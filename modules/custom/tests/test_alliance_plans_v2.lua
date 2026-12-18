@@ -199,8 +199,133 @@ check(player.vars.SQUAD_PULL_RANGE == 80 and player.vars.SQUAD_CAMP_READY_HP == 
 run(player, 'load copy2')
 check(player.vars.SQUAD_PULL_RANGE == 120 and campNow.want == 'Goblin_Smithy,Orcish_Grunt', 'and back')
 xi.squad.campInfo = nil
-check(plans.cleanCamp({ range = 1 / 0, want = 'a|b', fight = 10 }).range == nil and plans.cleanCamp({ want = 'a|b', fight = 10 }).want == nil and
-    plans.cleanCamp({ fight = 10 }).fight == 10, 'the camp is read as data: no infinite number, no "|"')
+check(plans.cleanCamp({ range = 1 / 0, want = 'a|b', wait = 1 }).range == nil and plans.cleanCamp({ want = 'a|b', range = 30 }).want == nil and
+    plans.cleanCamp({ range = 30 }).range == 30 and plans.cleanCamp({ fight = 10 }) == nil, 'the camp is read as data: no infinite number, no "|"')
+
+-- ================================================================ (2026-12-17) Join fights and Defend the party of before are one row
+do
+    local function converted(rows, camp)
+        local plan = plans.clean({ rowOrder = 1, defaultCalls = rows, camp = camp }, true)
+        return table.concat(plan.defaultCalls, ';', 2, 3) .. (#plan.defaultCalls > 12 and ';' .. table.concat(plan.defaultCalls, ';', 13) or ''), plan
+    end
+
+    local E, D = { 'join engage', 'join first', 'join order' }, { 'defend on', 'defend off' }
+    check(converted({ 'follow', E[1], D[1] }) == 'join defend;engagedist 20', 'when I engage + defend on: with me, or if attacked')
+    check(converted({ 'follow', E[1], D[2] }) == 'join me;engagedist 20', 'when I engage + defend off: with me only')
+    local text, plan = converted({ 'follow', E[2], D[1] })
+    check(text == 'join defend;engagedist 20' and plan.joinWas.first and not plan.joinWas.back, 'after my first hit + defend on: with me, or if attacked, and Check points to Wait')
+    text, plan = converted({ 'follow', E[2], D[2] })
+    check(text == 'join me;engagedist 20' and plan.joinWas.first, 'after my first hit + defend off: with me only')
+    text, plan = converted({ 'follow', E[3], D[1] })
+    check(text == 'join order;engagedist 20' and plan.joinWas.back, 'on my order + defend on: on my order, and Check says they no longer fight back')
+    text, plan = converted({ 'follow', E[3], D[2] })
+    check(text == 'join order;engagedist 20' and not plan.joinWas.back and not plan.joinWas.first, 'on my order + defend off: the same, nothing to say')
+    check(converted({ 'follow', E[1], D[1], 'pt2 defend off', 'mages join order' }) == 'join defend;engagedist 20;mages join order;pt2 join me', 'rows of a party and a role')
+    check(converted({ 'follow', E[1], D[2], 'pt2 join first', 'pt2 defend on' }) == 'join me;engagedist 20;pt2 join defend', 'two rows of one party: one row')
+    check(converted({ 'follow', E[3], D[1], 'pt2 defend off' }) == 'join order;engagedist 20', 'Defend of a party that waits for my order said nothing: gone')
+    check(converted({ 'follow', 'join me', 'engagedist 35', 'pt2 join order' }) == 'join me;engagedist 35;pt2 join order', 'a plan of now is read as it is')
+    check(converted({ 'follow', E[1], D[1] }, { fight = 10 }) == 'join defend;engagedist 10', 'a Fight radius I had changed is the Engage distance')
+    check(converted({ 'follow', E[1], D[1] }, { fight = 20 }) == 'join defend;engagedist 20', '... 20 is the default')
+    local tactic = plans.clean({ rowOrder = 1, tactics = { t = { about = '', on = { 'pt1 join first', 'pt2 defend off', 'hold' } } } }, true).tactics.t.on
+    check(table.concat(tactic, ';') == 'pt2 join me;pt1 join defend;hold', 'a tactic too: ' .. table.concat(tactic, ';'))
+    -- (review) a tactic's old row takes what it does not say from the Defaults
+    local function tacticOf(defaults, on)
+        local read = plans.clean({ rowOrder = 1, defaultCalls = defaults, tactics = { t = { about = '', on = on } } }, true)
+        return table.concat(read.tactics.t.on, ';'), read.joinWas or {}
+    end
+
+    local on, was = tacticOf({ 'follow', E[3], D[1] }, { D[1], 'hold' })
+    check(on == 'hold' and was.lone, 'on my order, a tactic "defend on": the row goes, they wait for my order, and Check says so: ' .. on)
+    on, was = tacticOf({ 'follow', E[3], D[1] }, { D[2] })
+    check(on == '' and was.lone, '... "defend off" too: ' .. on)
+    on = tacticOf({ 'follow', E[3], D[1] }, { E[1] })
+    check(on == 'join defend', '... a tactic that lets them join: with me, or if attacked: ' .. on)
+    on = tacticOf({ 'follow', E[3], D[1], 'pt2 join engage' }, { 'pt2 defend off' })
+    check(on == 'pt2 join me', '... for a party of its own value: ' .. on)
+    on, was = tacticOf({ 'follow', E[1], D[2] }, { E[1] })
+    check(on == 'join me' and not was.lone, 'with me only, a tactic "join engage": still with me only: ' .. on)
+    check(tacticOf({ 'follow', E[1], D[2] }, { 'pt2 assist on' }) == 'pt2 join me', '... "pt2 assist on" too')
+    check(tacticOf({ 'follow', E[1], D[1], 'pt2 join order' }, { D[2] }) == 'pt2 join order;join me', 'a tactic\'s row for everyone does not reach the party on my order')
+    check(tacticOf({ 'follow', 'join me' }, { E[1] }) == 'join me', 'the Defaults in the words of now')
+    -- (review) rows that name the same member
+    check(converted({ 'follow', E[1], D[1], 'pt2 join engage', 'tanks defend off' }) == 'join defend;engagedist 20;tanks join me;pt2 join defend', 'a tank of party 2 still does not defend')
+    check(converted({ 'follow', E[1], D[1], 'mira join engage', 'pt1 defend off' }) == 'join defend;engagedist 20;pt1 join me;mira join defend', 'nor Mira of party 1')
+    text, plan = converted({ 'follow', E[3], D[1], 'mira join engage', 'pt1 defend off' })
+    check(plan.joinWas.cross, 'where rows cannot tell it, Check says to look: ' .. text)
+    check(plans.clean(plan, true).joinWas.cross, '... also after it was saved')
+    local again = plans.clean(select(2, converted({ 'follow', E[3], D[1] })), true)
+    check(again.joinWas ~= nil and again.joinWas.back and again.defaultCalls[2] == 'join order', 'read again: the same, the Check line stays until a Join fights row is changed')
+end
+
+-- ================================================================ (2026-12-17) where they stand in a fight: old rows, tactics and Positions
+do
+    local function read(raw)
+        raw.rowOrder = 1
+        local plan = plans.clean(raw, true)
+        return table.concat(plan.defaultCalls, ';', 13), table.concat(plan.defaultCalls, ';', 4, 7), plan
+    end
+
+    local own, base, plan = read({ defaultCalls = { 'follow', 'join defend', 'pt2 side', 'mages spread 6', 'pt3 stack', 'mages stand back 15', 'koten position front' } })
+    check(base == 'tankpos front;meleepos behind;rangedpos any;spacing 3' and plan.joinWas.placed, 'an old plan gets the four rows, and Check says so: ' .. base)
+    check(own == 'pt2 meleepos side;pt2 rangedpos side;mages spacing 6;pt3 spacing 0;koten meleepos front;koten rangedpos front', 'its rows in the rows of now: ' .. own)
+    check(plan.joinWas.gather and plan.joinWas.away, 'Stack up and Stand back of the Defaults: Check says what became of them')
+    own, base = read({ defaultCalls = { 'follow', 'side', 'spread 8' } })
+    check(base == 'tankpos front;meleepos side;rangedpos side;spacing 8' and own == '', 'rows for everyone are the base rows: ' .. base)
+    local before = plans.converted
+    local again = plans.clean(plan, true)
+    check(plans.converted == before and table.concat(again.defaultCalls, ';') == table.concat(plan.defaultCalls, ';'), 'once: read again the same')
+    local _, _, tactics = read({ defaultCalls = { 'follow' }, tactics = { t = { on = { 'side', 'spread', 'stack', 'stand back 20', 'mira position normal', 'mira front' } } } })
+    check(table.concat(tactics.tactics.t.on, ';') == 'position side;spacing 6;stack;stand back 20;mira position any;mira position front', 'a tactic: ' .. table.concat(tactics.tactics.t.on, ';'))
+    -- a member's own Position
+    xi.bots = xi.bots or {}
+    xi.bots.CASTER = { rows = { [3] = { 15, 8 }, [4] = { 15, 8 } } }
+    local function slot(name, job, pos, range, attack) return { name = name, job = job, s = { [job] = { pos = pos, range = range, attack = attack } } } end
+    own, _, plan = read({ defaultCalls = { 'follow' }, lineup = { { 'koten', 'mira', 'sten', 'wabu', 'paku' } },
+        slots = { { slot('koten', 'WAR', 1), slot('mira', 'WHM', 6), slot('sten', 'SAM', 1), slot('wabu', 'WHM', 1, 1), slot('paku', 'THF', 2) } } })
+    check(own == 'koten sten wabu meleepos behind;mira rangedpos side;paku meleepos ta', 'Positions of members: one row for the same choice, the kind by their Range: ' .. own)
+    check(plan.joinWas.persons and plan.slots[1][1].s.WAR == nil or plan.slots[1][1].s.WAR.pos == nil, 'and they are gone from the members')
+    check(table.concat(plans.clean(plan, true).defaultCalls, ';', 13) == own, 'once')
+    local names, seats = {}, {}
+    for n = 1, 17 do
+        names[n] = string.format('m%s', string.rep(string.char(96 + n), 8))
+    end
+
+    local lineup = { { unpack(names, 1, 5) }, { unpack(names, 6, 11) }, { unpack(names, 12, 17) } }
+    for party = 1, 3 do
+        seats[party] = {}
+        for place, name in ipairs(lineup[party]) do seats[party][place] = slot(name, 'WAR', 1) end
+    end
+
+    own, _, plan = read({ defaultCalls = { 'follow' }, lineup = lineup, slots = seats })
+    local fits = #plan.defaultCalls == 15
+    for n = 13, #plan.defaultCalls do fits = fits and #plan.defaultCalls[n] <= plans.CALL_TEXT end
+    check(fits, 'seventeen names: three rows, each as long as a row may be: ' .. own)
+    -- Attack in tactics
+    _, _, plan = read({ defaultCalls = { 'follow' }, lineup = { { 'sten' } }, slots = { { slot('sten', 'RNG') } },
+        tactics = { t = { on = { 'cor autoattack on', 'sten autoattack off', 'pt2 autoattack off', 'pt3 autoattack on' } } } })
+    check(table.concat(plan.tactics.t.on, ';') == 'cor autoattack ranged;sten autoattack ranged;pt2 autoattack off;pt3 autoattack melee' and plan.joinWas.shots,
+        'Attack of a tactic: ' .. table.concat(plan.tactics.t.on, ';'))
+    local share = plans.parse(assert(plans.encode(plans.clean({ rowOrder = 1, attackWords = 1, defaultCalls = { 'follow', 'join defend', 'tankpos a', 'spacing 5' }, tactics = { t = { on = { 'autoattack off' } } } }, true))))
+    local shared = plans.clean(share)
+    check(shared.defaultCalls[4] == 'tankpos a' and shared.defaultCalls[7] == 'spacing 5' and (shared.joinWas == nil or not shared.joinWas.shots), 'a share code of now carries them, nothing is converted twice')
+end
+
+-- ================================================================ (2026-12-17) Weakness and Wait for Raise are rows everyone sees
+do
+    local rows = { 'follow', 'join defend', 'engagedist 20', 'getup safe', 'rest 100', 'restfight off', 'pt2 hold' }
+    local solo = plans.clean({ rowOrder = 1, defaultCalls = rows, lineup = { { 'mira' }, {}, {} } }, true)
+    check(table.concat(solo.defaultCalls, ';') == 'follow;join defend;engagedist 20;tankpos front;meleepos behind;rangedpos any;spacing 3;raisewait 3;getup safe;weakness act;rest 100;restfight off;pt2 hold' and solo.joinWas.weak == 'act',
+        'a saved plan of one party: its members acted while weakened, the row says so: ' .. table.concat(solo.defaultCalls, ';'))
+    local big = plans.clean({ rowOrder = 1, defaultCalls = rows, lineup = { { 'mira' }, { 'koten' }, {} } }, true)
+    check(big.defaultCalls[10] == 'weakness rest' and big.defaultCalls[8] == 'raisewait 3' and big.joinWas.weak == 'rest', 'one with a second party: they rested')
+    local before = plans.converted
+    local again = plans.clean(solo, true)
+    check(plans.converted == before and again.defaultCalls[10] == 'weakness act' and again.joinWas.weak == 'act', 'once: read again nothing is added, and Check still says it')
+    solo.defaultCalls[10] = 'weakness rest'
+    check(plans.clean(solo, true).defaultCalls[10] == 'weakness rest', 'and what the player makes of it stays')
+    local new = plans.empty()
+    check(new.defaultCalls[10] == 'weakness rest' and new.defaultCalls[8] == 'raisewait 3' and new.joinWas == nil, 'a new plan: rest, 3 minutes, nothing to say')
+end
 
 -- ================================================================ plans saved before (plan format 1)
 local v1 = plans.clean({
@@ -210,14 +335,14 @@ local v1 = plans.clean({
 }, true)
 check(v1.version == 2 and v1.slots[1][1].rs.num == 3 and v1.slots[1][1].gambits.WHM.num == 3 and v1.slots[1][2].gambits.PLD == 'alliance',
     'a version 1 slot: rs kept, and read into gambits for its job')
-check(next(v1.defaults) == nil and table.concat(v1.defaultCalls, ';', #plans.BASE + 1) == 'pt2 join engage;pt2 follow close' and
+check(next(v1.defaults) == nil and table.concat(v1.defaultCalls, ';', #plans.BASE + 1) == 'pt2 join defend;pt2 follow close' and
     v1.tactics.air.about == 'ranged only' and v1.roles.tanks[1] == 'oriel',
     'the per-party values become rows of the Defaults (S4), tactics and roles stay as they were: ' .. table.concat(v1.defaultCalls, ';'))
 local v2 = plans.clean({ slots = { { { job = 'RDM', gambits = { RDM = 'auto', WHM = { num = 2, hash = 5, job = 'WHM' }, XYZ = 'auto' },
     s = { RDM = { range = 4, attack = 2, pos = 105, rest = 40, wait = -1 }, WHM = { range = 99 } }, getup = 'call', proles = { RDM = 'TM', WHM = 'bad' } } }, {}, {} } }, true)
 local slot = v2.slots[1][1]
 check(slot.gambits.RDM == 'auto' and slot.gambits.WHM.num == 2 and slot.gambits.XYZ == nil, 'gambits per job: a job that is no job is left out')
-check(slot.s.RDM.pos == 105 and slot.s.RDM.wait == -1 and slot.s.WHM == nil and slot.getup == 'call' and slot.proles.RDM == 'TM' and slot.proles.WHM == nil,
+check(slot.s.RDM.pos == nil and slot.s.RDM.attack == 2 and slot.s.RDM.wait == -1 and slot.s.WHM == nil and slot.getup == 'call' and slot.proles.RDM == 'TM' and slot.proles.WHM == nil,
     'settings per job, After a Raise, party roles: what is not of its kind is left out')
 check(plans.clean(plans.parse(assert(plans.encode(v2)))).slots[1][1].s.RDM.range == 4, 'a share code carries them')
 

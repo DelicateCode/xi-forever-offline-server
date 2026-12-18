@@ -860,24 +860,36 @@ end
 -----------------------------------
 local fitted = {} -- [bot id] = what its automaton was last built from
 
-K.automaton = function(bot)
+-- the squad setup of the mate this character is: its owner and the record (squad_puppet.lua PU.record: frame, head, attach,
+-- maneuvers as elements 1-8); nil when it is no squad mate's character, or its owner is not here
+K.puppet = function(bot)
     local id = bot:getID()
     local mateId = type(R.mateOf) == 'function' and R.mateOf(id) or nil
     local ownerId = type(R.ownerOf) == 'function' and R.ownerOf(id) or nil
     if not mateId or not ownerId or type(SQUAD_PUPPET) ~= 'table' or type(SQUAD_PUPPET.record) ~= 'function' or
-        type(R.mateRow) ~= 'function' or type(BotSetAttachments) ~= 'function'
+        type(R.mateRow) ~= 'function'
     then
-        return false
+        return nil
     end
 
     local owner = GetPlayerByID(ownerId)
     local mate = owner and R.mateRow(ownerId, mateId, nil) or nil
     if not owner or not mate then
-        return false
+        return nil
     end
 
     local okR, rec = pcall(SQUAD_PUPPET.record, owner, mate)
-    if not okR or type(rec) ~= 'table' or type(rec.frame) ~= 'string' or type(rec.head) ~= 'string' then
+    if not okR or type(rec) ~= 'table' then
+        return nil
+    end
+
+    return owner, rec
+end
+
+K.automaton = function(bot)
+    local id = bot:getID()
+    local _, rec = K.puppet(bot)
+    if type(BotSetAttachments) ~= 'function' or rec == nil or type(rec.frame) ~= 'string' or type(rec.head) ~= 'string' then
         return false
     end
 

@@ -28,7 +28,7 @@
 -- its SQUAD_ROLE through squad_jobs.lua J.setRole, as the Gambits editor does, and a party role nobody was named for is
 -- read from SQUAD_ROLE or the main job, so the White Mages are healers and the Paladins tanks with nothing set.
 -- (2026-12-14) Single party, deliberate exception: "attack <t>" in party chat holds until the monster dies, "stop", a
--- new "attack", "follow", "stay", "reset all", or the player engaging another monster with Defend the party on (bots.lua
+-- new "attack", "follow", "stay", "reset all", or, without plans, the player engaging another monster with Defend the party on (bots.lua
 -- xi.bots.memberOrder). Before, the members answered "on it" and dropped the target the next turn. It shows in
 -- !squad status and as an "in force" chip on the panel.
 -- (2026-12-14, the owner: an alliance works with no setup) The sleepers, stunners and raisers nobody was named for are
@@ -139,7 +139,7 @@ A.TURN_VARS =
 A.VARS =
 {
     'ALLY_PARTY', 'ALLY_GATES', 'ALLY_TANK', 'ALLY_TURN_STUN', 'ALLY_TURN_SLEEP', 'ALLY_TURN_RAISE', 'ALLY_TURN_2HR',
-    'ALLY_SUPPORT', 'ALLY_MB', 'ALLY_KILL', 'ALLY_SLEEP',
+    'ALLY_SUPPORT', 'ALLY_MB', 'ALLY_KILL', 'ALLY_SLEEP', 'ALLY_LIFT',
     -- (fix 10) the marker "this member's state is written" (A.tickRecord): no engine var, and not named ALLY_* so that a
     -- member of an ended alliance reads every ALLY_* var at 0 (as ALLY_SEEN, the tick wrote it back to 1)
     'ALLIANCE_SEEN',
@@ -222,7 +222,7 @@ end
 -- (alliance_plans.lua plans.BASE); "reset all", form and a plan loaded make them so (alliance_calls.lua C.applyDefaults)
 A.NEW_DEFAULTS = { 'follow', 'assist on' }
 
--- (2026-12-16, glue) a new plan's Defaults for this player: with plans (xi.squad.plansOn) the six rows of alliance_plans.lua
+-- (2026-12-16, glue) a new plan's Defaults for this player: with plans (xi.squad.plansOn) the eight rows of alliance_plans.lua
 -- plans.BASE, else the three above. controller nil (its player is away): the three
 function A.newDefaults(controller)
     local plans = rawget(A, 'plans')
@@ -578,8 +578,25 @@ local function roleFrom(c, all, role)
             byName[member:getName():lower()] = member
         end
 
+        -- (2026-12-17, the owner: one meaning) a party role is who has its tick (Plan > Roles; by job until the player ticks), for an
+        -- order and a row as for a rule's target; the list of the plan only says who goes first. Before, a tank ticked after the
+        -- list was made was a tank for the rules and none for "tanks hold". One the list names that has not the role now (other
+        -- roles were given to it, or none and its job is no such job) does not count, as it does not for a rule's target
+        local ticked = A.PARTY_ROLES[role] ~= nil
+        local listed = {}
         for _, name in ipairs(names) do
-            out[#out + 1] = byName[name]
+            local member = byName[name]
+            local has = member ~= nil and (not ticked or derived(member, role))
+            if has then
+                out[#out + 1] = member
+                listed[name] = true
+            end
+        end
+
+        for _, member in ipairs(ticked and all or {}) do
+            if not listed[member:getName():lower()] and member:getLocalVar('SQUAD_ROLE') ~= 0 and derived(member, role) then
+                out[#out + 1] = member
+            end
         end
 
         return out
@@ -1057,6 +1074,31 @@ function A.sweepSleep(player, now)
     A.sleepKept[pid] = { at = now + A.SLEEP_EVERY, ids = ids }
 end
 
+-- (2026-12-17, the owner) an attack order lifts the holds of the members it reaches, whatever made them (an order, a tactic, the
+-- Defaults; melee and magic, not the two-hours), for that monster and for as long as the order stands; then they hold again by
+-- themselves. st.lift is the monster (bots.lua partyOrder, xi.bots.newSquadAttack), a "hold" said after the attack ends it
+-- (alliance_calls.lua CALL.hold). -> the id of the monster a hold of this member is lifted for now, 0 for none
+function A.liftOf(member)
+    local st = type(xi.bots) == 'table' and type(xi.bots.state) == 'function' and xi.bots.state(member:getID()) or nil
+    if type(st) ~= 'table' or st.lift == nil or A.call(member, 'hold') == nil then
+        return 0
+    end
+
+    if st.order == st.lift then
+        return st.lift
+    end
+
+    -- (a !squad attack without plans: the members of the other parties carry no order of their own)
+    local owner = A.controllerOf(member)
+    local targid = owner ~= nil and owner:getLocalVar('SQUAD_ATTACK_TARGET') or 0
+    if targid ~= 0 and 0x1000000 + owner:getZoneID() * 4096 + targid == st.lift then
+        return st.lift
+    end
+
+    st.lift = nil
+    return 0
+end
+
 -- writes what the engine reads (interface section 4) on these members (nil: every member out)
 local function refresh(controller, members)
     local c = A.records[controller:getID()]
@@ -1099,6 +1141,7 @@ local function refresh(controller, members)
         c.wrote[id] = host and host.id or 0 -- (the formed alliance it was written in: A.tick lets go of it when it leaves that one)
         member:setLocalVar('ALLY_PARTY', numberOf(member) or 0)
         member:setLocalVar('ALLY_GATES', gates)
+        member:setLocalVar('ALLY_LIFT', A.liftOf(member))
         member:setLocalVar('ALLY_SUPPORT', tonumber(calls.support) or 0)
         member:setLocalVar('ALLY_MB', tonumber(calls.mb) or 0)
         member:setLocalVar('ALLY_SLEEP', asleep)
@@ -1823,13 +1866,23 @@ end
 
 -- the next tank alive (or the named member) becomes the first of the tanks; the main tank until now goes to the end of
 -- the list. -> the new main tank, or nil and why
-function A.swap(controller, name)
+-- (2026-12-17) with plans the new tank walks to the old one first and takes the hate from there, so the monster hardly turns
+-- (alliance_stand.lua S.startSwap; A.tickRecord ends it). Until then nothing changes: -> the new tank and 'coming'. now: it is there
+function A.swap(controller, name, now)
     if controller == nil then
         return nil, 'no tanks'
     end
 
     local tanks = A.role(controller, 'tanks')
     local current = A.mainTank(controller)
+    -- (2026-12-17) the player holds it himself: the swap takes it from him, so the first of the order may take it
+    local stand = rawget(A, 'stand')
+    stand = type(stand) == 'table' and type(stand.startSwap) == 'function' and stand or nil
+    local byPlayer = not now and stand ~= nil and xi.squad.plansOn(controller) and stand.byPlayer(controller)
+    if byPlayer then
+        current = nil
+    end
+
     local key = name and (type(name) == 'string' and name or name:getName()):lower() or nil
     local new = nil
     local at = 0
@@ -1871,6 +1924,19 @@ function A.swap(controller, name)
         return nil, string.format('%s is weak after a Raise: it cannot take the monster now', new:getName())
     elseif key ~= nil and new:getZoneID() ~= controller:getZoneID() then
         return nil, string.format('%s is not in this area', new:getName())
+    end
+
+    if not now and stand ~= nil and stand.startSwap(controller, byPlayer and controller or current, new) then
+        return new, 'coming'
+    elseif stand ~= nil then
+        stand.handOver(controller, new)
+    end
+
+    if byPlayer then
+        current = A.mainTank(controller)
+        if current ~= nil and new:getID() == current:getID() then
+            return new
+        end
     end
 
     -- (2026-12-14) no list named and the new main tank is a tank by its job or its Gambits party role: the order read
@@ -2092,9 +2158,12 @@ function A.endPlaces(controller)
     refresh(controller)
 end
 
--- "follow": ends every position call
+-- "follow": ends what keeps them somewhere: a mark, a layout, bringing a monster, stacking on one of them. (2026-12-17, "plain
+-- meaning") Not how they stand in a fight (away, side, front, spread): that is no place, and a "stand back" of the Defaults or
+-- of a tactic was gone, unseen, until "reset all"
+A.FOLLOW_ENDS = { to = true, layout = true, bring = true, stack = true }
 function A.follow(controller, members)
-    A.endCalls(controller, members, A.POSITION)
+    A.endCalls(controller, members, A.FOLLOW_ENDS)
 end
 
 -- "reset" in its three forms (fix 6; see the start of the function). Roles always stay. The 'reset' event
@@ -2171,7 +2240,7 @@ function A.reset(controller, members, actions)
         -- all" also calls them back)
         local state = (mode ~= 'tactics' and xi.bots and type(xi.bots.state) == 'function') and xi.bots.state(id) or nil
         if state then
-            state.order = nil
+            state.order, state.stopped = nil, nil
             member:setLocalVar('SQUAD_ORDER_TARGET', 0)
             if mode == 'all' then
                 state.mode = 'follow'
@@ -2671,6 +2740,12 @@ end
 -- one controller's second: monsters that died leave the kill order, a member that came out gets its state, one that
 -- left the alliance is let go
 function A.tickRecord(controller, c, t)
+    local stand = rawget(A, 'stand')
+    if type(stand) == 'table' and type(stand.swapTick) == 'function' then
+        stand.swapTick(controller) -- (2026-12-17: the new tank of a swap is there, or took too long)
+        stand.publish(controller)
+    end
+
     local kept = {}
     for _, mobId in ipairs(c.kill) do
         if living(controller, mobId) then
@@ -2679,7 +2754,7 @@ function A.tickRecord(controller, c, t)
     end
 
     -- (2026-12-17, review) the primary target an attack for everyone set (alliance_calls.lua C.attackPrimary, c.attackKill)
-    -- ends with that attack, however it ends: stop, follow, the player engaging another monster, a change of area, the
+    -- ends with that attack, however it ends: stop, follow, a change of area, the
     -- order no longer carried out ... It ends once no member carries an attack order on it any more (bots.lua st.order).
     -- One the player set himself ("kill", "primary") is never marked so, and stays
     if c.attackKill ~= nil then
@@ -2727,6 +2802,12 @@ function A.tickRecord(controller, c, t)
 
         if member:getLocalVar('ALLIANCE_SEEN') == 0 then
             came[#came + 1] = member
+        end
+
+        -- (an attack order that lifted its hold is over: it holds again)
+        local lift = A.liftOf(member)
+        if member:getLocalVar('ALLY_LIFT') ~= lift then
+            member:setLocalVar('ALLY_LIFT', lift)
         end
 
         -- "keep asleep <t>" is over when that monster is dead: it would be put to sleep again, and so pulled, when it
@@ -3173,6 +3254,10 @@ function A.status(controller, who)
         local ordered = (type(state) == 'table' and state.order ~= nil and GetMobByID ~= nil) and GetMobByID(state.order) or nil
         if ordered ~= nil then
             calls[#calls + 1] = string.format('attack %s', (string.gsub(tostring(ordered:getName()), '_', ' ')))
+        end
+
+        if type(state) == 'table' and state.stopped ~= nil then
+            calls[#calls + 1] = 'stopped'
         end
 
         table.sort(calls)

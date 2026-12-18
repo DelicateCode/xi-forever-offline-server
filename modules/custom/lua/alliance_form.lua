@@ -248,6 +248,23 @@ F.partyName = function(controller, n)
     return string.format('pt%d', n)
 end
 
+-- (2026-12-17, server run: "fill" and "form" brought the 17 New characters of a Classic squad) does this character of the player stay home,
+-- as in a Classic squad every New one does (squad_recruits.lua R.stayHome)? One that is in the world with the player is here
+F.staysHome = function(controller, id)
+    local recruits = type(xi.recruits) == 'table' and xi.recruits or {}
+    if type(recruits.newBodies) ~= 'function' or recruits.newBodies(controller) == true then
+        return false
+    end
+
+    for _, member in pairs(controller:getParty() or {}) do
+        if member:getID() == id then
+            return false
+        end
+    end
+
+    return true
+end
+
 -- who a word names for this player: one of its New squadmates or recruits (by the name of the character or of the
 -- squadmate), a squadmate that is not a character yet, or a bot player.
 -- -> { id, name, show, kind = 'recruit' | 'mate' | 'bot', mate, alt }, or nil and why (alt: a recruit's name as a squadmate)
@@ -257,16 +274,16 @@ F.find = function(controller, word)
         return nil, 'Nobody was named.'
     end
 
-    local pid = controller:getID()
+    local pid, home = controller:getID(), nil
     local recruits = type(xi.recruits) == 'table' and xi.recruits or {}
     if type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
         local st = recruits.loadState()
         for _, id in ipairs(recruits.of(pid)) do
             local e = st[id]
-            if
-                e ~= nil and
-                (string.lower(tostring(e.name)) == key or string.lower(tostring(e.mn or '')) == key)
-            then
+            local named = e ~= nil and (string.lower(tostring(e.name)) == key or string.lower(tostring(e.mn or '')) == key)
+            if named and F.staysHome(controller, id) then
+                home = tostring(e.name)
+            elseif named then
                 return { id = id, name = string.lower(tostring(e.name)), show = tostring(e.name), kind = 'recruit',
                     alt = string.lower(tostring(e.mn or '')), altShow = tostring(e.mn or '') }
             end
@@ -280,6 +297,10 @@ F.find = function(controller, word)
                 return { name = key, show = tostring(mate.name), kind = 'mate', mate = mate }
             end
         end
+    end
+
+    if home ~= nil then
+        return nil, string.format('%s is a New squadmate and stays home in a Classic squad. For New squadmates: %s.', home, xi.squad.howNew())
     end
 
     for id, row in pairs(BotList()) do
@@ -646,9 +667,25 @@ end
 -----------------------------------
 -- (bots.lua, the dead branch) it does not go to its Home Point by itself: in an alliance that stands, and in a
 -- battlefield or an instance (it could not come back in). Only "release yes" sends it (st.releaseNow).
+-- (2026-12-17, soak: seven lay for ten minutes in the area their player had left) Only where its player still is: once he is in another
+-- area it goes to its Home Point after its wait and comes to him from there. And with plans the row "Wait for Raise" is the wait
+-- in an alliance too: it stays only in a battlefield or an instance its player is in, where it could not come back to him
 F.staysDown = function(bot, leader)
-    if leader == nil then
+    if leader == nil or leader:getZoneID() ~= bot:getZoneID() then
         return false
+    end
+
+    local function shutIn(e)
+        local ok, inside = pcall(function()
+            return e:getBattlefield() ~= nil or e:getInstance() ~= nil
+        end)
+
+        return ok and inside
+    end
+
+    local inside = shutIn(bot) and shutIn(leader)
+    if inside or (type(xi.bots) == 'table' and type(xi.bots.planned) == 'function' and xi.bots.planned(bot, leader)) then
+        return inside
     end
 
     local r = F.runs[leader:getID()]
@@ -664,16 +701,36 @@ F.staysDown = function(bot, leader)
         return true
     end
 
-    local ok, inside = pcall(function()
-        return bot:getBattlefield() ~= nil or bot:getInstance() ~= nil
-    end)
+    return false
+end
 
-    return ok and inside
+-- (bots.lua, the dead branch; 2026-12-17, review) from when its wait for a Raise counts. Without plans one that staysDown held has no wait
+-- of its own: it counts from when its player left, not from its fall (he crossed a zone line for a few seconds, and all who lay
+-- there for longer went home), and again from the beginning each time he comes back. With plans from its fall: "Wait for Raise"
+F.waitSince = function(bot, st, leader, stays, now)
+    local planned = leader ~= nil and type(xi.bots) == 'table' and type(xi.bots.planned) == 'function' and xi.bots.planned(bot, leader)
+    if stays and not planned then
+        st.heldAt = now
+    end
+
+    return (planned or st.heldAt == nil) and st.deadAt or math.max(st.deadAt, st.heldAt)
 end
 
 -- (bots.lua, the dead branch) it was raised in an alliance: weak, it does not go back into the fight by itself
+-- (2026-12-17, the owner) 'rest' or 'act': what a raised member does while it is weakened, by the row "Weakness" of the Defaults, a
+-- tactic or an order, the same in a plain party and in an alliance. Without plans as before: it rests in a formed alliance
+F.weakness = function(bot, leader)
+    local calls = rawget(A, 'calls')
+    local said = type(calls) == 'table' and type(calls.planValue) == 'function' and calls.planValue(bot, leader, 'weakness') or nil
+    if said == nil and type(calls) == 'table' and type(calls.plansFor) == 'function' and calls.plansFor(bot, leader) then
+        said = 'rest' -- (one the rows have not reached yet: a new plan's row)
+    end
+
+    return said or (type(A.formed) == 'function' and A.formed(leader) and 'rest' or 'act')
+end
+
 F.raised = function(bot, st, leader)
-    if leader ~= nil and type(A.formed) == 'function' and A.formed(leader) then
+    if leader ~= nil and F.weakness(bot, leader) == 'rest' then
         st.allyRecover = GetSystemTime()
     end
 end
@@ -761,6 +818,28 @@ F.raiseReady = function(member)
     return false
 end
 
+-- does a weakened member that rests come along now? From WEAK_FAR yalms behind you until it is WEAK_NEAR from you again
+F.WEAK_FAR  = 12
+F.WEAK_NEAR = 4
+F.comesAlong = function(bot, st, leader)
+    local far = bot:checkDistance(leader)
+    if
+        leader:isEngaged() or
+        leader:isDead() or
+        st.mode == 'stay' or
+        st.markHold or
+        far <= F.WEAK_NEAR + 1
+    then
+        st.allyComes = nil
+        return false
+    end
+
+    local party = type(xi.v2) == 'table' and xi.v2.party or {}
+    local okC, camp = pcall(party.campInfo or function() end, leader)
+    st.allyComes = (st.allyComes or far > F.WEAK_FAR) and not (okC and camp ~= nil) or nil
+    return st.allyComes == true
+end
+
 -- (bots.lua think, a living bot with its player) -> true: it does nothing else this turn.
 -- Raised and weak: to the "recovery" mark of this area when there is one, then it rests, until its weakness ends or
 -- its player calls it in.
@@ -775,7 +854,7 @@ F.turn = function(bot, st, leader)
         st.allyCalled or
         not weak or
         leader == nil or
-        not A.formed(leader) or
+        F.weakness(bot, leader) ~= 'rest' or
         leader:getZoneID() ~= bot:getZoneID()
     then
         st.allyRecover, st.allyCalled = nil, nil
@@ -789,6 +868,15 @@ F.turn = function(bot, st, leader)
 
     if bot:isEngaged() then
         BotAttackOff(id)
+    end
+
+    -- (2026-12-17) resting is no reason to let somebody die: its cures, status cures and Raises run while it sits, with plans (the
+    -- engine's support rules, bots.lua xi.bots.restRules). It does not walk or sit down in the middle of one
+    local rulesFirst = type(xi.bots.restRules) == 'function' and xi.bots.restRules(bot, leader) or false
+    if rulesFirst and xi.bots.isCasting(bot) then
+        st.restAgain = GetSystemTime() + xi.bots.REST_AGAIN
+        st.resting = nil
+        return true
     end
 
     -- (soak 2026-12-14) one that knows Raise and has the MP for it does not walk off to the recovery mark nor sit down
@@ -853,7 +941,15 @@ F.turn = function(bot, st, leader)
     local zones = A.plan(leader).zones or {}
     local marks = zones[bot:getZoneID()] and zones[bot:getZoneID()].marks or {}
     local mark = marks.recovery
-    if type(mark) == 'table' and mark.x and mark.z then
+    local marked = type(mark) == 'table' and mark.x ~= nil and mark.z ~= nil
+    if marked then
+        -- (2026-12-17, soak: it paced between the mark and its player for minutes and never sat) the mark decides: it comes along with
+        -- nobody, also one that was on its way to its player when the mark was set (that follow ends)
+        if st.allyComes then
+            st.allyComes = nil
+            BotStop(id)
+        end
+
         local pos = bot:getPos()
         local far = math.sqrt((pos.x - mark.x) ^ 2 + (pos.z - mark.z) ^ 2)
         if far > F.RECOVER_NEAR then
@@ -867,13 +963,26 @@ F.turn = function(bot, st, leader)
         end
     end
 
+    -- (2026-12-17, with plans, no recovery mark and no camp) you walk on: it gets up, comes along, and rests again where you stop. Not
+    -- while you fight: it stays out of that
+    if rulesFirst and not marked and F.comesAlong(bot, st, leader) then
+        if bot:getAnimation() == xi.animation.HEALING then
+            BotHeal(id, false)
+        end
+
+        st.resting = nil
+        BotFollow(id, leader, F.WEAK_NEAR)
+        return true
+    end
+
     if BotIsMoving(id) then
         BotStop(id)
     end
 
     if
         bot:getAnimation() ~= xi.animation.HEALING and
-        not xi.bots.isCasting(bot)
+        not xi.bots.isCasting(bot) and
+        GetSystemTime() >= (rulesFirst and st.restAgain or 0)
     then
         BotHeal(id, true)
         st.resting = true
@@ -898,7 +1007,17 @@ local function summon(controller, who)
         end
 
         xi.squad.command(controller, 'call', tostring(who.mate.slot))
-        return true
+        if type(recruits.mateOut) ~= 'function' or recruits.mateOut(controller, who.mate) then
+            return true
+        end
+
+        -- (it said why in chat: the call timer, a fall it waits out, a Mog House)
+        local left = xi.squad.callTimerLeft(controller, who.mate)
+        if left > 0 then
+            return false, string.format('%s waits for its call timer: %d min %02d s left.', who.show, math.floor(left / 60), left % 60)
+        end
+
+        return false, string.format('%s cannot come now.', who.show)
     end
 
     if who.kind == 'recruit' then
@@ -910,7 +1029,7 @@ local function summon(controller, who)
         local why = nil
         if e.out ~= 1 then
             -- (it says itself why not in chat; its few words are the plan's: a Mog House, a fall it waits out)
-            local _, whyNot = xi.recruits.call(controller, tostring(id))
+            local _, whyNot = xi.recruits.call(controller, tostring(id), true)
             why = whyNot
         end
 
@@ -1835,7 +1954,9 @@ local function pool(controller, lineup)
 
     for _, id in ipairs(type(recruits.of) == 'function' and recruits.of(pid) or {}) do
         local e = st[id]
-        add({ id = id, name = string.lower(tostring(e.name)), show = tostring(e.name), kind = 'recruit', alt = string.lower(tostring(e.mn or '')) }, nil)
+        if not F.staysHome(controller, id) then
+            add({ id = id, name = string.lower(tostring(e.name)), show = tostring(e.name), kind = 'recruit', alt = string.lower(tostring(e.mn or '')) }, nil)
+        end
     end
 
     for _, mate in ipairs(squad) do
@@ -2014,7 +2135,9 @@ F.fillByJob = function(controller, sure)
     local entries, classic = pool(controller, lineup)
     local parties, placed, left, problem, tanks = F.arrange(entries, realInParty(controller), cap)
     if problem ~= nil then
-        return { problem }, false
+        -- (2026-12-17) in a Classic squad the New ones that stay home are the reason: how to get them
+        local hint = classic > 0 and not comesAsNew(controller)
+        return { problem, hint and string.format('Classic squadmates cannot join an alliance. For New squadmates: %s.', xi.squad.howNew()) or nil }, false
     end
 
     -- who stands in the player's party goes first in its line-up, then who was placed

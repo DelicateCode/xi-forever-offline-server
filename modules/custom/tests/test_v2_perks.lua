@@ -421,6 +421,34 @@ check(R.handOver(16000020, body, owner, rr, 300) == true and #passes == 1 and ow
     'on: it passes its drops and hands you its gil (200 since the last look)')
 check(#takes == 1 and takes[1][1] == owner:getID() and takes[1][2] == 0,
     'on: after its pass, you take the item when everyone else passed (BotOwnerTakes, your id and the slot)')
+-- (2026-12-18, Discord Jaymz) a Rare you already hold can never be yours: it lots on it itself instead of passing
+do
+    local lots, oldFlag, oldItem = {}, xi.itemFlag, GetReadOnlyItem
+    xi.itemFlag = { RARE = 0x8000 }
+    GetReadOnlyItem = function(id) return { getFlag = function() return id == 13000 and 0x8000 or 0 end } end
+    BotLot = function(id, slot) lots[#lots + 1] = slot; return true, '' end
+    owner.hasItem = function(_, id) return id == 13000 end
+    body.getTreasurePool = function() return { getItems = function()
+        return { { id = 4096, slotId = 0 }, { id = 13000, slotId = 1 } }
+    end } end
+    passes, takes = {}, {}
+    R.handOver(16000020, body, owner, rr, 300)
+    check(#lots == 1 and lots[1] == 1 and #passes == 1 and passes[1] == 0, 'on: a Rare you hold: it lots (slot 1); the rest it passes (slot 0)')
+    BotLot = function() return false, 'already acted' end
+    passes = {}
+    R.handOver(16000020, body, owner, rr, 300)
+    check(#passes == 1 and passes[1] == 0, 'next look: its lot stands (no pass that would take it back)')
+    BotLot = function() return false, 'rare held' end
+    passes = {}
+    R.handOver(16000020, body, owner, rr, 300)
+    check(#passes == 2, 'it holds that Rare too: it passes, as before')
+    owner.hasItem = function() return false end
+    passes = {}
+    R.handOver(16000020, body, owner, rr, 300)
+    check(#passes == 2, 'a Rare you do not hold: it passes, as before (yours to take)')
+    BotLot, owner.hasItem, xi.itemFlag, GetReadOnlyItem = nil, nil, oldFlag, oldItem
+    body.getTreasurePool = function() return { getItems = function() return { { id = 4096, slotId = 0 } } end } end
+end
 BotOwnerTakes = nil
 serverVars[M.PERK_VAR .. 'noShare'] = 0
 

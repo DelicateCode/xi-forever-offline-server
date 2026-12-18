@@ -9,7 +9,7 @@ local function readAll(p) local f = assert(io.open(p, 'rb')); local s = f:read('
 local src = readAll(ROOT .. '/modules/custom/lua/bots.lua')
 local a = assert(src:find('xi%.bots%.CASTER = {'))
 local b = assert(src:find('\n%-%- %(bots%.cpp registers BotList', a))
-xi = { bots = {} }
+xi = { bots = { planned = function() return false end } } -- (plans: test_bots_plain_places.lua)
 local clock = 1000
 os.time = function() return clock end
 local foes, moving, casting = 0, false, false

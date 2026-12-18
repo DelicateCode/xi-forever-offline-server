@@ -102,7 +102,7 @@ R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true
                   OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true, SC_PARTNER_READY = true,
                   NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true,
                   HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true,
-                  ENEMY_WATCH = true, ENEMY_EFFECTS = true, ENEMY_KILL_NEXT = true, HATE_LT_TANK = true }
+                  ENEMY_WATCH = true, ENEMY_EFFECTS = true, ENEMY_KILL_NEXT = true, HATE_LT_TANK = true, MAIN_TANK_NOT_ON = true }
 
 -- (Gambits-only plan, phase 2c / 2b) true when xi_map has the pet rows (squad.cpp registers SquadPetRuleEngine) / the weapon
 -- skill rows (SquadWsRuleEngine)
@@ -591,6 +591,9 @@ R.CONDITIONS =
     -- found in the whole alliance. No tank standing: as HATE_LT; the member is the tank: true; the tank has no enmity on it:
     -- false (squad_alliance.h HateBelowTank)
     HATE_LT_TANK = { 1, 100 },
+    -- (2026-12-17, the owner: no hidden block; R.mainTankReady) the main tank is not on this monster: nobody the target MAIN_TANK means
+    -- fights the enemy, or the member is the main tank itself. The Stock Alliance sets' Provoke, Flash and Shield Bash rows
+    MAIN_TANK_NOT_ON = 'none',
 }
 
 -----------------------------------
@@ -652,7 +655,8 @@ function R.allianceRow(rule)
         if
             R.ALLY_COND_NAMES[name] or
             R.ALLY_STOCK_NAMES[name] or
-            R.ALLY_HATE_NAMES[name]
+            R.ALLY_HATE_NAMES[name] or
+            R.MAIN_TANK_NAMES[name]
         then
             return true
         end
@@ -710,6 +714,12 @@ R.ALLY_HATE_NAMES = { HATE_LT_TANK = true }
 -- true when xi_map reads R.ALLY_HATE_NAMES (squad.cpp registers SquadAllianceHateTankEngine)
 function R.allyHateReady()
     return type(rawget(_G, 'SquadAllianceHateTankEngine')) == 'function' and R.alliancesOn()
+end
+
+-- (2026-12-17) "the main tank is not on this monster", with the map server that has it (squad.cpp registers SquadMainTankNotOnEngine)
+R.MAIN_TANK_NAMES = { MAIN_TANK_NOT_ON = true }
+function R.mainTankReady()
+    return type(rawget(_G, 'SquadMainTankNotOnEngine')) == 'function' and R.alliancesOn()
 end
 
 -- true when xi_map reads R.ALLY_STOCK_NAMES (squad.cpp registers SquadAllianceStockEngine)
@@ -778,7 +788,8 @@ function R.packCondition(spec, id)
     -- (2026-12-15) the Stock sets' alliance conditions and the tank-relative hate: left out while alliances are switched off
     if
         (R.ALLY_STOCK_NAMES[name or ''] and not R.allyStockReady()) or
-        (R.ALLY_HATE_NAMES[name or ''] and not R.allyHateReady())
+        (R.ALLY_HATE_NAMES[name or ''] and not R.allyHateReady()) or
+        (R.MAIN_TANK_NAMES[name or ''] and not R.mainTankReady())
     then
         print(string.format('[squad] %s: %s - rule skipped', name, R.allianceMissing('needs the updated map server')))
         return nil, true
@@ -1477,6 +1488,10 @@ local function conditionProblem(cond)
 
     if R.ALLY_HATE_NAMES[name] and not R.allyHateReady() then
         return R.allianceMissing(string.format('%s needs the updated map server (xi_map, alliances, the tank-relative hate condition)', name))
+    end
+
+    if R.MAIN_TANK_NAMES[name] and not R.mainTankReady() then
+        return R.allianceMissing(string.format('%s needs the updated map server (xi_map, alliances, 2026-12-17)', name))
     end
 
     if name == 'JA_READY' and not R.jaReadyReady() then
@@ -3147,8 +3162,17 @@ function R.forMob(mob)
 
     local jobId = mob:getMainJob()
     -- owner = the player whose merits count for merit abilities (U13)
+    -- (2026-12-18, Discord blitz "New squadmate merit abilities...") a body with the Owner Merits perk off: its own
+    -- (squad_ability_rules.lua A.meritHolder)
+    local rulesA = abilityRules()
+    local holder = master
+    if rulesA ~= nil and type(rulesA.meritHolder) == 'function' then
+        local okH, who = pcall(rulesA.meritHolder, master, mob)
+        holder = (okH and who ~= nil) and who or master
+    end
+
     local m = { job = jobId, level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = master }
+                owner = holder }
     -- (a bot's or a mate body's stand-in carries the character itself: the alliance it stands in is the character's)
     local entity = type(mob) == 'table' and rawget(mob, 'entity') or mob
     local pick = R.choice(master, entity, mateId, jobId)

@@ -31,9 +31,11 @@
 #include "common/utils.h"
 
 #include "action/action.h"
-#include "ai/helpers/gambits_reach.h"
 #include "action/interrupts.h"
 #include "ai/ai_container.h"
+#include "ai/helpers/gambits_container.h"
+#include "ai/helpers/gambits_host.h"
+#include "ai/helpers/gambits_reach.h"
 #include "ai/helpers/targetfind.h"
 #include "ai/states/ability_state.h"
 #include "ai/states/attack_state.h"
@@ -2451,6 +2453,12 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
     luautils::OnSpellPrecast(this, PSpell);
 
     state.SpendCost();
+
+    // XI: Forever Offline (2026-12-17): the condition "Timer" of a rule counts from the casts that were not interrupted
+    if (auto* PContainer = gambits::ContainerOf(this); PContainer != nullptr)
+    {
+        PContainer->CastFinished(PSpell->getID());
+    }
 
     // remove effects based on spell cast first
     auto effectFlags = xi::StatusEffectFlag::Invisible | xi::StatusEffectFlag::MagicBegin;

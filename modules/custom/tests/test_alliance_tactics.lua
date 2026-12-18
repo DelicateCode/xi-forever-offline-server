@@ -698,7 +698,7 @@ check(A.assists(m.Oriel) == false and A.assists(m.Wabu) == false and held(m.Mira
 check(A.call(m.Koten, 'assist') == nil and held(m.Koten) == '--', 'R1: a member that left the party gets no call')
 
 -- R2: one row per who and kind: spread / stack and bring are kinds of their own; a hold says what it holds
-for text, key in pairs({ spread = '|spread', ['spread 6'] = '|spread', stack = '|spread', ['bring to camp'] = '|bring', ['pt2 stack'] = 'pt2|spread' }) do
+for text, key in pairs({ spread = '|spacing', ['spread 6'] = '|spacing', spacing = '|spacing', stack = '|spread', ['bring to camp'] = '|bring', ['pt2 stack'] = 'pt2|spread' }) do
     check(C.rowKey(text) == key, string.format('R2: C.rowKey(%s) = %s: %s', text, key, tostring(C.rowKey(text))))
 end
 for text, held in pairs({ hold = 'all', ['hold melee'] = 'melee', ['pt2 hold magic'] = 'magic', ['stop melee'] = 'melee', ['stop casting'] = 'magic',
@@ -731,11 +731,14 @@ world(true)
 local order1 = { 'follow', 'assist on', 'pt2 hold melee', 'hold magic' }
 A.plan(you).defaultCalls = order1
 say('reset all')
-check(held(m.Koten) == 'm-' and held(m.Oriel) == '-g', '(the Defaults: pt2 holds melee, everyone else magic): ' .. held(m.Koten))
-local order2 = { 'follow', 'assist on', 'hold magic', 'pt2 hold melee' }
-A.plan(you).defaultCalls = order2
-C.defaultsEdited(you, order1, order2)
-check(held(m.Koten) == '-g' and held(m.Oriel) == '-g', 'R7: "hold magic" moved above "pt2 hold melee": it decides for pt2 too: ' .. held(m.Koten))
+check(held(m.Koten) == 'mg' and held(m.Oriel) == '-g', '(the Defaults: pt2 holds both, everyone else magic; holds add up, 2026-12-17): ' .. held(m.Koten))
+local off1, off2 = { 'follow', 'assist on', 'pt2 hold off', 'hold magic' }, { 'follow', 'assist on', 'hold magic', 'pt2 hold off' }
+A.plan(you).defaultCalls = off1
+C.defaultsEdited(you, order1, off1)
+check(held(m.Koten) == '--' and held(m.Oriel) == '-g', 'R7: "pt2 hold off" above "hold magic": pt2 holds nothing: ' .. held(m.Koten))
+A.plan(you).defaultCalls = off2
+C.defaultsEdited(you, off1, off2)
+check(held(m.Koten) == '-g' and held(m.Oriel) == '-g', 'R7: "hold magic" moved above "pt2 hold off": it decides for pt2 too: ' .. held(m.Koten))
 local order3 = { 'follow', 'assist on', 'mb thunder', 'pt2 mb ice' }
 A.plan(you).defaultCalls = order3
 say('reset all')
