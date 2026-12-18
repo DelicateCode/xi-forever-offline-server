@@ -1485,9 +1485,64 @@ end
 
 -- (2026-12-06, the user: "are bots dying a lot, and why?") one line per bot death, to count causes: level, job, zone, the
 -- monster and its level, alone / bot party / with a player, party size, whether the gambit engine ran it, the party's HP
+-- (2026-12-16, the 13:15 session: 17 death lines said "by ?", all White and Black Mages beaten while they stood back or
+-- walked: their own last target was nothing) the monster that killed it: one attacking it now (the
+-- nearest), else its last target when it is near, else the nearest monster in a fight within KILLER_NEAR yalms, else
+-- (the 14:42 session: 12 still "by ?", mages killed alone far from the party: the monster lets go of its target the moment
+-- it falls) the nearest monster within KILLER_CLOSE yalms, fighting or not
+xi.bots.KILLER_NEAR = 25
+xi.bots.KILLER_CLOSE = 10
+xi.bots.killerOf = function(bot, lastFoe)
+    local zone = bot:getZone()
+    local pos = bot:getPos()
+    local id = bot:getID()
+    local onIt, onItD, near, nearD
+    local okL, mobs = pcall(function()
+        return zone and zone:getMobs() or {}
+    end)
+    local close, closeD
+    for _, m in ipairs(okL and mobs or {}) do
+        local ok, d, tid, engaged = pcall(function()
+            if not m:isAlive() then
+                return nil
+            end
+
+            local p = m:getPos()
+            local tg = m:getTarget()
+            return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2, tg and tg:getID() or 0, m:isEngaged()
+        end)
+        if ok and d and engaged and d <= xi.bots.KILLER_NEAR ^ 2 then
+            if tid == id and (not onItD or d < onItD) then
+                onIt, onItD = m, d
+            elseif not nearD or d < nearD then
+                near, nearD = m, d
+            end
+        elseif ok and d and d <= xi.bots.KILLER_CLOSE ^ 2 and (not closeD or d < closeD) then
+            close, closeD = m, d
+        end
+    end
+
+    if onIt then
+        return onIt
+    end
+
+    local foe = lastFoe and GetMobByID(lastFoe) or nil
+    if foe then
+        local ok, d = pcall(function()
+            local p = foe:getPos()
+            return foe:isAlive() and (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 or nil
+        end)
+        if ok and d and d <= xi.bots.KILLER_NEAR ^ 2 then
+            return foe
+        end
+    end
+
+    return near or close or foe
+end
+
 xi.bots.deathLine = function(bot, st)
     local ok, err = pcall(function()
-        local foe = st.lastFoe and GetMobByID(st.lastFoe) or nil
+        local foe = xi.bots.killerOf(bot, st.lastFoe)
         local party = bot:getParty() or {}
         local withPlayer, hp, n = false, 0, 0
         for _, m in pairs(party) do
@@ -3205,6 +3260,13 @@ think = function(bot, token)
             if plan == 'hunt' and hunt and hunt.warmingUp and hunt.warmingUp() then
                 plan = 'town'
             end
+            -- (2026-12-11) what it
+            -- does next, and the personality behind it
+            pcall(function()
+                print(string.format('[bots] %s (Lv%d %s, %s, goal: %s) chooses what to do next: %s', bot:getName(),
+                    bot:getMainLvl(), DIARY_JOBS[bot:getMainJob()] or '?', craft and craft.styleName and craft.styleName(bot) or '?',
+                    craft and craft.goalName and craft.goalName(bot) or '?', plan))
+            end)
             if plan == 'hunt' and hunt then
                 -- (2026-12-04) from level 10 it also looks for a party (more and more with its level); it hunts
                 -- alone meanwhile, never idle in town, and a party that forms invites it from where it is
@@ -3212,8 +3274,56 @@ think = function(bot, token)
                     hunt.lookForParty(bot, st)
                 end
 
+                -- (2026-12-17) every zone for its level holds
+                -- its parties (bots_hunt.lua H.bandFull): its own things instead, a quest or mission trip included
+                if hunt.noRoom and hunt.noRoom(bot, st) then
+                    local other = 'quest'
+                    if hunt.farmPick and hunt.farmPick(bot) then
+                        other = 'farm'
+                    end
+
+                    for _ = 1, other == 'farm' and 0 or 6 do
+                        local p = craft and craft.choose(bot) or 'quest'
+                        if p ~= 'hunt' then
+                            other = p
+                            break
+                        end
+                    end
+
+                    print(string.format('[bots] %s (Lv%d) finds no room for a party: it goes to %s', bot:getName(),
+                        bot:getMainLvl(), other))
+                    plan = other
+                end
+
+                -- (2026-12-11) from Lv15, seeking a party: something else meanwhile (no quest: a quest keeps a party
+                -- from taking it); (2026-12-17) farming easy prey is one of those things (hunt.farm)
+                if hunt.soloBlocked and hunt.soloBlocked(bot, st) then
+                    local other = 'town'
+                    if hunt.farmPick and hunt.farmPick(bot) then
+                        other = 'farm'
+                    end
+
+                    for _ = 1, other == 'farm' and 0 or 4 do
+                        local p = craft and craft.choose(bot) or 'town'
+                        if p ~= 'hunt' and p ~= 'quest' then
+                            other = p
+                            break
+                        end
+                    end
+
+                    print(string.format('[bots] %s (Lv%d) seeks a party and does not hunt alone meanwhile: %s', bot:getName(),
+                        bot:getMainLvl(), other == 'town' and 'it stays in town' or ('it goes to ' .. other)))
+                    plan = other
+                end
+            end
+
+            if plan == 'hunt' and hunt then
                 if hunt.start(bot, st) then
                     return -- it zones to its hunting area
+                end
+            elseif plan == 'farm' and hunt and hunt.farm then
+                if hunt.farm(bot, st) then
+                    return -- it zones to its farming area
                 end
             elseif plan == 'quest' then
                 local r = quests and quests.start(bot, st, craft and craft.goalName(bot) == 'rank')
