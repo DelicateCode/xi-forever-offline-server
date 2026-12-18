@@ -16,6 +16,8 @@
 --   * Sin Hunting (RNG AF1, 2026-12-12, Minx): era = the ??? in Jugner Forest only answers on a full moon; short = a
 --     Vana'diel hour after Alexius sends you there (a full moon still works at once).
 --   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
+--   * Missionary Man and The Missing Piece (2026-12-17, mark devlin): era = Mulaujeant's statue and Charlaimagnat's
+--     study of the tablet wait for Japanese midnight; short = 1 minute.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
@@ -315,6 +317,31 @@ m:addOverride('xi.server.onServerStart', function()
         end
     end
 
+    -- (2026-12-17, mark devlin) The Missing Piece: the era module makes Charlaimagnat study the tablet until the next
+    -- Japanese midnight (retail has waited a minute since July 2014). With short waits it is the minute again, and a
+    -- wait already running on the era clock is over the next time he is spoken to. Only touched with short waits:
+    -- loading the quest again here replaces the era copy.
+    if short then
+        local ourPiece = nil
+        local okP, errP = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/outlands/The_Missing_Piece', function(quest)
+            ourPiece = quest
+            local sandoria = quest.sections[2][xi.zone.NORTHERN_SAN_DORIA]
+            local base = sandoria['Charlaimagnat'].onTrigger
+            sandoria['Charlaimagnat'].onTrigger = function(player, npc)
+                if quest:getVar(player, 'Prog') == 3 and quest:getVar(player, 'Wait') > GetSystemTime() + 60 then
+                    quest:setVar(player, 'Wait', GetSystemTime())
+                end
+
+                return base(player, npc)
+            end
+        end)
+        if not okP then
+            print('[quest_waits] The Missing Piece not changed: ' .. tostring(errP))
+        elseif ourPiece then
+            dropOtherCopies(ourPiece)
+        end
+    end
+
     print(string.format('[quest_waits] %s waits (Chocobo\'s Wounds, Forge Your Destiny, The Road to Aht Urhgan, Navigating the Unfriendly Seas)', short and 'short' or 'era'))
 end)
 
@@ -386,6 +413,26 @@ end)
 m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrigger', function(player, npc)
     if shortWaits() and player:getCharVar(CAMPFIRE) > GetSystemTime() + 60 then
         player:setCharVar(CAMPFIRE, GetSystemTime())
+    end
+
+    return super(player, npc)
+end)
+
+-- (2026-12-17, mark devlin) Missionary Man: the era module (modules/era/lua/zones/northern_san_doria/npcs/
+-- mulaujeant.lua) makes Mulaujeant carve the statue until the next Japanese midnight (retail has waited a minute since
+-- September 2014). With short waits it is the minute again, and a statue already waiting on the era clock is done the
+-- next time he is spoken to. custom/late loads after era/lua, so super() is the era copy.
+m:addOverride('xi.zones.Northern_San_dOria.npcs.Mulaujeant.onEventFinish', function(player, csid, option, npc)
+    super(player, csid, option, npc)
+    if csid == 698 and shortWaits() then
+        player:setCharVar('MissionaryMan_date', GetSystemTime() + 60)
+    end
+end)
+
+m:addOverride('xi.zones.Northern_San_dOria.npcs.Mulaujeant.onTrigger', function(player, npc)
+    if shortWaits() and player:getCharVar('MissionaryManVar') == 3 and
+        player:getCharVar('MissionaryMan_date') > GetSystemTime() + 60 then
+        player:setCharVar('MissionaryMan_date', GetSystemTime())
     end
 
     return super(player, npc)

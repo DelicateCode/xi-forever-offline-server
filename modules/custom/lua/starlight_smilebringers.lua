@@ -1037,7 +1037,9 @@ local function campReset(player, zoneId)
 end
 
 local function giveFlee(player)
-    player:addStatusEffect(xi.effect.FLEE, 100, 0, 30)
+    -- (2026-12-17, Gael) the effect takes a table now, and Flee's speed is power 10000 (as the Thief ability): the old
+    -- call (100, 0, 30) gave nothing, so the run was always walked
+    player:addStatusEffect(xi.effect.FLEE, { power = 10000, duration = 30, origin = player })
 end
 
 local function sergeantTrigger(player, npc)
