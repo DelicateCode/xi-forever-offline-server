@@ -10,8 +10,11 @@
 --     (L.SUB_ACTIONS: /WAR Berserk and Warcry, /NIN Utsusemi, /SAM Hasso and Meditate, /WHM cures, /BLM Aspir);
 --   * the Stock set's tank rows of its job (Provoke when it is the party's tank / when the party has none), which the
 --     library's damage profiles leave out;
---   * skipped: profiles marked experimental, and the special ones (L.SKIP_KINDS: Colibri camps, a puller, a backup healer,
---     a melee Bard); no profile for its job or level: the Stock set, as before.
+--   * skipped: profiles marked experimental, and the special ones (L.SKIP_KINDS, any case: Colibri camps, a puller, a
+--     melee Bard, the Lv75 endgame and accuracy sets: bot parties hunt for exp); a backup profile (L.LATER_KINDS) only
+--     when nothing else fits its exact main/support pair; no profile for its job or level: the Stock set, as before.
+--   * (2026-12-18, Rev6.0) its exact main/support pair first (the narrowest level band); else its job's widest profile
+--     (PLD/WHM: PLD/WAR Tank 1-75, not PLD/BLU Tank 16-75), with its support job's rows added (L.subRows).
 -- Parties with a real player, squad mates and your own !gambits: unchanged. L.ENABLED = false: every bot back on Stock.
 -- Every rule still goes through squad_rulesets.lua R.ruleProblems (what this map server can run), as the Stock sets do.
 -----------------------------------
@@ -20,7 +23,8 @@ local L = {}
 L.ENABLED = true
 L.DATA_MODULE = 'modules/custom/lua/bots_gambit_library_data'
 L.SKIP_STATE = { experimental = true }
-L.SKIP_KINDS = { 'COLIBRI', 'Puller', 'Backup', 'Melee' }
+L.SKIP_KINDS = { 'colibri', 'puller', 'melee', 'endgame', 'accuracy' }
+L.LATER_KINDS = { 'backup' }
 L.SUB_ACTIONS = {
     WAR = { BERSERK = true, WARCRY = true, AGGRESSOR = true },
     NIN = { UTSUSEMI_ICHI = true, UTSUSEMI_NI = true },
@@ -67,8 +71,9 @@ local function usable(p)
         return false
     end
 
+    local kind = string.lower(p.kind or '')
     for _, word in ipairs(L.SKIP_KINDS) do
-        if string.find(p.kind or '', word, 1, true) then
+        if string.find(kind, word, 1, true) then
             return false
         end
     end
@@ -76,7 +81,18 @@ local function usable(p)
     return true
 end
 
--- the profile for a main job, support job name (or nil) and level: exact pair first, then the narrowest level band
+local function later(p)
+    local kind = string.lower(p.kind or '')
+    for _, word in ipairs(L.LATER_KINDS) do
+        if string.find(kind, word, 1, true) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- the profile for a main job, support job name (or nil) and level: its exact pair (narrowest band), else its widest
 function L.pick(job, sub, lvl)
     local d = L.data()
     if not d then
@@ -86,7 +102,8 @@ function L.pick(job, sub, lvl)
     local best, bestScore
     for i, p in ipairs(d.profiles) do
         if p.job == job and usable(p) and lvl >= (p.lo or 1) and lvl <= (p.hi or 75) then
-            local score = (p.sub == sub and 0 or 1000) + ((p.hi or 75) - (p.lo or 1)) + i / 1000
+            local width = (p.hi or 75) - (p.lo or 1)
+            local score = (p.sub == sub and width or (1000 + 74 - width)) + (later(p) and 500 or 0) + i / 1000
             if not bestScore or score < bestScore then
                 best, bestScore = p, score
             end

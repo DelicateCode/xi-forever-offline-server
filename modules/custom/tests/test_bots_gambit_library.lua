@@ -37,41 +37,48 @@ local function indexOf(list, name)
     for i, v in ipairs(list) do if v == name then return i end end
 end
 
--- which profile
+-- which profile (2026-12-18: Rev6.0, its role names: Healer, Caster, Support, DD, Tank, Ranged, Pet DD ...)
 local s, words = setOf('WHM', 20, 'BLM', 10)
-check(s and s.id == 'library.WHM/BLM EXP 1-43', 'WHM20/BLM10: WHM/BLM EXP 1-43 (' .. tostring(s and s.id) .. ')')
+check(s and s.id == 'library.WHM/BLM Healer 1-43', 'WHM20/BLM10: WHM/BLM Healer 1-43 (' .. tostring(s and s.id) .. ')')
 check(s and #s.rules == 30 and s.job == 'WHM' and s.stock == true, '... its 30 rules, as a Stock-shaped set')
-s, words = setOf('WHM', 20, 'RDM', 10)
-check(s and s.id == 'library.WHM/BLM EXP 1-43' and #s.rules == 30, 'WHM20/RDM10: the same WHM profile, nothing added (' .. tostring(words) .. ')')
-check(setOf('WHM', 50, 'BLM', 25).id == 'library.WHM/BLM EXP 44-75', 'WHM50: EXP 44-75')
-check(setOf('WHM', 75, 'BLM', 37).id == 'library.WHM/BLM Endgame 75-75', 'WHM75: Endgame 75')
-check(setOf('WHM', 65, 'BLM', 32).id == 'library.WHM/BLM EXP 44-75', 'WHM65: not the Colibri profile')
-check(setOf('WHM', 12).id == 'library.WHM/BLM EXP 1-43', 'WHM12, no support job yet: the WHM profile')
-check(setOf('RDM', 20, 'WHM', 10).id == 'library.RDM/WHM Primary EXP 1-75', 'RDM/WHM: Primary, not Backup')
-check(setOf('RDM', 20, 'BLM', 10).id == 'library.RDM/WHM Primary EXP 1-75', 'RDM/BLM: the RDM profile')
-check(setOf('BLM', 20, 'RDM', 10).id == 'library.BLM/WHM EXP 1-75', 'BLM/RDM: the BLM profile')
-check(setOf('BRD', 30, 'WHM', 15).id == 'library.BRD/WHM EXP Support 1-75', 'BRD: support, not the melee one')
+check(setOf('WHM', 50, 'BLM', 25).id == 'library.WHM/BLM Healer 44-75', 'WHM50: Healer 44-75')
+check(setOf('WHM', 65, 'BLM', 32).id == 'library.WHM/BLM Healer 44-75', 'WHM65: not the Colibri profile (any case)')
+check(setOf('WHM', 75, 'BLM', 37).id == 'library.WHM/BLM Healer 44-75', 'WHM75: not the Endgame profile (bot parties hunt for exp)')
+check(setOf('WHM', 40, 'RDM', 20).id == 'library.WHM/RDM Healer 30-75', 'WHM40/RDM20: its own WHM/RDM profile')
+check(setOf('WHM', 12).id == 'library.WHM/BLM Healer 1-43', 'WHM12, no support job yet: the WHM profile')
+check(setOf('RDM', 20, 'WHM', 10).id == 'library.RDM/WHM Healer 1-75', 'RDM/WHM: Healer, not Backup')
+check(setOf('RDM', 75, 'WHM', 37).id == 'library.RDM/WHM Healer 1-75', 'RDM75/WHM: not the Endgame profile')
+check(setOf('RDM', 20, 'BLM', 10).id == 'library.RDM/BLM Support 1-75', 'RDM/BLM: its own profile')
+check(setOf('BLM', 20, 'RDM', 10).id == 'library.BLM/RDM Caster 1-75', 'BLM/RDM: its own profile')
+check(setOf('BRD', 30, 'WHM', 15).id == 'library.BRD/WHM Support 1-75', 'BRD: support, not the melee one')
+check(setOf('BRD', 65, 'WHM', 32).id == 'library.BRD/WHM Support 1-75', 'BRD65: not the Colibri profile')
 check(setOf('COR', 30, 'NIN', 15).id == 'library.COR/RNG EXP 1-75', 'COR/NIN: not the puller profile')
+check(setOf('COR', 75, 'RNG', 37).id == 'library.COR/RNG EXP 1-75', 'COR75: not the Accuracy or Endgame profiles')
 check(setOf('NIN', 70, 'WAR', 35).id == 'library.NIN/WAR Tank 1-75', 'NIN70: the tank profile, not Colibri')
-check(setOf('WAR', 30, 'SAM', 15).id == 'library.WAR/NIN DD 1-75', 'WAR30/SAM15: the 1-75 Warrior (the /SAM one is 60+)')
+check(setOf('WAR', 30, 'SAM', 15).id == 'library.WAR/MNK Tank-DD 1-75' or setOf('WAR', 30, 'SAM', 15).id == 'library.WAR/NIN DD 1-75',
+    'WAR30/SAM15: a 1-75 Warrior (the /SAM one is 60+)')
 check(setOf('WAR', 65, 'SAM', 32).id == 'library.WAR/SAM DD 60-75', 'WAR65/SAM32: WAR/SAM 60-75')
-check(setOf('DRG', 30, 'WAR', 15) == nil, 'DRG: experimental, the Stock set')
-check(setOf('SMN', 30, 'RDM', 15) == nil, 'SMN: experimental, the Stock set')
-check(setOf('DRK', 30, 'WAR', 15) == nil, 'DRK: no profile, the Stock set')
+check(setOf('PLD', 30, 'WHM', 15).id == 'library.PLD/WAR Tank 1-75', 'PLD/WHM: the widest PLD profile, not PLD/BLU 16-75')
+check(setOf('PLD', 75, 'NIN', 37).id == 'library.PLD/NIN Tank 74-75', 'PLD75/NIN: its exact pair')
+check(setOf('DRK', 30, 'WAR', 15).id == 'library.DRK/WAR DD 1-75', 'DRK: a library profile now (was Stock)')
+check(setOf('DRG', 30, 'WAR', 15).id == 'library.DRG/WAR DD 1-75', 'DRG: a library profile now')
+check(setOf('DRG', 30, 'WHM', 15).id == 'library.DRG/WHM Backup 1-75', 'DRG/WHM: its own (backup) profile, nothing else fits')
+check(setOf('SMN', 30, 'RDM', 15).id == 'library.SMN/RDM Avatar DD 1-75', 'SMN: a library profile now')
+check(setOf('BST', 30, 'NIN', 15).id == 'library.BST/NIN Pet DD 24-75', 'BST: a library profile now')
 
--- the support job's rows
-s, words = setOf('THF', 20, 'WAR', 10)
+-- the support job's rows (a pair with no profile of its own: its job's widest profile + those rows)
+s, words = setOf('MNK', 30, 'SAM', 15)
 local n = names(s)
-check(s.id == 'library.THF/NIN EXP 1-75', 'THF/WAR: the THF profile')
-check(indexOf(n, 'BERSERK') and indexOf(n, 'WARCRY'), 'THF/WAR: + Berserk and Warcry from the /WAR profiles (' .. tostring(words) .. ')')
+check(s.id == 'library.MNK/WAR DD 1-75', 'MNK/SAM: the widest MNK profile (' .. tostring(s.id) .. ')')
+check(indexOf(n, 'HASSO') and indexOf(n, 'MEDITATE'), 'MNK/SAM: + Hasso and Meditate from the /SAM profiles (' .. tostring(words) .. ')')
 local firstWs
 for i, r in ipairs(s.rules) do if r.action[1] == 'ws' or r.action[1] == 'sata' then firstWs = firstWs or i end end
-check(indexOf(n, 'BERSERK') < (firstWs or 99), '... before its weapon skill rules')
+check(indexOf(n, 'HASSO') < (firstWs or 99), '... before its weapon skill rules')
 check(not indexOf(n, 'PROVOKE'), '... no Provoke (that is a tank\'s row)')
 s = setOf('WHM', 30, 'NIN', 15)
 check(names(s)[1] == 'UTSUSEMI_NI' or names(s)[1] == 'UTSUSEMI_ICHI', 'WHM/NIN: Utsusemi rows at the top')
 s = setOf('MNK', 30, 'THF', 15)
-check(s.id == 'library.MNK/WAR EXP 1-75' and #s.rules == 8, 'MNK/THF: the MNK profile, nothing added')
+check(s.id == 'library.MNK/THF DD 30-75' and #s.rules == 6, 'MNK/THF: its own profile, nothing added')
 s = setOf('BLM', 30, 'WHM', 15)
 check(#s.rules == 10, 'BLM/WHM: its own profile, nothing added twice')
 s = setOf('RDM', 30, 'BLM', 15)
@@ -82,7 +89,9 @@ stockRows.WAR = { { id = 'r6', on = true, target = 'TARGET', conds = { { 'NOT_HA
                   { id = 'r1', on = true, target = 'SELF', cond = { 'TP_GTE', 1000 }, action = { 'ws', 'BEST' } } }
 s, words = setOf('WAR', 30, 'MNK', 15)
 check(s.rules[1].action[2] == 'PROVOKE' and s.rules[1].id == 'lib_t1', 'WAR: the Stock "Provoke as the tank" row first (' .. tostring(words) .. ')')
-check(#s.rules == 8, '... only that one Stock row')
+local stockAdded = 0
+for _, r in ipairs(s.rules) do if tostring(r.id):find('^lib_t') then stockAdded = stockAdded + 1 end end
+check(stockAdded == 1 and #s.rules == 13, '... only that one Stock row (WAR/MNK Tank-DD: 12 + 1, ' .. #s.rules .. ')')
 
 -- the server's own check, the switch, another job
 refuse = 'WARCRY'
