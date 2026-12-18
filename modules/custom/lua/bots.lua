@@ -420,13 +420,18 @@ end
 -- monster that moved with the monster: when the monster came for it, it ran again, further, into more monsters.
 --  * a monster attacking it (BotFoesOn, bots.cpp): it stands still, faces the monster and casts;
 --  * its distance from the monster: its job's squad range (SQUAD_SPACE: WHM / BLM 15, RDM 9, SCH / GEO 14 ...), or the
---    mid / far distance set in the Bots tab (`keep`); it moves only when that drifts more than 4 yalms, at most every 3 s,
---    to the spot on its own line to the monster (it keeps its side, never a random angle);
+--    mid / far distance set in the Bots tab (`keep`); it moves only when that drifts more than 4 yalms, at most every 3 s;
+--  * (2026-12-18, Discord Tetsu "Mages/Healers Still Don't Prio Distance") where: the spot it can really stand on that is
+--    nearest to that distance. Its own line to the monster first (it keeps its side), then other angles around the monster
+--    (`angles`), all at the full distance; only when none is free, 3 yalms nearer at a time, to the job's lowest and then
+--    to `last` as a last resort. A spot the server refuses (in a wall, off the ground, no way there, a member on it) is
+--    skipped, and so is one it walked to and got nowhere. In a corridor its spot was in the wall: the walk was refused,
+--    and the step down (counted per second, reset by every second without a walk) never came, so it stayed in melee;
 --  * a White Mage stays within cure reach (17 yalms) of whoever the monster is attacking (the range comes in 2 at a time);
---  * cramped: walking in and getting nowhere for 4 s steps the range down 3 yalms (to the job's lowest); the full range is
---    tried again 3 yalms at a time after 40 s.
+--  * after 40 s the full range and every skipped spot are tried again.
 -- st.space holds its range for this monster.
-xi.bots.CASTER = { tolerance = 4, every = 3, cure = 17, stuck = 4, step = 3, retry = 40,
+xi.bots.CASTER = { tolerance = 4, every = 3, cure = 17, step = 3, retry = 40, last = 4,
+                   angles = { 0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180 },
                    rows = { [3] = { 15, 8 }, [4] = { 15, 8 }, [5] = { 9, 6 }, [11] = { 12, 7 }, [15] = { 15, 9 }, [17] = { 10, 6 },
                             [20] = { 14, 8 }, [21] = { 14, 8 } }, default = { 14, 8 } }
 -- (2026-12-17, soak) a member that stays back and has no way to its spot goes nearer to the monster, as those up close do (BotFollow finds
@@ -660,7 +665,7 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
 
     local sp = st.space
     if not sp or sp.foe ~= target:getID() or sp.top ~= row[1] then
-        sp = { foe = target:getID(), top = row[1], low = row[2], want = row[1], at = now, stuck = 0 }
+        sp = { foe = target:getID(), top = row[1], low = row[2], want = row[1], at = now, skip = {} }
         st.space = sp
     end
 
@@ -675,7 +680,7 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         if tgt ~= nil and tgt:isAlive() and tgt:getID() ~= id and sp.want > sp.low then
             local tp = tgt:getPos()
             if math.sqrt((me.x - tp.x) ^ 2 + (me.z - tp.z) ^ 2) > C.cure then
-                sp.want, sp.at = math.max(sp.low, sp.want - 2), now
+                sp.want, sp.at, sp.got = math.max(sp.low, sp.want - 2), now, nil
             end
         end
     end
@@ -686,19 +691,9 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         return
     end
 
-    -- cramped: it was walking in and got nowhere
-    local moved = sp.last and math.sqrt((me.x - sp.last.x) ^ 2 + (me.z - sp.last.z) ^ 2) or 1
-    sp.last = { x = me.x, z = me.z }
-    if dist < sp.want - C.tolerance and sp.walking and moved < 0.5 then
-        sp.stuck = sp.stuck + 1
-    else
-        sp.stuck = 0
-    end
-
-    if sp.stuck >= C.stuck and sp.want > sp.low then
-        sp.want, sp.at, sp.stuck = math.max(sp.low, sp.want - C.step), now, 0
-    elseif sp.want < sp.top and now - sp.at >= C.retry then
-        sp.want, sp.at = math.min(sp.top, sp.want + C.step), now
+    -- after a while: the full range again, and the spots it skipped (a member moved off one, the monster moved)
+    if now - sp.at >= C.retry then
+        sp.want, sp.at, sp.got, sp.skip = math.min(sp.top, sp.want + C.step), now, nil, {}
     end
 
     sp.walking = false
@@ -706,23 +701,90 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         return
     end
 
-    if (dist < sp.want - C.tolerance or dist > sp.want + C.tolerance) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
+    local aim = sp.got or sp.want
+    if (dist < aim - C.tolerance or dist > aim + C.tolerance) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
         st.casterMoveAt = now + C.every
-        local dx, dz = me.x - fp.x, me.z - fp.z
-        local len = math.sqrt(dx * dx + dz * dz)
-        if len < 0.1 then
-            dx, dz, len = 1, 0, 1
+        -- the spot it walked to last time: got nowhere, though it is still out of place -> skipped from now on
+        local last = sp.order
+        if last ~= nil and math.sqrt((me.x - last.x) ^ 2 + (me.z - last.z) ^ 2) < 0.5 and not BotIsMoving(id) then
+            sp.skip[last.key] = true
+            sp.dir = nil
         end
 
-        sp.walking = true
-        local x, z = fp.x + dx / len * sp.want, fp.z + dz / len * sp.want;
-        if (BotCombatMoveTo or BotMoveTo)(id, x, me.y, z) == false then
-            sp.walking = false
+        sp.order = nil
+        if xi.bots.casterSpot(bot, sp, fp, me) then
+            sp.walking = true
+        elseif dist < aim - C.tolerance or dist > aim + C.tolerance then
+            sp.got = nil
             xi.bots.goNearer(bot, st, target, 0, true)
         end
     elseif not BotIsMoving(id) then
         face()
     end
+end
+
+-- (casterTurn) the distances it tries, nearest to the one it keeps first: sp.want, 3 yalms less at a time, its job's lowest,
+-- then on to CASTER.last
+xi.bots.casterRanges = function(sp)
+    local C = xi.bots.CASTER
+    local list, r = {}, sp.want
+    while r > sp.low do
+        list[#list + 1] = r
+        r = r - C.step
+    end
+
+    list[#list + 1] = math.min(sp.low, sp.want)
+    r = list[#list] - C.step
+    while r >= C.last do
+        list[#list + 1] = r
+        r = r - C.step
+    end
+
+    return list
+end
+
+-- (casterTurn) walks to the free spot nearest to its distance: for each distance (casterRanges), the angle that worked last
+-- time, then its own line, then the others around the monster (CASTER.angles); the first one the server takes
+-- (BotCombatMoveTo: on the ground, a way there, nobody on it). An older map server without that answer: its own line, as
+-- before. -> true when it walks (or already stands there)
+xi.bots.casterSpot = function(bot, sp, fp, me)
+    local C, id = xi.bots.CASTER, bot:getID()
+    local move = BotCombatMoveTo or BotMoveTo
+    local dx, dz = me.x - fp.x, me.z - fp.z
+    if dx * dx + dz * dz < 0.01 then
+        dx, dz = 1, 0
+    end
+
+    -- directions from the monster, in degrees: the one that worked last time, then its own line, then the others
+    local base = math.deg(math.atan2(dz, dx))
+    local dirs = {}
+    if sp.dir ~= nil then
+        dirs[1] = sp.dir
+    end
+
+    for _, offset in ipairs(C.angles) do
+        dirs[#dirs + 1] = base + offset
+    end
+
+    sp.skip = sp.skip or {}
+    for _, r in ipairs(xi.bots.casterRanges(sp)) do
+        local tried = {}
+        for _, dir in ipairs(dirs) do
+            local key = string.format('%d:%d', r, (math.floor(dir / 10 + 0.5) * 10) % 360)
+            if not tried[key] and not sp.skip[key] then
+                tried[key] = true
+                local angle = math.rad(dir)
+                local x, z = fp.x + math.cos(angle) * r, fp.z + math.sin(angle) * r
+                if move(id, x, me.y, z) ~= false then
+                    sp.got, sp.dir = r, dir
+                    sp.order = { x = me.x, z = me.z, key = key }
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
 end
 
 -- (2026-12-17) who decides where this member stands: alliance_stand.lua for a player with plans (nil: the release's ways)

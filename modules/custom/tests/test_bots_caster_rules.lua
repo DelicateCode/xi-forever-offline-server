@@ -81,24 +81,91 @@ local rdm = entity(3, 2, 0, 5)
 xi.bots.casterTurn(rdm, {}, mob, nil)
 check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 9) < 0.01, 'RDM: 9 yalms, the squad range')
 
--- 7. cramped: walking in and getting nowhere steps the range down 3, to the job's lowest
+-- 7. (2026-12-18, Discord Tetsu) the free spot nearest to its distance: the server refuses spots (a wall, off the ground)
+local function refusing(free)
+    BotCombatMoveTo = function(id, x, y, z)
+        if not free(x, z) then
+            return false
+        end
+
+        moves[#moves + 1] = { x = x, z = z }
+        moving = true
+        return true
+    end
+end
+
+local nearer = 0
+local goNearerBefore = xi.bots.goNearer
+xi.bots.goNearer = function(_, _, _, _, refused)
+    nearer = nearer + (refused and 1 or 0)
+    return false
+end
+
+-- 7a. a wall on its own line (nothing beyond x = 1): another angle, still at 15
 reset()
-local st4 = {}
+refusing(function(x) return x <= 1 end)
 blm.p = { x = 3, y = 0, z = 0 }
-for _ = 1, 5 do
-    xi.bots.casterTurn(blm, st4, mob, nil)
-    clock = clock + 3
-end
-check(st4.space.want == 12, 'cramped (no progress 4 times): range down to 12 (was ' .. tostring(st4.space.want) .. ')')
-for _ = 1, 30 do
-    xi.bots.casterTurn(blm, st4, mob, nil)
-    clock = clock + 3
-end
-check(st4.space.want == 8, 'stuck for long: never below the job floor 8 (' .. tostring(st4.space.want) .. ')')
-blm.p = { x = 8, y = 0, z = 0 }
-clock = clock + 41
+local st4 = {}
 xi.bots.casterTurn(blm, st4, mob, nil)
-check(st4.space.want == 11, 'after 40 s it tries 3 yalms more again (' .. tostring(st4.space.want) .. ')')
+check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 15) < 0.01 and moves[1].x <= 1,
+    'a wall on its own line: another angle around the monster, at the full 15 yalms')
+
+-- 7b. a corridor along x (walls beyond 2 yalms each side): down the corridor at 15, not in melee
+reset()
+refusing(function(_, z) return math.abs(z) <= 2 end)
+blm.p = { x = 0, y = 0, z = 1.5 }
+local st6 = {}
+xi.bots.casterTurn(blm, st6, mob, nil)
+check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 15) < 0.01 and math.abs(moves[1].z) <= 2,
+    'a corridor: it goes 15 yalms down the corridor (' .. (moves[1] and string.format('%.1f, %.1f', moves[1].x, moves[1].z) or 'no move') .. ')')
+
+-- 7c. a small room (nothing beyond 7 yalms of the monster): the nearest distance that fits, below its job's 8
+reset()
+refusing(function(x, z) return math.sqrt(x * x + z * z) <= 7 end)
+blm.p = { x = 2, y = 0, z = 0 }
+local st7 = {}
+xi.bots.casterTurn(blm, st7, mob, nil)
+check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 5) < 0.01, 'a small room: 5 yalms, the farthest that fits')
+
+-- 7d. nowhere at all: it goes nearer, as before
+reset()
+nearer = 0
+refusing(function() return false end)
+xi.bots.casterTurn(blm, {}, mob, nil)
+check(#moves == 0 and nearer == 1, 'no spot at all: it goes nearer (xi.bots.goNearer)')
+
+-- 7e. a spot the server took but it got nowhere (a door, a ledge): skipped next time, another one at 15
+reset()
+BotCombatMoveTo = function(id, x, y, z) moves[#moves + 1] = { x = x, z = z } end -- (taken, it never moves)
+blm.p = { x = 3, y = 0, z = 0 }
+local st8 = {}
+xi.bots.casterTurn(blm, st8, mob, nil)
+clock = clock + 3
+xi.bots.casterTurn(blm, st8, mob, nil)
+check(#moves == 2 and dist(moves[1], moves[2]) > 1 and math.abs(dist(moves[2], mob.p) - 15) < 0.01,
+    'got nowhere: the next try is another spot at 15')
+for _ = 1, 11 do
+    clock = clock + 3
+    xi.bots.casterTurn(blm, st8, mob, nil)
+end
+check(math.abs(dist(moves[#moves], mob.p) - 12) < 0.01, 'every spot at 15 got nowhere: 12 yalms (' .. string.format('%.1f', dist(moves[#moves], mob.p)) .. ')')
+clock = clock + 41
+xi.bots.casterTurn(blm, st8, mob, nil)
+check(math.abs(dist(moves[#moves], mob.p) - 15) < 0.01, 'after 40 s the skipped spots are tried again: 15')
+
+-- 7f. it keeps the direction that worked: the next walk goes the same way, not further round
+reset()
+refusing(function(x) return x <= 1 end)
+local st9 = {}
+blm.p = { x = 3, y = 0, z = 0 }
+xi.bots.casterTurn(blm, st9, mob, nil)
+local first = moves[1]
+blm.p = { x = first.x * 0.5, y = 0, z = first.z * 0.5 } -- (halfway, then the monster's turn pushed it)
+clock = clock + 3
+xi.bots.casterTurn(blm, st9, mob, nil)
+check(#moves == 2 and dist(moves[2], first) < 0.01, 'the same spot again on the next walk')
+BotCombatMoveTo = function(id, x, y, z) moves[#moves + 1] = { x = x, z = z }; moving = true end
+xi.bots.goNearer = goNearerBefore
 
 -- 8. a White Mage in cure reach (17) of the one the monster is on
 reset()
