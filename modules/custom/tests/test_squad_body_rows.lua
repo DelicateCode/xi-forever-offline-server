@@ -208,7 +208,7 @@ check(R.callMate(owner, plain) == false and enlisted[1] == '1', 'New chosen: a p
 check(R.setBodyMode(owner, 'sideways') == false and owner.vars[R.BODY_VAR] == 2, 'an unknown word changes nothing')
 
 -- (2026-12-14, Era mode step P1) an Era character's squad is New only: no Classic, and no Trust when enlisting fails
-xi.hardcore = { ERA = 6, ERA_LABEL = 'Era rules (self-reported)', mode = function(p) return p.vars['[HC]Mode'] or 0 end }
+xi.hardcore = { ERA = 6, ERA_LABEL = 'Era rules', mode = function(p) return p.vars['[HC]Mode'] or 0 end }
 owner.vars['[HC]Mode'] = 6
 owner.vars[R.BODY_VAR] = 1
 mode, chosen = R.bodyMode(owner)

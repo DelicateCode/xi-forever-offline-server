@@ -1,4 +1,4 @@
--- (2026-12-14, Era mode step P1) an Era character ([HC]Mode 6, "Era rules (self-reported)"): 1x rates in every world,
+-- (2026-12-14, Era mode step P1) an Era character ([HC]Mode 6, "Era rules"): 1x rates in every world,
 -- level cap 75, no Trust magic, no milestone rewards, its shield for the hcicons add-on. Stand-ins only: nothing here
 -- was run in the game. Run from a folder holding hardcore.lua and the harness (see run.sh):  luajit hardcore_era_test.lua
 dofile('hardcore_harness.lua')
@@ -14,7 +14,7 @@ dofile('hardcore.lua')
 applyAll()
 local H = xi.hardcore
 
-check(H.ERA == 6 and H.modeName(6) == 'Era' and H.ERA_LABEL == 'Era rules (self-reported)', 'Era is mode 6 and its label says self-reported')
+check(H.ERA == 6 and H.modeName(6) == 'Era' and H.ERA_LABEL == 'Era rules', 'Era is mode 6 and its label')
 check(H.rates[6]['map.EXP_RATE'] == 1 and H.rates[6]['main.GIL_RATE'] == 1 and H.rates[6]['map.DROP_RATE_MULTIPLIER'] == 1 and
     H.rates[6]['map.CRYSTAL_DROP_RATE'] == 1 and H.rates[5]['map.EXP_RATE'] == 3,
     'Era rates are 1x whatever the profile file says; row 5 is still Randomized permadeath')
@@ -24,9 +24,9 @@ xi.player.onGameIn(era, true, false)
 runTimers()
 check(H.mode(era) == 6 and not kicked[1], 'a waiting character becomes Era at its first log in, in an Era session')
 local said = table.concat(era.msgs, '\n')
-check(said:find('Era rules (self-reported)', 1, true) and not said:lower():find('verified', 1, true) and
+check(said:find('Era rules', 1, true) and not said:lower():find('verified', 1, true) and
     said:find('Keeper of the Bygone Age', 1, true),
-    'it is told "Era rules (self-reported)", never "verified", and its title (2026-12-15)')
+    'it is told "Era rules", never "verified", and its title (2026-12-15)')
 check(era:getTitle() == 1082 and #sent == 0, 'the Era title on and nothing in the delivery box')
 check(H.rateFor(era, 'map.EXP_RATE') == 1 and H.rateFor(era, 'main.HOMEPOINT_TELEPORT') == nil and not H.noFastTravel(era),
     'its own 1x rates; Home Points follow the world')
@@ -66,13 +66,13 @@ check(looker.msgs[#looker.msgs] == '[HC-ICONS] !Eraline=6', 'the hcicons add-on 
 check(H.TITLES[H.ERA] == 1082 and H.TITLE_NAMES[H.ERA] == 'Keeper of the Bygone Age', 'Era has its own title')
 era.msgs = {}
 xi.module.commands.hardcore.onTrigger(era, '', nil)
-check(era.msgs[1]:find('Era rules (self-reported) for', 1, true) ~= nil, '!hardcore names the mode by its label')
+check(era.msgs[1]:find('Era rules for', 1, true) ~= nil, '!hardcore names the mode by its label')
 -- (2026-12-15) the character editor takes Era away
 local edited = newPlayer(7, 'Edited')
 edited.vars['[HC]Mode'] = 6
 edited.vars['[HC]Edited'] = 1
 xi.player.onGameIn(edited, false, false)
 runTimers()
-check(H.mode(edited) == 0 and table.concat(edited.msgs, '\n'):find('no longer plays by Era rules (self-reported)', 1, true) ~= nil,
+check(H.mode(edited) == 0 and table.concat(edited.msgs, '\n'):find('no longer plays by Era rules', 1, true) ~= nil,
     'an Era character changed with the character editor is a regular character now, and is told so')
 print('ERA PASSED')
