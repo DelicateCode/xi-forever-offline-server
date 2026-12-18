@@ -633,6 +633,36 @@ do
     plansOn = true
     rawset(xi, 'addonChannel', nil)
 
+    -- (2026-12-18, the owner's client test of dev) a caps list longer than one reply goes out on several caps lines, each
+    -- within 140 bytes, every word once and in order, all before the hello line (a 146-byte line was dropped before)
+    local words = {}
+    for i = 1, 30 do
+        words[#words + 1] = string.format('capword%02d', i)
+    end
+
+    local capsBefore = G.capsMore2
+    G.capsMore2 = function() return table.concat(words, ',') end
+    plansOn = false
+    lines = {}
+    G.handle(me, 'hello 20')
+    local got, longest, hello = {}, 0, 0
+    for n, line in ipairs(lines) do
+        longest = math.max(longest, #line)
+        local list = line:match('^GSQ|20|caps|(.+)$')
+        if list then
+            for word in list:gmatch('[^,]+') do
+                got[#got + 1] = word
+            end
+        elseif line:find('^GSQ|20|hello|') then
+            hello = n
+        end
+    end
+
+    check(#lines >= 3 and longest <= 140 and hello == #lines and table.concat(got, ',') == table.concat(words, ','),
+        string.format('a long caps list: %d lines, the longest %d bytes, every word once, the hello line last', #lines, longest))
+    G.capsMore2 = capsBefore
+    plansOn = true
+
     -- "Use for <member>" (!squad ruleset <slot> <num>, R.select writes SQUAD_RS_<id>_<job>; S2 writes the plan, which R.choice
     -- reads): the rebuild key changes, so the body takes the new choice where it stands without a call or a bump from here
     local keyUse = GM.settingsKey(me, mira)
