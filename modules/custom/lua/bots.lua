@@ -3278,7 +3278,11 @@ think = function(bot, token)
                 -- its parties (bots_hunt.lua H.bandFull): its own things instead, a quest or mission trip included
                 if hunt.noRoom and hunt.noRoom(bot, st) then
                     local other = 'quest'
-                    for _ = 1, 6 do
+                    if hunt.farmPick and hunt.farmPick(bot) then
+                        other = 'farm'
+                    end
+
+                    for _ = 1, other == 'farm' and 0 or 6 do
                         local p = craft and craft.choose(bot) or 'quest'
                         if p ~= 'hunt' then
                             other = p
@@ -3291,11 +3295,15 @@ think = function(bot, token)
                     plan = other
                 end
 
-                -- (2026-12-11) from
-                -- Lv15, seeking a party: something else meanwhile (no quest: a quest keeps a party from taking it)
+                -- (2026-12-11) from Lv15, seeking a party: something else meanwhile (no quest: a quest keeps a party
+                -- from taking it); (2026-12-17) farming easy prey is one of those things (hunt.farm)
                 if hunt.soloBlocked and hunt.soloBlocked(bot, st) then
                     local other = 'town'
-                    for _ = 1, 4 do
+                    if hunt.farmPick and hunt.farmPick(bot) then
+                        other = 'farm'
+                    end
+
+                    for _ = 1, other == 'farm' and 0 or 4 do
                         local p = craft and craft.choose(bot) or 'town'
                         if p ~= 'hunt' and p ~= 'quest' then
                             other = p
@@ -3312,6 +3320,10 @@ think = function(bot, token)
             if plan == 'hunt' and hunt then
                 if hunt.start(bot, st) then
                     return -- it zones to its hunting area
+                end
+            elseif plan == 'farm' and hunt and hunt.farm then
+                if hunt.farm(bot, st) then
+                    return -- it zones to its farming area
                 end
             elseif plan == 'quest' then
                 local r = quests and quests.start(bot, st, craft and craft.goalName(bot) == 'rank')
