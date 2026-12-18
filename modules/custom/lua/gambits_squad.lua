@@ -397,6 +397,13 @@ function G.reply(player, ...)
         record.write(sess, 'ans', 'who', 'editor', 'word', parts[2], 'what', parts[3])
     end
 
+    -- (2026-12-18, XIFO app) a line the app's Gambits page asked for is answered to the app, not into the chat
+    -- (app_gambits.lua: xi.appGambitsTap says true when it took the line)
+    local tap = rawget(xi, 'appGambitsTap')
+    if type(tap) == 'function' and tap(player, line) == true then
+        return #line
+    end
+
     player:printToPlayer(line, channel())
     return #line
 end
@@ -4027,4 +4034,6 @@ if xi and xi.module and xi.module.registerCommand then
 end
 
 G._requests = requests
+-- (2026-12-18, XIFO app) the app's Gambits page hands its lines to this same G.handle (app_gambits.lua)
+rawset(xi, 'gambitsEditor', G)
 return G
