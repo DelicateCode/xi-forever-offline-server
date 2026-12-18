@@ -254,6 +254,8 @@ custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
 # Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
 custom/sql/all_jobs_crossbow.sql
+# Cosmetic pieces get the stats their item text promises: DEF, Poroggo Coat +1's rain bonus and a few more (2026-12-17)
+custom/sql/cosmetic_item_stats.sql
 # 44 weapons below level 75 whose added effect did nothing (2026-12-12): the SQL marks them, the Lua has the effects
 custom/sql/weapon_added_effects.sql
 custom/lua/weapon_added_effects.lua
