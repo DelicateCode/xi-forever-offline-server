@@ -238,12 +238,33 @@ xi.hardcore = { rateFor = function() return 2 end }
 calc(body, { getLocalVar = function(_, k) return k == 'EXP_SHARE_PCT' and 50 or 0 end }, {})
 check(grants[2] == 300 and jobs[7][5].exp == 850, 'the owner\'s rate (x2) and a module\'s cut (50%) as for a Classic mate')
 xi.hardcore = nil
+-- (2026-12-18, Discord Tetsu: level-up HP/MP) a level only its main job gained is put on while it fights, and fills
+-- its HP and MP; another job's level (or new jobs) still waits for the end of the fight
+body.hp, body.mp, body.maxHp, body.maxMp = 100, 20, 400, 150
+body.getMaxHP = function() return body.maxHp end
+body.getMaxMP = function() return body.maxMp end
+body.setHP = function(_, v) body.hp = v end
+body.setMP = function(_, v) body.mp = v end
 body.engaged = true
 calc(body, mob, {})
-check(jobs[7][5].level == 31 and jobs[7][5].exp == 150 and body.jobs[5].level == 30, 'a level in the record; the body waits while it fights')
+check(jobs[7][5].level == 31 and jobs[7][5].exp == 150 and body.jobs[5].level == 31 and body.main == 5,
+    'a level in the record; the body takes it at once, mid-fight (31)')
+check(body.hp == 400 and body.mp == 150, 'the level up fills its HP and MP')
 body.engaged = false
-check(R.rebuild(body) == true and body.jobs[5].level == 31 and body.main == 5, 'after the fight the body is built from the record (31)')
 check(R.rebuild(body) == false, 'built already: nothing to do')
+body.hp = 50
+jobs[7][3] = { level = 16, exp = 0 }
+jobs[7][5] = { level = 32, exp = 0 }
+body.engaged = true
+check(R.rebuild(body) == false and body.jobs[5].level == 31, 'another job\'s level changed too: waits while it fights')
+body.engaged = false
+check(R.rebuild(body) == true and body.jobs[5].level == 32 and body.jobs[3].level == 16 and body.main == 5 and body.hp == 400,
+    'after the fight: built from the record, and filled')
+jobs[7][3] = { level = 15, exp = 0 }
+jobs[7][5] = { level = 31, exp = 150 }
+body.hp = 50
+R.rebuild(body)
+check(body.jobs[5].level == 31 and body.jobs[3].level == 15 and body.hp == 50, 'a level down (the row) is no level up: no refill')
 -- (Discord bug report) a body that levels under Level Sync stays at the synced level: setLevel alone put it at its new
 -- level, above the sync, and the party's exp stopped until the sync was set again
 body:levelRestriction(25)

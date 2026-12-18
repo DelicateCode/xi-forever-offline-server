@@ -468,6 +468,22 @@ check(recruitsPlansOn({}) == false and botsPlansOn({}) == false, 'helper: S1\'s 
 benv.xi.recruits = nil
 check(botsPlansOn({}) == true, 'helper: bots.lua without the recruits file: the switch alone')
 
+-- (2026-12-18, Discord Tetsu "Squad Chat OFF Sends Tells After Trade") a gift: a free bot thanks you by tell; a
+-- squadmate's body sends no tell (its squad answers in party chat) and gets no friendship points
+do
+    local giftFree = addBot(17000081, 'Giftee', {})
+    local giftBody = addBot(17000082, 'Bodyone', {})
+    recruitOwner[17000082] = 100
+    timers, tells = {}, {}
+    F.onGift(giftBody, 'Sprinkles')
+    runTimers()
+    check(#tells == 0 and (giftBody.vars['[BotF]Sprinkles'] or 0) == 0, 'gift to a squad body: no tell, no points')
+    F.onGift(giftFree, 'Sprinkles')
+    runTimers()
+    check(#tells == 1 and tells[1].id == 17000081 and (giftFree.vars['[BotF]Sprinkles'] or 0) == 2, 'gift to a free bot: a thank-you tell and 2 points')
+    recruitOwner[17000082] = nil
+end
+
 print = realPrint
 print(string.format('test_bots_friends_panel: %d passed, %d failed', passed, failed))
 if failed > 0 then os.exit(1) end

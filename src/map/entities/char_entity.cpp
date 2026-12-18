@@ -1490,7 +1490,10 @@ void CCharEntity::OnDisengage(CAttackState& state)
 {
     TracyZoneScopedN("CCharEntity::OnDisengage");
 
-    if (auto* controller = dynamic_cast<CPlayerController*>(PAI->GetController()))
+    // XI: Forever Offline (2026-12-18, Discord koaka_koala "disengaging between targets") a bot character (a squad mate's body, an
+    // invited bot; accounts from 21000000, gambit_char_controller.cpp BotAccountBase) takes the next monster at once, as a
+    // Trust does: the re-engage wait is the client's, and a bot has no client to wait for
+    if (auto* controller = dynamic_cast<CPlayerController*>(PAI->GetController()); controller != nullptr && this->accid < 21000000)
     {
         controller->setEngageLockedUntil(timer::now() + state.EngageLockout());
     }

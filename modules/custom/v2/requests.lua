@@ -95,7 +95,7 @@ local function tierFor(bot, unit, E)
             return tier, false
         elseif ok then
             later = later or tier
-        elseif why == nil or reason == 'mp' then
+        elseif why == nil or reason == 'mp' or reason == 'silenced' then -- (2026-12-18: silenced says so too)
             why = reason
         end
     end
@@ -227,7 +227,8 @@ Q.SAID =
 }
 
 Q.CANNOT = { mp = 'not enough mp for %s', job = "can't cast %s on this job", far = 'too far away for %s', unknown = "don't have %s",
-    party = '%s only reaches my own party' }
+    party = '%s only reaches my own party',
+    silenced = "i'm silenced, can't cast %s" } -- (2026-12-18, Discord Jaymz "squad can't command buff a silenced player")
 
 local function answer(bot, E, text)
     bot:timer(math.random(300, 700), function(b)

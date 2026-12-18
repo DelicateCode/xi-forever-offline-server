@@ -1534,10 +1534,15 @@ end
 -- the row is no longer the character's, the character is built from the row now. Not while it fights or lies fallen
 -- (as a Classic mate that levelled comes back at its new level once the fight is over): then at its next pass.
 -- -> true when it was built
+-- (2026-12-18, Discord Tetsu: level-up HP/MP) "X reaches level N!" was said at once, but a body that levelled in a
+-- fight (nearly always: the exp comes at the kill) got its level and refill up to a minute later (R.SYNC_EVERY). While it
+-- fights, a level that only its MAIN job gained (nothing else to change) is put on now, as the game levels a player
+-- mid-fight (setLevel: no job change, no gear taken off); anything more (another job's level, new jobs) still waits for
+-- the end of the fight, as before, so no job is switched under it mid-fight. A level up fills its HP and MP.
 R.rebuild = function(bot)
     local id = bot:getID()
     local e = load()[id]
-    if not e or (e.mate or 0) == 0 or e.off == 1 or e.built ~= 1 or bot:isEngaged() or bot:isDead() then
+    if not e or (e.mate or 0) == 0 or e.off == 1 or e.built ~= 1 or bot:isDead() then
         return false
     end
 
@@ -1549,6 +1554,11 @@ R.rebuild = function(bot)
 
     -- (step 5) a job change that waits for a town: only the level of the job it is on
     local newJobs = bot:getMainJob() ~= mate.mjob or bot:getSubJob() ~= (tonumber(mate.sjob) or 0)
+    local engaged = bot:isEngaged()
+    if newJobs and engaged then
+        return false
+    end
+
     if newJobs then
         local waits, moved = jobsWait(bot, owner, e, mate)
         if waits then
@@ -1556,12 +1566,53 @@ R.rebuild = function(bot)
         end
     end
 
-    if not newJobs and rowLevel(mate, mate.mjob) == (tonumber(bot:getJobLevel(mate.mjob)) or 0) then
+    local before = tonumber(bot:getJobLevel(mate.mjob)) or 0
+    if not newJobs and rowLevel(mate, mate.mjob) == before then
+        return false
+    end
+
+    -- (review) not mid-fight after a Raise (Weakness): a level the fall took back ("keep its level") is put back after the
+    -- fight, as before, so a Raise is not turned into full HP and MP in the middle of the fight
+    if engaged and (not R.onlyMainLevel(bot, mate) or R.weak(bot)) then
         return false
     end
 
     applyRecord(bot, owner, e, mate)
+    if not newJobs and (tonumber(bot:getJobLevel(mate.mjob)) or 0) > before then
+        R.refill(bot)
+    end
+
     return true
+end
+
+-- (2026-12-18) true when the row and the character differ only in the main job's level (what an exp payment changes)
+R.onlyMainLevel = function(bot, mate)
+    local main = tonumber(mate.mjob) or 0
+    for job in pairs(mate.jobs or {}) do
+        local level = rowLevel(mate, job)
+        if job ~= main and level > 0 and level ~= (tonumber(bot:getJobLevel(job)) or 0) then
+            return false
+        end
+    end
+
+    return main ~= 0
+end
+
+-- true while it has Weakness (raised a short while ago)
+R.weak = function(bot)
+    local ok, weak = pcall(function()
+        return xi.effect ~= nil and xi.effect.WEAKNESS ~= nil and bot:hasStatusEffect(xi.effect.WEAKNESS)
+    end)
+    return ok and weak == true
+end
+
+-- (2026-12-18, Discord Tetsu) a level up fills HP and MP, as a player's: after the build (its gear, skills and any
+-- Level Sync limit laid over again), so the new maximum is what it is filled to
+R.refill = function(bot)
+    pcall(function()
+        bot:setHP(bot:getMaxHP())
+        bot:setMP(bot:getMaxMP())
+    end)
 end
 
 -- before any log out (the row is the home of what it gained: nothing is written back)
@@ -1828,6 +1879,16 @@ R.giveRow, R.freeSlot, R.dropRow = giveRow, freeSlot, dropRow -- (tests)
 -- Classic mate (a Trust, not a pool member) left it to the player at once. Once everyone else in the pool has passed,
 -- the owner lots on it (bots.cpp BotOwnerTakes; never over its own choice, a full bag or a Rare it holds) and wins it
 -- now. A bot of the party that lotted keeps its fair roll. Asked again at each pass, so a bot that passes later counts.
+-- (2026-12-18, Discord Jaymz) is itemId a Rare item the owner already holds (the pool never gives it to the owner then)?
+R.ownerHoldsRare = function(owner, itemId)
+    local ok, yes = pcall(function()
+        local flags = tonumber(GetReadOnlyItem(itemId):getFlag()) or 0
+        return bit.band(flags, xi.itemFlag.RARE) ~= 0 and owner:hasItem(itemId) == true
+    end)
+
+    return ok and yes == true
+end
+
 local function passLoot(id, bot, owner)
     if type(BotPass) ~= 'function' then
         return
@@ -1841,7 +1902,20 @@ local function passLoot(id, bot, owner)
     local okI, items = pcall(pool.getItems, pool)
     for _, it in ipairs((okI and type(items) == 'table') and items or {}) do
         if it.id and it.id ~= 0 and it.slotId ~= nil then
-            pcall(BotPass, id, it.slotId)
+            -- (2026-12-18, Discord Jaymz "auto loot passes rares you have") a Rare its owner already holds can never go to
+            -- the owner (BotOwnerTakes and the pool refuse it), so it was lost: the body lots on it itself (bots.cpp BotLot:
+            -- never with a full bag or a Rare it holds; then it passes as before). NOTE: needs treasure_pool.cpp to let a
+            -- "Gil and drops" (noshare) body lot and win in this case; without that its lot counts as a pass, as before.
+            local lotted = false
+            if owner ~= nil and type(BotLot) == 'function' and R.ownerHoldsRare(owner, it.id) then
+                -- ("already acted": its lot, or its pass, from an earlier look stands; a pass now would take a lot back)
+                local okL, done, why = pcall(BotLot, id, it.slotId)
+                lotted = okL and (done == true or why == 'already acted')
+            end
+
+            if not lotted then
+                pcall(BotPass, id, it.slotId)
+            end
             if owner ~= nil and type(BotOwnerTakes) == 'function' then
                 pcall(BotOwnerTakes, owner:getID(), it.slotId)
             end

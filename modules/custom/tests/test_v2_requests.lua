@@ -678,6 +678,16 @@ do
     xi.bots.bodyRequest = saved
 end
 
+-- (2026-12-18, Discord Jaymz "squad can't command buff a silenced player") a silenced caster says so, and nothing is cast
+do
+    EFF.SILENCE, EFF.MUTE = 6, 29
+    world() mira.effects[6], lina.effects[29] = true, true say('haste') run(5)
+    check(#asked() == 0 and heard("i'm silenced, can't cast haste"), 'both silenced (Silence, Mute): "i\'m silenced", no cast')
+    world() mira.effects[6] = true say('haste') run(5)
+    check(#asked() == 1 and asked()[1].who == 'Lina', 'one silenced: the other one casts')
+    EFF.SILENCE, EFF.MUTE = nil, nil
+end
+
 print = realPrint
 print(string.format('test_v2_requests: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

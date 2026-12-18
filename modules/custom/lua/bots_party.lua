@@ -1852,6 +1852,28 @@ function P.eat(bot)
     return meal ~= nil and useCarried(bot, meal) == true
 end
 
+-- (2026-12-18, Discord Kupo Nut "Drink with (wake)") a squad mate's body eats before it sits down to rest, when it has no food
+-- on (P.mealFor: its food settings decide what, or nothing). Not a bot that is no squad mate, not while an item use is under
+-- way. -> true when it started to eat (it sits once the meal is down)
+function P.eatBeforeRest(bot, st)
+    if st.resting or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5 then
+        return false
+    end
+
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and rawget(v2, 'member') or nil
+    local ok, mateId = pcall(function()
+        return type(member) == 'table' and type(member.cardOf) == 'function' and member.cardOf(bot) or nil
+    end)
+
+    if not (ok and mateId ~= nil) then
+        return false
+    end
+
+    local okE, ate = pcall(P.eat, bot)
+    return okE and ate == true
+end
+
 function P.act(bot, st, leader, mob)
     -- (unified gambits) the engine decides its actions now; true also keeps the Lua weapon skill (bots_hunt.lua) out of it
     if P.engineDrives(bot, leader) then

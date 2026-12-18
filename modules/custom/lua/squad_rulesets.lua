@@ -3162,8 +3162,17 @@ function R.forMob(mob)
 
     local jobId = mob:getMainJob()
     -- owner = the player whose merits count for merit abilities (U13)
+    -- (2026-12-18, Discord blitz "New squadmate merit abilities...") a body with the Owner Merits perk off: its own
+    -- (squad_ability_rules.lua A.meritHolder)
+    local rulesA = abilityRules()
+    local holder = master
+    if rulesA ~= nil and type(rulesA.meritHolder) == 'function' then
+        local okH, who = pcall(rulesA.meritHolder, master, mob)
+        holder = (okH and who ~= nil) and who or master
+    end
+
     local m = { job = jobId, level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = master }
+                owner = holder }
     -- (a bot's or a mate body's stand-in carries the character itself: the alliance it stands in is the character's)
     local entity = type(mob) == 'table' and rawget(mob, 'entity') or mob
     local pick = R.choice(master, entity, mateId, jobId)

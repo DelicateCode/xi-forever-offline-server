@@ -13796,13 +13796,16 @@ SQUAD_CAMPX.ORDER_WAIT = 15 -- seconds an ordered pull may wait for its puller t
 -- idle and everyone sat down) for a character puller's camp (campNextPull): a monster on the party out to LEASH times the Fight
 -- radius (at least the camp's 20 yalms) is still a fight. bots.lua campTarget has the same leash for the characters' targets.
 SQUAD_CAMPX.LEASH = 2
+-- (2026-12-18, Discord Tetsu "Puller disengages BLM mobs") at least this far: a caster that fights the party from outside a small
+-- Fight radius is still a fight, and no new pull starts
+SQUAD_CAMPX.LEASH_MIN = 35
 function SQUAD_CAMPX.leashFoes(player, c)
     local f = rawget(_G, 'SquadPartyFoes')
     if type(f) ~= 'function' or c == nil then
         return 0, ''
     end
 
-    local reach = math.max(xi.squad.ATTACK_CAMP_REACH or 20, SQUAD_CAMPX.LEASH * SQUAD_CAMPX.fightRadius(player))
+    local reach = math.max(xi.squad.ATTACK_CAMP_REACH or 20, SQUAD_CAMPX.LEASH_MIN, SQUAD_CAMPX.LEASH * SQUAD_CAMPX.fightRadius(player))
     local ok, n, name = pcall(f, player, c.x, c.y, c.z, reach)
     if not ok or type(n) ~= 'number' then
         return 0, ''

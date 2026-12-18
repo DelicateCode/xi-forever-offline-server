@@ -109,6 +109,7 @@ private:
 
     void checkTreasureItem(timer::time_point tick, uint8 SlotID);
     auto allDecided(uint8 SlotID) const -> bool; // XI: Forever Offline (2026-12-15, Discord Syfin): see noshare below
+    auto noshareMayTake(uint8 SlotID) const -> bool; // XI: Forever Offline (2026-12-18, Discord Jaymz): a Rare nobody else can hold
 
     std::array<TreasurePoolItem, TREASUREPOOL_SIZE> m_PoolItems;
     std::vector<CCharEntity*>                       m_Members;

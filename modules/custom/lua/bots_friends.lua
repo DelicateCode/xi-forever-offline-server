@@ -1619,6 +1619,13 @@ function F.onGift(bot, from)
         return
     end
 
+    -- (2026-12-18, Discord Tetsu "Squad Chat OFF Sends Tells After Trade") a squadmate's body thanks no one by tell (its
+    -- squad answers in party chat, v2/items.lua) and needs no friendship points
+    local okH, owner = pcall(function() return heldBy(bot:getID()) end)
+    if okH and owner ~= nil then
+        return
+    end
+
     addPoints(bot, from, 2)
     say(bot, from, 'gift', { name = from }, rnd(3, 8))
 end

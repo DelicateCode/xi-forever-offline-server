@@ -2800,7 +2800,9 @@ function G.mateSpells(player, mjob, main, sub, subLevel, character)
 end
 
 -- The job abilities a mate may use by the U13 rules (the same A.reason squad.lua's addGambit applies when it is called)
-function G.mateAbilities(player, mjob, main, sub, subLevel)
+-- (2026-12-18, Discord blitz "New squadmate merit abilities...") outMate: the mate's character when it is out (mateOut), so a
+-- body with the Owner Merits perk off is checked against its own merits (A.meritHolder); nil: the player's, as before
+function G.mateAbilities(player, mjob, main, sub, subLevel, outMate)
     local out = {}
     local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
@@ -2815,7 +2817,13 @@ function G.mateAbilities(player, mjob, main, sub, subLevel)
         names[id] = names[id] or name
     end
 
-    local m = { job = mjob, level = main, subJob = sub, subLevel = subLevel, owner = player }
+    local holder = player
+    if outMate ~= nil and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, outMate)
+        holder = (okH and who ~= nil) and who or player
+    end
+
+    local m = { job = mjob, level = main, subJob = sub, subLevel = subLevel, owner = holder }
     local rows = {}
     for id, row in pairs(data.abilities) do
         if type(row) == 'table' and (row[1] == mjob or (sub ~= 0 and row[1] == sub)) and id < 512 and id ~= 55 and names[id]
@@ -2883,7 +2891,9 @@ requests.catm = function(player, w)
     local v11 = flags == 'jmf' or v12
     local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or healer,
         healer, go, names, allies, allies2, allyHate, mainTank)
-    lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
+    -- (2026-12-18, Discord blitz "New squadmate merit abilities...") its character when out: a body's own merits count
+    local okOut, outMate = pcall(mateOut, player, mate.id)
+    lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel, okOut and outMate or nil)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel, (mate.bot or mate.me) and mate.entity or nil)
     replyCatalog(player, w[2], lists, CATM_KINDS)
 end

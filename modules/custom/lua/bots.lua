@@ -74,6 +74,9 @@ end
 -- st.attacking: the monster it fights, or was sent at.
 xi.bots.ENGAGE_REACH = 30 -- (player_controller.cpp CPlayerController::Engage)
 xi.bots.ATTACK_EVERY = 3
+-- (2026-12-18, Discord koaka_koala "disengages between targets") an attack sent while it is engaged on nothing (the moment after a
+-- fight, when the server refuses it) goes again after ATTACK_RETRY s, the first RETRY_FAST times; then every ATTACK_EVERY s
+xi.bots.ATTACK_RETRY, xi.bots.RETRY_FAST = 1, 2
 xi.bots.attackTurn = function(bot, st, target)
     local id, foe, now = bot:getID(), target:getID(), os.time()
     local on = bot:isEngaged() and bot:getTarget() or nil
@@ -101,7 +104,14 @@ xi.bots.attackTurn = function(bot, st, target)
         end
     end
 
-    tries[foe] = now + xi.bots.ATTACK_EVERY
+    -- (2026-12-18, Discord koaka_koala) engaged on nothing (a fight just ended, the server may refuse the first ones): again a
+    -- second later, the first few times. Engaged on another monster: every ATTACK_EVERY s, as before (no turning to and fro)
+    local free = on == nil
+    -- (review) counted per monster asked for, whether or not the server took the attack (st.attacking is set only then)
+    st.attackRetries = (free and st.attackRetryFoe == foe) and (st.attackRetries or 0) + 1 or 0
+    st.attackRetryFoe = foe
+    local fast = free and st.attackRetries < (xi.bots.RETRY_FAST or 0)
+    tries[foe] = now + (fast and xi.bots.ATTACK_RETRY or xi.bots.ATTACK_EVERY)
     BotHeal(id, false)
     if BotAttack(id, target) then
         st.attacking = foe
@@ -483,6 +493,13 @@ xi.bots.restRules = function(bot, leader)
     return on, row
 end
 
+-- (2026-12-18, Discord Kupo Nut "Drink with (wake)") an item use is under way: GAMBIT_ITEM_AT is set at each use (gambits_member.lua,
+-- v2/items.lua, bots_party.lua). A /heal sent in these seconds stopped the drink, which never landed and was tried again every 5 s
+xi.bots.ITEM_BUSY = 3
+xi.bots.usingItem = function(bot)
+    return os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < xi.bots.ITEM_BUSY
+end
+
 xi.bots.fightPause = function(bot, st, leader, target)
     if not bot:getGambitsEnabled() then
         return false
@@ -562,7 +579,8 @@ xi.bots.fightPause = function(bot, st, leader, target)
         rf.hp = bot:getHP()
         rf.held = magicHeld or nil -- (below its setting when the hold ended: it rests on as usual)
         -- stood up by its engine for a Wake to act action: down again RESIT s after, once the action is over
-        if not healing and not xi.bots.isCasting(bot) then
+        -- (2026-12-18, Discord Kupo Nut "Drink with (wake)") an item use is such an action too: no /heal while it drinks
+        if not healing and not xi.bots.isCasting(bot) and not xi.bots.usingItem(bot) then
             if not rf.resitAt then
                 rf.resitAt = now + RF.resit
             elseif now >= rf.resitAt then
@@ -1270,6 +1288,43 @@ local function nearCamp(c, ent, range)
     return (p.x - c.x) ^ 2 + (p.z - c.z) ^ 2 <= range * range
 end
 
+-- (2026-12-18, Discord Tetsu "Mates disengaging combat" / "Puller disengages BLM mobs") your own target, the camp's focus and the
+-- monster the puller brought stay the camp's fight while they attack the party, out to the reach of an attack order from the camp
+-- spot (xi.bots.ORDER_LEASH): a caster or shooter stops outside the Fight radius, and the mates let go of it mid-fight
+local CAMP_OWN_LEASH = 60
+
+-- is this monster engaged on a member of your party (or alliance) or on a member's pet?
+local function onPartyOf(leader, mob)
+    local t = mob:isEngaged() and mob:getTarget() or nil
+    if t == nil then
+        return false
+    end
+
+    local okM, master = pcall(function()
+        local m = t:getMaster()
+        return (m ~= nil and type(m) ~= 'number' and type(m) ~= 'boolean') and m:getID() or nil
+    end)
+
+    local ids = { [t:getID()] = true }
+    if okM and master ~= nil then
+        ids[master] = true
+    end
+
+    local okA, ally = pcall(function()
+        return xi.v2.party.alliancesOn() and leader:getAlliance() or nil
+    end)
+
+    for _, list in ipairs({ leader:getPartyWithTrusts() or {}, (okA and ally) or {} }) do
+        for _, m in pairs(list) do
+            if ids[m:getID()] then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
 -- what to fight at camp: anything someone in your party (squad mates included) fights near camp, or the monster
 -- this bot brought back
 -- (2026-12-06, parity audit gap 1) the monster of your !squad attack order (squad.lua writes SQUAD_ATTACK_TARGET / _ZONE /
@@ -1486,7 +1541,9 @@ xi.bots.planTarget = function(bot, leader, camp)
         return now, isYours(now)
     end
 
-    if fits(yours, far) then
+    -- (2026-12-18, Discord Tetsu "Mates disengaging combat") at a camp, yours also beyond the distance while it attacks the party, out
+    -- to the leash (a caster or shooter stops short of the camp: they let go of it mid-fight)
+    if fits(yours, far) or (camp ~= nil and fits(yours, xi.bots.ORDER_LEASH) and onPartyOf(leader, yours)) then
         return yours, true
     elseif not defends then
         return nil, false
@@ -1495,7 +1552,8 @@ xi.bots.planTarget = function(bot, leader, camp)
     -- the monster the puller brought first (SQUAD_CAMP_FOCUS on you, squad.lua SQUAD_CAMPX.home)
     local focus = camp ~= nil and leader:getLocalVar('SQUAD_CAMP_FOCUS') or 0
     local brought = focus ~= 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + focus) or nil
-    if brought ~= nil and brought:getTarget() ~= nil and fits(brought, far) then
+    -- (2026-12-18, Discord Tetsu "Puller disengages BLM mobs") out to the leash while it is on the party: a caster stops short
+    if brought ~= nil and brought:getTarget() ~= nil and (fits(brought, far) or (fits(brought, xi.bots.ORDER_LEASH) and onPartyOf(leader, brought))) then
         return brought, false
     end
 
@@ -1751,6 +1809,38 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
 
     local mob = type(targ) == 'number' and targ > 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ) or nil
     return (mob and mob:isAlive()) and mob or nil
+end
+
+-- (2026-12-18, Discord koaka_koala "mates disengage between targets") away from a camp, the monster it fought fell and nothing is
+-- chosen this turn (your own target is the dead one for a moment): a monster that attacks the party near you, as fightOnTarget
+-- picks them, is attacked at once, without the disengage in between (the server then refused the next attack for a moment).
+-- At a camp and with plans the next one is chosen already (campTarget, planTarget). -> true when it went on to another
+xi.bots.switchFoe = function(bot, st, leader, camp, target, held, assist)
+    if
+        held or camp ~= nil or st.attacking == nil or not bot:isEngaged() or
+        (target ~= nil and target:isAlive()) or not bot:getGambitsEnabled()
+    then
+        return false
+    end
+
+    local was = bot:getTarget()
+    if was ~= nil and was:isAlive() then
+        return false
+    end
+
+    local from = (leader:isAlive() and leader or bot):getPos()
+    local place = { x = from.x, y = from.y, z = from.z, fight = xi.bots.FIGHT_ON_RADIUS }
+    local okF, foe = pcall(xi.bots.fightOnTarget, bot, leader, place, not assist)
+    if
+        not okF or foe == nil or not foe:isAlive() or
+        (was ~= nil and foe:getID() == was:getID()) or
+        not xi.bots.fightsNow(st, foe)
+    then
+        return false
+    end
+
+    xi.bots.attackTurn(bot, st, foe)
+    return true
 end
 
 -- (2026-12-06, parity audit gap 5) its gambit engine holds an area spell (Protectra, Shellra ...) until it stands close enough
@@ -2043,18 +2133,56 @@ local function campTarget(leader, c, st, bot)
         return nearCamp(c, mob, reach) or (nearCamp(c, mob, reach * CAMP_LEASH) and onParty(mob))
     end
 
+    -- (2026-12-18, Discord Tetsu "Mates disengaging combat" / "Puller disengages BLM mobs") the camp's focus and the monster this
+    -- one brought (st.pullMob) are the camp's while alive and on the party within CAMP_OWN_LEASH of the camp spot, whatever the
+    -- Fight radius (a caster stops short): the puller kept dropping its own monster. One still being pulled is nobody's until it
+    -- is at camp (CAMP_PULL_NEAR), as before: nobody runs out to the pull
+    local focus = leader:getLocalVar('SQUAD_CAMP_FOCUS')
+    local function owned(mob)
+        if ours(mob) then
+            return true
+        elseif pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(c, mob, CAMP_PULL_NEAR) then
+            return false
+        end
+
+        local named = (st.pullMob ~= nil and st.pullMob == mob:getID()) or (focus ~= 0 and mob:getTargID() == focus)
+        -- (2026-12-18, Discord Dragus) the one it got stuck with on its way back (campPullTurn) is its own wherever it stands
+        local here = st.pullHere ~= nil and st.pullHere == mob:getID()
+        return named and mob:isAlive() and (here or nearCamp(c, mob, CAMP_OWN_LEASH)) and onPartyOf(leader, mob)
+    end
+
+    -- (2026-12-18, Discord Tetsu) your own target comes first: while you fight it and it attacks the party within CAMP_OWN_LEASH of
+    -- the camp spot, whatever the Fight radius (not one still being pulled, as above)
+    local yours = leader:isAlive() and leader:isEngaged() and leader:getTarget() or nil
+    -- (review) the camp's tank keeps the monster it holds (the 12-16 rule below): it does not leave an add to walk onto the
+    -- healer each time you change target
+    local heldNow = bot ~= nil and bot:isEngaged() and bot:getTarget() or nil
+    if
+        yours and heldNow and heldNow:getID() ~= yours:getID() and heldNow:isAlive() and
+        heldNow:getObjType() == xi.objType.MOB and xi.bots.campTank(bot) and owned(heldNow)
+    then
+        yours = nil
+    end
+
+    if
+        yours and yours:isAlive() and yours:getObjType() == xi.objType.MOB and
+        not (pulled ~= nil and pulled:getID() == yours:getID() and not nearCamp(c, yours, CAMP_PULL_NEAR)) and
+        nearCamp(c, yours, CAMP_OWN_LEASH) and onPartyOf(leader, yours)
+    then
+        return yours
+    end
+
     -- (2026-12-16, Discord Syfin / Jaymz / Kupo Nut "Squad Attacking Adds") the one it fights is kept while it is still the camp's,
     -- as fightOnTarget does away from camp: a new focus or a newly pulled monster waits until this one is down
     local held = bot ~= nil and bot:isEngaged() and bot:getTarget() or nil
-    if held and held:isAlive() and held:getObjType() == xi.objType.MOB and ours(held) then
+    if held and held:isAlive() and held:getObjType() == xi.objType.MOB and owned(held) then
         return held
     end
 
     -- (2026-12-06, parity audit gap 8) the monster the puller brought first (SQUAD_CAMP_FOCUS on you, as the mates' campFocus)
-    local focus = leader:getLocalVar('SQUAD_CAMP_FOCUS')
     if focus ~= 0 then
         local f = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + focus)
-        if f and f:isAlive() and f:isEngaged() and ours(f) then
+        if f and f:isAlive() and f:isEngaged() and owned(f) then
             return f
         end
     end
@@ -2062,7 +2190,7 @@ local function campTarget(leader, c, st, bot)
     for _, m in pairs(leader:getPartyWithTrusts() or {}) do
         if m:isEngaged() then
             local t = m:getTarget()
-            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
+            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and owned(t) then
                 return t
             end
         end
@@ -2071,11 +2199,11 @@ local function campTarget(leader, c, st, bot)
     if st.pullMob then
         local t = GetMobByID(st.pullMob)
         if t and t:isAlive() and t:isEngaged() then
-            if ours(t) then
+            if owned(t) then
                 return t
             end
         else
-            st.pullMob = nil
+            st.pullMob, st.pullHere = nil, nil
         end
     end
 
@@ -2132,7 +2260,14 @@ local function campSpot(bot, st, c)
 end
 
 -- true once a bot walking to its camp spot stops getting closer (a few checks in a row): it takes where it stands
+-- (2026-12-18, Discord Dragus "Mates get stuck and idle") a turn it casts, rests or uses an item is no turn without progress; and
+-- the spot it takes is only for now (stuck = true): the end of the next fight clears it, so it tries the real camp spot again
 local function campStuck(bot, st, d2)
+    if st.resting or xi.bots.isCasting(bot) or (xi.bots.usingItem ~= nil and xi.bots.usingItem(bot)) then
+        st.campNear = d2
+        return false
+    end
+
     if st.campNear and d2 >= st.campNear - 0.25 then
         st.campStuck = (st.campStuck or 0) + 1
     else
@@ -2143,6 +2278,7 @@ local function campStuck(bot, st, d2)
     if (st.campStuck or 0) >= 4 and d2 < 10 * 10 then
         local bp = bot:getPos()
         st.campSpot.x, st.campSpot.y, st.campSpot.z = bp.x, bp.y, bp.z
+        st.campSpot.stuck = true -- (2026-12-18, Discord Dragus: for now only)
         st.campNear, st.campStuck = nil, 0
         return true
     end
@@ -2294,12 +2430,28 @@ xi.bots.pullStill = function(bot, p, mob, t)
     local still = t - p.stillAt
     if still >= R.replan and not p.replanned then
         p.replanned = true
-        BotStop(bot:getID()) -- (the walk below plans a new way)
+        -- (2026-12-18, Discord Dragus "Mates get stuck and idle") stopped, then sent off again on a new way at once: next to the
+        -- monster the walk below only attacked, nothing walked it any more, and it stood there until the give-up
+        BotStop(bot:getID())
+        BotFollow(bot:getID(), mob, 2)
         print(string.format('[bots] pull: %s has stood still for %d s at %.1f, %.1f, %.1f, %.0f yalms from %s; planning its way again', bot:getName(),
             still, at.x, at.y, at.z, bot:checkDistance(mob), mob:getName()))
     end
 
     return still >= R.giveUp
+end
+
+-- (2026-12-18, Discord Dragus "Mates get stuck and idle") on its way back: true once it has moved less than BACK_STILL.move yalms
+-- in BACK_STILL.giveUp seconds (pullStill counts only the way out)
+xi.bots.BACK_STILL = { move = 2, giveUp = 8 }
+xi.bots.backStill = function(bot, p, t)
+    local at, R = bot:getPos(), xi.bots.BACK_STILL
+    if not p.backFrom or (at.x - p.backFrom.x) ^ 2 + (at.z - p.backFrom.z) ^ 2 > R.move * R.move then
+        p.backFrom, p.backAt = { x = at.x, z = at.z }, t
+        return false
+    end
+
+    return t - p.backAt >= R.giveUp
 end
 
 -- the bot puller, once a second; true while it is busy with a pull
@@ -2343,7 +2495,7 @@ local function campPullTurn(bot, st, leader, c)
         end
 
         st.pull = { mob = mob:getID(), since = t, phase = 'go' }
-        st.resting, st.attacking, st.pullMob = nil, nil, nil
+        st.resting, st.attacking, st.pullMob, st.pullHere = nil, nil, nil, nil
         BotHeal(id, false)
         if bot:isEngaged() then
             BotAttackOff(id) -- (Next pull at: it leaves the fight it is not holding, the others finish it)
@@ -2415,6 +2567,11 @@ local function campPullTurn(bot, st, leader, c)
                 p.stillAt = t
             else
                 if d <= 3 then
+                    -- (2026-12-18, Discord Dragus) the server only lets a character swing at something it faces (as the fight does)
+                    pcall(function()
+                        bot:lookAt(mob:getPos())
+                    end)
+
                     BotAttack(id, mob)
                 else
                     BotFollow(id, mob, 2)
@@ -2431,6 +2588,10 @@ local function campPullTurn(bot, st, leader, c)
                 BotShoot(id, mob)
             end
         elseif d <= 3 then
+            pcall(function()
+                bot:lookAt(mob:getPos()) -- (2026-12-18, Discord Dragus: it faces the monster first)
+            end)
+
             BotAttack(id, mob)
         else
             BotFollow(id, mob, 2)
@@ -2451,10 +2612,24 @@ local function campPullTurn(bot, st, leader, c)
     -- (2026-12-12) running past the camp so a monster that stopped short (it casts or shoots) follows to the party
     if p.drag then
         if not hurt and t < p.drag.till and mob:isEngaged() and not nearCamp(c, mob, p.drag.near) then
+            p.backFrom = nil -- (2026-12-18: it waits there on purpose, xi.bots.backStill)
             return true
         end
 
         p.drag = nil
+    end
+
+    -- (2026-12-18, Discord Dragus "Mates get stuck and idle") stuck on its way home with the monster: it gives the drag up and the
+    -- monster is the party's where it stands (it fights it there, the others may come), not after CAMP_PULL_GIVE_UP
+    -- (review) not while it is too hurt (it keeps running home to the healer, as before)
+    if not hurt and mob:isEngaged() and not nearCamp(c, bot, 4) and xi.bots.backStill(bot, p, t) then
+        local at = bot:getPos()
+        print(string.format('[bots] pull: %s is stuck on its way back at %.1f, %.1f, %.1f, %.0f yalms from camp; %s is fought there', bot:getName(),
+            at.x, at.y, at.z, math.sqrt((at.x - c.x) ^ 2 + (at.z - c.z) ^ 2), mob:getName()))
+        chat(bot, 4, 'stuck, fighting it here')
+        st.pullMob, st.pullHere, st.pull = p.mob, p.mob, nil
+        campPullOver(leader, mob, 5)
+        return false
     end
 
     if nearCamp(c, bot, 4) then
@@ -3287,9 +3462,22 @@ think = function(bot, token)
             if not acted and not back and hunt and hunt.weaponSkillTurn then
                 hunt.weaponSkillTurn(bot, st, target)
             end
+        elseif xi.bots.switchFoe(bot, st, leader, camp, target, planned or stopped, assist) then
+            -- (2026-12-18, Discord koaka_koala) its monster fell and another one is on the party: straight on to that one
         else
             if st.attacking and bot:isEngaged() then
                 BotAttackOff(id)
+            end
+
+            -- (2026-12-18, Discord Dragus "Mates get stuck and idle") the fight is over: a spot it took because it was stuck
+            -- (campStuck) is dropped, it tries its own camp spot again
+            if st.attacking and st.campSpot and st.campSpot.stuck then
+                st.campSpot, st.campNear, st.campStuck = nil, nil, 0
+            end
+
+            -- (review) and the monster it was stuck with is no longer its own (an id comes back with the respawn)
+            if st.attacking and st.pullHere ~= nil and st.pull == nil then
+                st.pullMob, st.pullHere = nil, nil
             end
 
             st.attacking = nil
@@ -3375,7 +3563,9 @@ think = function(bot, token)
                 not st.resting and
                 partyPlay and
                 partyPlay.engineDrives(bot, leader) and
-                (partyPlay.juice(bot, st) or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 3)
+                (partyPlay.juice(bot, st) or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 3 or
+                    -- (2026-12-18, Discord Kupo Nut) a mate's body with no food on eats first (its food settings: bots_party.lua)
+                    (partyPlay.eatBeforeRest ~= nil and partyPlay.eatBeforeRest(bot, st)))
             then
                 wantRest = false
             end
@@ -3427,7 +3617,10 @@ think = function(bot, token)
                         (leaderRests or (low and not full)) and
                         not st.resting and
                         not busy and
-                        (st.requestUntil or 0) <= os.time()
+                        (st.requestUntil or 0) <= os.time() and
+                        -- (2026-12-18, Discord Kupo Nut) not while an item use is under way; a mate's body with no food on eats first
+                        not xi.bots.usingItem(bot) and
+                        not (partyPlay and partyPlay.eatBeforeRest ~= nil and partyPlay.eatBeforeRest(bot, st))
                     then
                         st.resting = true
                         BotStop(id)
@@ -3507,7 +3700,8 @@ think = function(bot, token)
             end
 
             -- still meant to be resting but standing (a cast stood it up): sit back down once the spell is done
-            if st.resting and not xi.bots.isCasting(bot) and os.time() >= (st.partyWait or 0)
+            -- (2026-12-18, Discord Kupo Nut "Drink with (wake)") nor while an item it uses is under way: the /heal stopped the drink
+            if st.resting and not xi.bots.isCasting(bot) and not xi.bots.usingItem(bot) and os.time() >= (st.partyWait or 0)
                 and xi.animation and bot:getAnimation() ~= xi.animation.HEALING and not BotIsMoving(id) then
                 -- (2026-12-17: stood up by a rule that is no spell: the same few seconds)
                 if rulesFirst and st.restAgain == nil then
@@ -5138,6 +5332,12 @@ local function requestCanCast(bot, spellId)
         return false, 'job'
     end
 
+    -- (2026-12-18, Discord Jaymz "squad can't command buff a silenced player") silenced (or Mute, Omerta): it says so, it does
+    -- not try and give up in silence
+    if xi.bots.silenced(bot) then
+        return false, 'silenced'
+    end
+
     if bot:getMP() < (sp:getMPCost() or 0) then
         return false, 'mp'
     end
@@ -5145,6 +5345,18 @@ local function requestCanCast(bot, spellId)
     -- (2026-12-07 request matrix: "shellra" right after "protectra" got no answer at all) a recast is waited out by the
     -- request runner, so it no longer makes the bot unable to answer
     return true
+end
+
+-- (2026-12-18, Discord Jaymz "squad can't command buff a silenced player") it cannot cast at all now
+xi.bots.silenced = function(bot)
+    for _, name in ipairs({ 'SILENCE', 'MUTE', 'OMERTA' }) do
+        local effect = xi.effect[name]
+        if effect ~= nil and bot:hasStatusEffect(effect) then
+            return true
+        end
+    end
+
+    return false
 end
 
 
@@ -5355,7 +5567,8 @@ local function requestRun(run)
 
     if run.tries >= 25 or (run.casts or 0) >= 3 then -- (about 8 s of refusals, or three casts that did not land)
         requestLog('%s by %s on %s: no cast after %d tries, skipped', run.spellName, caster:getName(), m:getName(), run.tries)
-        chat(caster, 4, string.format("couldn't get %s off on %s", run.spellName, m:getName()))
+        -- (2026-12-18, Discord Jaymz) and why, when it knows: silenced
+        chat(caster, 4, string.format("couldn't get %s off on %s%s", run.spellName, m:getName(), xi.bots.silenced(caster) and ", i'm silenced" or ''))
         stepTo(200, run.index + 1, 0)
         return
     end
@@ -5719,8 +5932,10 @@ local function spellRequest(player, read)
         -- the bot you named answers "can't"; a general request nobody can do: one of them, once (2026-12-12: it stayed quiet)
         local speaker = asked or (not classicHeard(player) and bots[1]) or nil
         if speaker then
+            -- (2026-12-18, Discord Jaymz) silenced: says so
             local line = ({ job = "can't cast " .. spellName .. ' on this job', mp = 'not enough mp for that',
-                            recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName })[why or 'far'] or
+                            recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName,
+                            silenced = "i'm silenced, can't cast " .. spellName })[why or 'far'] or
                 'too far away for ' .. spellName
             speaker:timer(math.random(800, 1600), function(b)
                 answer(b, 4, line)

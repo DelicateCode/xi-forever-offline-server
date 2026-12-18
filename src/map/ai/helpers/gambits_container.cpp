@@ -5706,6 +5706,18 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
 
     // the party's combat target: yours while you fight; else the one most squad mates fight (a camp you stand back from)
     CBattleEntity* PMain = PMaster->PAI->IsEngaged() ? PMaster->GetBattleTarget() : nullptr;
+    // (2026-12-18, Discord Jaymz "add gambits run on any non-player target") your target is the fight only when it is one of
+    // the party's foes: engaging the wrong monster during a pull made the real pull an "add", and the add rules ran on it.
+    // A monster nobody of the party fights yet is not the fight: the squad's vote below decides, as when you stand back.
+    if (PMain != nullptr)
+    {
+        const auto partyFoes = Foes(PMaster->loc.p, 50.0f);
+        if (std::ranges::find(partyFoes, PMain) == partyFoes.end())
+        {
+            PMain = nullptr;
+        }
+    }
+
     if (PMain == nullptr)
     {
         HashMap<CBattleEntity*, int> votes;
@@ -5771,7 +5783,10 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
         auto& tries = m_AddTries[PFoe->id];
         at::Candidate c;
         c.asleep        = asleep(PFoe);
-        c.isMainTarget  = PFoe == PMain;
+        // (2026-12-18, Discord Jaymz) the monster the camp's puller brought (SQUAD_CAMP_FOCUS, as bots.lua campTarget reads it)
+        // is the fight too, never an add
+        const uint32 campFocus = PMaster->GetLocalVar("SQUAD_CAMP_FOCUS");
+        c.isMainTarget         = PFoe == PMain || (campFocus != 0 && PFoe->objtype == TYPE_MOB && PFoe->targid == campFocus);
         c.inReach       = distance(POwner->loc.p, PFoe->loc.p) <= reach + PFoe->modelHitboxSize;
         c.reservedOther = at::ReservedByOther(PFoe->GetLocalVar(at::VarBy), PFoe->GetLocalVar(at::VarUntil), POwner->id, now);
         c.backedOff     = at::BackedOff(tries, now);
