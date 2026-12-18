@@ -514,6 +514,63 @@ end
 
 run(player, 'ui')
 check(table.concat(player.lines, '\n') == firstAnswer, 'two plan answers while HP, MP and TP change: the same, line for line')
+-- (2026-12-18) "ui same <n>": the answer in parts, a part the same as in answer n is one alsame line. Rebuilt as the menu does
+-- (squadplan.lua P.expand), it is the whole answer, line for line
+do
+    local held = { n = 0, parts = {} }
+    local function rebuild(lines)
+        local out, parts, part, n, total = {}, {}, nil, nil, nil
+        for _, line in ipairs(lines) do
+            local payload = line:sub(12)
+            if payload:match('^alseq|') then
+                n = tonumber(payload:match('^alseq|(%d+)$'))
+            elseif payload:match('^alpart|') then
+                part = payload:match('^alpart|(.*)$')
+                parts[part] = {}
+            elseif payload:match('^alsame|') then
+                for name in payload:match('^alsame|(.*)$'):gmatch('[^,]+') do
+                    parts[name] = held.parts[name]
+                    for _, l in ipairs(held.parts[name] or { 'MISSING ' .. name }) do
+                        out[#out + 1] = l
+                    end
+                end
+                part = nil
+            elseif payload:match('^alsend|') then
+                total = tonumber(payload:match('^alsend|%d+|(%d+)$'))
+            else
+                parts[part][#parts[part] + 1] = line
+                out[#out + 1] = line
+            end
+        end
+
+        check(n ~= nil and total == #out, string.format('ui same: alseq and alsend, %s lines counted, %d rebuilt', tostring(total), #out))
+        held = { n = n, parts = parts }
+        return out
+    end
+
+    run(player, 'ui same 0')
+    local sent = #player.lines
+    check(table.concat(rebuild(player.lines), '\n') == firstAnswer, 'ui same 0: every part, rebuilt the whole answer')
+    check(sent > #rebuild(player.lines) - 1, 'ui same 0: nothing left out')
+    run(player, string.format('ui same %d', held.n))
+    local short = #player.lines
+    check(table.concat(rebuild(player.lines), '\n') == firstAnswer, 'ui same n: rebuilt from the held parts, the whole answer')
+    check(short <= 4, string.format('ui same n, nothing changed: %d lines (alseq, alsame, alsend)', short))
+    check(T.said(player, '^squadpanel:alm|') == nil, 'ui same n: no member line again')
+    run(player, 'ui same 12345')
+    check(#player.lines == sent, 'ui same with a number the server did not send: every part')
+    rebuild(player.lines)
+    local zoneWas = c.out[3].zone
+    c.out[3].zone = player:getZoneID()
+    run(player, string.format('ui same %d', held.n))
+    local changed = player.lines
+    local got = rebuild(changed)
+    run(player, 'ui')
+    check(table.concat(got, '\n') == table.concat(player.lines, '\n'), 'a member zoned: rebuilt is the whole answer')
+    check(#changed < sent and table.concat(changed, '\n'):find('squadpanel:alpart|members', 1, true) ~= nil, 'a member zoned: its part is sent again')
+    c.out[3].zone = zoneWas
+    run(player, 'ui')
+end
 check(T.said(player, '^squadpanel:alo|3|3|any tank$') ~= nil, 'alo: an open slot and what it asks for')
 check(T.said(player, '^squadpanel:ald|Koten|tanks 1|air|at ledge,hold2hr$') ~= nil, 'ald: roles with the turn, tactics on, standing calls as status words them')
 check(T.said(player, '^squadpanel:alr|tanks|koten,oriel$') ~= nil, 'alr: a role in its order')
