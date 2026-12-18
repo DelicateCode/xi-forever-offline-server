@@ -2717,8 +2717,16 @@ local function step(id, e, list, t, cache)
             return #head:getPartyWithTrusts()
         end)
         local full = okS and size >= 6
-        print(string.format('[recruits] %s could not join the party of %s after %d tries (party size %s)', e.name,
-            head:getName(), R.JOIN_TRIES, okS and tostring(size) or '?'))
+        -- (2026-12-18, Discord Yumainai: still on HC Silver in v0.5.0, and the line above said nothing of why) the reason,
+        -- as bots.cpp BotJoinPartyWhy reads it now: which of the join's ways out it would take
+        local why = ''
+        if type(BotJoinPartyWhy) == 'function' then
+            local okW, said = pcall(BotJoinPartyWhy, id, head:getID())
+            why = (okW and type(said) == 'string' and said ~= '') and (': ' .. said) or ''
+        end
+
+        print(string.format('[recruits] %s could not join the party of %s after %d tries (party size %s)%s', e.name,
+            head:getName(), R.JOIN_TRIES, okS and tostring(size) or '?', why))
         -- (alliances, fix 5) several at one moment (after a restart with a line-up of 17) in one line (alliance.lua A.notice);
         -- one alone reads as before
         local alliance = rawget(xi, 'alliance')

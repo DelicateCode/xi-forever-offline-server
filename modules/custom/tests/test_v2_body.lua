@@ -324,6 +324,26 @@ do -- (2026-12-13, Discord blitz) the chain: the game's own script, and the game
 end
 local atTop = calc(body, mob, {})
 check(atTop.exp == 300 and #grants == 3, 'at the top (the cap): the game\'s rules, for its own limit points')
+-- (2026-12-18, Discord Albe, tealeah) a mate of 75 with an owner of 49: "Level: never above yours" has it play at 49,
+-- under the owner's level cap (50). Its own job is at the top, so the kill is the game's: its limit points
+do
+    local ownCap, level, row, n = owner.getLevelCap, body.jobs[5].level, jobs[7][5], #grants
+    owner.getLevelCap = function() return 50 end
+    body.jobs[5].level, jobs[7][5] = 75, { level = 75, exp = 0 }
+    body:levelRestriction(49)
+    check(body:getMainLvl() == 49 and body:getJobLevel(5) == 75, '(a mate of 75 playing at 49)')
+    local synced = calc(body, mob, {})
+    check(synced.exp == 300 and #grants == n and jobs[7][5].exp == 0,
+        'a mate of 75 playing at its owner\'s level keeps its share, for its limit points: nothing goes into a full record')
+    body.jobs[5].level, jobs[7][5] = 40, { level = 40, exp = 0 }
+    body:levelRestriction(30)
+    owner.getLevelCap = function() return 75 end
+    local growing = calc(body, mob, {})
+    check(growing.exp == 0 and #grants == n + 1, 'a mate of 40 playing at 30 still pays its share into its record')
+    while #grants > n do table.remove(grants) end
+    body:levelRestriction(0)
+    owner.getLevelCap, body.jobs[5].level, jobs[7][5] = ownCap, level, row
+end
 body.jobs[5].level = 31
 
 -- ------------------------------------------------------------ 3b. the owner's exp bonuses (Discord Zathura, 2026-12-12)

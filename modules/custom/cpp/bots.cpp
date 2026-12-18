@@ -3755,6 +3755,66 @@ class BotsModule : public CPPModule
         // invite is refused for anyone already in a party, and the client cannot target someone in another
         // area at all. This is what a "want a party?" tell uses, so it works from anywhere and when the
         // player is already grouped. The bot then follows and zones over on its own.
+        // (2026-12-18, Discord Yumainai: "mates still don't join party on HC Silver"; the log only had "could not join
+        // the party of Yinsu after 12 tries (party size 1)") BotJoinParty says no without a reason, and nothing in three
+        // logs told which of its five ways out was taken. BotJoinPartyWhy(charId, playerId) reads the same things and
+        // names the one a join would stop at now ("" when nothing is in its way). It changes nothing.
+        ::lua.set_function("BotJoinPartyWhy", [](uint32 charId, uint32 playerId) -> std::string
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               CCharEntity* PHead = zoneutils::GetChar(playerId);
+                               if (!b || !PChar)
+                               {
+                                   return "the mate is not a bot player in the world";
+                               }
+
+                               if (!b->online)
+                               {
+                                   return "the mate is not online yet";
+                               }
+
+                               if (!PHead)
+                               {
+                                   return "the party's head is not in the world";
+                               }
+
+                               const auto partyLine = [](CParty* PParty) -> std::string
+                               {
+                                   CBattleEntity* PLeader = PParty->GetLeader();
+                                   return fmt::format("party {} led by {}, {} member(s) here, {} in the database", PParty->GetPartyID(),
+                                                      PLeader != nullptr ? PLeader->getName() : std::string("nobody"), PParty->members.size(),
+                                                      PParty->LoadPartySize());
+                               };
+
+                               if (PChar->PParty)
+                               {
+                                   if (PChar->PParty == PHead->PParty)
+                                   {
+                                       return "";
+                                   }
+
+                                   return fmt::format("the mate is in another party ({})", partyLine(PChar->PParty));
+                               }
+
+                               if (!PHead->PParty)
+                               {
+                                   return "";
+                               }
+
+                               if (PHead->PParty->GetLeader() != PHead)
+                               {
+                                   return fmt::format("{} does not lead the party it is in ({})", PHead->getName(), partyLine(PHead->PParty));
+                               }
+
+                               if (PHead->PParty->IsFull())
+                               {
+                                   return fmt::format("the party counts as full ({})", partyLine(PHead->PParty));
+                               }
+
+                               return "";
+                           });
+
         ::lua.set_function("BotJoinParty", [](uint32 charId, uint32 playerId) -> bool
                            {
                                Bot*         b     = botOf(charId);
