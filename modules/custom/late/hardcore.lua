@@ -869,6 +869,13 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                 pcall(H.randomSquadKeepLooks, entity)
             end)
         end
+        -- (2026-12-18, Discord Decimus) the new job a mate's level has earned (18, 33, 65) and has not been given: a New
+        -- squadmate never passed the call that looked for it (H.randomSquadCatchUp, H.fateOnRecruitCalls). At log in
+        -- and at every change of area.
+        pcall(H.fateOnRecruitCalls)
+        player:timer(6000, function(entity)
+            pcall(H.randomSquadCatchUp, entity)
+        end)
 
         if not zoning then
             player:timer(5000, function(entity)
@@ -1628,6 +1635,83 @@ H.randomSquadPrepare = function(player, mate)
         size = look % 10,
     }
 end
+
+-- (2026-12-18, Discord Decimus: "squads are not getting their new jobs ... the New tab was selected instead of Classic.
+-- Classic allowed a new job upon summon, will not get a new job on New") The new job a mate's level has earned (18, 33,
+-- 65) was looked for in two places: when a mate gained a level, and in randomSquadPrepare, which squad.lua's callMate
+-- reaches only for a Classic mate. A New squadmate is called by squad_recruits.lua (xi.recruits.callMate, asked first),
+-- so one whose level was already past 18, 33 or 65 never got the job it was owed, and Decimus's New squadmates that
+-- "turned 36" in play had not been given theirs either. More places now:
+--   at log in and at every change of area, every mate once (randomSquadCatchUp);
+--   at a New squadmate's call, the same randomSquadPrepare a Classic mate passes (fateOnRecruitCalls);
+--   when squad_recruits.lua looks at a squadmate's character against its record (xi.recruits.rebuild, which it does
+--   after exp was paid and at its passes): its owner's mates, at most twice a minute.
+H.randomSquadCatchUp = function(player)
+    if not H.randomSquadOn(player) or type(GetSquad) ~= 'function' then
+        return 0
+    end
+
+    local given = 0
+    for _, mate in ipairs(GetSquad(player:getID()) or {}) do
+        local mask = player:getCharVar(rsVar('Jobs', mate.id))
+        if mask ~= 0 then
+            local highest = 0
+            for job = 1, ERA_JOBS do
+                if hasBit(mask, job) and type(mate.jobs) == 'table' and type(mate.jobs[job]) == 'table' then
+                    highest = math.max(highest, mate.jobs[job].level or 1)
+                end
+            end
+
+            local before = player:getCharVar(rsVar('Grants', mate.id))
+            H.randomSquadLevel(player, mate.id, highest, mate.name)
+            given = given + math.max(0, player:getCharVar(rsVar('Grants', mate.id)) - before)
+        end
+    end
+
+    return given
+end
+
+-- squad_recruits.lua's call of a squad mate passes randomSquadPrepare first. Put in place when this file loads and
+-- looked at again at a Randomized character's log in (squad_recruits.lua may have been loaded again since).
+H.fateOnRecruitCalls = function()
+    local R = rawget(xi, 'recruits')
+    if type(R) ~= 'table' or type(R.callMate) ~= 'function' or R.callMate == H.fatedCallMate then
+        return false
+    end
+
+    local inner = R.callMate
+    H.fatedCallMate = function(player, mate, timed)
+        if type(mate) == 'table' and H.randomSquadOn(player) then
+            pcall(H.randomSquadPrepare, player, mate)
+        end
+
+        return inner(player, mate, timed)
+    end
+
+    R.callMate = H.fatedCallMate
+
+    if type(R.rebuild) == 'function' and R.rebuild ~= H.fatedRebuild and type(R.ownerOf) == 'function' then
+        local innerRebuild = R.rebuild
+        H.fatedRebuild = function(bot, ...)
+            local built = innerRebuild(bot, ...)
+            pcall(function()
+                local owner = GetPlayerByID(R.ownerOf(bot:getID()) or 0)
+                if owner and H.randomSquadOn(owner) and os.time() - owner:getLocalVar('HC_RS_LOOKED') >= 30 then
+                    owner:setLocalVar('HC_RS_LOOKED', os.time())
+                    H.randomSquadCatchUp(owner)
+                end
+            end)
+
+            return built
+        end
+
+        R.rebuild = H.fatedRebuild
+    end
+
+    return true
+end
+
+H.fateOnRecruitCalls()
 
 -- (2026-11-29, the user: "when you choose random ... make all the available squaddies and random roll them") turning
 -- the random squad on fills every free squad slot (squad.lua MAX_SLOTS, 18 since 2026-12-14) with a new level 1 mate under a made-up
