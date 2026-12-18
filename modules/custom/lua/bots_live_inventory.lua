@@ -408,8 +408,19 @@ if xi.bots then
                 text = string.format('heads up, I only have room for %d thing%s right now (gil takes a slot too)', free, free == 1 and '' or 's')
             end
 
+            -- (2026-12-18, Discord Tetsu "Squad Chat OFF Sends Tells After Trade") a squadmate's body sends no tell: its
+            -- squad answers a trade in party chat (v2/items.lua)
+            local v2 = rawget(xi, 'v2')
+            local member = type(v2) == 'table' and v2.member or nil
+            local okH, owner = false, nil
+            if type(member) == 'table' and type(member.heldBy) == 'function' then
+                okH, owner = pcall(member.heldBy, bot:getID())
+            end
+
+            local squadBody = okH and owner ~= nil
+
             -- (2026-12-04 review: watch changes nothing the player sees) the tell only when 'on'
-            if mode == 'on' then
+            if mode == 'on' and not squadBody then
                 BotTell(bot:getID(), from, text)
             end
 

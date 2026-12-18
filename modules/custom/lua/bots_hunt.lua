@@ -3044,11 +3044,7 @@ local function fightTurn(bot, h, target)
     else
         -- the attack is sent again (every 3 s) until the server really has the bot engaged: a refused packet
         -- (it was resting, stunned, asleep ...) used to leave it next to the monster doing nothing for the whole fight
-        if not (xi.bots.isCasting and xi.bots.isCasting(bot)) and (h.attacking ~= target:getID() or (not bot:isEngaged() and now() >= (h.attackAt or 0))) then
-            h.attackAt = now() + 3
-            BotHeal(id, false)
-            h.attacking = BotAttack(id, target) and target:getID() or nil
-        end
+        xi.bots.attackTurn(bot, h, target)
 
         -- (2026-12-05: "when the tank loses enmity and while waiting for provoke to recharge, other members don't
         -- move at all and stay within their camp") a monster LEASH yalms or more from the camp, on someone else: the

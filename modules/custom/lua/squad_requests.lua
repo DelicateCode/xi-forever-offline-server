@@ -187,6 +187,8 @@ local function say(player, mate, event, vars)
     -- the person is you, the verb follows, and a line that starts with it starts with a capital
     if vars ~= nil and (vars.who == 'you' or vars.who == 'You') then
         text = text:gsub('([Yy]ou) does ', '%1 do '):gsub('([Yy]ou) has ', '%1 have '):gsub('([Yy]ou) is ', '%1 are ')
+        -- (2026-12-18, Hasuko: "You already has Sneak") the same with "already" in between
+        text = text:gsub('([Yy]ou) already has ', '%1 already have ')
         text = text:gsub('^you', 'You')
     end
 

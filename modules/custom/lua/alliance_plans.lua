@@ -50,7 +50,7 @@
 --   !squad plan new <name> [empty | copy [<other>]]   !squad plan rename [<old>] <new>   !squad plan delete <name>
 --   !squad plan load <name> [keep | members]          !squad plan preset <1-5>   (a party preset of the release as a plan)
 --   !squad plan save <name>                           (the chat word for: new <name> copy)
--- A Classic player gets one line (xi.squad.PLANS_CLASSIC) for every plan command.
+-- A Classic player gets one line (xi.squad.plansClassic) for every plan command, and one at the log in (plans.classicNote).
 --
 -- Plan format version 2. A store entry: { owner = <character id>, name = '<word>', saved = <unix>, shared = true | nil,
 -- plan = <plan> }; the pointer: { owner, name = '#working', saved, plan = { inUse = '<word>' } }. A plan:
@@ -145,7 +145,7 @@ plans.RULE_TEXT   = 300   -- characters of one carried rule (gambits_squad.lua w
 plans.MAX_TACTICS  = 32   -- tactics of one plan
 plans.TACTIC_ABOUT = 80   -- characters of what a tactic is for
 plans.TACTIC_CALLS = 8    -- calls in a tactic's list
-plans.DEFAULT_CALLS = 16  -- rows of a plan's Defaults: the seven rows of plans.BASE and the player's own (2026-12-16: 12 with six)
+plans.DEFAULT_CALLS = 30  -- rows of a plan's Defaults: the twelve rows of plans.BASE, ten of the player's own, and room for the rows a plan of before needs
 plans.CALL_TEXT    = 100  -- characters of one call in such a list (a party chat line, without "/p ")
 
 plans.ROLE_ORDER = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'pullers', 'raisers', '2hr' }
@@ -170,7 +170,7 @@ plans.WORDS      =
 -- commands write them; 0 is "not set" there, as here)
 plans.CAMP_VARS =
 {
-    range = 'SQUAD_PULL_RANGE', fight = 'SQUAD_CAMP_FIGHT', avoidlinks = 'SQUAD_LINK_AVOID', lo = 'SQUAD_PULL_LOW',
+    range = 'SQUAD_PULL_RANGE', avoidlinks = 'SQUAD_LINK_AVOID', lo = 'SQUAD_PULL_LOW',
     hi = 'SQUAD_PULL_HIGH', from = 'SQUAD_PULL_FROM', rest = 'SQUAD_CAMP_NOREST', wait = 'SQUAD_CAMP_WAIT',
     pullat = 'SQUAD_PULL_AT_HP', healermp = 'SQUAD_PULL_HEALER_MP', othersmp = 'SQUAD_CAMP_OTHERS_MP',
     readyhp = 'SQUAD_CAMP_READY_HP',
@@ -523,36 +523,47 @@ end
 -- removes them; a plan read without one gets a new plan's row there. The player's own rows follow ("pt2 to ledge", "hold
 -- 2hr", "pt3 assist off"). Nothing else is in force unless a row says so. Applied at form, at a plan loaded or started, and
 -- by "reset all" (alliance_calls.lua C.applyDefaults); a tactic turned off gives back to them what it changed.
--- (2026-12-16, the owner) six rows, for everyone, in this order: Follow me, Join fights, Defend the party, After a Raise, Rest
--- between fights, Rest in fights ("Sleep adds" was one until the switch went, 2026-12-16). A value for each member (alliance_calls.lua C.restore makes them), which bots.lua reads before
+-- (2026-12-16, the owner; 2026-12-17: nothing is in force that no row shows) twelve rows, for everyone, in the order things happen:
+-- Follow me, Join fights, Engage distance, where they stand in a fight (Tank, Melee and Ranged position, Ranged spacing), Wait for Raise, After a Raise, Weakness, Rest between fights, Rest in fights ("Sleep adds" was one until the switch went, 2026-12-16). A value for each member (alliance_calls.lua C.restore makes them), which bots.lua reads before
 -- the player's own setting (!squad follow, engage, defend, getup, idlerest: with plans those words change these rows)
 plans.BASE =
 {
-    { new = 'follow', kind = 'place', about = 'Follow me: follow, follow close | far, stay (hold here), to marks, to <mark> or layout <name>' },
-    { new = 'join engage', kind = 'join', about = 'Join fights: join engage | first | order (assist on and off say the same)' },
-    { new = 'defend on', kind = 'defend', about = 'Defend the party: defend on or defend off' },
+    { new = 'follow', kind = 'place', about = 'Follow me: follow, follow close | far, stay (position here), to marks, to <mark> or layout <name>' },
+    -- (2026-12-17, the owner) one row with Defend the party in it; the third row says how far they go
+    { new = 'join defend', kind = 'join', about = 'Join fights: join defend (with me, or if attacked) | join me (with me only) | join order (on my order)' },
+    { new = 'engagedist 20', kind = 'engagedist', about = 'Engage distance: engage distance <5-60> (yalms from their mark, the camp, else me)' },
+    -- (2026-12-17, the owner) where they stand in a fight, by what each does at that moment (alliance_stand.lua)
+    { new = 'tankpos front', kind = 'tankpos', about = 'Tank position: tankpos front (in front of it, where the fight is) | tankpos <mark>' },
+    { new = 'meleepos behind', kind = 'meleepos', about = 'Melee position: meleepos any | behind | side | front (those up close)' },
+    { new = 'rangedpos any', kind = 'rangedpos', about = 'Ranged position: rangedpos any | behind | side | front (those who stand back, at their Range)' },
+    { new = 'spacing 3', kind = 'spacing', about = 'Ranged spacing: spacing <0-20> (yalms between those who stand back; 0 = close together)' },
+    -- (2026-12-17) a member that fell: how long it waits for a Raise, when it gets up, what it does while it is weakened
+    { new = 'raisewait 3', kind = 'raisewait', about = 'Wait for Raise: raisewait <minutes>, then to its Home Point' },
     -- (2026-12-16, glue: at once, as the release in a party; when safe is the release's default only in an alliance, and
     -- plans.check proposes it there)
     { new = 'getup now', kind = 'getup', about = 'After a Raise: getup now | safe | call' },
-    { new = 'rest on', kind = 'rest', about = 'Rest between fights: rest on or rest off' },
+    { new = 'weakness rest', kind = 'weakness', about = 'Weakness: weakness rest | act (after a Raise, until it is over)' },
+    { new = 'rest 100', kind = 'rest', about = 'Rest between fights: rest off or rest <10-100> (below that HP or MP %)' },
     -- (2026-12-16, F5: the owner) Rest in fights is a row of the Defaults too (it was a member's own value): off, as the release
-    { new = 'restfight off', kind = 'restfight', about = 'Rest in fights: restfight off or restfight <10-90> (below that MP %)' },
+    { new = 'restfight off', kind = 'restfight', about = 'Rest in fights: restfight off or restfight <10-100> (below that MP %)' },
 }
 plans.NOTHING_ELSE = 'Nothing else is in force unless a row above says so: no holds, no primary target, no support, no burst element.'
 
--- which of the base rows a call is (1 to 6), told from its words alone: nil for any other call (one with a who in front is
+-- which of the base rows a call is (its place in plans.BASE), told from its words alone: nil for any other call (one with a who in front is
 -- never a base row). (code review 2026-12-15) "to off" and "layout off" are not ("follow" is), as the launcher reads them
 -- (launcher_plans.py base_kind)
 plans.BASE_WORDS =
 {
-    ['follow'] = 1, ['follow normal'] = 1, ['follow close'] = 1, ['follow far'] = 1, ['stay'] = 1, ['to marks'] = 1,
-    ['join engage'] = 2, ['join first'] = 2, ['join order'] = 2, ['assist on'] = 2, ['assist off'] = 2,
-    ['defend on'] = 3, ['defend off'] = 3,
-    ['getup safe'] = 4, ['getup now'] = 4, ['getup call'] = 4,
-    ['rest on'] = 5, ['rest off'] = 5,
-    ['restfight off'] = 6,
+    ['follow'] = 'place', ['follow normal'] = 'place', ['follow close'] = 'place', ['follow far'] = 'place', ['stay'] = 'place', ['to marks'] = 'place',
+    ['join defend'] = 'join', ['join me'] = 'join', ['join order'] = 'join',
+    ['getup safe'] = 'getup', ['getup now'] = 'getup', ['getup call'] = 'getup',
+    ['weakness rest'] = 'weakness', ['weakness act'] = 'weakness',
+    ['rest off'] = 'rest', ['restfight off'] = 'restfight',
 }
--- (2026-12-16) the place of the base row of this kind in a plan's Defaults (1 to 6), or nil
+plans.DIRECTIONS = { any = true, behind = true, side = true, front = true }
+plans.REST_LOW, plans.REST_HIGH = 10, 100 -- (% of Rest between fights and Rest in fights: alliance_calls.lua C.REST)
+
+-- (2026-12-16) the place of the base row of this kind in a plan's Defaults (1 to 12), or nil
 plans.baseAt = function(kind)
     for n, row in ipairs(plans.BASE) do
         if row.kind == kind then
@@ -567,16 +578,40 @@ plans.baseOf = function(call)
     if call == 'to off' or call == 'layout off' then
         return nil
     elseif string.match(call, '^to [%w]+$') or string.match(call, '^layout [%w]+$') then
-        return 1
+        return plans.baseAt('place')
+    elseif string.match(call, '^tankpos [%w]+$') then
+        return plans.baseAt('tankpos')
     end
 
-    -- (2026-12-16, F5) "restfight 50": row 6, Rest in fights, from 10 to 90 % MP
-    local mp = tonumber(string.match(call, '^restfight (%d+)$'))
-    if mp ~= nil and mp >= 10 and mp <= 90 then
-        return 6
+    local stands, direction = string.match(call, '^(%a+pos) (%a+)$')
+    if (stands == 'meleepos' or stands == 'rangedpos') and plans.DIRECTIONS[direction] then
+        return plans.baseAt(stands)
     end
 
-    return plans.BASE_WORDS[call]
+    local spacing = tonumber(string.match(call, '^spacing (%d+)$'))
+    if spacing ~= nil and spacing <= 20 then
+        return plans.baseAt('spacing')
+    end
+
+    -- (2026-12-17) "rest 80", "restfight 50": from 10 to 100 %
+    local word, below = string.match(call, '^(rest%a*) (%d+)$')
+    below = tonumber(below)
+    if below ~= nil and below >= plans.REST_LOW and below <= plans.REST_HIGH then
+        return (word == 'rest' or word == 'restfight') and plans.baseAt(word) or nil
+    end
+
+    local yalms = tonumber(string.match(call, '^engagedist (%d+)$'))
+    if yalms ~= nil and yalms >= 5 and yalms <= 60 then
+        return plans.baseAt('engagedist')
+    end
+
+    local minutes = tonumber(string.match(call, '^raisewait (%d+)$'))
+    if minutes ~= nil and minutes >= 1 and minutes <= 999 then
+        return plans.baseAt('raisewait')
+    end
+
+    local kind = plans.BASE_WORDS[call]
+    return kind ~= nil and plans.baseAt(kind) or nil
 end
 
 -- (code review 2026-12-15) what a row of a list of calls says, as one who and kind (alliance_calls.lua C.rowKey: one row per
@@ -655,11 +690,6 @@ plans.cleanDefaults = function(raw, left, notes, gone)
         local at = call ~= nil and plans.baseOf(call) or nil
         local why = call ~= nil and at == nil and notDefault ~= nil and notDefault(call) or nil
         local sleepWords = call ~= nil and plans.sleepWords(call) or nil
-        -- (2026-12-16) the Join fights row of a plan from before: auto-assist on or off, said as the row says it now
-        if at == 2 and (call == 'assist on' or call == 'assist off') then
-            call = call == 'assist on' and 'join engage' or 'join order'
-        end
-
         if call == nil then
             drop(nil)
         elseif sleepWords ~= nil then
@@ -667,9 +697,9 @@ plans.cleanDefaults = function(raw, left, notes, gone)
             if gone ~= nil then
                 gone[#gone + 1] = call
             end
-        elseif why ~= nil then
+        elseif why ~= nil and why ~= calls.BRING_ONCE then -- (2026-12-17: a bring row of a plan from before stays, shown with the reason)
             -- (review 2026-12-16) a member's own setting in the Defaults (a plan from a file, a share code, the launcher)
-            drop(call, 'a member\'s own setting: a tactic or an order changes it')
+            drop(call, why)
             if notes ~= nil then
                 notes[#notes + 1] = call
             end
@@ -731,7 +761,7 @@ plans.restRows = function(plan, left, valueOf, notes)
                 rest = type(s) == 'table' and tonumber(s.rest) or 0
             end
 
-            rest = (rest >= 10 and rest <= 90) and math.floor(rest) or 0
+            rest = (rest >= plans.REST_LOW and rest <= plans.REST_HIGH) and math.floor(rest) or 0
             if name ~= nil and string.match(name, '^[a-z]+$') then
                 members[#members + 1] = { name = name, rest = rest }
                 count[rest] = (count[rest] or 0) + 1
@@ -750,7 +780,7 @@ plans.restRows = function(plan, left, valueOf, notes)
         return rest > 0 and string.format('restfight %d', rest) or 'restfight off'
     end
 
-    local baseAt = #plans.BASE
+    local baseAt = plans.baseAt('restfight')
     if #members > 0 and plan.defaultCalls[baseAt] == plans.BASE[baseAt].new then
         plan.defaultCalls[baseAt] = call(most)
     end
@@ -788,7 +818,7 @@ plans.empty = function()
     {
         lineup = { {}, {}, {} }, partyNames = {}, roles = {}, zones = {}, watchlists = {}, tactics = {},
         defaults = {}, macros = {}, cautions = {}, slots = { {}, {}, {} }, defaultCalls = plans.cleanDefaults({}),
-        version = plans.PLAN_VERSION, rowOrder = plans.ROW_ORDER,
+        version = plans.PLAN_VERSION, rowOrder = plans.ROW_ORDER, attackWords = 1,
     }
 end
 
@@ -810,6 +840,7 @@ end
 -- (2026-12-15) one call of a tactic's list: a party chat line as the player types it after "/p ", in lower case, of
 -- letters, digits, blanks and . ' - only (the panel's lines are cut at "|"); nil for anything else or over CALL_TEXT
 -- characters (left out, never cut: a call cut short is another call)
+plans.converted = plans.converted or 0
 plans.callText = function(v)
     if type(v) ~= 'string' or #v > plans.CALL_TEXT * 2 then
         return nil
@@ -824,15 +855,477 @@ plans.callText = function(v)
         return nil
     end
 
-    return line
+    -- (2026-12-17) "rest on" of a plan from before is "rest 100" now: one spelling, so one row. plans.converted counts them: a
+    -- store that had some is written back once (plans.restore)
+    local now, n = string.gsub(line, '%f[%a](rest%a*) on$', function(word)
+        return (word == 'rest' or word == 'restfight') and string.format('%s %d', word, plans.REST_HIGH) or nil
+    end)
+    if n > 0 and now ~= line and #now <= plans.CALL_TEXT then
+        plans.converted = plans.converted + 1
+        return now
+    end
+
+    -- (2026-12-17) the words of before for the row Join fights, one typed alone (a whole plan: plans.joinRows)
+    local who, word = plans.oldJoin(line)
+    if word ~= nil then
+        return string.format('%sjoin %s', who, ({ order = 'order', off = 'me' })[word] or 'defend')
+    end
+
+    line = string.gsub(line, '%f[%a]engage distance (%d+)$', 'engagedist %1')
+    local rows = plans.standWords(line, false)
+    return rows ~= nil and rows[1] or line
+end
+
+-- (2026-12-17, the owner) the words of before for where they stand in a fight, as the rows of now: "side", "front", "spread 8", and in the
+-- Defaults "stack" and "stand back 15" too (defaults: they are no rows there any more). -> a list of rows (empty: nothing is
+-- left of it), what the check says about it ('gather', 'away' or nil); nil for any other call
+plans.STAND_FRONT = { 'stand back %d+', 'stand back off', 'away %d+', 'away off', 'position %a+', 'spread %d+', 'spread off', 'stack off', 'side off',
+    'front off', 'side', 'front', 'spread', 'stack' }
+plans.standWords = function(line, defaults)
+    local who, call = nil, nil
+    for _, form in ipairs(plans.STAND_FRONT) do
+        if call == nil then
+            who, call = string.match(line, string.format('^(.-)(%s)$', form))
+            call = (call ~= nil and (who == '' or string.sub(who, -1) == ' ')) and call or nil
+        end
+    end
+
+    -- ("tankpos front", "meleepos side": rows of now)
+    if call == nil or string.match(who, 'pos $') then
+        return nil
+    end
+
+    local word, value = string.match(call, '^(%a+) ?(%w*)$')
+    if word == nil or word == 'away' then -- ("stand back 15")
+        if defaults then
+            return {}, not string.match(call, ' off$') and 'away' or nil
+        end
+
+        return nil
+    elseif word == 'stack' then
+        if defaults then
+            return { string.format('%sspacing %d', who, value == 'off' and 3 or 0) }, value ~= 'off' and 'gather' or nil
+        end
+
+        return nil
+    elseif word == 'spread' then
+        return { string.format('%sspacing %d', who, value == 'off' and 3 or math.min(20, tonumber(value) or 6)) }
+    end
+
+    local direction = word == 'position' and value or (value == 'off' and 'any' or word)
+    direction = direction == 'normal' and 'any' or direction
+    if not plans.DIRECTIONS[direction] then
+        return nil
+    elseif not defaults then
+        return { string.format('%sposition %s', who, direction) }
+    end
+
+    return { string.format('%smeleepos %s', who, direction), string.format('%srangedpos %s', who, direction) }
+end
+
+-- does a member with this Range (the number kept) stand back? 0, auto: by its job ("PLD"), as bots_party.lua P.stayBack
+plans.backByRange = function(range, job)
+    local caster = type(xi.bots) == 'table' and type(xi.bots.CASTER) == 'table' and xi.bots.CASTER.rows or {}
+    local byJob = false
+    for id, name in ipairs(plans.JOBS) do
+        byJob = byJob or (name == job and caster[id] ~= nil)
+    end
+
+    return (range or 0) > 1 or ((range or 0) == 0 and byJob)
+end
+
+-- (2026-12-17, review) a row with other words for some of its words: named(word) -> the new word, the same one, or nil (the row cannot be
+-- said without it). names: the words in front of its call, which say who. -> the row, in two when it became too long (its names shared
+-- between them), or nothing
+plans.rowWords = function(row, names, named)
+    local words, changed = {}, false
+    for word in string.gmatch(row, '%S+') do
+        local now = named(word)
+        if now == nil then
+            return {}
+        end
+
+        words[#words + 1], changed = now, changed or now ~= word
+    end
+
+    local line = table.concat(words, ' ')
+    if not changed or #line <= plans.CALL_TEXT then
+        return { changed and line or row }
+    elseif names < 2 then
+        return {}
+    end
+
+    local half, rest = math.floor(names / 2), table.concat(words, ' ', names + 1)
+    return { string.format('%s %s', table.concat(words, ' ', 1, half), rest), string.format('%s %s', table.concat(words, ' ', half + 1, names), rest) }
+end
+
+-- every row of a plan's Defaults and of its tactics through plans.rowWords. named(word, narrow): narrow: the word stands where the row says
+-- who, and is no party, job or role
+plans.renameRows = function(plan, named)
+    local calls = rawget(xi.alliance, 'calls')
+    local function list(rows, most)
+        local out = {}
+        for _, row in ipairs(rows) do
+            local okK, key, _, _, typed = pcall(type(calls) == 'table' and calls.rowKey or tostring, row, true)
+            local who = okK and string.match(key or '', '^([^|]+)|') or ''
+            local _, names = string.gsub(okK and typed or '', '%S+', '')
+            local said = plans.rowWords(row, names, function(word)
+                local inWho = string.find(string.format(' %s ', who), string.format(' %s ', word), 1, true) ~= nil
+                return named(word, inWho and calls.whoStrength(word) == 3)
+            end)
+            for _, one in ipairs(said) do
+                out[#out + 1] = #out < most and one or nil
+            end
+        end
+
+        return out
+    end
+
+    plan.defaultCalls = list(plan.defaultCalls or {}, plans.DEFAULT_CALLS)
+    for _, tactic in pairs(plan.tactics or {}) do
+        tactic.on = list(tactic.on or {}, plans.TACTIC_CALLS)
+    end
+end
+
+-- the rows of a shared plan name places ("slot12 meleepos side"): the place's member by name, once somebody sits there
+plans.seatRows = function(plan)
+    local found = false
+    local lists = { plan.defaultCalls or {} }
+    for _, tactic in pairs(plan.tactics or {}) do
+        lists[#lists + 1] = type(tactic) == 'table' and tactic.on or nil
+    end
+
+    for _, rows in ipairs(lists) do
+        for _, row in ipairs(rows) do
+            found = found or string.find(row, 'slot%d%d') ~= nil
+        end
+    end
+
+    if not found then
+        return
+    end
+
+    plans.renameRows(plan, function(word)
+        local party, place = string.match(word, '^slot([123])([1-6])$')
+        local slot = party ~= nil and plan.slots[tonumber(party)][tonumber(place)] or nil
+        return slot ~= nil and slot.name or word
+    end)
+end
+
+-- (2026-12-17, the owner) the Position a member had of its own is a row of the Defaults now, read once: members with the same choice in
+-- one row (as many names as a row takes). valueOf(slot): for General made now -> position, range, job; nil: from the slot's values for
+-- the job it holds. was: what the check says
+plans.POSITION_OLD = { [1] = 'behind', [2] = 'ta', [3] = 'withyou', [4] = 'tank', [5] = 'front', [6] = 'side', [7] = 'any' }
+plans.ROW_NAMES = 9
+plans.positionRows = function(plan, left, valueOf, was)
+    local names, order, lost = {}, {}, {}
+    for party = 1, 3 do
+        for place = 1, plans.PARTY_ROOM[party] do
+            local slot = plan.slots[party][place]
+            local name = type(slot) == 'table' and slot.name or nil
+            local s = type(slot) == 'table' and slot.job ~= nil and type(slot.s) == 'table' and slot.s[slot.job] or {}
+            local pos, range, job = s.pos or 0, s.range or 0, type(slot) == 'table' and slot.job or nil
+            if name ~= nil and valueOf ~= nil then
+                pos, range, job = valueOf(slot)
+            end
+
+            local word = plans.POSITION_OLD[pos or 0]
+            if name ~= nil and word ~= nil and string.match(name, '^[a-z]+$') then
+                local call = string.format('%s %s', plans.backByRange(range, job) and 'rangedpos' or 'meleepos', word)
+                names[call] = names[call] or {}
+                if #names[call] == 0 then
+                    order[#order + 1] = call
+                end
+
+                table.insert(names[call], name)
+            elseif name ~= nil and (pos or 0) >= 100 then
+                was.away = true
+            end
+
+            -- (2026-12-17, review: one that makes no row is named by the check: for another job than it plays in this plan, or of a
+            -- place nobody has)
+            for _, about in ipairs(plans.JOBS) do
+                local values = type(slot) == 'table' and type(slot.s) == 'table' and slot.s[about] or {}
+                local made = name ~= nil and about == job
+                if not made and (plans.POSITION_OLD[values.pos or 0] ~= nil or (values.pos or 0) >= 100) and #lost < 12 then
+                    lost[#lost + 1] = string.format('%s %s', name or string.format('slot%d%d', party, place), about)
+                end
+
+                values.pos = nil
+            end
+        end
+    end
+
+    local function keep(list, call)
+        local row = string.format('%s %s', table.concat(list, ' '), call)
+        if #plan.defaultCalls < plans.DEFAULT_CALLS then
+            plan.defaultCalls[#plan.defaultCalls + 1] = row
+            was.persons = true
+        elseif left ~= nil then
+            left[#left + 1] = string.format('the Defaults row %s (%d rows at most)', row, plans.DEFAULT_CALLS)
+        end
+    end
+
+    for _, call in ipairs(order) do
+        local list, length = {}, #call
+        for _, name in ipairs(names[call]) do
+            if #list >= plans.ROW_NAMES or length + #name + 1 > plans.CALL_TEXT then
+                keep(list, call)
+                list, length = {}, #call
+            end
+
+            list[#list + 1], length = name, length + #name + 1
+        end
+
+        keep(list, call)
+    end
+
+    was.lost = #lost > 0 and table.concat(lost, ',') or nil
+end
+
+-- (2026-12-17) the Attack words of a tactic from before (plan.attackWords is not set): "on" is Melee, "off" ended the hits alone. For a
+-- Ranger or a Corsair (the job, or the name of a member whose slot asks for that job) both are Ranged; another "off" stays Off,
+-- which ends its shots too, and the check says so (was.shots)
+plans.attackRow = function(plan, call, was)
+    local who, word = string.match(call, '^(.-)autoattack (%a+)$')
+    if word ~= 'on' and word ~= 'off' then
+        return call
+    end
+
+    local shooter = false
+    for name in string.gmatch(who, '%a+') do
+        shooter = shooter or name == 'rng' or name == 'cor'
+        for party = 1, 3 do
+            for _, slot in pairs(plan.slots[party]) do
+                shooter = shooter or (slot.name == name and (slot.job == 'RNG' or slot.job == 'COR'))
+            end
+        end
+    end
+
+    was.shots = was.shots or (word == 'off' and not shooter)
+    return string.format('%sautoattack %s', who, (shooter and 'ranged') or (word == 'on' and 'melee') or 'off')
+end
+
+-- the Defaults of a plan from before in the rows of now. was: what the check says ({ gather = true, away = true })
+plans.standRows = function(raw, was)
+    local out, changed = {}, false
+    for _, row in ipairs(raw) do
+        local rows, what = nil, nil
+        if type(row) == 'string' then
+            rows, what = plans.standWords(string.lower(row), true)
+        end
+
+        changed = changed or rows ~= nil
+        for _, one in ipairs(rows or { row }) do
+            out[#out + 1] = one
+        end
+
+        if what ~= nil then
+            was[what] = true
+        end
+    end
+
+    plans.converted = plans.converted + (changed and 1 or 0)
+    return changed and out or raw
+end
+
+-- (2026-12-17) a call of before for Join fights or Defend the party: -> what stands in front of it ('' or 'pt2 '), and 'engage',
+-- 'first', 'order' (join) or 'on', 'off' (defend); nil for any other call
+plans.OLD_JOIN = { ['join engage'] = 'engage', ['join first'] = 'first', ['assist on'] = 'engage', ['assist off'] = 'order',
+                   ['defend on'] = 'on', ['defend off'] = 'off' }
+plans.oldJoin = function(line)
+    local who, call = string.match(line, '^(.-)(%a+ %a+)$')
+    local word = plans.OLD_JOIN[call or '']
+    if word == nil or (who ~= '' and string.sub(who, -1) ~= ' ') then
+        return nil
+    end
+
+    return who, word
+end
+
+-- one row of a list as Join fights said it before: -> its who ('' or 'pt2 '), and 'engage', 'first', 'order' (join) or 'on', 'off'
+-- (defend); nil for any other call
+local function joinWord(row)
+    local who, word = plans.oldJoin(row)
+    if word == nil and string.match(row, 'join order$') then
+        who = string.match(row, '^(.-)join order$')
+        word = (who == '' or string.sub(who, -1) == ' ') and 'order' or nil
+    end
+
+    return word ~= nil and who or nil, word
+end
+
+-- what the rows of a list say about joining and defending, by who ('' everyone), the first of each: -> { join = { [who] = word },
+-- defend = { [who] = 'on' | 'off' }, orders = { who, ... } (the rows "join order" that name somebody) }. The words of now count too
+plans.joinSaid = function(list)
+    local out = { join = {}, defend = {}, orders = {} }
+    for _, v in ipairs(type(list) == 'table' and list or {}) do
+        local row = type(v) == 'string' and string.lower(v) or ''
+        local who, word = joinWord(row)
+        local nowWho, now = string.match(row, '^(.-)join (%a+)$')
+        if word == 'on' or word == 'off' then
+            out.defend[who] = out.defend[who] or word
+        elseif word ~= nil then
+            if word == 'order' and who ~= '' and out.join[who] == nil then
+                out.orders[#out.orders + 1] = who
+            end
+
+            out.join[who] = out.join[who] or word
+        elseif now == 'me' or now == 'defend' then
+            out.join[nowWho] = out.join[nowWho] or 'engage'
+            out.defend[nowWho] = out.defend[nowWho] or (now == 'me' and 'off' or 'on')
+        end
+    end
+
+    return out
+end
+
+-- (2026-12-17, the owner) a list of calls from before, when Join fights and Defend the party were two rows, as one kind: joined when
+-- you engage (or after your first hit) and defending -> "join defend", not defending -> "join me", on your order -> "join
+-- order". A row of one of them takes the other's value from the row of the same who, else from the row for everyone, else (a
+-- tactic) from the plan's Defaults (base: plans.joinSaid of them; nil for the Defaults themselves).
+-- (review) The first row that names a member decides, so the rows go in this order: those down to the last "join order", the
+-- defend rows, the other join rows, the rows for everyone: a tank of party 2 with "pt2 join engage" and "tanks defend off" does
+-- not defend, as before. A defend row for members on your order has nothing left to say and goes.
+-- -> the list; was (the check says it): { first = "after my first hit" was said, back = somebody on your order fought back by
+-- itself then, lone = such a defend row of a tactic went, cross = rows that may name the same member could not be told apart }
+plans.joinRows = function(raw, base, was)
+    local list, old, lastOrder = {}, false, 0
+    for n, v in ipairs(raw) do
+        list[n] = type(v) == 'string' and string.lower(v) or v
+        local who, word = nil, nil
+        if type(v) == 'string' then
+            who, word = joinWord(list[n])
+        end
+
+        old = old or (word ~= nil and word ~= 'order')
+        lastOrder = (word == 'order' and who ~= '') and n or lastOrder
+    end
+
+    if not old then
+        return raw
+    end
+
+    plans.converted = plans.converted + 1
+    local own = plans.joinSaid(list)
+    local of = base or own
+    local function said(key, who, default)
+        return own[key][who] or own[key][''] or of[key][who] or of[key][''] or default
+    end
+
+    local function value(who)
+        return said('defend', who, 'on') == 'on' and 'defend' or 'me'
+    end
+
+    local first, middle, last, everyone = {}, {}, {}, {}
+    local at, seen, out = {}, {}, {}
+    local function put(into, who, word)
+        into[#into + 1] = string.format('%sjoin %s', who, word)
+    end
+
+    local joined, defended = {}, {} -- (the rows that name somebody, for was.cross)
+    for n, row in ipairs(list) do
+        local who, word = nil, nil
+        if type(row) == 'string' then
+            who, word = joinWord(row)
+        end
+
+        local defends = word == 'on' or word == 'off'
+        local key = string.format('%s|%s', who or '', defends and 'defend' or 'join')
+        if word == nil then
+            out[#out + 1] = row
+        else
+            out[#out + 1] = ''
+            at[#at + 1] = #out
+        end
+
+        if word == nil or seen[key] then
+            -- (another call, or a second one of the same who, which never counted)
+        elseif word == 'order' then
+            was.back = was.back or said('defend', who, 'on') == 'on'
+            put(who == '' and everyone or first, who, 'order')
+        elseif not defends then
+            was.first = was.first or word == 'first'
+            joined[#joined + 1] = who ~= '' and own.defend[who] == nil and who or nil
+            if who == '' or n < lastOrder then
+                put(who == '' and everyone or first, who, value(who))
+            elseif own.defend[who] == nil then
+                put(last, who, value(who))
+            end
+        elseif own.join[who] ~= nil then
+            -- (with a join row of the same who: one row; above the others unless that one stands down to the last order)
+            local joinAt = nil
+            for i, one in ipairs(list) do
+                local oneWho, oneWord = joinWord(type(one) == 'string' and one or '')
+                joinAt = joinAt or (oneWho == who and oneWord ~= 'on' and oneWord ~= 'off' and i or nil)
+            end
+
+            if who ~= '' and own.join[who] ~= 'order' and joinAt > lastOrder then
+                put(middle, who, value(who))
+            end
+        elseif said('join', who, 'engage') == 'order' then
+            was.lone = was.lone or base ~= nil
+            defended[#defended + 1] = who ~= '' and who or nil
+        else
+            -- (a tactic's row for everyone does not reach those the Defaults keep on your order)
+            for _, waits in ipairs((who == '' and base ~= nil) and base.orders or {}) do
+                if own.join[waits] == nil then
+                    put(first, waits, 'order')
+                end
+            end
+
+            put(who == '' and everyone or middle, who, word == 'on' and 'defend' or 'me')
+            defended[#defended + 1] = (who ~= '' and lastOrder > 0) and who or nil
+        end
+
+        if word ~= nil then
+            seen[key] = true
+        end
+    end
+
+    for _, a in ipairs(joined) do
+        for _, b in ipairs(defended) do
+            local parties = string.match(a, '^pt%d $') ~= nil and string.match(b, '^pt%d $') ~= nil
+            was.cross = was.cross or (a ~= b and not parties)
+        end
+    end
+
+    local rows = {}
+    for _, part in ipairs({ first, middle, last, everyone }) do
+        for _, row in ipairs(part) do
+            rows[#rows + 1] = row
+        end
+    end
+
+    -- (into the places the old rows had; the Defaults' rows for everyone find their own: plans.cleanDefaults)
+    local back, n = {}, 0
+    for i, row in ipairs(out) do
+        if i == at[n + 1] then
+            n = n + 1
+            back[#back + 1] = rows[n]
+            for more = n + 1, i == at[#at] and #rows or 0 do
+                back[#back + 1] = rows[more]
+            end
+        else
+            back[#back + 1] = row
+        end
+    end
+
+    return back
+end
+
+-- the Engage distance of the plan in use for everyone: the camp's number (squad.lua SQUAD_CAMPX.fightRadius)
+plans.engageDistance = function(player)
+    local rows = plans.working(player).defaultCalls or {}
+    return tonumber(string.match(rows[plans.baseAt('engagedist')] or '', '^engagedist (%d+)$')) or 20
 end
 
 -- (2026-12-15) a tactic of a plan: { about = what it is for, on = { call, ... } }: the calls it makes when it is turned on.
 -- Turned off, it gives back to the plan's Defaults what they changed (the owner, the same day: no list for turning off; one
 -- in a plan saved that day, "off", is dropped when it is read). A plan saved before holds the text only: it is what the
 -- tactic is for, with no calls. The same limits for what is written and what is read; a call is in the list once (as the
--- launcher's plans window keeps them)
-plans.cleanTactic = function(raw, left, name, gone)
+-- launcher's plans window keeps them). base: what the plan's Defaults say about joining fights (plans.joinRows)
+plans.cleanTactic = function(raw, left, name, gone, was, base)
     if type(raw) ~= 'table' then
         return { about = plans.line(raw, plans.TACTIC_ABOUT) or '', on = {} }
     end
@@ -840,7 +1333,7 @@ plans.cleanTactic = function(raw, left, name, gone)
     local out = { about = plans.line(raw.about, plans.TACTIC_ABOUT) or '', on = {}, pin = raw.pin == true or nil } -- (pin: on the orders bar)
     local seen = {}
     local calls = rawget(xi.alliance, 'calls')
-    for _, v in ipairs(type(raw.on) == 'table' and raw.on or {}) do
+    for _, v in ipairs(plans.joinRows(type(raw.on) == 'table' and raw.on or {}, base or plans.joinSaid({}), was or {})) do
         local call = plans.callText(v)
         local twice = call ~= nil and seen[call] == true -- (once is enough: a second one is not said)
         -- (2026-12-16) a word of the sleep adds switch that is gone: left out, and said (plans.clean)
@@ -1038,8 +1531,8 @@ plans.cleanSlotV2 = function(slot, raw, carried)
             {
                 sub    = sub == 'NONE' and 'none' or (jobIndex[sub] and sub ~= key and sub or nil),
                 range  = wholeIn(s.range, 0, 6),
-                attack = wholeIn(s.attack, 0, 2),
-                pos    = wholeIn(s.pos, 0, 6) or wholeIn(s.pos, 100, 120),
+                attack = wholeIn(s.attack, 0, 5), -- (0 by job, 3 melee, 4 ranged, 5 off; 1 and 2: on and off of before)
+                pos    = wholeIn(s.pos, 0, 7) or wholeIn(s.pos, 100, 120),
                 rest   = wholeIn(s.rest, 0, 90),
                 wait   = wholeIn(s.wait, -1, 10),
             }
@@ -1200,18 +1693,6 @@ plans.clean = function(raw, keepMore)
         end
     end
 
-    local tactics = 0
-    local sleepGone = {} -- (2026-12-16: rows of the sleep adds switch that is gone, from the tactics and the Defaults)
-    for name, about in pairs(type(raw.tactics) == 'table' and raw.tactics or {}) do
-        local word = plans.word(name)
-        if word and tactics < plans.MAX_TACTICS then
-            tactics = tactics + 1
-            plan.tactics[word] = plans.cleanTactic(about, left, word, sleepGone)
-        else
-            left[#left + 1] = string.format('the tactic %s', tostring(name))
-        end
-    end
-
     -- (2026-12-15) the Defaults. A plan saved before them that kept a party's Assist off ("!squad plan save" wrote
     -- defaults[party].assist = 0) says so in a row of its own now: the per-party value is not read any more
     local rows = {}
@@ -1251,8 +1732,85 @@ plans.clean = function(raw, keepMore)
         end
     end
 
+    local tactics = 0
+    local joinWas = {} -- (2026-12-17: plans.joinRows)
+    local joinBase = plans.joinSaid(rows) -- (a tactic's old row takes what it does not say from the Defaults)
+    local sleepGone = {} -- (2026-12-16: rows of the sleep adds switch that is gone, from the tactics and the Defaults)
+    for name, about in pairs(type(raw.tactics) == 'table' and raw.tactics or {}) do
+        local word = plans.word(name)
+        if word and tactics < plans.MAX_TACTICS then
+            tactics = tactics + 1
+            plan.tactics[word] = plans.cleanTactic(about, left, word, sleepGone, joinWas, joinBase)
+        else
+            left[#left + 1] = string.format('the tactic %s', tostring(name))
+        end
+    end
+
     local ownSettings = {}
-    plan.defaultCalls = plans.cleanDefaults(rows, left, ownSettings, sleepGone)
+    -- (2026-12-17) Join fights and Defend the party are one row; the camp's Fight radius is the row Engage distance
+    local radius = type(raw.camp) == 'table' and wholeIn(raw.camp.fight, 5, 20) or nil
+    local hasDistance = false
+    for _, row in ipairs(rows) do
+        hasDistance = hasDistance or string.match(tostring(row), '^engagedist') ~= nil
+    end
+
+    if radius ~= nil and radius ~= 20 and not hasDistance then
+        rows[#rows + 1] = string.format('engagedist %d', radius)
+    end
+
+    -- (2026-12-17, the owner: no hidden state) a plan saved before the rows Weakness and Wait for Raise gets them once: what its
+    -- members did, a plain party acted on while weakened, an alliance rested; and 3 minutes. The check says so
+    local weak = nil
+    local filled = raw.parties == 3 or #plan.lineup[2] + #plan.lineup[3] > 0
+    if type(raw.defaultCalls) == 'table' or type(raw.lineup) == 'table' or type(raw.slots) == 'table' then
+        weak = filled and 'rest' or 'act'
+        for _, row in ipairs(rows) do
+            weak = not string.match(string.lower(tostring(row)), '^weakness %a+$') and weak or nil
+        end
+    end
+
+    if weak ~= nil then
+        rows[#rows + 1] = string.format('weakness %s', weak)
+        plans.converted = plans.converted + 1
+    end
+
+    -- (2026-12-17, the owner) and where they stand in a fight: the four new rows are said once
+    local placed = type(raw.defaultCalls) == 'table' or type(raw.lineup) == 'table' or type(raw.slots) == 'table'
+    for _, row in ipairs(rows) do
+        placed = placed and not string.match(string.lower(tostring(row)), '^tankpos %w+$')
+    end
+
+    rows = plans.standRows(rows, joinWas)
+    if placed then
+        joinWas.placed = true
+        plans.converted = plans.converted + 1
+    end
+
+    plan.defaultCalls = plans.cleanDefaults(plans.joinRows(rows, nil, joinWas), left, ownSettings, sleepGone)
+    plans.positionRows(plan, left, nil, joinWas)
+    if joinWas.persons then
+        plans.converted = plans.converted + 1
+    end
+
+    -- (review: what a member does "by job" is new too, once: the check names who hits or shoots otherwise now)
+    joinWas.attack = placed and raw.attackWords ~= 1
+    plan.attackWords = 1
+    for _, tactic in pairs(raw.attackWords ~= 1 and plan.tactics or {}) do
+        for n, call in ipairs(tactic.on) do
+            tactic.on[n] = plans.attackRow(plan, call, joinWas)
+        end
+    end
+
+    -- what the check says about it, until the player changes a Join fights row (plans.keepDefaults)
+    local kept = type(raw.joinWas) == 'table' and raw.joinWas or {}
+    plan.joinWas = { first = (joinWas.first or kept.first == true) or nil, back = (joinWas.back or kept.back == true) or nil,
+        placed = (joinWas.placed or kept.placed == true) or nil, gather = (joinWas.gather or kept.gather == true) or nil,
+        away = (joinWas.away or kept.away == true) or nil, persons = (joinWas.persons or kept.persons == true) or nil,
+        shots = (joinWas.shots or kept.shots == true) or nil, attack = (joinWas.attack or kept.attack == true) or nil,
+        lost = joinWas.lost or (type(kept.lost) == 'string' and #kept.lost <= 400 and string.match(kept.lost, '^[%w ,]+$')) or nil,
+        lone = (joinWas.lone or kept.lone == true) or nil, cross = (joinWas.cross or kept.cross == true) or nil,
+        weak = weak or ((kept.weak == 'act' or kept.weak == 'rest') and kept.weak or nil) }
+    plan.joinWas = next(plan.joinWas) ~= nil and plan.joinWas or nil
     plan.defaults = {}
     local notes = {}
     if #ownSettings > 0 then
@@ -1336,7 +1894,7 @@ plans.clean = function(raw, keepMore)
             -- (a name or a cleanse order that was not taken above is not one: it is not kept as something unknown; nor is
             -- careful, the setting removed 2026-12-14: a plan saved before still carries it, and it is dropped here)
             local known = type(key) ~= 'string' or plan[key] ~= nil or key == 'name' or key == 'cleanse' or key == 'rsOn' or key == 'rulesets' or
-                key == 'careful' or key == 'general' or key == 'camp' or key == 'version' or key == 'own'
+                key == 'careful' or key == 'general' or key == 'camp' or key == 'version' or key == 'own' or key == 'joinWas' or key == 'attackWords'
             if not known and string.match(key, '^[%a_][%w_]*$') and #key <= 24 then
                 plan[key] = plainCopy(v, 1, budget)
             end
@@ -1490,6 +2048,8 @@ plans.syncSlots = function(plan, infoOf)
             end
         end
     end
+
+    plans.seatRows(plan)
 end
 
 -- The plan as it is shared: no line-up, no names. Roles name slots, and every slot says what it needs.
@@ -1564,6 +2124,39 @@ plans.toShare = function(plan, infoOf, setsOf)
         end
 
         share.roles[role] = #out > 0 and out or nil
+    end
+
+    -- (2026-12-17, review) and so do its rows: "koten meleepos side" leaves as "slot11 meleepos side"; macro lines that name a member stay here
+    local partyWords = {}
+    for _, word in pairs(share.partyNames or {}) do
+        partyWords[word] = true
+    end
+
+    local function rowWord(word, narrow)
+        local info = infoOf ~= nil and infoOf(word) or nil
+        local known = plans.slotOf(share, word) ~= nil or (info ~= nil and info.name == word)
+        if string.match(word, '^slot%d%d$') or partyWords[word] or not (known or narrow) then
+            return word
+        end
+
+        local at = slotWord(word)
+        return at ~= nil and string.format('slot%s', string.gsub(at, '%D', '')) or nil
+    end
+
+    plans.renameRows(share, rowWord)
+    for i = #(share.macros or {}), 1, -1 do
+        local names = false
+        for word in string.gmatch(string.lower(share.macros[i]), '%w+') do
+            names = names or rowWord(word, false) ~= word
+        end
+
+        if names then
+            table.remove(share.macros, i)
+        end
+    end
+
+    if share.joinWas ~= nil then
+        share.joinWas.lost = nil
     end
 
     for party = 1, 3 do
@@ -2280,7 +2873,7 @@ plans.readStore = function(path, fs)
         return nil, string.format('cannot read %s: %s', path, tostring(err))
     end
 
-    local at = {}
+    local at, before = {}, plans.converted
     for line in string.gmatch(text, '[^\r\n]+') do
         local body = string.gsub(string.gsub(line, '^%s+', ''), '[%s,]+$', '')
         local unreadable = string.match(body, '^%-%- unreadable: (.+)$')
@@ -2318,6 +2911,7 @@ plans.readStore = function(path, fs)
         end
     end
 
+    store.converted = plans.converted > before or nil -- (it held a spelling from before: plans.callText)
     return store
 end
 
@@ -3052,6 +3646,14 @@ plans.restore = function(player)
         return false
     end
 
+    -- (2026-12-17) spellings from before ("rest on") are written back once, so the launcher reads what the game reads
+    if store.converted then
+        local okW, whyW = plans.writeStore(store)
+        if not okW then
+            print(string.format('[alliance] plans: the plans could not be written back in their new words: %s', tostring(whyW)))
+        end
+    end
+
     local late = plans.unread[id] ~= nil
     plans.looked[id], plans.unread[id] = true, nil
     local entry = plans.saved(store, id, plans.WORKING)
@@ -3089,29 +3691,40 @@ end
 
 -- (2026-12-16, glue) General's base rows say what the player had set before plans (the squad's own settings, which the
 -- release reads and which the rows stand in for once plans are on), so turning plans on changes nothing he had set: follow
--- distance (SQUAD_FOLLOW), when they join (TrustEngageType: 2 after your first hit), Defend the party (SQUAD_FIGHT_OFF,
--- SQUAD_FIGHT_ON), After a Raise (SQUAD_GETUP; never chosen: a new plan's row, at once, as the release in a party; in an
+-- distance (SQUAD_FOLLOW), Join fights (SQUAD_FIGHT_OFF, SQUAD_FIGHT_ON), Engage distance (the camp's Fight radius), After a Raise (SQUAD_GETUP; never chosen: a new plan's row, at once, as the release in a party; in an
 -- alliance plans.check proposes when safe) and Rest between fights (SQUAD_IDLEREST_OFF). A row the plan says otherwise
 -- than a new plan's (a plan of the record from before, "to marks", "assist off") stays. A plan made with New keeps a new
 -- plan's rows.
 plans.baseFromSettings = function(player, plan)
     local rows = plans.cleanDefaults(plan.defaultCalls)
     local getup = ({ [1] = 'getup call', [2] = 'getup now', [3] = 'getup safe' })[player:getCharVar('SQUAD_GETUP')]
+    local own = player:getCharVar('SQUAD_CAMP_FIGHT')
     local had =
     {
         ({ [1] = 'follow close', [2] = 'follow far' })[player:getCharVar('SQUAD_FOLLOW')] or 'follow',
-        player:getCharVar('TrustEngageType') == 2 and 'join first' or 'join engage',
-        (player:getCharVar('SQUAD_FIGHT_OFF') == 1 and player:getCharVar('SQUAD_FIGHT_ON') == 0) and 'defend off' or 'defend on',
-        getup,
-        player:getCharVar('SQUAD_IDLEREST_OFF') == 1 and 'rest off' or 'rest on',
+        (player:getCharVar('SQUAD_FIGHT_OFF') == 1 and player:getCharVar('SQUAD_FIGHT_ON') == 0) and 'join me' or 'join defend',
+        (own >= 5 and own <= 20) and string.format('engagedist %d', own) or 'engagedist 20',
+        getup or 'getup now',
+        player:getCharVar('SQUAD_IDLEREST_OFF') == 1 and 'rest off' or 'rest 100',
     }
-    for n, row in ipairs(plans.BASE) do
-        if had[n] ~= nil and rows[n] == row.new then
-            rows[n] = had[n]
+    for _, row in ipairs(had) do
+        local n = plans.baseOf(row)
+        if rows[n] == plans.BASE[n].new then
+            rows[n] = row
         end
     end
 
     plan.defaultCalls = rows
+    local was = { first = player:getCharVar('TrustEngageType') == 2 or nil } -- (2026-12-17: the check points to a member's Wait)
+    local settings = rawget(xi.alliance, 'memberSettings')
+    if type(settings) == 'table' and type(settings.oldPosition) == 'function' then
+        plans.positionRows(plan, nil, function(slot)
+            return settings.oldPosition(player, slot.name)
+        end, was)
+    end
+
+    plan.joinWas = next(was) ~= nil and was or nil
+
     -- (2026-12-16, F5) and the members' own Rest in fights (the release's setting of each, alliance_members.lua S.restSetting) as
     -- the base row and their rows: nothing changes in play
     local members = rawget(xi.alliance, 'memberSettings')
@@ -3197,10 +3810,31 @@ local function tell(player, text)
         record.answer(player, text)
     end
 
+    -- (2026-12-18) while the plan's answer is made in parts (plans.UI.same below), its lines are kept until it is complete
+    local parts = plans.capture
+    if parts ~= nil then
+        local lines = parts.lines[parts.part]
+        if lines == nil then
+            lines = {}
+            parts.lines[parts.part] = lines
+            parts.order[#parts.order + 1] = parts.part
+        end
+
+        lines[#lines + 1] = text
+        return
+    end
+
     player:printToPlayer(text)
 end
 
 plans.tell = tell
+
+-- (2026-12-18) the part of the plan's answer the next lines belong to (plans.UI.same)
+plans.part = function(name)
+    if plans.capture ~= nil then
+        plans.capture.part = name
+    end
+end
 
 -- A heading and a list, said in as many lines as it needs (a chat line is cut after 150 bytes)
 local function sayList(player, head, items, joiner)
@@ -3847,6 +4481,38 @@ commands.preset = function(player, words)
     plans.ok(player, 'plan', 1)
 end
 
+-- (2026-12-17, review) somebody pulls for the camp, and who does not take what is brought there by itself (the row Join fights): a line
+-- for "With me only" and one for "On my order"
+plans.checkPuller = function(player, list, add)
+    local calls = rawget(xi.alliance, 'calls')
+    local okC, camp = pcall(xi.squad.campInfo or function() end, player)
+    camp = okC and type(camp) == 'table' and camp or {}
+    if
+        ((camp.pullerBot or 0) == 0 and (camp.puller or 0) == 0) or
+        type(calls) ~= 'table' or
+        type(calls.joinOf) ~= 'function'
+    then
+        return
+    end
+
+    local waits = { me = {}, order = {} }
+    for _, info in ipairs(list) do
+        local okJ, value = pcall(calls.joinOf, info.entity)
+        local names = waits[okJ and value or '']
+        if names ~= nil then
+            names[#names + 1] = info.shown or info.name
+        end
+    end
+
+    for _, case in ipairs({ { 'me', 'With me only', 'you fight it too' }, { 'order', 'On my order', 'you order an attack' } }) do
+        local names = waits[case[1]]
+        if #names > 0 then
+            local who = #names == #list and 'everyone' or table.concat(names, ', ')
+            add(string.format('Camp with a puller, and Join fights "%s" for %s: what is brought there waits until %s', case[2], who, case[3]), 'camp')
+        end
+    end
+end
+
 -- What the plan in use lacks, as lines: positions from alliance_marks.lua, then roles, slots, kiters and stuns. (2026-12-16) A
 -- second list says, for each line, the part of the plan it is about and who: { part, who } (part members, defaults, tactics,
 -- marks, roles, camp or plan; who a member as shown, pt1-pt3 or -), for the menu's Check (alck)
@@ -3924,6 +4590,132 @@ plans.check = function(player)
             'defaults')
     end
 
+    -- (2026-12-17) what one row Join fights says otherwise than the two rows of before
+    if plan.joinWas ~= nil and plan.joinWas.first then
+        add('Joining "after my first hit" is no choice any more: give a member a Wait (Plan > Members) to let it join later', 'defaults')
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.back then
+        add('Join fights "On my order": they no longer fight back by themselves. "With me, or if attacked" does', 'defaults')
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.lone then
+        add('A tactic turned Defend the party on or off: that row is gone. "With me, or if attacked" lets them join', 'tactics')
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.cross then
+        add('Join fights: rows of before named some members twice (a party and a role, or a name). Look at who joins when', 'defaults')
+    end
+
+    -- (2026-12-17, the owner) where they stand in a fight
+    if plan.joinWas ~= nil and plan.joinWas.placed then
+        add(string.format('New rows for everyone say where they stand in a fight: Tank position, Melee position "%s", Ranged position "%s" and Ranged spacing %s',
+            string.match(plan.defaultCalls[plans.baseAt('meleepos')] or '', '%a+$') or 'behind',
+            string.match(plan.defaultCalls[plans.baseAt('rangedpos')] or '', '%a+$') or 'any',
+            string.match(plan.defaultCalls[plans.baseAt('spacing')] or '', '%d+$') or '3'), 'defaults')
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.gather then
+        add('"Stack up" is no row of the Defaults any more: it is Ranged spacing 0 (close together). "Gather on the tank" is an order or a row of a tactic', 'defaults')
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.away then
+        add('"Stand back" is an order or a row of a tactic now and no lasting setting: set their Range instead (Plan > Members)', 'defaults')
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.persons then
+        add('The Position of a member is a row of the Defaults now (Melee position or Ranged position, with its name): look at those rows', 'defaults')
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.shots then
+        add('A tactic sets Attack to Off: that stops shots too now. "Ranged" lets them shoot and not hit', 'tactics')
+    end
+
+    local function lostNames()
+        local out = {}
+        for who, job in string.gmatch(plan.joinWas.lost, '(%w+) (%u+)') do
+            local at, place = string.match(who, '^slot(%d)(%d)$')
+            local shown = at ~= nil and string.format('party %s place %s', at, place) or
+                (type(xi.alliance.shownName) == 'function' and xi.alliance.shownName(player, who)) or who
+            out[#out + 1] = string.format('%s (%s)', shown, job)
+        end
+
+        return table.concat(out, ', ')
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.lost then
+        add(string.format('These had a Position for a job they do not play in this plan, it is no row now: %s. Add a row for them if you want it', lostNames()), 'defaults')
+    end
+
+    -- (2026-12-17, review) Attack "by job" says something else for some jobs than before: once, who
+    local quiet, shoots = {}, {}
+    for _, info in ipairs(plan.joinWas ~= nil and plan.joinWas.attack and type(xi.alliance.attackNow) == 'function' and list or {}) do
+        local okA, attack = pcall(xi.alliance.attackNow, info.entity, player)
+        local byJob = okA and attack ~= nil and not attack.chosen
+        local into = byJob and ((attack.mode == 'ranged' and info.job == 'COR' and shoots) or (attack.mode == 'off' and info.job ~= 'BLM' and quiet)) or {}
+        into[#into + 1] = info.shown or info.name
+    end
+
+    if #quiet > 0 then
+        add(string.format('Attack "by job" is new: %s no longer hit%s (a hit feeds the monster TP). To let them hit: Attack Melee (Plan > Members)',
+            table.concat(quiet, ', '), #quiet == 1 and 's' or ''), 'members', #quiet == 1 and quiet[1] or nil)
+    end
+
+    if #shoots > 0 then
+        add(string.format('Attack "by job" is new: %s shoot%s and no longer hit%s. To let them hit: Attack Melee (Plan > Members)',
+            table.concat(shoots, ', '), #shoots == 1 and 's' or '', #shoots == 1 and 's' or ''), 'members', #shoots == 1 and shoots[1] or nil)
+    end
+
+    -- (2026-12-17, the owner) Attack against a member's rules, its weapon and its job
+    for _, info in ipairs(type(xi.alliance.attackNow) == 'function' and list or {}) do
+        local okA, attack = pcall(xi.alliance.attackNow, info.entity, player)
+        local shown = info.shown or info.name
+        if not okA or attack == nil then
+            -- (not read for it)
+        elseif attack.chosen and attack.rule and not attack.rules then
+            add(string.format('%s: Attack is %s, so its rule "Ranged attack" is not used', shown, attack.mode == 'melee' and 'Melee' or 'Off'), 'members', shown)
+        elseif attack.mode == 'ranged' and attack.missing ~= nil then
+            add(string.format('%s: Attack is Ranged and it has %s: it neither shoots nor hits', shown, attack.missing), 'members', shown)
+        elseif attack.value == 1 and attack.mode == 'ranged' then
+            add(string.format('%s: Attack "on" is Ranged now: it shoots and no longer hits. Melee lets it hit', shown), 'members', shown)
+        end
+
+        local away = okA and attack ~= nil and attack.mode == 'ranged' and type(xi.alliance.call) == 'function' and tonumber(xi.alliance.call(info.entity, 'away')) or 0
+        if away > 25 then
+            add(string.format('%s: stands back %d yalms, further than it can shoot (25)', shown, away), 'members', shown)
+        end
+    end
+
+    if plan.joinWas ~= nil and plan.joinWas.weak ~= nil then
+        add(string.format('Two new rows for everyone: Weakness "%s", as this plan did until now, and Wait for Raise 3 minutes',
+            plan.joinWas.weak == 'act' and 'Act normally' or 'Rest'), 'defaults')
+    end
+
+    -- (2026-12-17) hold rows add up now: who holds more than its first row says, in one line
+    local grown, also = {}, {}
+    local calls = rawget(xi.alliance, 'calls')
+    local lists = { type(calls) == 'table' and type(calls.readOrder) == 'function' and calls.readOrder(plan.defaultCalls) or {} }
+    for _, tactic in pairs(plan.tactics) do
+        lists[#lists + 1] = type(tactic) == 'table' and type(tactic.on) == 'table' and tactic.on or nil
+    end
+
+    for _, info in ipairs(type(calls) == 'table' and type(calls.holdsGrew) == 'function' and list or {}) do
+        local more = nil
+        for _, rows in ipairs(lists) do
+            more = more or calls.holdsGrew(player, rows, info.entity)
+        end
+
+        if more ~= nil then
+            grown[#grown + 1], also[more] = info.shown or info.name, true
+        end
+    end
+
+    if #grown > 0 then
+        local what = (also.melee and also.magic) and 'melee and magic' or string.format('%s too', also.magic and 'magic' or 'melee')
+        add(string.format('%s hold%s %s: rows add up now', table.concat(grown, ', '), #grown == 1 and 's' or '', what), 'defaults',
+            #grown == 1 and grown[1] or nil)
+    end
+
     for _, role in ipairs(plans.SHOWN_ROLES) do
         local ok, members = pcall(xi.alliance.role, player, role)
         local nobody = ok and type(members) == 'table' and #members == 0
@@ -3938,6 +4730,36 @@ plans.check = function(player)
             add(string.format('%s: nobody (no member is set as one, and no job that is one is out)', role), 'roles')
         end
     end
+
+    -- (2026-12-17, the owner: no hidden block on Provoke and Flash, the check says it) who takes hate without being one of the tanks,
+    -- and a tank whose rules hold nothing to take it with
+    local tanks = {}
+    for _, info in ipairs(type(xi.alliance.hateRows) == 'function' and type(xi.alliance.hasRole) == 'function' and list or {}) do
+        local okH, hate = pcall(xi.alliance.hateRows, info.entity)
+        local okT, tank = pcall(xi.alliance.hasRole, info.entity, 'tanks')
+        local shown = info.shown or info.name
+        if not okH or hate == nil or not okT then
+            -- (its rules are not known here)
+        elseif tank and not hate.any then
+            add(string.format('%s is a tank without Provoke, Flash or another hate tool', shown), 'roles', shown)
+        elseif tank then
+            tanks[#tanks + 1] = { entity = info.entity, shown = shown, turns = hate.turns }
+        elseif not tank and hate.loose ~= nil then
+            add(string.format('%s has %s but is not in the Tanks', shown, hate.loose), 'roles', shown)
+        end
+    end
+
+    -- (2026-12-17, review) two tanks, and one that is not the main tank does not ask who the main tank is on
+    local okMain, order = pcall(xi.alliance.role, player, 'tanks')
+    local main = (okMain and type(order) == 'table' and order[1]) or (tanks[1] ~= nil and tanks[1].entity) or nil
+    for _, tank in ipairs(#tanks > 1 and tanks or {}) do
+        if tank.turns ~= nil and tank.entity:getID() ~= main:getID() then
+            add(string.format('%s and the main tank take the monster from each other by turns: its %s needs "The main tank is not on this monster"', tank.shown, tank.turns),
+                'roles', tank.shown)
+        end
+    end
+
+    plans.checkPuller(player, list, add)
 
     -- (2026-12-14, item 30) the slots' Rule Sets: gone, or for another job
     for _, line in ipairs(plans.setProblems(player, plan, byName)) do
@@ -4023,6 +4845,21 @@ plans.checkCall = function(player, words)
     tell(player, string.format('squadpanel:alok|call|1|%d|%s', standing, (standing == 1 and kind) or (kind ~= 'once' and kind) or '-'))
 end
 
+-- (2026-12-17, soak: a line of the check ended in the middle of a word) a text in parts of at most `room` characters, cut between words;
+-- a further part starts with "... "
+plans.parts = function(text, room)
+    local out, head = {}, ''
+    while #head + #text > room do
+        local cut = room - #head
+        local at = string.find(string.sub(text, 1, cut + 1), ' [^ ]*$') or cut + 1
+        out[#out + 1] = string.format('%s%s', head, string.sub(text, 1, at - 1))
+        text, head = string.gsub(string.sub(text, at), '^ +', ''), '... '
+    end
+
+    out[#out + 1] = string.format('%s%s', head, text)
+    return out
+end
+
 commands.check = function(player, words)
     if string.lower(tostring(words and words[2] or '')) == 'call' then
         plans.checkCall(player, words)
@@ -4038,11 +4875,16 @@ commands.check = function(player, words)
             local text = string.gsub(line, '|', '/')
             if plans.on(player) then
                 local who = string.sub(string.gsub(tostring(tags[i].who), '[|,]', ' '), 1, 15)
-                -- (2026-12-16, review) the text is cut so the whole line fits (plans.LINE), part and who kept whole
+                -- (2026-12-16, review) the text is cut so the whole line fits (plans.LINE), part and who kept whole; the rest comes
+                -- as a line of its own (alckend counts the things to look at, not the lines)
                 local room = math.min(110, plans.LINE - #'squadpanel:alck|' - 2 - #tostring(tags[i].part) - #who)
-                tell(player, string.format('squadpanel:alck|%s|%s|%s', string.sub(text, 1, room), tags[i].part, who))
+                for _, part in ipairs(plans.parts(text, room)) do
+                    tell(player, string.format('squadpanel:alck|%s|%s|%s', part, tags[i].part, who))
+                end
             else
-                tell(player, string.format('squadpanel:alck|%s', string.sub(text, 1, plans.LINE)))
+                for _, part in ipairs(plans.parts(text, plans.LINE - #'squadpanel:alck|')) do
+                    tell(player, string.format('squadpanel:alck|%s', part))
+                end
             end
         end
 
@@ -4057,7 +4899,9 @@ commands.check = function(player, words)
 
     tell(player, string.format('Plan check, %d to look at:', #lines))
     for _, line in ipairs(lines) do
-        tell(player, string.format('- %s', string.sub(line, 1, plans.LINE)))
+        for n, part in ipairs(plans.parts(line, plans.LINE)) do
+            tell(player, string.format('%s%s', n == 1 and '- ' or '  ', part))
+        end
     end
 end
 
@@ -4425,6 +5269,22 @@ end
 -- hand of that kind). -> nil when kept, else why not; and a line that says what is in force now
 plans.keepDefaults = function(player, plan, list)
     local before = plan.defaultCalls
+    -- (the Join fights rows changed: the check says no more what they meant before)
+    for _, row in ipairs(list) do
+        local same = false
+        for _, had in ipairs(before) do
+            same = same or had == row
+        end
+
+        plan.joinWas = (same or not string.match(row, 'join %a+$')) and plan.joinWas or nil
+    end
+
+    if plan.joinWas ~= nil then
+        plan.joinWas.weak, plan.joinWas.placed, plan.joinWas.gather, plan.joinWas.away, plan.joinWas.persons = nil, nil, nil, nil, nil
+        plan.joinWas.attack, plan.joinWas.lost = nil, nil -- (any edit: the player has seen his rows)
+        plan.joinWas = next(plan.joinWas) ~= nil and plan.joinWas or nil
+    end
+
     plan.defaultCalls = list
     local room = plans.room(plan)
     if room ~= nil then
@@ -4451,16 +5311,18 @@ plans.keepDefaults = function(player, plan, list)
 end
 
 -- (2026-12-16, F5) the rule of the Defaults and of a tactic's list, said above the list
-plans.ROW_RULE = 'Read from the top: for each member the first row that fits it decides. The rows for everyone come last.'
+plans.ROW_RULE = 'Read from the top: for each member the first row that fits it decides. Hold rows add up. The rows for everyone come last.'
 
 -- the rows of the plan's Defaults in the order they are read, numbered as the player reads them (plans.rowNumbers):
--- { { n, call, base = true for a base row, at = its place in the list } }
+-- { { n, call, base = true for a base row, at = its place in the list, why = why it does nothing, or nil } }
 plans.readRows = function(defaultCalls)
+    local calls = rawget(xi.alliance, 'calls')
     local list = plans.cleanDefaults(defaultCalls)
     local numbers = plans.rowNumbers(list)
     local out = {}
     for at = #plans.BASE + 1, #list do
-        out[#out + 1] = { n = numbers.shown(at), call = list[at], at = at }
+        local why = type(calls) == 'table' and type(calls.notDefault) == 'function' and calls.notDefault(list[at]) or nil
+        out[#out + 1] = { n = numbers.shown(at), call = list[at], at = at, why = why }
     end
 
     for at = 1, math.min(#plans.BASE, #list) do
@@ -4473,12 +5335,16 @@ end
 -- what a command of each kind is about, in the words the menu shows (said when one is cancelled: !squad plan inforce off)
 plans.KIND_WORDS =
 {
-    place = 'where they are', away = 'stand back', side = 'position', spread = 'spread out or stack up',
+    place = 'where they are', away = 'stand back', side = 'position', spread = 'gather on the tank',
+    tankpos = 'tank position', meleepos = 'melee position', rangedpos = 'ranged position', spacing = 'ranged spacing',
     bring = 'bring the enemy', hold = 'hold', hold2hr = 'hold two-hours', join = 'join fights',
-    support = 'support a party', mb = 'burst element', defend = 'defend the party', getup = 'after a Raise',
-    rest = 'rest between fights', restfight = 'rest in fights', keepasleep = 'keep asleep', range = 'range',
+    support = 'support a party', mb = 'burst element', engagedist = 'engage distance', getup = 'after a Raise',
+    weakness = 'weakness', raisewait = 'wait for Raise', rest = 'rest between fights', restfight = 'rest in fights', keepasleep = 'keep asleep', range = 'range',
     autoattack = 'attack', kite = 'kite', kill = 'primary target',
 }
+
+-- (2026-12-17) the In force line of a stop
+plans.STOPPED = 'Stopped: until you attack or engage again'
 
 plans.HAND_ORDERS = 'A command you give with /p stays until /p reset (holds, support, burst element) or /p reset all, or until a tactic you turn on gives the same order; In force lists it.'
 
@@ -4519,6 +5385,8 @@ commands.default = function(player, words)
         local note = ''
         if row.base then
             note = '  (for everyone)'
+        elseif row.why ~= nil then
+            note = string.format('  (does nothing: %s)', row.why)
         end
 
         tell(player, string.format('  %d %s%s', row.n, row.call, note))
@@ -4586,7 +5454,10 @@ plans.setRow = function(player, who, kind, call)
         return
     end
 
-    tell(player, string.format('The plan\'s Defaults: %s.%s', text or string.format('%s as everyone', who),
+    -- (2026-12-17, review) Join fights in words: "!squad engage" may have changed "with me only"
+    local calls = rawget(xi.alliance, 'calls')
+    local words = kind == 'join' and type(calls) == 'table' and (calls.JOIN_WORDS or {})[string.match(text or '', 'join (%a+)$') or ''] or nil
+    tell(player, string.format('The plan\'s Defaults: %s%s.%s', text or string.format('%s as everyone', who), words ~= nil and string.format(' (%s)', words) or '',
         now ~= nil and string.format(' %s', now) or ''))
     plans.sayDefaults(player, plan)
     plans.ok(player, 'default', #plan.defaultCalls)
@@ -4633,10 +5504,374 @@ plans.memberRow = function(player, who, kind, call)
     return why
 end
 
--- (review 2026-12-16) a squadmate renamed (old -> new) or deleted (new nil): every row of the Defaults and of the tactics that
--- names it, in the plan in use and in every plan of the player's in the store, names it by its new name, or without it (a row
--- that named only it goes). A member that only goes home keeps its rows. names: the lower-case names it went by
-plans.memberRenamed = function(player, names, new)
+-- (2026-12-17) A character got another name: plans, line-ups and the live records know a member by its character's name.
+-- squad_recruits.lua tells it after every BotRename that went through (a squadmate renamed with !squad rename, at its
+-- character's next log in; a squadmate's character that takes its own name back; a bot player that gives its name to one, and
+-- the undo of that), and when a squadmate's new character gets another name than its card. Told by character id and names, so it
+-- works for a player who is away or between areas: the records are kept by id, the other plans are in the store.
+
+-- words of a call after which a name is a monster's, a mark's, a route's or a tactic's, never a member's
+plans.NOT_A_MEMBER = { kill = true, primary = true, attack = true, asleep = true, to = true, layout = true, bring = true,
+    kite = true, tactic = true, mark = true, route = true }
+
+-- one line of calls ("koten and mira hold", a macro line "/p koten tank swap", '/ma "Cure IV" Koten') with the member `old` called
+-- `new` (lower case both; a word written with a capital keeps one). seated: the plan lines a member of that name up, so a name
+-- that is a job too ("sam hold") is the member. -> the line as it was when it does not name it, or could not be read with the
+-- new name
+plans.renameInLine = function(line, old, new, seated)
+    local ally = xi.alliance
+    local reserved = type(ally.RESERVED) == 'table' and ally.RESERVED[old] and not (seated and (ally.JOB_ID or {})[old])
+    if reserved then
+        return line
+    end
+
+    local hit, about, quoted = false, false, false
+    -- (a chat macro other than /p: the name may stand anywhere outside quotes, "/ma "Sleep" Koten")
+    local command = string.match(line, '^%s*([/!]%a+)')
+    local calls = command == nil or command == '/p' or command == '!p' or command == '/party'
+    local out = string.gsub(line, '[^%s;]+', function(word)
+        local key = string.lower(word)
+        local inside = quoted
+        local _, quotes = string.gsub(word, '"', '')
+        quoted = (quotes % 2 == 1) ~= quoted
+        if calls and plans.NOT_A_MEMBER[key] then
+            about = true
+        elseif key == old and not inside and not about then
+            hit = true
+            return word == key and new or string.gsub(new, '^%l', string.upper)
+        end
+
+        return word
+    end)
+
+    if not hit then
+        return line
+    end
+
+    -- (a new name that is a word of the calls would make another call of the line)
+    local reader = rawget(ally, 'calls')
+    if command == nil and type(reader) == 'table' and type(reader.rowKey) == 'function' then
+        local okWas, _, kindWas, _, whoWas = pcall(reader.rowKey, line, true)
+        local okNow, _, kindNow, _, whoNow = pcall(reader.rowKey, out, true)
+        local _, wordsWas = string.gsub(okWas and whoWas or '', '%S+', '')
+        local _, wordsNow = string.gsub(okNow and whoNow or '', '%S+', '')
+        if not okNow or kindWas ~= kindNow or wordsWas ~= wordsNow then
+            return line
+        end
+    end
+
+    return out
+end
+
+-- does this plan line up or name in a role somebody of this name?
+plans.namesMember = function(plan, name)
+    for party = 1, 3 do
+        for _, listed in ipairs(type(plan.lineup) == 'table' and plan.lineup[party] or {}) do
+            if listed == name then
+                return true
+            end
+        end
+
+        for _, slot in pairs(type(plan.slots) == 'table' and plan.slots[party] or {}) do
+            if type(slot) == 'table' and slot.name == name then
+                return true
+            end
+        end
+    end
+
+    for _, list in pairs(type(plan.roles) == 'table' and plan.roles or {}) do
+        for _, listed in ipairs(list) do
+            if listed == name then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- `old` in a list of names becomes `new` at its place (a `new` elsewhere in it goes: below). -> true when it was in it
+local function renameInList(list, old, new)
+    local had = false
+    for _, listed in ipairs(list) do
+        had = had or listed == old
+    end
+
+    for i = had and #list or 0, 1, -1 do
+        if list[i] == new then
+            table.remove(list, i)
+        elseif list[i] == old then
+            list[i] = new
+        end
+    end
+
+    return had
+end
+
+-- every place of one plan that names the member: its seat (line-up and slot; the slot keeps the member's settings per job), the
+-- roles and turn orders, the rows of the Defaults, the lists of the tactics, the macro lines. A character's name is nobody
+-- else's, so a `new` the plan has already is a member that is gone (or this one under its squad name): the place of `old`
+-- stays, that one goes. -> true when the plan named it
+plans.renameInPlan = function(plan, old, new)
+    local hit, seated = false, plans.namesMember(plan, old)
+    for party = 1, 3 do
+        local slots = type(plan.slots) == 'table' and plan.slots[party] or {}
+        for place, slot in pairs(seated and slots or {}) do
+            if type(slot) == 'table' and slot.name == new then
+                slot.name = nil
+                for _, key in ipairs(plans.MEMBER_KEYS) do
+                    slot[key] = nil
+                end
+
+                slots[place] = not slot.auto and slot or nil
+            elseif type(slot) == 'table' and slot.name == old then
+                slot.name, hit = new, true
+            end
+        end
+    end
+
+    local lineup = type(plan.lineup) == 'table' and plan.lineup or {}
+    local lined = false
+    for party = 1, 3 do
+        for _, listed in ipairs(lineup[party] or {}) do
+            lined = lined or listed == old
+        end
+    end
+
+    for party = 1, 3 do
+        local list = lineup[party] or {}
+        for i = lined and #list or 0, 1, -1 do
+            if list[i] == new then
+                table.remove(list, i)
+            end
+        end
+
+        hit = renameInList(list, old, new) or hit
+    end
+
+    for _, list in pairs(type(plan.roles) == 'table' and plan.roles or {}) do
+        hit = renameInList(list, old, new) or hit
+    end
+
+    -- (from: the first row that may name a member)
+    local function rows(list, from, max)
+        local changed = false
+        for n = from, #list do
+            local row = plans.renameInLine(list[n], old, new, seated)
+            if row ~= list[n] and #row <= max then
+                list[n], changed = row, true
+            end
+        end
+
+        return changed
+    end
+
+    local defaults = type(plan.defaultCalls) == 'table' and plan.defaultCalls or {}
+    if rows(defaults, #plans.BASE + 1, plans.CALL_TEXT) then
+        -- (two rows of one kind for the member, now that both name it so: the first decides, as it does when a plan is read)
+        local seen = {}
+        hit = true
+        for n = #plans.BASE + 1, #defaults do
+            local key = plans.rowKey(defaults[n]) or defaults[n]
+            defaults[n] = not seen[key] and defaults[n] or false
+            seen[key] = true
+        end
+
+        for n = #defaults, #plans.BASE + 1, -1 do
+            if not defaults[n] then
+                table.remove(defaults, n)
+            end
+        end
+    end
+
+    hit = rows(type(plan.macros) == 'table' and plan.macros or {}, 1, 120) or hit
+    for _, tactic in pairs(type(plan.tactics) == 'table' and plan.tactics or {}) do
+        hit = rows(type(tactic) == 'table' and tactic.on or {}, 1, plans.CALL_TEXT) or hit
+    end
+
+    return hit
+end
+
+-- this player's squadmate of this card name -> true and its character's name in lower case (nil: it has none yet), or false
+plans.mateNamed = function(ownerId, name)
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
+        local okS, st = pcall(recruits.loadState)
+        for _, id in ipairs(okS and type(st) == 'table' and recruits.of(ownerId) or {}) do
+            if st[id] ~= nil and string.lower(tostring(st[id].mn or '')) == name then
+                return true, string.lower(tostring(st[id].name))
+            end
+        end
+    end
+
+    local okQ, squad = pcall(function()
+        return GetSquad(ownerId)
+    end)
+    for _, mate in ipairs(okQ and type(squad) == 'table' and squad or {}) do
+        if string.lower(tostring(mate.name)) == name then
+            return true, nil
+        end
+    end
+
+    return false
+end
+
+-- is there another character of this name (a bot player, anyone's squadmate's character)?
+local function botNamed(name, butId)
+    for id, row in pairs(type(BotList) == 'function' and BotList() or {}) do
+        if id ~= butId and string.lower(tostring(row.name or '')) == name then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- does this player have another squadmate that goes by this name: another one's character, or a card beside the `cards` that are
+-- the member's own?
+local function otherMate(ownerId, name, butId, cards)
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
+        local okS, st = pcall(recruits.loadState)
+        for _, id in ipairs(okS and type(st) == 'table' and recruits.of(ownerId) or {}) do
+            if id ~= butId and st[id] ~= nil and string.lower(tostring(st[id].name)) == name then
+                return true
+            end
+        end
+    end
+
+    local okQ, squad = pcall(function()
+        return GetSquad(ownerId)
+    end)
+    local count = 0
+    for _, mate in ipairs(okQ and type(squad) == 'table' and squad or {}) do
+        count = count + (string.lower(tostring(mate.name)) == name and 1 or 0)
+    end
+
+    return count > cards
+end
+
+-- id: the character (nil: a squadmate's card that has none yet). old, new: its names.
+-- ownerId: the player whose squadmate it is; nil: a bot player of the world, which may be in several players' plans.
+-- card: `old` is the squadmate's card name, not a character's (a card name may be a bot player's too).
+-- The name of a bot player may also be the card name of a player's squadmate. In a plan it is then, as alliance_form.lua F.find
+-- reads it, the squadmate, unless the plan in use holds the bot itself (the live record knows ids), or the plan names that
+-- squadmate by its character's name already.
+-- -> how many plans named it, and the names of the plans that could not take the new name (a card only: another squadmate or a
+-- bot player of that name is in them)
+plans.characterRenamed = function(id, old, new, ownerId, card)
+    old, new = string.lower(tostring(old or '')), string.lower(tostring(new or ''))
+    if old == new or plans.who(old) ~= old or plans.who(new) ~= new then
+        return 0, {}
+    end
+
+    local ally = xi.alliance
+    local form, calls = rawget(ally, 'form'), rawget(ally, 'calls')
+    form, calls = type(form) == 'table' and form or {}, type(calls) == 'table' and calls or {}
+    local records = rawget(ally, 'records') or {}
+    local store, why = plans.readStore()
+    local owners = {}
+    if ownerId ~= nil then
+        owners[ownerId] = true
+    else
+        for _, map in ipairs({ records, form.runs or {}, form.mirrors or {} }) do
+            for pid in pairs(map) do
+                owners[pid] = true
+            end
+        end
+
+        for _, entry in ipairs(store ~= nil and store.entries or {}) do
+            owners[entry.owner] = true
+        end
+    end
+
+    local changed, clashes, write = 0, {}, false
+    for pid in pairs(owners) do
+        local live = type(form.heldAs) == 'function' and form.heldAs(pid, old) or nil
+        local mate, body = false, nil
+        if ownerId == nil then
+            mate, body = plans.mateNamed(pid, old)
+        end
+
+        -- (2026-12-17, review) two cards may have one name: a card that has no character yet takes no seat of another squadmate,
+        -- and a new character does not take the seat that another one's character or card may mean
+        local newHeld = card and id == nil and (botNamed(new, nil) or otherMate(pid, new, nil, 0))
+        local oldShared = card and id ~= nil and otherMate(pid, old, id, 1)
+
+        -- does `old` in this plan mean this character?
+        local function means(plan, inUse)
+            if ownerId ~= nil and not card then
+                return true
+            elseif card and id == nil and plans.namesMember(plan, old) and plans.namesMember(plan, new) and newHeld then
+                clashes[#clashes + 1] = plan.name or plans.GENERAL
+                return false
+            elseif inUse and live ~= nil then
+                return live == id
+            elseif card then
+                return not oldShared and not (plans.namesMember(plan, new) and botNamed(old, id))
+            end
+
+            return not mate or (body ~= nil and body ~= old and plans.namesMember(plan, body))
+        end
+
+        local c = records[pid]
+        local inUse = c ~= nil and type(c.plan) == 'table' and c.plan or nil
+        local named = inUse == nil and (live == nil or live == id) and not mate or (inUse ~= nil and means(inUse, true))
+        local hit = named and inUse ~= nil and plans.renameInPlan(inUse, old, new)
+        if named and type(plans.tanks[pid]) == 'table' then
+            renameInList(plans.tanks[pid], old, new)
+        end
+
+        if c ~= nil and type(ally.renameMember) == 'function' then
+            ally.renameMember(c, id, old, new, named)
+        end
+
+        if type(form.renameMember) == 'function' then
+            form.renameMember(pid, id, old, new, named)
+        end
+
+        if c ~= nil and named and type(calls.renameMember) == 'function' then
+            calls.renameMember(c, old, new)
+        end
+
+        plans.checked[pid] = nil
+        for _, entry in ipairs(store ~= nil and store.entries or {}) do
+            local plan = entry.owner == pid and type(entry.plan) == 'table' and entry.plan.inUse == nil and entry.plan or nil
+            local same = plan ~= nil and inUse ~= nil and entry.name == inUse.name
+            if plan ~= nil and (same and named or (not same and means(plan, false))) and plans.renameInPlan(plan, old, new) then
+                write = true
+                changed = changed + (same and 0 or 1)
+            end
+        end
+
+        if hit then
+            changed = changed + 1
+            plans.written[pid] = nil
+            local player = GetPlayerByID(pid)
+            if player ~= nil then
+                ally.touch(player)
+            else
+                plans.unwritten[pid] = plans.unwritten[pid] or GetSystemTime() -- (written when the player is back)
+            end
+        end
+    end
+
+    local ok = store ~= nil
+    if write then
+        ok, why = plans.writeStore(store)
+    end
+
+    if not ok then
+        print(string.format('[alliance] plans: %s is called %s now, and the saved plans could not follow: %s', old, new, tostring(why)))
+    end
+
+    return changed, clashes
+end
+
+-- (review 2026-12-16) a squadmate deleted: every row of the Defaults and of the tactics that names it, in the plan in use and in
+-- every plan of the player's in the store, names the others without it (a row that named only it goes). A member that only goes
+-- home keeps its rows. names: the lower-case names it went by
+plans.memberGone = function(player, names)
     local gone = {}
     for _, name in ipairs(names) do
         gone[name] = name ~= '' or nil
@@ -4655,9 +5890,7 @@ plans.memberRenamed = function(player, names, new)
 
         local words, hit, left = {}, false, 0
         for word in string.gmatch(typed, '%S+') do
-            if gone[word] and new ~= nil then
-                words[#words + 1], hit = new, true
-            elseif gone[word] then
+            if gone[word] then
                 hit = true
             else
                 words[#words + 1] = word
@@ -4760,7 +5993,7 @@ end
 -- (2026-12-16, plans1) "In force": what differs from the plan's Defaults now (plans.panelState: each tactic on, each order given
 -- by hand). inforce: the alin lines; inforce off <who> <kind>: that order by hand ends (alliance_calls.lua C.cancelOrder: the
 -- kind goes back to the Defaults, and to what a tactic still on says, for its members); inforce off <who> tactic <name> turns
--- that tactic off for them; kill and attack end as "kill off" and "stop" do. Answer: the alin lines, alok|inforce|<chips>
+-- that tactic off for them; stop: they fight again; lift: their holds count again although the attack goes on (both alliance_calls.lua C.endFor); attack: that order is over (C.endAttack); kill ends as "kill off" does. Answer: the alin lines, alok|inforce|<chips>
 commands.inforce = function(player, words)
     local op = string.lower(tostring(words[2] or ''))
     local who = string.lower(tostring(words[3] or ''))
@@ -4779,12 +6012,33 @@ commands.inforce = function(player, words)
             line = string.format('%stactic %s off', spoken, plans.word(words[5]))
         elseif kind == 'kill' then
             line = 'kill off'
-        elseif kind == 'attack' then
-            line = string.format('%sstop', spoken)
         end
 
         if line ~= nil then
             calls.line(player, line, true)
+        elseif kind == 'attack' then
+            if not calls.endAttack(player, who) then
+                plans.no(player, 'inforce', who, kind, 'No attack order of yours stands for them.')
+                return
+            end
+
+            tell(player, string.format('The attack order is over: %s.', who == 'all' and 'everyone' or (string.gsub(who, '_', ' '))))
+        elseif kind == 'stop' then
+            -- (2026-12-17) the stop is over for them: they fight by their Join fights and Defend the party again
+            if not calls.endFor(player, who, 'stopped') then
+                plans.no(player, 'inforce', who, kind, 'None of them is stopped.')
+                return
+            end
+
+            tell(player, string.format('No longer stopped: %s.', who == 'all' and 'everyone' or (string.gsub(who, '_', ' '))))
+        elseif kind == 'lift' then
+            -- (2026-12-17) their holds count again although the attack goes on
+            if not calls.endFor(player, who, 'lift') then
+                plans.no(player, 'inforce', who, kind, 'No hold of theirs is lifted.')
+                return
+            end
+
+            tell(player, string.format('They hold again: %s.', who == 'all' and 'everyone' or (string.gsub(who, '_', ' '))))
         else
             local okC, done, problems = pcall(calls.cancelOrder, player, who, kind)
             if not okC or done == nil then
@@ -5633,7 +6887,7 @@ plans.chips = function(player, c, list)
         chips[#chips + 1] = string.sub(string.format('squadpanel:alin|%s|%s|%s|%s', ends, (string.gsub(text, '|', '/')), field, kind), 1, plans.LINE)
     end
 
-    local out, byTactic, tactics, attacks, targets = {}, {}, {}, {}, {}
+    local out, byTactic, tactics, attacks, targets, stopped, lifted = {}, {}, {}, {}, {}, {}, {}
     for _, info in ipairs(list) do
         local member, id = info.entity, info.entity:getID()
         out[id] = true
@@ -5655,6 +6909,23 @@ plans.chips = function(player, c, list)
         if target ~= nil then
             attacks[target][id] = true
         end
+
+        stopped[id] = type(state) == 'table' and state.stopped ~= nil or nil
+        local lift = type(ally.liftOf) == 'function' and try(ally.liftOf, member) or 0
+        if lift ~= 0 then
+            lifted[lift] = lifted[lift] or {}
+            lifted[lift][id] = true
+        end
+    end
+
+    -- (2026-12-17) told to stop (bots.lua xi.bots.stopped): first, it is why nobody fights. Its end is commands.inforce's
+    if next(stopped) ~= nil then
+        chip('-', plans.STOPPED, whoOf(stopped, list, false), 'stop')
+    end
+
+    -- (2026-12-17) holds an attack order lifts (alliance.lua A.liftOf)
+    for mobId, ids in pairs(lifted) do
+        chip('-', string.format('Holds lifted for the attack on %s', mobName(player, mobId) or 'it'), whoOf(ids, list, false), 'lift')
     end
 
     table.sort(tactics)
@@ -5672,7 +6943,7 @@ plans.chips = function(player, c, list)
     for _, key in ipairs(keys) do
         local order = c.orders[key]
         local here = false
-        for id in pairs(order.ids) do
+        for id in pairs(ally.calls ~= nil and ally.calls.orderIds(c, order) or order.ids) do
             here = here or out[id] == true
         end
 
@@ -5701,7 +6972,7 @@ plans.chips = function(player, c, list)
 
     for _, target in ipairs(targets) do
         local who = whoOf(attacks[target], list, false)
-        chip(string.format('%sstop', who ~= '' and string.format('%s ', who) or ''), string.format('attack %s', mobName(player, target) or 'one'),
+        chip('-', string.format('attack %s', mobName(player, target) or 'one'),
             who, 'attack')
     end
 
@@ -5790,7 +7061,9 @@ plans.panelState = function(player, c, list)
         tell(player, string.sub(text, 1, plans.LINE))
     end
 
+    plans.part('turns')
     local inRole = plans.sayTurnLines(player, c)
+    plans.part('raid')
 
     -- the tanks, the adds and the kill order
     local tanks, alive = try(A.role, player, 'tanks') or {}, 0
@@ -5842,6 +7115,10 @@ plans.panelState = function(player, c, list)
 
                 local calls = type(A.callsOf) == 'function' and (try(A.callsOf, member) or {}) or {}
                 local hold = type(calls.hold) == 'table' and calls.hold or {}
+                if type(A.liftOf) == 'function' and (try(A.liftOf, member) or 0) ~= 0 then
+                    hold = {} -- (2026-12-17: lifted for an attack)
+                end
+
                 melee = melee + (hold.melee and 1 or 0)
                 magic = magic + (hold.magic and 1 or 0)
                 if inRole.sleepers[id] then
@@ -5906,7 +7183,9 @@ plans.panelState = function(player, c, list)
     end
 
     -- (2026-12-16) what differs from the plan's Defaults now, as chips (plans.chips)
+    plans.part('chips')
     plans.chips(player, c, list)
+    plans.part('markdist')
 
     -- the marks of this area, with how far and which way from where you stand
     if type(marks) == 'table' and type(marks.list) == 'function' then
@@ -6014,8 +7293,9 @@ end
 -- (n k + 1 to k + 7, base 1); n is what !squad plan default set | up | down | remove takes
 plans.sayDefaults = function(player, plan)
     for _, row in ipairs(plans.readRows(plan.defaultCalls)) do
-        tell(player, string.sub(string.format('squadpanel:aldf|%d|%d|%s|%s', row.n, row.base and 1 or 0, row.call, plans.rowFields(row.call)), 1,
-            plans.LINE))
+        -- (2026-12-17) and a 1 at the end of a row that does nothing (a bring row of a plan from before)
+        tell(player, string.sub(string.format('squadpanel:aldf|%d|%d|%s|%s%s', row.n, row.base and 1 or 0, row.call, plans.rowFields(row.call),
+            row.why ~= nil and '|1' or ''), 1, plans.LINE))
     end
 end
 
@@ -6159,6 +7439,7 @@ plans.UI[''] = function(player)
         end
     end
 
+    plans.part('members')
     for party = 1, 3 do
         for place = 1, plans.PARTY_ROOM[party] do
             local slot = plan.slots[party][place]
@@ -6176,6 +7457,7 @@ plans.UI[''] = function(player)
         end
     end
 
+    plans.part('roles')
     for _, role in ipairs(plans.SHOWN_ROLES) do
         if plan.roles[role] ~= nil then
             tell(player, string.sub(string.format('squadpanel:alr|%s|%s', role, table.concat(plan.roles[role], ',')), 1, plans.LINE))
@@ -6183,9 +7465,12 @@ plans.UI[''] = function(player)
     end
 
     -- (2026-12-15, cap word alliance7) the plan's Defaults, then the tactics with each call's whether it happens once
+    plans.part('defaults')
     plans.sayDefaults(player, plan)
+    plans.part('tactics')
     plans.sayTactics(player, plan, c)
 
+    plans.part('places')
     local zone = plan.zones[player:getZoneID()] or { marks = {}, layouts = {} }
     for _, pair in ipairs({ { 'layouts', 'all' }, { 'marks', 'alk' } }) do
         local here = {}
@@ -6203,6 +7488,7 @@ plans.UI[''] = function(player)
         mates[#mates + 1] = not shown[string.lower(mate.name)] and plans.who(mate.name) and mate.name or nil
     end
 
+    plans.part('others')
     sayNames(player, 'alx', mates)
     -- (2026-12-14, alliance3) who could come and is not lined up, nor out in the alliance: the Setup view's list to line
     -- members up from (form calls none of them). 1 = out here, 2 = out in another area, 0 = at home. Then whether a Fill by
@@ -6219,6 +7505,7 @@ plans.UI[''] = function(player)
         tell(player, string.format('squadpanel:alfill|%s', form.fillState(player)))
     end
 
+    plans.part('state')
     local okState, why = pcall(plans.panelState, player, c, list)
     if not okState then
         print(string.format('[alliance] plans: the raid bar state for %s: %s', player:getName(), tostring(why)))
@@ -6226,6 +7513,7 @@ plans.UI[''] = function(player)
 
     -- (2026-12-15, alliance5) Getting up: the squad's choice (algu|safe|call|now) and the members with one of their own
     -- (alge|<Name>:<choice>,..., in parts): the Setup view and the member menu (bots.lua xi.bots.getUpMode)
+    plans.part('getup')
     if type(xi.bots) == 'table' and type(xi.bots.squadGetUp) == 'function' then
         -- (review, 2026-12-15) a second field: 1 the player chose it, 0 it is the default (when safe in an alliance, at
         -- once in a plain party). A menu that knows one field reads the first.
@@ -6244,7 +7532,75 @@ plans.UI[''] = function(player)
         sayNames(player, 'alge', own)
     end
 
+    plans.part('end')
     tell(player, string.format('squadpanel:alend|%d', count))
+end
+
+-----------------------------------
+-- (2026-12-18) The plan's answer in parts: "!squad plan ui same <n>"
+-----------------------------------
+-- The menu asks for the plan every 9 to 60 s, and the answer is a chat line per member, row and tactic: about 80 lines with
+-- 18 members out. The game sends a player one packet of chat lines at a time (about 1300 bytes), so such an answer held back
+-- fights and moves for seconds, again and again. A menu that keeps the parts of its last answer says which one it holds
+-- (n; 0 none), and a part that is the same as in that answer is one line:
+--   squadpanel:alseq|<new n>                    the answer begins
+--   squadpanel:alpart|<part>                    the part's lines follow, as always
+--   squadpanel:alsame|<part>,<part>,...         these parts as in answer n: read again from there, in this order
+--   squadpanel:alsend|<new n>|<lines>           the answer is complete; lines = all its lines, the repeated ones counted
+-- A part with no lines is left out. A menu that holds another answer (or none) gets every part. An older server reads the word
+-- "same" as no word and gives the whole answer; without it the answer is as before.
+plans.sent = plans.sent or {} -- [character id] = { n, parts = { [part] = its lines, joined } }: the last answer in parts
+plans.sentNo = plans.sentNo or os.time() % 1000000 * 100 -- (a restarted server never repeats a number a menu still holds)
+
+plans.UI.same = function(player, words)
+    local id = player:getID()
+    local held = plans.sent[id]
+    local base = held ~= nil and held.n == tonumber(words[3] or '') and held.parts or {}
+    plans.capture = { part = 'head', order = {}, lines = {} }
+    local ok, err = pcall(plans.UI[''], player, words)
+    local made = plans.capture
+    plans.capture = nil
+    if not ok then
+        -- (what was made goes out as before, then the error)
+        for _, part in ipairs(made.order) do
+            for _, line in ipairs(made.lines[part]) do
+                player:printToPlayer(line)
+            end
+        end
+
+        error(err, 0)
+    end
+
+    plans.sentNo = plans.sentNo + 1
+    local now = { n = plans.sentNo, parts = {} }
+    local same, total = {}, 0
+    local function saySame()
+        if #same > 0 then
+            player:printToPlayer(string.format('squadpanel:alsame|%s', table.concat(same, ',')))
+            same = {}
+        end
+    end
+
+    player:printToPlayer(string.format('squadpanel:alseq|%d', now.n))
+    for _, part in ipairs(made.order) do
+        local lines = made.lines[part]
+        local joined = table.concat(lines, '\n')
+        now.parts[part] = joined
+        total = total + #lines
+        if base[part] == joined then
+            same[#same + 1] = part
+        else
+            saySame()
+            player:printToPlayer(string.format('squadpanel:alpart|%s', part))
+            for _, line in ipairs(lines) do
+                player:printToPlayer(line)
+            end
+        end
+    end
+
+    saySame()
+    player:printToPlayer(string.format('squadpanel:alsend|%d|%d', now.n, total))
+    plans.sent[id] = now
 end
 
 -- (2026-12-16, glue) words of '!squad plan' other files add (alliance_members.lua: member, role): COMMANDS[word] =
@@ -6255,8 +7611,7 @@ plans.COMMANDS = type(plans.COMMANDS) == 'table' and plans.COMMANDS or {}
 plans.command = function(player, words)
     -- (2026-12-16) plans are for New squadmates: a Classic player gets one line, and nothing else happens
     if not plans.on(player) then
-        local squad = rawget(xi, 'squad')
-        tell(player, type(squad) == 'table' and squad.PLANS_CLASSIC or 'Plans need New squadmates.')
+        tell(player, xi.squad.plansClassic())
         return
     end
 
@@ -6379,6 +7734,18 @@ plans.guard = function(what, fn, ...)
     return ok
 end
 
+-- (2026-12-17) once a log in: alliances are switched on, but this player's squad is Classic, so the Squads menu shows no plans
+-- and nothing said why. A few seconds in, after the log in's other lines (squad_recruits.lua says what changed at six)
+plans.classicNote = function(player)
+    if plans.on(player) or type(GetSquad) ~= 'function' or #(GetSquad(player:getID()) or {}) == 0 then
+        return
+    end
+
+    player:timer(8000, function(p)
+        tell(p, string.format('Alliances are on, but plans need New squadmates: %s.', xi.squad.howNew()))
+    end)
+end
+
 -- A real player comes into an area. At the log in after a server restart the plan in use of the last session comes
 -- back; on the way from one area to the next, a plan that was still waiting to be written is written.
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
@@ -6393,6 +7760,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     -- (2026-12-14, the owner: leaving ends positions, as it ends the alliance) at a log in its members follow it again
     if not zoning then
         plans.guard('positions at the log in', xi.alliance.endPlaces, player)
+        plans.guard('the line for a Classic squad', plans.classicNote, player)
     end
 
     -- (2026-12-15) the session record left on: armed again at the log in, in a new file (alliance_record.lua)

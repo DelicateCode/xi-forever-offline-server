@@ -1,4 +1,4 @@
--- Bluffnix's tablets after 2026-12-14: Duel (Part II), Flappy Moogle (Part III), Forever Folk (Part IV); 2026-12-15 Hex Pop (Part V), XITrove. Run: MOD=<crystalboy_quests.lua> luajit test_duel_quests.lua
+-- Bluffnix's tablets after 2026-12-14: Duel (Part II), Flappy Moogle (Part III), Part IV (2026-12-17: Seasons of Vana'diel, in Forever Folk's place); 2026-12-15 Hex Pop (Part V), XITrove. Run: MOD=<crystalboy_quests.lua> luajit test_duel_quests.lua
 local fails, n = 0, 0
 local function ok(c, m) n = n + 1; if not c then fails = fails + 1; print('FAIL ' .. m) end end
 local overrides, entries, commands = {}, {}, {}
@@ -91,7 +91,7 @@ local function fits(p) for _, l in ipairs(p.said) do ok(#l[1] <= 150, 'chat line
 for k = 1, 5 do ok(entries[PARTS[k]].sections and #entries[PARTS[k]].sections > 0, 'Part ' .. k .. ' is one of Bluffnix\'s own') end
 for _, f in ipairs(ALL) do ok(entries[f] and entries[f].sections == nil, f .. ': the game\'s own bag quest again (no tablet)') end
 
--- 1. a new character: Crystal Boy, the Duel, then Flappy Moogle; Forever Folk's part stays closed
+-- 1. a new character: Crystal Boy, the Duel, Flappy Moogle, then Seasons of Vana'diel (Part IV)
 local A = P('New', 3)
 talkTo(A); trade(A); ok(given[#given] == 8100 and A.qs[Q[1]] == 2, 'Part I: the Crystal Boy')
 A.fame = 4; ok(talkTo(A) == 2 and said(A, 'sealed tower') and said(A, 'ram leather'), 'Part II: the Duel'); fits(A)
@@ -100,8 +100,8 @@ talkTo(A); ok(said(A, 'does not know you'), 'Part III needs fame 5')
 A.fame = 5; ok(talkTo(A) == 3 and said(A, 'moogle') and said(A, 'black tiger leather'), 'Part III: Flappy Moogle\'s story, Part III\'s materials'); fits(A)
 talkTo(A); ok(said(A, 'still chipped'), 'Part III reminder')
 trade(A); ok(given[#given] == 8111 and A.qs[Q[3]] == 2 and said(A, 'Recollection of the Moogle'), 'Part III gives the Moogle Recollection'); fits(A)
-ok(talkTo(A) == 4 and said(A, 'lanterns') and said(A, 'cermet'), 'Part IV: Forever Folk\'s story, Part IV\'s materials'); fits(A)
-trade(A); ok(given[#given] == 8112 and A.qs[Q[4]] == 2 and said(A, 'Recollection of the Folk'), 'Part IV gives the Folk Recollection'); fits(A)
+ok(talkTo(A) == 4 and said(A, 'every season') and not said(A, 'lanterns') and said(A, 'cermet'), 'Part IV: the story of Seasons of Vana\'diel, Part IV\'s materials'); fits(A)
+trade(A); ok(given[#given] == 8112 and A.qs[Q[4]] == 2 and said(A, 'Recollection of the Seasons'), 'Part IV gives the Seasons Recollection'); fits(A)
 talkTo(A); ok(said(A, 'does not know you'), 'Part V needs fame 6')
 A.fame = 6; ok(talkTo(A) == 5 and said(A, 'Heavens Tower') and said(A, 'rhodonite'), 'Part V: Hex Pop\'s story, Part V\'s materials'); fits(A)
 trade(A); ok(given[#given] == 8113 and A.qs[Q[5]] == 2 and said(A, 'Recollection of the Spire'), 'Part V gives the Spire Recollection (Hex Pop)'); fits(A)
@@ -119,7 +119,7 @@ local C = P('Old', 9); C.vars['[CB]DuelGift'], C.vars['[CB]FlappyGift'] = 1, 1
 C.qs['THE_GOBBIEBAG_PART_V'], C.vars['[CB]HexPopGift'] = 2, 1   -- (Part V done as a bag quest; Hex Pop sent afterwards)
 C.qs[Q[1]], C.qs[Q[2]], C.qs[Q[3]] = 2, 2, 2; C.bag[8100], C.bag[8101], C.bag[8110] = true, true, true
 C.vars['[CB]Done8110'] = 1
-ok(talkTo(C) == 4 and said(C, 'lanterns'), 'Part IV (Forever Folk) is the next one to mend'); trade(C); ok(given[#given] == 8112, 'Folk Recollection')
+ok(talkTo(C) == 4 and said(C, 'every season'), 'Part IV (Seasons of Vana\'diel) is the next one to mend'); trade(C); ok(given[#given] == 8112, 'Seasons Recollection')
 C.vars['[CB]Done8112'] = 1
 g0 = #given
 talkTo(C); ok(said(C, 'Bring it in your bag') and #given == g0, 'Part III\'s tablet waits in the delivery box: no second copy, asked to bring it')
@@ -137,7 +137,7 @@ ok(#boxed == b0 + 4 and boxed[b0 + 1][1] == 'Player' and boxed[b0 + 1][4] == 'Bl
 local said1 = 0; for _, l in ipairs(E.said) do if l[1]:find('finished!', 1, true) then said1 = said1 + 1 end end
 ok(said1 == 2, 'told about each')
 login(E, false, false); ok(E.gil == 25000 and #boxed == b0 + 4, 'never paid twice')
-fc.onTrigger(E, '8112'); login(E, false, false); ok(E:getCharVar('[CB]Done8112') == 1 and E.gil == 45000, 'Forever Folk pays 20,000 gil')
+fc.onTrigger(E, '8112'); login(E, false, false); ok(E:getCharVar('[CB]Done8112') == 1 and E.gil == 45000, 'Part IV (Seasons of Vana\'diel) pays 20,000 gil')
 fc.onTrigger(E, '8113'); login(E, false, false); ok(E:getCharVar('[CB]Done8113') == 1 and E.gil == 70000, 'Hex Pop pays 25,000 gil')
 local Z = P('Zoner', 5); Z.id = 9
 login(Z, false, false); fc.onTrigger(Z, '8111'); login(Z, false, true)
@@ -149,11 +149,11 @@ ok(talkTo(E) == nil or true, 'talking to Bluffnix after: fine')
 local calc = overrides['xi.experiencePoints.calculate']
 super = function() return { exp = 1000 } end
 ok(calc(E, nil, {}).exp == 1000, 'needs Signet'); E.signet = true
-ok(calc(E, nil, {}).exp == 1040, 'Duel + Flappy + Folk + Hex Pop: +4%')
+ok(calc(E, nil, {}).exp == 1040, 'Duel + Flappy + Seasons + Hex Pop: +4%')
 E.kis[1634] = true; E.vars['[CB]DL1'] = 1; ok(calc(E, nil, {}).exp == 1060, 'a Jueno memory and Dragonland I still count')
 super = function() end
 fc.onTrigger(E, '8111 reset'); ok(E.vars['[CB]Done8111'] == 0, '!cbfinish 8111 reset')
-E.said = {}; fc.onTrigger(E, '8101'); ok(said(E, '8111') and said(E, '8113 Hex Pop'), 'usage names the new tablets')
+E.said = {}; fc.onTrigger(E, '8101'); ok(said(E, '8111') and said(E, '8112 Seasons of Vana') and not said(E, 'Forever Folk') and said(E, '8113 Hex Pop'), 'usage names the new tablets')
 
 -- 6. a lost Moogle Recollection after Part III: Bluffnix has a copy
 local G = P('Loser', 9); for k = 1, 5 do G.qs[Q[k]] = 2 end
@@ -175,6 +175,33 @@ T.trove = { 4096 }; T.bag[8113] = nil; T.vars['[CB]Done8113'] = 1
 talkTo(T); ok(given[#given] == 8100, 'trove emptied of it (another character took it): a Crystal Boy is mended again')
 local S = P('Skipper', 9); S.qs[Q[1]] = 2; S.bag[8100] = true; S.trove = { 8110 }
 ok(talkTo(S) == 2 and not said(S, 'carry one already'), 'a Duel in the shared trove does not skip Part II: the trade is still asked')
+
+-- 8. (2026-12-17) Seasons of Vana'diel took Forever Folk's place on tablet 8112
+local realOpen = io.open
+local function claim(name, title)   -- what the addon writes when a game counts as finished
+  io.open = function(path, mode)
+    if path:find('\\claims\\' .. name .. '\\claims.lua', 1, true) then
+      return { read = function() return "return { ['" .. title .. "'] = { at = 1 } }" end, close = function() end }
+    end
+    return realOpen(path, mode)
+  end
+end
+local N = P('Newgame', 5); N.id = 21; N.qs[Q[1]] = 2; N.bag[8100], N.bag[8112] = true, true
+login(N, false, false); ok(N.gil == 0 and N:getCharVar('[CB]Done8112') == 0, 'the tablet alone pays nothing')
+claim('Newgame', 'VANA SEASONS'); login(N, false, false)
+ok(N:getCharVar('[CB]Done8112') == 1 and N.gil == 20000, 'Seasons of Vana\'diel finished: Part IV\'s reward')
+login(N, false, false); ok(N.gil == 20000, 'only once')
+local O = P('Oldgame', 5); O.id = 22; O.qs[Q[1]] = 2; O.bag[8100], O.bag[8112] = true, true
+claim('Oldgame', 'FOREVERFOLKN GB'); login(O, false, false)
+ok(O:getCharVar('[CB]Done8112') == 1 and O.gil == 20000, 'a Forever Folk finish from before the swap is still paid')
+claim('Oldgame', 'VANA SEASONS'); login(O, false, false); ok(O.gil == 20000, 'and the new game does not pay the same part again')
+io.open = realOpen
+local W = P('Boxed', 9); for k = 1, 3 do W.qs[Q[k]] = 2 end; W.bag[8100], W.bag[8110], W.bag[8111] = true, true, true
+W.vars['[CB]Done8110'], W.vars['[CB]Done8111'], W.vars['[CB]FolkGift'], W.vars['[CB]SeasonsGift'] = 1, 1, 1, 2
+local g8 = #given; ok(talkTo(W) == 4 and said(W, 'carry one already') and #given == g8, 'sent as the Folk Recollection: Part IV is not asked for again')
+local X = P('Boxed2', 9); for k = 1, 3 do X.qs[Q[k]] = 2 end; X.bag[8100], X.bag[8110], X.bag[8111] = true, true, true
+X.vars['[CB]Done8110'], X.vars['[CB]Done8111'], X.vars['[CB]FolkGift'], X.vars['[CB]SeasonsGift'] = 1, 1, 2, 1
+g8 = #given; ok(talkTo(X) == 4 and said(X, 'carry one already') and #given == g8, 'sent as the Seasons Recollection: the same')
 
 print(string.format('crystal boy quests: %d checks, %d failed', n, fails))
 if fails > 0 then os.exit(1) end

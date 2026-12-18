@@ -73,6 +73,11 @@ constexpr auto MasterStillSecs = gambits::stepin::MasterStill;
 constexpr auto ManualPause = 3s;
 // how far a bot caster counts party members for a spell it walks in to cast (Protectra ...): about its cast range
 constexpr float StepInReach = 20.0f;
+// (2026-12-17) a member that stands at a Range the player chose, and a spell that does not reach: how much further than the spell's reach
+// it walks for, how far inside the reach it stops, and how many seconds that may take
+constexpr float  CastSteps    = 20.0f;
+constexpr float  CastInside   = 2.0f;
+constexpr uint32 CastWalkMost = 12;
 
 // The host of a character: the player's own action rules, its learned spells and weapon skills, its party.
 class CharHost final : public gambits::IGambitsHost
@@ -87,6 +92,7 @@ public:
 
     auto Cast(const EntityId target, const xi::Spell spellid) -> bool override
     {
+        m_WalkingToCast = false;
         // (refused here, quietly: the player's controller would tell the player "unable to cast")
         CSpell*     PSpell = spell::GetSpell(spellid);
         const char* why    = [&]() -> const char*
@@ -124,6 +130,12 @@ public:
         if (!aimed.has_value())
         {
             gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), target, "another caster / no target");
+            return false;
+        }
+
+        if (WalkToCast(PSpell, aimed.value().resolve<CBattleEntity>()))
+        {
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "stepping in to reach it");
             return false;
         }
 
@@ -527,6 +539,18 @@ public:
         return squad::fallen::WalkReach;
     }
 
+    // (2026-12-17) a bot whose Range the player chose stands there (bots.lua xi.bots.castSteps sets GAMBIT_CAST_STEPS): for a cast that
+    // would not reach it steps in, and goes back to its range after it
+    auto CastWalkReach() const -> float override
+    {
+        return IsBot() && m_PChar->GetLocalVar("GAMBIT_CAST_STEPS") != 0 ? CastSteps : 0.0f;
+    }
+
+    auto WalkingToCast() -> bool override
+    {
+        return std::exchange(m_WalkingToCast, false); // (said once, for the cast just asked for)
+    }
+
     // bots.lua (xi.bots.raiseWalk) moves it while GAMBIT_RAISE_AT is fresh; GAMBIT_FALLEN_* on the fallen member keeps the other
     // casters from walking there too. Only for a cast that would start there: everything but the reach is fine now.
     auto WalkToFallen(CBattleEntity* PTarget, const xi::Spell spellid) -> bool override
@@ -567,6 +591,47 @@ public:
     }
 
 private:
+    // is this cast one to walk to, now or still? It walks to CastInside yalms within the spell's reach (bots.lua xi.bots.castWalk moves
+    // it while GAMBIT_CAST_AT is fresh), so the cast is not broken off by its own last steps. Not for a cast something else
+    // forbids, nor further than CastSteps; a way that takes longer than CastWalkMost seconds is given up for a while
+    auto WalkToCast(CSpell* PSpell, const CBattleEntity* PTarget) -> bool
+    {
+        if (CastWalkReach() <= 0.0f || PTarget == nullptr || PTarget == m_PChar)
+        {
+            return false;
+        }
+
+        const auto  now     = static_cast<uint32>(std::time(nullptr));
+        const char* cannot  = SpellCannotStart(PSpell, PTarget);
+        const bool  tooFar     = cannot != nullptr && std::string_view(cannot) == "out of reach";
+        const bool  onWay   = m_PChar->GetLocalVar("GAMBIT_CAST_TO") == PTarget->id && now - m_PChar->GetLocalVar("GAMBIT_CAST_AT") <= 5;
+        const float reach   = gambits::reach::SquadSpellRange(PSpell->getRange()) + PTarget->modelHitboxSize + m_PChar->modelHitboxSize;
+        const float stopAt    = std::max(1.0f, reach - CastInside);
+        const float between = distance(m_PChar->loc.p, PTarget->loc.p);
+        if ((cannot != nullptr && !tooFar) || (!tooFar && !(onWay && between > stopAt + 0.5f)) || between > reach + CastSteps ||
+            (m_PChar->GetLocalVar("GAMBIT_CAST_SKIP") == PTarget->id && now < m_PChar->GetLocalVar("GAMBIT_CAST_SKIP_UNTIL")))
+        {
+            m_PChar->SetLocalVar("GAMBIT_CAST_TO", 0);
+            return false;
+        }
+
+        const uint32 since = onWay ? m_PChar->GetLocalVar("GAMBIT_CAST_SINCE") : now;
+        if (now - since > CastWalkMost)
+        {
+            m_PChar->SetLocalVar("GAMBIT_CAST_TO", 0);
+            m_PChar->SetLocalVar("GAMBIT_CAST_SKIP", PTarget->id);
+            m_PChar->SetLocalVar("GAMBIT_CAST_SKIP_UNTIL", now + 2 * CastWalkMost);
+            return false;
+        }
+
+        m_PChar->SetLocalVar("GAMBIT_CAST_TO", PTarget->id);
+        m_PChar->SetLocalVar("GAMBIT_CAST_AT", now);
+        m_PChar->SetLocalVar("GAMBIT_CAST_SINCE", since);
+        m_PChar->SetLocalVar("GAMBIT_CAST_NEAR", static_cast<uint32>(stopAt * 10.0f)); // (tenths of a yalm)
+        m_WalkingToCast = true;
+        return true;
+    }
+
     auto IsBot() const -> bool
     {
         return m_PChar->accid >= BotAccountBase;
@@ -978,6 +1043,7 @@ private:
     CCharEntity*                                                       m_PMaster{ nullptr }; // (found again at each tick: a pointer is never kept across ticks)
     bool                                                                 m_Ticking{ false };   // (between BeginTick and the end of the controller's tick: m_PMaster is this tick's)
     bool                                                               m_Waking{ false };
+    bool                                                               m_WalkingToCast{ false }; // (the last Cast is being walked to: WalkToCast)
     xi::Spell                                                            m_StepInSpell{ xi::Spell::None }; // (the area spell waiting for the bot to step in, StepInHolds)
     timer::time_point                                                  m_StepInSince{};
     bool                                                               m_StepInCasting{ false }; // (StepInTick's own cast: not held again)
@@ -1065,6 +1131,18 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
 
         auto* host = static_cast<CharHost*>(m_Host);
         host->SetWaking(true);
+        // (2026-12-17, the owner: "if they aren't executing a gambit they should rest") a plan's row lets it rest (bots.lua
+        // xi.bots.restRules) and no fight is on: its rules run as for a member that stands; one that can act stands it up, one that
+        // cannot leaves it seated
+        if (PChar->GetLocalVar("SQUAD_REST_RULES") != 0 && m_Gambits->WakeTarget == nullptr)
+        {
+            WatchMaster(tick);
+            host->StepInTick();
+            co_await m_Gambits->Tick(tick, true);
+            host->SetWaking(false);
+            co_return;
+        }
+
         co_await m_Gambits->Tick(tick, false, true);
         host->SetWaking(false);
         m_Gambits->WakeTarget = nullptr;
@@ -1075,17 +1153,24 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     const bool engaged = PChar->PAI->IsEngaged();
     if (!engaged)
     {
-        const auto* PMaster = m_Gambits->Master();
-        if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f)
-        {
-            m_MasterStillPos   = PMaster->loc.p;
-            m_MasterStillSince = tick;
-        }
-        m_Gambits->MasterMoving = tick - m_MasterStillSince < MasterStillSecs;
+        WatchMaster(tick);
     }
 
     static_cast<CharHost*>(m_Host)->StepInTick(); // (an area spell it walked in for: cast once it stands right)
     co_await m_Gambits->Tick(tick, !engaged);
+}
+
+// "Out of combat" rules wait while the player walks (as for a squad mate)
+void CGambitCharController::WatchMaster(const timer::time_point tick)
+{
+    const auto* PMaster = m_Gambits->Master();
+    if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f)
+    {
+        m_MasterStillPos   = PMaster->loc.p;
+        m_MasterStillSince = tick;
+    }
+
+    m_Gambits->MasterMoving = tick - m_MasterStillSince < MasterStillSecs;
 }
 
 auto CGambitCharController::Gambits() const -> gambits::CGambitsContainer*

@@ -17,6 +17,7 @@
     BotCreate(name, race, face, job, nation, zone, x, y, z) -> charId or 0, message
     BotLogin(charId) -> true/false, message          BotLogout(charId)
     BotRename(charId, name) -> true/false, message    (only while logged out)
+    BotNameTaken(name) -> true when any character has it (a failed query counts as taken)
     BotIsBot(charId) -> bool                          BotList() -> { charId = { name, online, zone } }
     BotMoveTo(charId, x, y, z) -> bool                BotFollow(charId, entity, distance)   BotStop(charId)
     BotIsMoving(charId) -> bool
@@ -2098,6 +2099,9 @@ class BotsModule : public CPPModule
 
         // (2026-12-15, Discord Munro; Hurami: a squad mate's rename goes through to its body) a bot's character takes a
         // new name while it is logged out. The name must be free among all characters (a player's too).
+        // (2026-12-16) Friend list rows keep a copy of the name they show (accounts_friends.name, read by xi_profile when a
+        // client loads its list): every row of its account (a bot account has this one character) takes the new name in the
+        // same step, or none does.
         ::lua.set_function("BotRename",
                            [](uint32 charId, const std::string& name) -> std::tuple<bool, std::string>
                            {
@@ -2123,13 +2127,37 @@ class BotsModule : public CPPModule
                                    return { false, "that name is taken" };
                                }
 
-                               if (!db::preparedStmt("UPDATE chars SET charname = ? WHERE charid = ?", name, charId))
+                               const std::string oldName = b->name;
+                               // clang-format off
+                               const auto renamed = db::transaction([&]()
+                               {
+                                   if (!db::preparedStmt("UPDATE chars SET charname = ? WHERE charid = ?", name, charId))
+                                   {
+                                       throw std::runtime_error(fmt::format("BotRename: could not rename {} to {}", oldName, name));
+                                   }
+
+                                   if (!db::preparedStmt("UPDATE accounts_friends SET name = ? WHERE friend_accid = ?", name, b->accId))
+                                   {
+                                       throw std::runtime_error(fmt::format("BotRename: could not rename {} on its friends' lists", oldName));
+                                   }
+                               });
+                               // clang-format on
+                               if (!renamed)
                                {
                                    return { false, "could not rename the character (see the map server log)" };
                                }
 
                                b->name = name;
                                return { true, "renamed" };
+                           });
+
+        // (2026-12-16) is this name taken by any character (a player's too)? The same test as BotRename's, asked before a
+        // bot player is logged out to give its name away (squad_recruits.lua), so it is never logged out for nothing.
+        ::lua.set_function("BotNameTaken",
+                           [](const std::string& name) -> bool
+                           {
+                               auto taken = db::preparedStmt("SELECT charid FROM chars WHERE charname = ? LIMIT 1", name);
+                               return !taken || taken->rowsCount() > 0;
                            });
 
         ::lua.set_function("BotIsBot", [](uint32 charId) -> bool

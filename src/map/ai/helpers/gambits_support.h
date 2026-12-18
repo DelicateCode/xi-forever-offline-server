@@ -23,6 +23,8 @@
 
 #include <cstdint>
 
+#include "squad_cond_subject.h"
+
 // XI: Forever Offline: which Gambits rules a squad mate runs out of combat (CGambitsContainer::Tick with supportOnly).
 //
 // (B3b, 2026-11-25: "Party member has Sleep -> Cure" did nothing once the last monster died; a member stayed asleep or petrified
@@ -33,6 +35,9 @@
 //  - is set off by a status: at least one of its conditions is "has status" or "has a status of a kind" (Sleep, Petrification,
 //    Poison, Paralysis, a -na's effect ...),
 //  - and does only spells (the spell itself must not be one cast on an enemy; checked where it is chosen).
+// (2026-12-17, the owner: "a rule that fires wins") For a member of a player who uses plans a spell rule on a party member that is set
+// off by low HP ("Party: HP below 75 % -> Cure") is one too (IsHpCondition): the cures of both Stock White Mage sets ran only
+// while the healer fought itself. For everybody else they still do: the one switch is gambits_container.cpp HpRulesAreSupport.
 // Everything else (buffs on a timer, weapon skills, attacks, job abilities) still runs in a fight only: a general out-of-combat
 // buff scheduler is not part of this. In a fight every rule runs as before, in the order they are written.
 //
@@ -57,6 +62,11 @@ constexpr uint16_t TargetOffTank        = 41;
 
 constexpr uint16_t ConditionStatus     = 9;
 constexpr uint16_t ConditionStatusFlag = 11;
+
+constexpr uint16_t ConditionHppLt      = 1;
+constexpr uint16_t ConditionHpMissing  = 28;
+constexpr uint16_t ConditionPartyCount = 45;
+constexpr uint32_t CountHpBelow        = 0xF000; // PARTY_COUNT's filter "below N % HP": CountHpBelow + N, N 1-99
 
 constexpr uint16_t ReactionMagic = 2;
 
@@ -86,8 +96,24 @@ constexpr auto IsStatusCondition(const uint16_t condition) -> bool
     return condition == ConditionStatus || condition == ConditionStatusFlag;
 }
 
+// (2026-12-17) is this condition (as the rule holds it, with its subject) low HP of the one the rule is for, or of members of the
+// party ("2 or more members below 75 %")? Not the HP of the enemy or of a pet, nor HP above a line: those set off no cure
+constexpr auto IsHpCondition(const uint16_t raw, const uint32_t argument, const uint16_t target) -> bool
+{
+    const auto base    = squad::condsubject::BaseOf(raw);
+    const auto subject = squad::condsubject::SubjectOf(raw);
+    if (base == ConditionPartyCount)
+    {
+        const uint32_t filter = argument & 0xFFFF;
+        return filter > CountHpBelow && filter < CountHpBelow + 100;
+    }
+
+    const bool itsTarget = subject == squad::condsubject::Subject::Target || (subject == squad::condsubject::Subject::Self && target == TargetSelf);
+    return itsTarget && !squad::condsubject::UnknownSubject(raw) && (base == ConditionHppLt || base == ConditionHpMissing);
+}
+
 // target: the rule's target (its low byte, without the Bard role bits); anyStatus: one of its conditions is a status one;
-// actions: how many actions; magicActions: how many of them are spells
+// (or, for a member of a player who uses plans, a low HP one: IsHpCondition); actions: how many actions; magicActions: how many of them are spells
 constexpr auto IsSupportRule(const uint16_t target, const bool anyStatus, const int actions, const int magicActions) -> bool
 {
     return IsPartyTarget(target) && anyStatus && actions > 0 && actions == magicActions;

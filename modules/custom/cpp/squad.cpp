@@ -1224,12 +1224,17 @@ auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
         return out;
     }
 
-    const auto rset = db::preparedStmt("SELECT DISTINCT b.spellid FROM blue_spell_list b JOIN mob_skill_lists l ON l.mob_skill_id = b.mob_skill_id "
-                                       "WHERE l.skill_list_id = ?",
-                                       PMob->m_MobSkillList);
-    int index = 1;
+    // (2026-12-17) the skill lists are data/mob_skill_lists.yaml since v0.4.30, no table any more
+    const auto& skills = battleutils::GetMobSkillList(PMob->m_MobSkillList);
+    const auto  rset   = db::preparedStmt("SELECT DISTINCT mob_skill_id, spellid FROM blue_spell_list");
+    int         index  = 1;
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
+        if (std::ranges::find(skills, static_cast<xi::MobSkill>(rset->get<uint16>("mob_skill_id"))) == skills.end())
+        {
+            continue;
+        }
+
         const auto spellId = rset->get<uint16>("spellid");
         CSpell*    PSpell  = spell::GetSpell(static_cast<xi::Spell>(spellId));
         if (PSpell == nullptr)
@@ -2462,6 +2467,32 @@ auto squadPartyFoes(CLuaBaseEntity* player, const float x, const float y, const 
     return { static_cast<int32>(foes.size()), std::string(foes.front()->getName()), static_cast<int32>(foes.front()->targid) };
 }
 
+// Lua: SquadRaiseComing(member) -> is somebody of its party or alliance (a player too) casting a Raise on this fallen member now?
+// (2026-12-17, bots.lua xi.bots.raiseNear: it does not go to its Home Point then)
+auto squadRaiseComing(CLuaBaseEntity* member) -> bool
+{
+    auto* PFallen = member != nullptr ? dynamic_cast<CCharEntity*>(member->GetBaseEntity()) : nullptr;
+    if (PFallen == nullptr)
+    {
+        return false;
+    }
+
+    bool coming = false;
+    PFallen->ForAlliance([&](CBattleEntity* PMember)
+                         {
+                             if (coming || PMember == nullptr || PMember == PFallen || PMember->PAI == nullptr || !PMember->PAI->IsCurrentState<CMagicState>())
+                             {
+                                 return;
+                             }
+
+                             auto* PState = static_cast<CMagicState*>(PMember->PAI->GetCurrentState());
+                             auto* PSpell = PState->GetSpell();
+                             coming       = PSpell != nullptr && (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None &&
+                                      PState->target().resolve() == PFallen;
+                         });
+    return coming;
+}
+
 // Lua: SquadFoesOn(mate) -> how many monsters fighting the party within 30 yalms of the mate have the mate as their target
 // (F18, 2026-11-27: a mate only rests in a fight with nothing on it)
 auto squadFoesOn(CLuaBaseEntity* mate) -> int32
@@ -2708,13 +2739,14 @@ class SquadModule : public CPPModule
         // The first non-passive trust of each main job becomes that job's template. Prefer a trust that
         // actually has usable weapon skills: Lhu Mhakaracca (the first BST trust) points at a skill list
         // with no rows, while Aamr has axe weapon skills, so without this a squad BST would get TP settings
-        // with no skills behind them. The subquery counts real rows because a non-zero list id can be empty.
+        // with no skills behind them. The real length is taken because a non-zero list id can be empty.
+        // (2026-12-17) from data/mob_skill_lists.yaml: the table went with v0.4.30, the query failed, and no Classic squad
+        // mate but a Summoner, Blue Mage, Corsair or Puppetmaster could be called.
         // (XI: Forever Offline, 2026-12-10) LandSandBoat dropped the spell_list table (spells come from data/spells.yaml
         // now): a trust's pool is its spell id + 5000, and the trust pools are 5896-6019 (the 122 trust spells 896-1019;
         // 6040 is the Luopan), so mob_pools alone gives the same rows the spell_list join did, before and after.
         const auto rset = db::preparedStmt("SELECT mp.poolid AS poolid, mp.mJob AS mjob, mp.name AS name, "
-                                           "mp.skill_list_id AS skill_list_id, "
-                                           "(SELECT COUNT(*) FROM mob_skill_lists msl WHERE msl.skill_list_id = mp.skill_list_id) AS skill_count "
+                                           "mp.skill_list_id AS skill_list_id "
                                            "FROM mob_pools mp WHERE mp.poolid BETWEEN 5896 AND 6039 ORDER BY mp.poolid");
 
         std::map<int, uint16> templateSkillCounts;
@@ -2724,7 +2756,7 @@ class SquadModule : public CPPModule
             const auto spellId    = rset->get<uint32>("poolid") - 5000;
             const auto job        = static_cast<int>(rset->get<uint8>("mjob"));
             const auto name       = rset->get<std::string>("name");
-            const auto skillCount = rset->get<uint16>("skill_count");
+            const auto skillCount = static_cast<uint16>(battleutils::GetMobSkillList(rset->get<uint16>("skill_list_id")).size());
 
             if (!isPassiveTemplate(name))
             {
@@ -2769,6 +2801,7 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadSpellKind", squadSpellKind);
         ::lua.set_function("SquadSpellOnCaster", squadSpellOnCaster); // (2026-11-28) bots: self-only spells on themselves
         ::lua.set_function("SquadPathLength", squadPathLength);       // (2026-11-28) the pull pick: a walkable way to it
+        ::lua.set_function("SquadRaiseComing", squadRaiseComing); // (2026-12-17) a Raise is being cast on this fallen member
         ::lua.set_function("SquadPartyFoes", squadPartyFoes); // (B1) links and pets still on the party at camp
         ::lua.set_function("SquadFoesOn", squadFoesOn);       // (F18) monsters on one mate
         // (2026-11-27, feedback batch B7-F24) marker: this xi_map has condition subjects (F22), ERASABLE (F20), the ENEMY_ADD target
@@ -2832,6 +2865,8 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
         // (2026-12-16, Discord mark devlin) the condition JA_READY: an ability whose recast is not running (gambits_container.h)
         ::lua.set_function("SquadJaReadyEngine", []() -> int32 { return 1; });
+        // (2026-12-17) a member that rests runs its rules too (gambit_char_controller.cpp; bots.lua xi.bots.restRules)
+        ::lua.set_function("SquadRestRulesEngine", []() -> int32 { return 1; });
         // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the
         // targets MAIN_TANK / OFF_TANK, the conditions ENEMY_WATCH, ENEMY_EFFECTS, ENEMY_KILL_NEXT and the
         // members' ALLY_* local vars (map/ai/helpers/squad_alliance.h)
@@ -2848,6 +2883,12 @@ class SquadModule : public CPPModule
         // (alliances, 2026-12-14, the owner: the player gets the tool) marker: the condition HATE_LT_TANK, "my hate below N% of
         // the tank's" (squad_alliance.h HateBelowTank)
         ::lua.set_function("SquadAllianceHateTankEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (2026-12-17) marker: the condition MAIN_TANK_NOT_ON ("the main tank is not on this monster"), and no hidden block on the hate
+        // rules of a member of a player with plans
+        ::lua.set_function("SquadMainTankNotOnEngine", []() -> int32
                            {
                                return 1;
                            });

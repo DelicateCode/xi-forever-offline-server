@@ -26,7 +26,7 @@
 --   spread <n> / stack   at least n yalms between those members / close together
 --   bring to <mark>      the main tank (or the named member) walks the monster to the mark
 --   <name> kite <t> <route>   /   kite <t> around <mark> <radius>   /   kite off
---   ended by "<call> off", or "follow" for every position call (xi.alliance.follow)
+--   ended by "<call> off"; "follow" ends to, layout, stack and bring, not how they stand in a fight (xi.alliance.follow)
 --
 -- How it reaches a member (bots.lua think, small hooks):
 --   M.begin(bot, st, leader)   once a turn: st.markHold (it holds a place of its own: no pace, no "cut off from its leader"),
@@ -64,6 +64,8 @@ M.GAP         = 2.5  -- yalms between members standing at one mark
 M.STACK_GAP   = 0.9  -- the same under "stack"
 M.MELEE_REACH = 8    -- yalms from the mark: a melee member sent there attacks what comes this close
 M.CAST_REACH  = 21   -- yalms from the mark: one that stays back casts on what the group fights this close
+M.STEP_REACH  = 40   -- yalms from the mark: what a spell reaches with the steps a member takes for it (gambit_char_controller.cpp CastSteps), from a monster's edge
+M.SHOT_REACH  = 25   -- the same for a shot: nobody steps in for one
 M.ARRIVE      = 3    -- yalms from its spot: it has arrived
 M.ARRIVE_WAIT = 45   -- seconds before a group says who is not there yet
 M.CURE        = 20   -- yalms: a Cure's range (the plan check warns about "away" beyond it)
@@ -72,6 +74,7 @@ M.NEAR_MELEE  = 0.8  -- the same for one that fights up close (its spot is 2 yal
 M.AWAY        = { 3, 30 } -- the least and the most "away <n>" takes
 M.POS_FRONT   = 5    -- !squad position <slot> front (SQUAD_POS_<id>, after normal 0, behind 1, ta 2, withyou 3, tank 4)
 M.POS_SIDE    = 6    -- !squad position <slot> side
+M.POS_ANY     = 7    -- !squad position <slot> any: no direction counts for it, whatever the plan's rows say (with plans)
 M.POS_AWAY    = 100  -- !squad position <slot> away <n>: 100 + n
 M.FAN         = { 0, 20, -20, 40, -40 } -- degrees: several members on one side or in front fan out
 M.BRING       = { at = 2.5, near = 8, lead = 10, wait = 20, giveUp = 180, held = 10 }
@@ -90,6 +93,7 @@ M.pending  = M.pending or {}  -- [controller id] = { group, ... }: groups on the
 M.zoneOf   = M.zoneOf or {}   -- [controller id] = the area its position calls belong to
 M.kiters   = M.kiters or {}   -- [member id] = its kite
 M.bringers = M.bringers or {} -- [member id] = its walk with a monster
+M.toldFar  = M.toldFar or {}  -- [player, monster, mark, reach] = said already (M.staysFar)
 M.regions  = M.regions or {}  -- [zone name] = Draw In regions read from the monsters' scripts
 
 local function tell(player, text)
@@ -1065,6 +1069,8 @@ M.positionChoice = function(word, arg)
         return M.POS_FRONT
     elseif word == 'side' then
         return M.POS_SIDE
+    elseif word == 'any' then
+        return M.POS_ANY
     elseif word ~= 'away' then
         return nil
     end
@@ -1082,6 +1088,8 @@ M.positionWord = function(value)
         return 'front'
     elseif value == M.POS_SIDE then
         return 'side'
+    elseif value == M.POS_ANY then
+        return 'any'
     elseif value >= M.POS_AWAY then
         return string.format('away %d', value - M.POS_AWAY)
     end
@@ -1095,6 +1103,8 @@ M.positionText = function(value)
         text = 'stands in front of the monster in a fight, where the tank stands'
     elseif value == M.POS_SIDE then
         text = 'stands at the monster\'s side in a fight'
+    elseif value == M.POS_ANY then
+        text = 'stands in any direction of the monster in a fight'
     elseif value >= M.POS_AWAY then
         text = string.format('keeps at least %d yalms from the monster in a fight (a healer still steps in to reach who it must cure)',
             value - M.POS_AWAY)
@@ -1194,8 +1204,12 @@ M.slots = function(controller)
             counts[name] = (counts[name] or 0) + 1
             local gap = M.GAP
             local spread = xi.alliance.number(xi.alliance.call(member, 'spread'))
+            -- (2026-12-17, plans) the row Ranged spacing counts at a mark too; 0: close together
+            local spacing = xi.alliance.number(xi.alliance.call(member, 'spacing'))
             if xi.alliance.call(member, 'stack') ~= nil then
                 gap = M.STACK_GAP
+            elseif spacing ~= nil then
+                gap = math.max(spacing, M.STACK_GAP)
             elseif spread ~= nil and spread > gap then
                 gap = spread
             end
@@ -1348,7 +1362,7 @@ end
 
 -- the controller went to another area: marks belong to an area, so the calls that hold a place there end (to, layout,
 -- bring, kite). Where a member stands around the monster or among the others (away, side, front, spread, stack) is no
--- place of an area: those calls go along, until "<call> off" or "follow"
+-- place of an area: those calls go along, until "<call> off"
 M.leftArea = function(controller)
     local all = membersOf(controller)
     if type(xi.alliance.endCalls) == 'function' then
@@ -1357,6 +1371,13 @@ M.leftArea = function(controller)
 
     M.pending[controller:getID()] = nil
     M.cache[controller:getID()] = nil
+
+    -- (2026-12-17) the place rows of the plan's Defaults and of the tactics that are on name marks by their names: in an area that
+    -- has the mark they hold again (alliance_calls.lua C.enteredArea)
+    local calls = rawget(xi.alliance, 'calls')
+    if type(calls) == 'table' and type(calls.enteredArea) == 'function' then
+        calls.enteredArea(controller)
+    end
 end
 
 M.decide = function(bot, st, leader)
@@ -1499,6 +1520,15 @@ M.modeOf = function(bot)
     local away, side, front = call(bot, 'away'), call(bot, 'side'), call(bot, 'front')
     local spread, stack = call(bot, 'spread'), call(bot, 'stack')
     local setting = bot:getLocalVar('SQUAD_POSITION')
+    -- (2026-12-17) with plans a direction and the room between them are alliance_stand.lua's; here only "stand back" and "stack"
+    local calls = rawget(xi.alliance, 'calls')
+    local byRows = rawget(xi.alliance, 'stand') ~= nil and type(calls) == 'table' and type(calls.plansFor) == 'function' and
+        calls.plansFor(bot, xi.alliance.controllerOf(bot)) == true
+    if byRows then
+        side, front, spread = nil, nil, nil
+        setting = setting >= M.POS_AWAY and setting or 0
+    end
+
     if away == nil and setting >= M.POS_AWAY then
         away = setting - M.POS_AWAY
     end
@@ -1577,8 +1607,9 @@ M.sideAngle = function(index)
     return sign * math.rad(90 + fan)
 end
 
--- the one the others stack on: the main tank when it is one of them, else the first of them that fights up close, else
--- the first
+-- the one the others stack on: the main tank, whoever was told to stack (2026-12-17, "plain meaning": a party without the tank
+-- stacked on one of its own, away from the fight); with no tank standing here the first of them that fights up close, else the
+-- first
 M.stackAnchor = function(bot, leader)
     local id, now = leader:getID(), os.time()
     local kept = M.cache[id]
@@ -1587,7 +1618,15 @@ M.stackAnchor = function(bot, leader)
     end
 
     local tank = type(xi.alliance.mainTank) == 'function' and xi.alliance.mainTank(leader) or nil
-    local first, melee, anchor = nil, nil, nil
+    -- (2026-12-17) with plans the player himself while he tanks
+    local stand = rawget(xi.alliance, 'stand')
+    if stand ~= nil and xi.bots.planned(bot, leader) and stand.byPlayer(leader) then
+        tank = leader -- (between fights; in one: alliance_stand.lua S.gather)
+    end
+
+    local first, melee = nil, nil
+    local here = tank ~= nil and tank:isAlive() and tank:getZoneID() == bot:getZoneID()
+    local anchor = here and tank or nil
     for _, member in ipairs(membersOf(leader)) do
         if
             member:isAlive() and
@@ -1595,10 +1634,6 @@ M.stackAnchor = function(bot, leader)
             xi.alliance.call(member, 'stack') ~= nil
         then
             first = first or member
-            if tank ~= nil and tank:getID() == member:getID() then
-                anchor = member
-            end
-
             if melee == nil and not (partyPlay ~= nil and partyPlay.stayBack(member)) then
                 melee = member
             end
@@ -1619,8 +1654,9 @@ end
 -- a healer told to keep away: the member it must reach (the one the monster is on, or the most hurt of its party under
 -- 75% HP) when that one is out of a Cure's range from the spot it would stand on; nil when there is none
 M.cureNeed = function(bot, target, spot)
+    -- (2026-12-17: a healer is who has the tick, a White Mage by its job until the player ticks)
     local healer = bot:getMainJob() == xi.job.WHM
-    if not healer and type(xi.alliance.hasRole) == 'function' then
+    if type(xi.alliance.hasRole) == 'function' then
         healer = xi.alliance.hasRole(bot, 'healers') == true
     end
 
@@ -1676,6 +1712,27 @@ M.idlePlace = function(bot, leader, mode)
     return true
 end
 
+-- (2026-12-17, the owner) one that stands back on a mark more than CAST_REACH from the monster: with plans it stays there, and for a spell
+-- that does not reach it steps in, casts and goes back (bots.lua xi.bots.castWalk). Not for the monster of an attack order: it goes to
+-- that one wherever it is, and comes back to its mark after it. Too far even for that: one line says so, once for a mark and monster
+M.staysFar = function(bot, st, leader, target, spot)
+    if rawget(xi.alliance, 'stand') == nil or not xi.bots.planned(bot, leader) or st.order == target:getID() then
+        return false
+    end
+
+    local tp = target:getPos()
+    local attack = type(xi.alliance.attackNow) == 'function' and xi.alliance.attackNow(bot, leader) or nil
+    local far = math.sqrt((tp.x - spot.x) ^ 2 + (tp.z - spot.z) ^ 2) - target:getHitboxSize()
+    local reach = (attack ~= nil and attack.mode == 'ranged') and M.SHOT_REACH or M.STEP_REACH
+    local key = string.format('%d:%d:%s:%d', leader:getID(), target:getID(), st.markCamp.mark, reach)
+    if far > reach and not M.toldFar[key] then
+        M.toldFar[key] = true
+        say(bot, string.format('my mark %s is %d yalms from it: out of reach', M.shown(st.markCamp.mark), math.floor(far)))
+    end
+
+    return true
+end
+
 M.place = function(bot, st, leader, target, back)
     local id = bot:getID()
     if target ~= nil and st.markCamp ~= nil then
@@ -1703,6 +1760,8 @@ M.place = function(bot, st, leader, target, back)
             st.markFormation = st.markFormation or {}
             st.markFormation.mode = st.mode
             return M.place(bot, st.markFormation, leader, target, back)
+        elseif back and outOfRange and M.staysFar(bot, st, leader, target, spot) then
+            -- (2026-12-17, the owner: the mark wins) with plans it stays on its mark at any distance, below
         elseif not back or outOfRange then
             return false
         end
@@ -2206,7 +2265,7 @@ M.kiteTurn = function(bot, st, leader)
     end
 
     -- a plain "stop" (it holds the member back for a while) ends the kite too
-    if bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > now then
+    if bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > now or st.stopped ~= nil then
         endKite(bot, leader, k.phase == 'run' and 'kite off, bringing it back' or 'kite off')
 
         return false
@@ -2243,14 +2302,7 @@ M.kiteTurn = function(bot, st, leader)
 
     -- engaged, so its own hate rules run on the monster (the Kiting gate: ALLY_GATES, written by alliance.lua)
     st.resting = nil
-    if
-        not xi.bots.isCasting(bot) and
-        (st.attacking ~= mob:getID() or (not bot:isEngaged() and now >= (st.attackAt or 0)))
-    then
-        st.attackAt = now + 3
-        BotHeal(id, false)
-        st.attacking = BotAttack(id, mob) and mob:getID() or nil
-    end
+    xi.bots.attackTurn(bot, st, mob)
 
     -- (2026-12-15, play test) while it takes the monster nothing holds it back (the Kiting gate waits for `taken`): one that
     -- fights up close goes into melee range and swings, one that stays back casts from where its spells reach
@@ -2564,7 +2616,7 @@ local function toMarks(controller, members, who, assign)
     end
 
     if #order == 0 then
-        return nil, 'no party has a mark here yet: Hold here on a party\'s menu (or /p pt2 stay) puts one where you stand'
+        return nil, 'no party has a mark here yet: Position here on a party\'s menu (or /p pt2 stay) puts one where you stand'
     end
 
     table.sort(order)
@@ -2607,7 +2659,7 @@ M.CALLS.to = function(controller, members, args, who)
     return string.format('to %s%s', M.shown(name), goneText(gone))
 end
 
--- (2026-12-14, the owner: one concept, marks) "Hold here" on a party's menu, and "stay" typed: a mark where you stand, and they
+-- (2026-12-14, the owner: one concept, marks) "Position here" ("Hold here" until 2026-12-17) on a party's menu, and "stay" or "position here" typed: a mark where you stand, and they
 -- go to it and hold it. (2026-12-15, the owner: Hold here must not breed marks) A party has one mark at a time:
 --   * a mark within M.SAME yalms of you: they join it (two parties on one spot);
 --   * else, a whole party whose mark here the game named and no other party holds: that mark moves here (same letter);
@@ -2630,7 +2682,7 @@ M.holdHere = function(controller, members, who)
     if near ~= nil then
         local gone = sendTo(controller, members, near.name, who)
 
-        return string.format('holding %s%s', M.shown(near.name), goneText(gone))
+        return string.format('position at %s%s', M.shown(near.name), goneText(gone))
     end
 
     local spot = M.snap(controller:getZone(), pos)
@@ -2671,7 +2723,7 @@ M.holdHere = function(controller, members, who)
         changed(controller)
         sendTo(controller, members, own, who)
 
-        return string.format('%s moved here, %s holding it', M.shown(own), partyName(controller, party))
+        return string.format('%s moved here, position for %s', M.shown(own), partyName(controller, party))
     end
 
     local count = 0
@@ -2696,7 +2748,7 @@ M.holdHere = function(controller, members, who)
     changed(controller)
     local gone = sendTo(controller, members, name, who)
 
-    return string.format('holding %s%s', M.shown(name), goneText(gone))
+    return string.format('position at %s%s', M.shown(name), goneText(gone))
 end
 
 -- "layout <name>" (typed; the menus no longer have layouts): the parties it names take those marks as their marks here, and go
@@ -2768,13 +2820,20 @@ M.CALLS.away = function(controller, members, args, who)
     end
 
     set(controller, go, 'away', n)
+    -- (2026-12-17, review) it wins over a mark for as long as it lasts; a mark wins over a Position only. Said when it moves somebody
+    local offMark = false
+    for _, member in ipairs(go) do
+        offMark = offMark or xi.alliance.call(member, 'to') ~= nil
+    end
+
+    local marked = offMark and ', off their marks until this ends' or ''
     if #go < #members then
         clear(controller, { tank }, { 'away' })
 
-        return string.format('in fights, at least %d yalms from the monster (%s keeps it)', n, tank:getName())
+        return string.format('in fights, at least %d yalms from the monster%s (%s keeps it)', n, marked, tank:getName())
     end
 
-    return string.format('in fights, at least %d yalms from the monster', n)
+    return string.format('in fights, at least %d yalms from the monster%s', n, marked)
 end
 
 M.CALLS.side = function(controller, members, args, who)
@@ -2798,7 +2857,7 @@ M.CALLS.front = function(controller, members, args, who)
     end
 
     if type(xi.alliance.POSITION) == 'table' then
-        xi.alliance.POSITION.front = true -- ("follow" ends it with the other position calls)
+        xi.alliance.POSITION.front = true -- (a position call as "side" is)
     end
 
     clear(controller, members, { 'side' })
@@ -2974,6 +3033,10 @@ M.CALLS.kite = function(controller, members, args, who)
     M.kiters[kiter:getID()] = nil
     -- (a plain "stop" holds it back for 30 seconds, and the kite reads that as a stop: this call comes after it)
     kiter:setLocalVar('SQUAD_FIGHT_ON_HOLD', 0)
+    local state = type(xi.bots.state) == 'function' and xi.bots.state(kiter:getID()) or nil
+    if state ~= nil then
+        state.stopped = nil
+    end
 
     -- (2026-12-15) what will happen, in the player's words: it takes the monster first (its own rules, nothing held), then runs
     -- with it; the others leave it alone meanwhile (M.leaveAlone)
@@ -3042,7 +3105,7 @@ M.readyLines = function(controller, members)
             end
 
             local roles = type(xi.alliance.hasRole) == 'function'
-            local healer = member:getMainJob() == xi.job.WHM or (roles and xi.alliance.hasRole(member, 'healers') == true)
+            local healer = (roles and xi.alliance.hasRole(member, 'healers') == true) or (not roles and member:getMainJob() == xi.job.WHM)
             local usesMp = healer or M.READY_MP_JOBS[(xi.alliance.JOBS or {})[member:getMainJob()] or ''] or (roles and xi.alliance.hasRole(member, 'mages') == true)
             local need = (healer and healerMp > 0) and healerMp or needMp
             if usesMp and member:getMaxMP() > 0 and member:getMPP() < need then
@@ -3287,9 +3350,34 @@ M.planCheck = function(controller)
     for _, member in ipairs(call and all or {}) do
         need(call(member, 'to'), member:getName())
         need(call(member, 'bring'), member:getName())
+        local tankpos = call(member, 'tankpos')
+        need(tankpos ~= 'front' and tankpos or nil, 'Tank position')
         local kite = call(member, 'kite')
         if type(kite) == 'table' and kite.around ~= nil then
             need(kite.around, member:getName())
+        end
+    end
+
+    -- (2026-12-17) with plans: a mark further from the tank's mark than its members fight, or than their spells reach with a step in
+    local calls = rawget(xi.alliance, 'calls')
+    local said = {}
+    for _, member in ipairs((call and type(calls) == 'table' and type(calls.planValue) == 'function') and all or {}) do
+        local tankpos = calls.planValue(member, controller, 'tankpos')
+        local name = call(member, 'to')
+        local tankAt = (tankpos ~= nil and tankpos ~= 'front') and M.get(controller, zoneId, tankpos) or nil
+        local at = name ~= nil and M.get(controller, zoneId, name) or nil
+        local far = (tankAt ~= nil and at ~= nil) and math.sqrt((tankAt.x - at.x) ^ 2 + (tankAt.z - at.z) ^ 2) or 0
+        local fights = tonumber(calls.planValue(member, controller, 'engagedist')) or 20
+        local line = nil
+        if far > M.STEP_REACH then
+            line = string.format('The mark %s is %d yalms from the tank\'s mark %s: out of reach of their spells.', M.shown(name), math.floor(far), M.shown(tankpos))
+        elseif far > fights then
+            line = string.format('The mark %s is %d yalms from the tank\'s mark %s, and they fight %d yalms from their mark: raise the Engage distance.',
+                M.shown(name), math.floor(far), M.shown(tankpos), fights)
+        end
+
+        if line ~= nil and not said[line] then
+            said[line], lines[#lines + 1] = true, line
         end
     end
 
@@ -3345,8 +3433,7 @@ M.planCheck = function(controller)
     -- "away" beyond a Cure's range, for the healers
     for _, member in ipairs(call and all or {}) do
         local mode = M.modeOf(member)
-        local healer = member:getMainJob() == xi.job.WHM or
-            (type(xi.alliance.hasRole) == 'function' and xi.alliance.hasRole(member, 'healers') == true)
+        local healer = type(xi.alliance.hasRole) == 'function' and xi.alliance.hasRole(member, 'healers') == true
         if mode ~= nil and mode.away ~= nil and mode.away > M.CURE and healer then
             lines[#lines + 1] = string.format('%s (healer): away %d is beyond a Cure\'s range (%d yalms).', member:getName(), mode.away, M.CURE)
         end

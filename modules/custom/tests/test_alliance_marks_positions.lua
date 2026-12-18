@@ -232,7 +232,8 @@ check(begin(p2[1]).markCamp.x == 0 and begin(p2[1]).markCamp.z == 0, 'the layout
 local _, why = M.CALLS.layout(me, all, { 'water' }, { { all = true } })
 check(why == 'no layout called water', 'a layout that is not there: says so')
 A.follow(me, all)
-check(A.call(p2[1], 'to') == nil and A.call(oriel, 'away') == nil and M.assigned(me, 100)[2] == 'wall', '"follow" ends the marks and away; each party\'s mark is kept')
+check(A.call(p2[1], 'to') == nil and A.call(oriel, 'away') == 12 and M.assigned(me, 100)[2] == 'wall', '"follow" ends the marks, not away (2026-12-17); each party\'s mark is kept')
+A.endCalls(me, all, A.POSITION)
 
 -- (code review 2026-12-15) a tactic's call sends a party, and leaves the plan's marks as the player set them: "to marks" in
 -- the Defaults brings it back there when the tactic is turned off (alliance_calls.lua C.inTactic)
@@ -386,7 +387,8 @@ states[koten:getID()].markSpot.at = F.clock - 5
 check(M.turn(koten, states[koten:getID()], me, mob, false) == false, 'no way to that spot: a melee member goes in as usual')
 F.noWay = {}
 A.follow(me, all)
-check(A.call(koten, 'front') == nil and A.call(paku, 'side') == nil, '"follow" ends side and front')
+check(A.call(koten, 'front') == true and A.call(paku, 'side') == true, '"follow" leaves side and front (2026-12-17): where they stand in a fight is no place')
+A.endCalls(me, all, A.POSITION)
 
 -- a change of area ends the calls that hold a place there (to, layout, bring, kite), not where a member stands around
 -- the monster or among the others
@@ -405,7 +407,8 @@ check(A.call(p3[1], 'to') == nil and A.call(p2[1], 'layout') == nil and A.call(p
 check(A.call(mira, 'away') == 18 and A.call(paku, 'side') == true and A.call(koten, 'front') == true and A.call(wabu, 'spread') == 6 and A.call(oriel, 'stack') == true,
     'away, side, front, spread and stack go along')
 A.follow(me, all)
-check(A.call(mira, 'away') == nil and A.call(oriel, 'stack') == nil, '(and end with "follow", as before)')
+check(A.call(mira, 'away') == 18 and A.call(wabu, 'spread') == 6 and A.call(oriel, 'stack') == nil, 'of these "follow" ends only the stack')
+A.endCalls(me, all, A.POSITION)
 
 -- spread
 check(M.CALLS.spread(me, { mira }, { 'nan' }) == 'in fights, 6 yalms apart' and A.call(mira, 'spread') == 6, '"spread nan" is a word, not a number: the usual 6 yalms')

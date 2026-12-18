@@ -264,7 +264,9 @@ check(M.modeOf(koten).bearing == 'side', 'and side')
 A.setCall(me, { koten }, 'front', true)
 check(M.modeOf(koten).bearing == 'front', 'a call comes before the choice')
 A.follow(me, { koten })
-check(M.modeOf(koten).bearing == 'side', '"follow" ends the call "front" too; the choice stays')
+check(M.modeOf(koten).bearing == 'front', '"follow" does not end the call "front" (2026-12-17)')
+M.CALLS.front(me, { koten }, { 'off' })
+check(M.modeOf(koten).bearing == 'side', '"front off" does; the choice stays')
 koten.vars.SQUAD_POSITION = 4
 check(M.modeOf(koten) == nil, 'the older choices (tank, withyou ...) are not ours')
 koten.vars.SQUAD_POSITION = 0

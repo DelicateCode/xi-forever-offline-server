@@ -199,7 +199,7 @@ local function standIn(sent)
     return stand
 end
 
-local BASE = { 'follow', 'join engage', 'defend on', 'getup now', 'rest on', 'restfight off' }
+local BASE = { 'follow', 'join defend', 'engagedist 20', 'tankpos front', 'meleepos behind', 'rangedpos any', 'spacing 3', 'raisewait 3', 'getup now', 'weakness rest', 'rest 100', 'restfight off' }
 local function defaults(rows)
     local list = {}
     for _, row in ipairs(BASE) do list[#list + 1] = row end
@@ -249,15 +249,15 @@ end
 start(false)
 A.plan(you).roles.sleepers = { 'wabu' }
 local owner = rows({ [5] = 'rest off' }, { 'sleepers rest off', 'mages rest on' })
-check(A.call(m.Wabu, 'rest') == 'off', 'owner: the Black Mage sleeper: row 1 "sleepers rest off" fits it first: no resting: ' .. tostring(A.call(m.Wabu, 'rest')))
-check(A.call(m.Oriel, 'rest') == 'off', 'owner: a Paladin is neither: the base row "rest off" decides')
+check(A.call(m.Wabu, 'rest') == 0, 'owner: the Black Mage sleeper: row 1 "sleepers rest off" fits it first: no resting: ' .. tostring(A.call(m.Wabu, 'rest')))
+check(A.call(m.Oriel, 'rest') == 0, 'owner: a Paladin is neither: the base row "rest off" decides')
 check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest off', 'owner: C.defaultSaid says the same')
 -- moving "mages rest on" up changes the answer
 local moved = stored({ [5] = 'rest off' }, { 'mages rest on', 'sleepers rest off' })
 A.plan(you).defaultCalls = moved
 C.defaultsEdited(you, owner, moved)
-check(A.call(m.Wabu, 'rest') == 'on' and A.call(m.Oriel, 'rest') == 'off', 'owner: "mages rest on" moved to row 1: the Black Mage rests now, the Paladin does not')
-check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest on', 'owner: and C.defaultSaid follows the move')
+check(A.call(m.Wabu, 'rest') == 100 and A.call(m.Oriel, 'rest') == 0, 'owner: "mages rest on" moved to row 1: the Black Mage rests now, the Paladin does not')
+check(C.defaultSaid(you, A.record(you), 'rest', m.Wabu.id) == 'rest 100', 'owner: and C.defaultSaid follows the move')
 -- the base row for everyone is read last, wherever it is stored
 check(table.concat(C.readOrder({ 'follow', 'mages rest on', 'rest off', 'sleepers rest off' }), ';') == 'mages rest on;sleepers rest off;follow;rest off',
     'C.readOrder: own rows from the top, then the base rows')
@@ -271,18 +271,24 @@ check(A.call(m.Wabu, 'defend') == 'off' and A.call(m.Oriel, 'defend') == 'off', 
 rows({}, { 'wabu defend on', 'pt1 defend off' })
 check(A.call(m.Wabu, 'defend') == 'on' and A.call(m.Oriel, 'defend') == 'off', 'the member row above it decides for the member')
 
--- holds no longer add up across rows: the first fitting row is the hold
+-- (2026-12-17) holds add up, melee and magic each by the first row that speaks of it
 start(false)
 rows({}, { 'wabu hold melee', 'hold magic' })
-check(held(m.Wabu) == 'm-' and held(m.Oriel) == '-g', 'holds: the first fitting row is the hold (Wabu melee only, the others magic): ' .. held(m.Wabu))
+check(held(m.Wabu) == 'mg' and held(m.Oriel) == '-g', 'holds add up: Wabu holds melee and magic, the others magic: ' .. held(m.Wabu))
+rows({}, { 'wabu hold off', 'hold magic' })
+check(held(m.Wabu) == '--' and held(m.Oriel) == '-g', '"wabu hold off" above "hold magic": Wabu holds nothing: ' .. held(m.Wabu))
+rows({}, { 'wabu hold melee off', 'hold' })
+check(held(m.Wabu) == '-g' and held(m.Oriel) == 'mg', '"wabu hold melee off" above "hold": Wabu holds magic only: ' .. held(m.Wabu))
+rows({}, { 'hold magic', 'wabu hold off' })
+check(held(m.Wabu) == '-g', '"hold magic" above "wabu hold off": it holds for Wabu too: ' .. held(m.Wabu))
 
 -- ================================================================ a tactic's list: read from the top too
 start(false)
 rows({}, {})
 tactic('t', { 'wabu hold melee', 'hold magic' })
-check(say('tactic t') and held(m.Wabu) == 'm-' and held(m.Oriel) == '-g' and held(m.Mira) == '-g', 'tactic: the first call that fits a member decides: ' ..
+check(say('tactic t') and held(m.Wabu) == 'mg' and held(m.Oriel) == '-g' and held(m.Mira) == '-g', 'tactic: its holds add up: ' ..
     held(m.Wabu) .. held(m.Oriel))
-check(say('reset') and held(m.Wabu) == 'm-' and held(m.Oriel) == '-g', 'tactic: made again after a bare reset (C.restore), by the same rule')
+check(say('reset') and held(m.Wabu) == 'mg' and held(m.Oriel) == '-g', 'tactic: made again after a bare reset (C.restore), by the same rule')
 check(say('tactic t off') and held(m.Wabu) == '--' and held(m.Oriel) == '--', 'tactic off: back to the Defaults (no hold)')
 tactic('u', { 'pt1 to ledge', 'wabu to camp' })
 check(say('tactic u') and at(m.Wabu) == 'ledge' and at(m.Oriel) == 'ledge', 'tactic: a call above covers Wabu: "wabu to camp" is not made for it')
@@ -299,7 +305,7 @@ local sent = {}
 A.marks = standIn(sent)
 tactic('w', { 'stack', 'to ledge', 'side', 'front off', 'wabu to camp' })
 say('tactic w')
-check(table.concat(sent, ';') == 'stack ;to ledge;side ', 'tactic: calls of different kinds are made in the listed order; "front off" (covered by "side") and ' ..
+check(table.concat(sent, ';') == 'stack ;to ledge', 'tactic: calls of different kinds are made in the listed order; "front off" (covered by "side", a Position now) and ' ..
     '"wabu to camp" (covered by "to ledge") are not made: ' .. table.concat(sent, ';'))
 
 -- ================================================================ hand orders keep their rule (a narrower who wins)
@@ -307,7 +313,7 @@ start(false)
 rows({}, {})
 say('wabu hold melee')
 say('hold magic')
-check(held(m.Wabu) == 'mg' and held(m.Oriel) == '-g' and orders() == 'all|hold', 'hand orders: as before (holds by hand add up; the later order for everyone takes the kind): ' ..
+check(held(m.Wabu) == 'mg' and held(m.Oriel) == '-g' and orders() == 'all|hold,wabu|hold', 'hand orders: holds by hand add up, and both stay in force: ' ..
     held(m.Wabu) .. ' ' .. orders())
 check(C.whoStrength('wabu') == 3 and C.whoStrength('mages') == 2 and C.whoStrength('pt2') == 1 and C.whoStrength('') == 0, 'C.whoStrength as before')
 
@@ -318,15 +324,15 @@ check(A.call(m.Wabu, 'restfight') == 40 and A.call(m.Oriel, 'restfight') == 0, '
 check(C.planValue(m.Wabu, you, 'restfight') == 40 and C.planValue(m.Oriel, you, 'restfight') == 0, 'restfight: C.planValue, what bots.lua fightPause reads first')
 check(say('mira restfight 30') and A.call(m.Mira, 'restfight') == 30, 'restfight <n>: a call by hand')
 check(say('mira restfight off') and A.call(m.Mira, 'restfight') == 0, 'restfight off: by hand')
-check(C.check(you, 'restfight 95') ~= nil and C.check(you, 'restfight 5') ~= nil and C.check(you, 'restfight 45.5') ~= nil and C.check(you, 'restfight 50') == nil,
-    'restfight: 10 to 90 whole numbers, or off')
+check(C.check(you, 'restfight 101') ~= nil and C.check(you, 'restfight 5') ~= nil and C.check(you, 'restfight 45.5') ~= nil and C.check(you, 'restfight 50') == nil,
+    'restfight: 10 to 100 whole numbers, or off')
 check(C.orderOf('restfight 45') == 'restfight' and select(2, C.orderOf('restfight 45')) == '45' and select(2, C.orderOf('restfight off')) == 'off',
     'restfight: read back as the catalogue entry, any value')
 local entry = nil
 for _, e in ipairs(C.catalogue()) do
     entry = e.id == 'restfight' and e or entry
 end
-check(entry ~= nil and entry.base and entry.kind == 'restfight' and entry.row and entry.values == 'off,10,20,30,40,50,60,70,80,90', 'restfight: in the orders catalogue (aldw), a base entry')
+check(entry ~= nil and entry.base and entry.kind == 'restfight' and entry.row and entry.values == 'off,10,20,30,40,50,60,70,80,90,100', 'restfight: in the orders catalogue (aldw), a base entry')
 PLANS = false
 A.fire('plan', you)
 check(C.planValue(m.Wabu, you, 'restfight') == nil and not say('restfight 50'), 'without plans: no value read (the release\'s own setting), and the word is talk')
@@ -361,10 +367,10 @@ local function ownVars()
         tostring(you.charVars[string.format('SQUAD_RANGE_%d', m.Mira.id)]), tostring(you.charVars[string.format('SQUAD_AUTOATK_%d', m.Mira.id)]))
 end
 local stand = { entity = m.Mira } -- (the rule build's stand-in: gambits_member.lua M.proxy)
-check(xi.squad.settingNow(you, stand, 'pos') == nil and xi.squad.settingNow(you, m.Mira, 'range') == nil, 'item 7: no call: nil, her own setting holds')
+check(xi.squad.settingNow(you, stand, 'pos') == 0 and xi.squad.settingNow(you, m.Mira, 'range') == nil, 'item 7: no call: her own Range holds; a Position is never her own (2026-12-17)')
 tactic('ta', { 'mira position ta', 'mira range melee' })
 check(say('tactic ta') and A.call(m.Mira, 'pos') == 2 and A.call(m.Mira, 'range') == 1, 'item 7: tactic ta on: Mira position ta (2), range melee (1)')
-check(xi.squad.settingNow(you, stand, 'pos') == 2 and xi.squad.settingNow(you, m.Mira, 'range') == 1 and xi.squad.settingNow(you, m.Oriel, 'pos') == nil,
+check(xi.squad.settingNow(you, stand, 'pos') == 2 and xi.squad.settingNow(you, m.Mira, 'range') == 1 and xi.squad.settingNow(you, m.Oriel, 'pos') == 0,
     'item 7: the rule build reads ta / melee for Mira through xi.squad.settingNow, nothing for Oriel')
 check(ownVars() == '0/3/nil', 'item 7: her own settings (the char vars) are not written: ' .. ownVars())
 check(A.record(you).tacticRuns.ta.kinds.side[m.Mira.id] and A.record(you).tacticRuns.ta.kinds.range[m.Mira.id], 'item 7: the tactic holds the kinds side (her position) and range for her')
@@ -385,9 +391,9 @@ do
 end
 check(inForceText ~= nil and inForceText:find('|mira position behind|mira|side', 1, true) ~= nil, 'item 7: In force lists it as a chip of its own: ' .. tostring(inForceText))
 check(say('tactic ta off') and A.call(m.Mira, 'pos') == 1 and A.call(m.Mira, 'range') == nil, 'item 7: tactic off: range back to her own, the order by hand stays')
-check(C.cancelOrder(you, 'mira', 'side') ~= nil and A.call(m.Mira, 'pos') == nil and xi.squad.settingNow(you, stand, 'pos') == nil and ownVars() == '0/3/nil',
+check(C.cancelOrder(you, 'mira', 'side') ~= nil and A.call(m.Mira, 'pos') == nil and xi.squad.settingNow(you, stand, 'pos') == 0 and ownVars() == '0/3/nil',
     'item 7: the chip removed: back to her own Position, nothing rewritten')
-check(say('mira autoattack off') and A.call(m.Mira, 'autoattack') == 2 and say('reset') and A.call(m.Mira, 'autoattack') == 2,
+check(say('mira autoattack off') and A.call(m.Mira, 'autoattack') == 5 and say('reset') and A.call(m.Mira, 'autoattack') == 5,
     'item 7: autoattack off by hand; a bare reset keeps it (positions and switches kept)')
 check(say('reset all') and A.call(m.Mira, 'autoattack') == nil, 'item 7: reset all: back to her own setting')
 -- the row rule: the first fitting call decides
@@ -400,16 +406,16 @@ local _, kTa = C.check(you, 'mira position ta')
 local _, kRange = C.check(you, 'range near')
 local _, kAttack = C.check(you, 'autoattack auto')
 check(kFront == 'side' and kTa == 'side' and kRange == 'range' and kAttack == 'autoattack', 'item 7: kinds: every position is kind side (review: one kind), range, autoattack')
-check(select(5, C.rowKey('mira position side')) == 'side' and C.rowKey('mira position side') == C.rowKey('mira side'), 'item 7: "position side" is the row "side"')
+check(select(5, C.rowKey('mira side')) == 'position side' and C.rowKey('mira position side') == C.rowKey('mira side'), 'item 7: "position side" is the row "side"')
 check(C.check(you, 'position away') ~= nil and C.check(you, 'range 12') ~= nil and C.check(you, 'autoattack maybe') ~= nil, 'item 7: other values refused')
 check(C.check(you, 'attack') == nil and select(2, C.check(you, 'attack')) == 'once', 'item 7: "attack" stays the order to attack (once)')
 local cat = {}
 for _, e in ipairs(C.catalogue()) do
     cat[e.id] = e
 end
-check(cat.position ~= nil and cat.position.kind == 'side' and cat.position.values == 'normal,behind,ta,withyou,tank' and not cat.position.row and
+check(cat.position ~= nil and cat.position.kind == 'side' and cat.position.values == 'any,behind,side,front,ta,withyou,tank' and not cat.position.row and
     cat.range ~= nil and cat.range.kind == 'range' and cat.range.values == 'auto,melee,close,near,mid,long,far' and
-    cat.autoattack ~= nil and cat.autoattack.kind == 'autoattack' and cat.autoattack.values == 'auto,on,off' and not cat.autoattack.base,
+    cat.autoattack ~= nil and cat.autoattack.kind == 'autoattack' and cat.autoattack.values == 'auto,melee,ranged,off' and not cat.autoattack.base,
     'item 7: the catalogue entries (tactic rows and orders, not Defaults rows)')
 check(C.orderOf('mira position ta') == 'position' and select(2, C.orderOf('range melee')) == 'melee', 'item 7: read back as entries')
 PLANS = false
@@ -486,27 +492,27 @@ local errorsBefore = plans.errors or 0
 -- a plan saved before (no rowOrder): put in the order that gives every member what it had
 local old = plans.clean({ defaultCalls = { 'follow', 'assist on', 'sleep adds', 'mb thunder', 'pt2 mb ice', 'mages hold', 'wabu hold magic' },
     tactics = { x = { on = { 'hold', 'pt2 hold magic', 'attack' } } } }, true)
-check(table.concat(old.defaultCalls, ';') == 'follow;join engage;defend on;getup now;rest on;restfight off;pt2 mb ice;mb thunder;wabu hold magic;mages hold',
+check(table.concat(old.defaultCalls, ';') == 'follow;join defend;engagedist 20;tankpos front;meleepos behind;rangedpos any;spacing 3;raisewait 3;getup now;weakness act;rest 100;restfight off;pt2 mb ice;mb thunder;wabu hold magic;mages hold',
     'old plan: of each kind the narrowest first, in the places that kind had: ' .. table.concat(old.defaultCalls, ';'))
 check(table.concat(old.tactics.x.on, ';') == 'pt2 hold magic;hold;attack' and old.rowOrder == plans.ROW_ORDER, 'old plan: a tactic\'s list the same, the once call in its place; marked')
 local again = plans.clean(old, true)
 check(table.concat(again.defaultCalls, ';') == table.concat(old.defaultCalls, ';') and table.concat(again.tactics.x.on, ';') == 'pt2 hold magic;hold;attack',
     'a plan marked rowOrder is read as it is (no second sort)')
 local equal = plans.clean({ defaultCalls = { 'follow', 'mages hold', 'sleepers hold magic' } }, true)
-check(table.concat(equal.defaultCalls, ';', 7) == 'sleepers hold magic;mages hold', 'old plan: equal whos, the later first (it won before)')
+check(table.concat(equal.defaultCalls, ';', 13) == 'sleepers hold magic;mages hold', 'old plan: equal whos, the later first (it won before)')
 local slotsPlan = plans.clean({ lineup = { { 'mira', 'wabu' } },
     slots = { { { name = 'mira', job = 'WHM', s = { WHM = { rest = 0 } } }, { name = 'wabu', job = 'BLM', s = { BLM = { rest = 40 }, WHM = { rest = 70 } } } } } }, true)
-check(table.concat(slotsPlan.defaultCalls, ';', 6) == 'restfight off;wabu restfight 40', 'old plan: a member\'s own Rest in fights (its slot\'s job) is a row for it: ' ..
+check(table.concat(slotsPlan.defaultCalls, ';', 12) == 'restfight off;wabu restfight 40', 'old plan: a member\'s own Rest in fights (its slot\'s job) is a row for it: ' ..
     table.concat(slotsPlan.defaultCalls, ';'))
 
 -- the release word and the Members setter with plans: the member's own row (plans.memberRow)
 start(false)
 plans.working(you).defaultCalls = stored({}, { 'mages restfight 50' })
 check(plans.memberRow(you, 'wabu', 'restfight', 'restfight 20') == nil, 'memberRow: kept')
-check(table.concat(plans.working(you).defaultCalls, ';', 7) == 'wabu restfight 20;mages restfight 50' and A.call(m.Wabu, 'restfight') == 20,
-    'memberRow: its row at the top, in force at once: ' .. table.concat(plans.working(you).defaultCalls, ';', 7))
+check(table.concat(plans.working(you).defaultCalls, ';', 13) == 'wabu restfight 20;mages restfight 50' and A.call(m.Wabu, 'restfight') == 20,
+    'memberRow: its row at the top, in force at once: ' .. table.concat(plans.working(you).defaultCalls, ';', 13))
 plans.memberRow(you, 'wabu', 'restfight', 'restfight 60')
-check(table.concat(plans.working(you).defaultCalls, ';', 7) == 'wabu restfight 60;mages restfight 50' and A.call(m.Wabu, 'restfight') == 60,
+check(table.concat(plans.working(you).defaultCalls, ';', 13) == 'wabu restfight 60;mages restfight 50' and A.call(m.Wabu, 'restfight') == 60,
     'memberRow again: the one row changes, no second row')
 plans.working(you).defaultCalls = stored({}, {})
 plans.memberRow(you, 'wabu', 'restfight', 'restfight off')
@@ -523,7 +529,7 @@ plans.working(you).defaultCalls = stored({}, {})
 local wabuRec = { kind = 'b', id = m.Wabu.id, name = 'wabu', shown = 'Wabu', entity = m.Wabu }
 you.charVars[string.format('SQUAD_RESTFIGHT_%d', m.Wabu.id)] = 70
 local okC, whyC = pcall(S.changed, you, wabuRec, 'rest')
-check(okC and table.concat(plans.working(you).defaultCalls, ';', 7) == 'wabu restfight 70' and A.call(m.Wabu, 'restfight') == 70,
+check(okC and table.concat(plans.working(you).defaultCalls, ';', 13) == 'wabu restfight 70' and A.call(m.Wabu, 'restfight') == 70,
     'S.changed rest: the value just set is the member\'s row, in force: ' .. tostring(whyC) .. ' ' .. table.concat(plans.working(you).defaultCalls, ';'))
 check(S.restInForce(you, wabuRec, 1) == 70 and S.restInForce(you, { kind = 'm', id = 999, name = 'zed', mate = { mjob = JOB.BLM } }, 1) == 0,
     'S.restInForce: a member out by its calls, one at home by the rows (the base row off)')
@@ -536,6 +542,45 @@ pcall(S.changed, you, wabuRec, 'rest')
 check(#plans.working(you).defaultCalls == #BASE, 'S.changed without plans: no row (the release)')
 PLANS = true
 A.fire('plan', you)
+-- (2026-12-17, the owner) "!squad position <name> <v>" with plans writes the person's row of the Defaults: the kind by its Range now
+do
+    local told = nil
+    local partyBefore = package.loaded['modules/custom/lua/bots_party']
+    local back = true
+    package.loaded['modules/custom/lua/bots_party'] = { stayBack = function() return back end }
+    plans.working(you).defaultCalls = stored({}, {})
+    told = S.position(you, wabuRec, 'side')
+    check(table.concat(plans.working(you).defaultCalls, ';', 13) == 'wabu rangedpos side' and A.call(m.Wabu, 'rangedpos') == 'side', 'position side for Wabu, who stands back: ' .. tostring(told))
+    back = false
+    told = S.position(you, wabuRec, 'ta')
+    check(table.concat(plans.working(you).defaultCalls, ';', 13) == 'wabu meleepos ta;wabu rangedpos side' and xi.squad.settingNow(you, m.Wabu, 'pos') == 2,
+        'up close now: Trick Attack partner, its Melee position')
+    told = S.position(you, wabuRec, 'normal')
+    check(#plans.working(you).defaultCalls == #BASE and xi.squad.settingNow(you, m.Wabu, 'pos') == 0, 'normal: no row of its own any more')
+    told = S.position(you, wabuRec, 'left')
+    check(#plans.working(you).defaultCalls == #BASE and told:find('any | behind | side | front', 1, true) ~= nil, 'another word: what it takes')
+    package.loaded['modules/custom/lua/bots_party'] = partyBefore
+end
+
+-- the words of before for where they stand
+start(true)
+rows({}, { 'pt2 meleepos side' })
+check(A.call(m.Koten, 'meleepos') == 'side' and A.call(m.Mira, 'meleepos') == 'behind' and A.call(m.Mira, 'rangedpos') == 'any' and A.call(m.Mira, 'spacing') == 3 and
+    A.call(m.Mira, 'tankpos') == 'front', 'the four rows hold for everyone, a row above for its party')
+check(say('mages side') and A.call(m.Koten, 'pos') == nil and A.call(m.Wabu, 'pos') == 6 and orders() == 'mages|side', '"side" in chat: a Position given by an order: ' .. orders())
+check(say('mages side off') and A.call(m.Wabu, 'pos') == nil and orders() == '', '"side off": over')
+check(say('spread 8') and A.call(m.Mira, 'spacing') == 8 and orders() == 'all|spacing', '"spread 8": the spacing: ' .. orders())
+check(say('spread off') and A.call(m.Mira, 'spacing') == 3 and orders() == '', '"spread off": what the Defaults say')
+check(say('stack') and A.call(m.Mira, 'stack') == true and say('spread 5') and A.call(m.Mira, 'stack') == nil and orders() == 'all|spacing', '"spread" after "stack" ends it')
+check(say('spacing 3') and orders() == '', 'said back to what the Defaults say: nothing in force')
+check(say('tank position front') and say('meleepos any') and A.call(m.Koten, 'meleepos') == 'any', 'meleepos any')
+check(C.check(you, 'spacing 21') ~= nil and C.check(you, 'meleepos left') ~= nil and C.check(you, 'tankpos') ~= nil and C.check(you, 'tankpos a') == nil, 'what they do not take')
+for text, id in pairs({ ['tankpos front'] = 'tankpos front', ['tankpos a'] = 'tankpos a', ['pt2 meleepos side'] = 'meleepos side', ['rangedpos any'] = 'rangedpos any',
+    ['spacing 7'] = 'spacing 7', ['mira side'] = 'position side', ['mira position normal'] = 'position any', stack = 'stack on', ['mira autoattack on'] = 'autoattack melee' }) do
+    local entry, value = C.orderOf(text)
+    check(string.format('%s %s', tostring(entry), tostring(value)) == id, string.format('the menu reads %s as %s: %s %s', text, id, tostring(entry), tostring(value)))
+end
+
 check((plans.errors or 0) == errorsBefore, 'no error was swallowed by plans.guard')
 
 -- ================================================================ review 2026-12-16
@@ -543,17 +588,17 @@ check((plans.errors or 0) == errorsBefore, 'no error was swallowed by plans.guar
 start(false)
 rows({}, {})
 say('mira position front')
-local frontBefore = A.call(m.Mira, 'front')
+local frontBefore = A.call(m.Mira, 'pos')
 say('mira position normal')
-check(frontBefore == true and A.call(m.Mira, 'front') == nil and A.call(m.Mira, 'pos') == 0, 'R3: "position front" then "position normal": she stands normal, front ended')
+check(frontBefore == 5 and A.call(m.Mira, 'front') == nil and A.call(m.Mira, 'pos') == 7, 'R3: "position front" then "position normal": in any direction, front ended')
 say('mira front')
-check(A.call(m.Mira, 'front') == true and A.call(m.Mira, 'pos') == nil, 'R3: "front" after it: front, the position call ended')
+check(A.call(m.Mira, 'pos') == 5, 'R3: "front" after it: front')
 check(orders() == 'mira|side', 'R3: one order by hand for her position (one kind): ' .. orders())
 start(false)
 rows({}, {})
 tactic('pf', { 'mira position front', 'mira position behind' })
 say('tactic pf')
-check(A.call(m.Mira, 'front') == true and A.call(m.Mira, 'pos') == nil, 'R3: in one list the first fitting position decides; the other is not made for her')
+check(A.call(m.Mira, 'pos') == 5, 'R3: in one list the first fitting position decides; the other is not made for her')
 say('tactic pf off')
 check(A.call(m.Mira, 'front') == nil and A.call(m.Mira, 'pos') == nil, 'R3: the tactic off ends her position (both forms)')
 tactic('pb', { 'mira position behind', 'mira position front' })
@@ -563,17 +608,18 @@ say('tactic pb off')
 
 -- finding 6 (reviewer t3): a member's own settings are no rows of the Defaults, wherever the plan came from
 start(false)
-rows({}, { 'mira position ta', 'mira autoattack off', 'koten range melee', 'mira front' })
-check(A.call(m.Mira, 'pos') == nil and A.call(m.Mira, 'autoattack') == nil and A.call(m.Mira, 'front') == true,
-    't3: Defaults rows of position (but front and side), range or attack are never applied; "mira front" is')
+rows({}, { 'mira position ta', 'mira autoattack off', 'koten range melee', 'mira meleepos front' })
+check(A.call(m.Mira, 'pos') == nil and A.call(m.Mira, 'autoattack') == nil and A.call(m.Mira, 'meleepos') == 'front',
+    't3: Defaults rows of position, range or attack are never applied; "mira meleepos front" is')
 check(C.notDefault('mira position ta') ~= nil and C.notDefault('pt2 range far') ~= nil and C.notDefault('autoattack off') ~= nil and
-    C.notDefault('mira front') == nil and C.notDefault('mira position side') == nil and C.notDefault('hold') == nil, 't3: C.notDefault says which')
+    C.notDefault('mira front') ~= nil and C.notDefault('mira position side') ~= nil and C.notDefault('stand back 15') ~= nil and C.notDefault('stack') ~= nil and
+    C.notDefault('mira meleepos ta') == nil and C.notDefault('spacing 5') == nil and C.notDefault('tankpos a') == nil and C.notDefault('hold') == nil, 't3: C.notDefault says which')
 local catRow = {}
 for _, e in ipairs(C.catalogue()) do
     catRow[e.id] = e.row
 end
-check(catRow.position == false and catRow.range == false and catRow.autoattack == false and catRow.side == true and catRow.front == true,
-    't3: the catalogue offers position, range and attack as tactic rows and orders only; side and front also as Defaults rows')
+check(catRow.position == false and catRow.range == false and catRow.autoattack == false and catRow.standback == false and catRow.stack == false and catRow.side == nil and
+    catRow.tankpos and catRow.meleepos and catRow.rangedpos and catRow.spacing, 't3: the catalogue offers position, range, attack, stand back and gather as tactic rows and orders only; where they stand by the four rows')
 
 -- the plans store in memory (squad_rulesets_store.lua's file functions): nothing is written to disk
 local disk = {}
@@ -591,26 +637,26 @@ local function own(list) return table.concat(list, ';', #BASE + 1) end
 -- rule before (no rowOrder) is put in order, once
 local newOrder = plans.clean({ rowOrder = 1, defaultCalls = { 'follow', 'mira join first', 'koten mira join order' },
     tactics = { x = { on = { 'mira hold melee', 'koten mira hold off' } } } }, true)
-check(own(newOrder.defaultCalls) == 'mira join first;koten mira join order' and newOrder.rowOrder == 1, 'R1: a marked plan is read as it is')
+check(own(newOrder.defaultCalls) == 'mira join defend;koten mira join order' and newOrder.rowOrder == 1, 'R1: a marked plan is read as it is')
 check(plans.keep(9, 'neworder', newOrder) == true, 'R1: kept in the store')
 local stored1 = plans.saved(plans.readStore(), 9, 'neworder').plan
 local stored2 = plans.clean(plans.saved(plans.readStore(), 9, 'neworder').plan, true)
-check(own(stored1.defaultCalls) == 'mira join first;koten mira join order' and J(stored1.tactics.x.on) == 'mira hold melee;koten mira hold off' and
+check(own(stored1.defaultCalls) == 'mira join defend;koten mira join order' and J(stored1.tactics.x.on) == 'mira hold melee;koten mira hold off' and
     own(stored2.defaultCalls) == own(stored1.defaultCalls) and stored1.rowOrder == 1, 'R1b: read from the store twice, the order stays: ' .. own(stored2.defaultCalls))
 local code = assert(plans.encode(newOrder))
 local imported = plans.clean(plans.parse(code), false)
-check(own(imported.defaultCalls) == 'mira join first;koten mira join order' and J(imported.tactics.x.on) == 'mira hold melee;koten mira hold off' and
+check(own(imported.defaultCalls) == 'mira join defend;koten mira join order' and J(imported.tactics.x.on) == 'mira hold melee;koten mira hold off' and
     imported.rowOrder == 1, 'R1: a share code of this build carries the mark: the import keeps the order (the code format is unchanged)')
 local oldCode = assert(plans.encode({ defaultCalls = { 'follow', 'mira join first', 'koten mira join order' } }))
 local oldImport = plans.clean(plans.parse(oldCode), false)
 local again2 = plans.clean(oldImport, false)
-check(own(oldImport.defaultCalls) == 'koten mira join order;mira join first' and oldImport.rowOrder == 1 and own(again2.defaultCalls) == own(oldImport.defaultCalls),
+check(own(oldImport.defaultCalls) == 'koten mira join order;mira join defend' and oldImport.rowOrder == 1 and own(again2.defaultCalls) == own(oldImport.defaultCalls),
     'R1: a code of a build before: put in order once at the import (the later of equal rows won), then marked: ' .. own(oldImport.defaultCalls))
 check(plans.keep(9, 'unmarked', { defaultCalls = { 'follow', 'mira join first', 'koten mira join order' } }) == true and
-    own(plans.saved(plans.readStore(), 9, 'unmarked').plan.defaultCalls) == 'koten mira join order;mira join first' and
+    own(plans.saved(plans.readStore(), 9, 'unmarked').plan.defaultCalls) == 'koten mira join order;mira join defend' and
     plans.saved(plans.readStore(), 9, 'unmarked').plan.rowOrder == 1, 'R1: plans.keep marks a plan it is given without the mark (read first, as plans.clean reads it)')
 local dropped = plans.clean({ defaultCalls = newOrder.defaultCalls }, true)
-check(own(dropped.defaultCalls) == 'koten mira join order;mira join first', 'R1: a plan that LOST its mark (the launcher before its fix) is taken for old: the kit must keep rowOrder')
+check(own(dropped.defaultCalls) == 'koten mira join order;mira join defend', 'R1: a plan that LOST its mark (the launcher before its fix) is taken for old: the kit must keep rowOrder')
 
 -- finding 2 (reviewer R4): a row may name a squadmate of the roster that is at home and not lined up; a name that is nobody's not
 start(false)
@@ -688,24 +734,24 @@ local filled = plans.working(you).defaultCalls
 for i = #filled + 1, plans.DEFAULT_CALLS do
     filled[i] = string.format('m%s hold', string.rep('y', i))
 end
-check(tostring(plans.memberRow(you, 'mira', 'restfight', 'restfight 40')):find('16 rows at most: remove a row first', 1, true) ~= nil,
+check(tostring(plans.memberRow(you, 'mira', 'restfight', 'restfight 40')):find('30 rows at most: remove a row first', 1, true) ~= nil,
     'finding 8d: the refusal at the limit says what to do')
 start(false)
 plans.working(you).defaultCalls = stored({}, { 'benched restfight 50', 'mira and benched hold' })
 plans.working(you).tactics.t = { about = '', on = { 'benched position ta', 'koten and benched hold magic' } }
 plans.keep(you.id, 'other', plans.clean({ rowOrder = 1, defaultCalls = stored({}, { 'benched restfight 30' }) }, true))
-plans.memberRenamed(you, { 'benched' }, 'bench')
+plans.characterRenamed(nil, 'Benched', 'Bench', you.id, true)
 check(own(plans.working(you).defaultCalls) == 'bench restfight 50;mira and bench hold' and J(plans.working(you).tactics.t.on) == 'bench position ta;koten and bench hold magic',
     'finding 8c: renamed: its rows follow the new name: ' .. own(plans.working(you).defaultCalls))
 check(own(plans.saved(plans.readStore(), you.id, 'other').plan.defaultCalls) == 'bench restfight 30', 'finding 8c: in the other plans of the store too')
-plans.memberRenamed(you, { 'bench' }, nil)
+plans.memberGone(you, { 'bench' })
 check(own(plans.working(you).defaultCalls) == 'mira hold' and J(plans.working(you).tactics.t.on) == 'koten hold magic' and
     own(plans.saved(plans.readStore(), you.id, 'other').plan.defaultCalls) == '', 'finding 8c: deleted: its rows go, the others name the rest: ' ..
     own(plans.working(you).defaultCalls))
 
 -- finding 6 told once: a plan read with a member's own setting in its Defaults
 local withOwn = plans.clean({ rowOrder = 1, defaultCalls = { 'follow', 'mira range melee', 'mira front' } }, true)
-check(own(withOwn.defaultCalls) == 'mira front' and plans.notesOf[withOwn] ~= nil and plans.notesOf[withOwn][1]:find('mira range melee', 1, true) ~= nil,
+check(own(withOwn.defaultCalls) == 'mira meleepos front;mira rangedpos front' and plans.notesOf[withOwn] ~= nil and plans.notesOf[withOwn][1]:find('mira range melee', 1, true) ~= nil,
     'finding 6: dropped when the plan is read, and a line for the player when it is put in use')
 
 -- the reviewer's note: how close they follow, in a tactic's list after a row that sends them to a mark
@@ -834,7 +880,7 @@ check(C.whoKey('koten and mira') == 'koten_mira' and C.whoKey('party 2') == 'pt2
     C.whoKey('mages') == 'mages', 'C.whoKey: one spelling for a who')
 
 -- (2026-12-16, the owner with wildthing) "sleep adds" is no switch: a plan read with its rows drops them and says so once
-local withSleep = plans.clean({ rowOrder = 1, defaultCalls = { 'follow', 'join engage', 'defend on', 'sleep adds off', 'getup now', 'pt2 sleep adds', 'mira hold' },
+local withSleep = plans.clean({ rowOrder = 1, defaultCalls = { 'follow', 'join defend', 'engagedist 20', 'sleep adds off', 'getup now', 'pt2 sleep adds', 'mira hold' },
     tactics = { quiet = { on = { 'hold magic', 'sleep adds off', 'keep asleep it' } } } }, true)
 check(own(withSleep.defaultCalls) == 'mira hold' and J(withSleep.tactics.quiet.on) == 'hold magic;keep asleep it',
     'sleep adds: its rows go from the Defaults and a tactic\'s list; "keep asleep <t>" stays: ' .. J(withSleep.defaultCalls) .. ' / ' .. J(withSleep.tactics.quiet.on))
@@ -963,6 +1009,253 @@ end
 
 A.tick(1000, { you })
 check(A.records[you:getID()] == nil and next(A.records) == nil, 'rule builds and sweeps: no alliance record, so no plan and no example tactic added')
+
+-- (2026-12-17, the owner) Rest between fights and Rest in fights read alike: off, or below 10 to 100 %; "on" is 100
+start(false)
+rows({}, {})
+A.plan(you).name = 'general'
+check(C.restValue('off') == 0 and C.restValue('on') == 100 and C.restValue('10') == 10 and C.restValue('100') == 100 and C.restValue('9') == nil and C.restValue('101') == nil and
+    C.restValue('50.5') == nil and C.restValue(nil) == nil, 'one reader for both: off, on, 10 to 100')
+check(say('mira rest 80') and A.call(m.Mira, 'rest') == 80 and C.planValue(m.Mira, you, 'rest') == 80 and answered('rest between fights below 80% HP or MP'), 'rest 80: a command, and its answer')
+check(say('mira rest off') and A.call(m.Mira, 'rest') == 0 and answered('no rest between fights (only when you rest)'), 'rest off')
+check(say('mira restfight 100') and A.call(m.Mira, 'restfight') == 100 and answered('rest in fights below 100% MP'), 'restfight 100')
+check(not say('mira rest 5') or A.call(m.Mira, 'rest') == 0, 'rest 5: no call')
+check(select(5, C.rowKey('mira rest on')) == 'rest 100' and C.rowKey('rest on') == C.rowKey('rest 100') and C.rowKey('rest 80') == C.rowKey('rest off'), 'rest on and rest 100 are one row')
+check(C.orderOf('rest 85') == 'rest' and select(2, C.orderOf('rest 85')) == '85' and select(2, C.orderOf('rest on')) == '100' and select(2, C.orderOf('rest off')) == 'off', 'read back as the catalogue entry')
+for _, e in ipairs(C.catalogue()) do
+    if e.id == 'rest' or e.id == 'restfight' then
+        check(e.values == 'off,10,20,30,40,50,60,70,80,90,100' and e.base and e.row, string.format('the catalogue: %s, the same values', e.id))
+    end
+end
+check(A.describe.rest(80) == 'rest between fights below 80% HP or MP' and A.describe.restfight(40) == 'rest in fights below 40% MP' and A.describe.restfight(0) == 'no rest in fights', 'the status says it in the same words')
+check(table.concat(plans.cleanDefaults({ 'follow', 'rest on', 'mages rest on', 'pt2 rest off' }), ';') == 'follow;join defend;engagedist 20;tankpos front;meleepos behind;rangedpos any;spacing 3;raisewait 3;getup now;weakness rest;rest 100;restfight off;mages rest 100;pt2 rest off' and
+    plans.cleanTactic({ on = { 'wabu rest on' } }).on[1] == 'wabu rest 100', 'a plan from before: "rest on" is "rest 100", in every row and list')
+-- the file of plans from before is written back once, at the log in
+plans.keep(you.id, 'general', plans.clean({ name = 'general', rowOrder = 1, defaultCalls = { 'rest 100', 'mages rest 100' } }, true))
+plans.keep(you.id, plans.WORKING, { inUse = 'general' })
+disk[plans.PATH] = string.gsub(disk[plans.PATH], 'rest 100', 'rest on')
+local writes, write = 0, plans.writeStore
+plans.writeStore = function(...) writes = writes + 1 return write(...) end
+local function logIn()
+    A.records = {}
+    for _, map in ipairs({ plans.looked, plans.unwritten, plans.written, plans.pointed, plans.unread }) do map[you.id] = nil end
+    writes = 0
+    return plans.restore(you)
+end
+check(disk[plans.PATH]:find('rest on', 1, true) ~= nil and logIn() == true and writes >= 1 and not disk[plans.PATH]:find('rest on', 1, true) and disk[plans.PATH]:find('mages rest 100', 1, true) ~= nil,
+    'written back once at the log in: ' .. writes)
+check(logIn() == true and writes == 0, '... and not again: ' .. writes)
+plans.writeStore = write
+
+-- ================================================================ (2026-12-17, the "plain meaning" audit) holds, attack, follow
+-- bots.lua's part of "attack": the order stands on the members the line reached, and lifts their holds
+local before = xi.bots.partyWords
+xi.bots.partyWords = function(player, line)
+    before(player, line)
+    local word = line:match('attack') or line:match('stop')
+    local reached = {}
+    for _, e in ipairs(word ~= nil and C.party(nil, 'act') or {}) do
+        local st = xi.bots.state(e:getID())
+        st.order, st.lift = word == 'attack' and you.target.id or nil, word == 'attack' and you.target.id or st.lift
+        reached[#reached + 1] = e
+    end
+
+    A.refresh(player, reached)
+end
+
+-- what the engine reads: the hold that counts against the monster the order names
+local function holds(e) return e.vars.ALLY_LIFT == tiamat.id and 'lifted' or held(e) end
+local function liftLine()
+    you.lines = {}
+    plans.chips(you, A.record(you), (plans.members(you)))
+    local found = {}
+    for _, line in ipairs(you.lines) do
+        found[#found + 1] = line:match('^squadpanel:alin|%-|(Holds lifted.*)|lift$')
+    end
+
+    return table.concat(found, ';')
+end
+
+start(true)
+plans.command(you, { 'inforce' }) -- (the first command of a session reads the saved plans)
+rows({}, { 'mages hold magic' })
+check(say('pt1 hold melee') and held(m.Wabu) == 'mg' and held(m.Oriel) == 'm-', 'my order "hold melee" adds to the mages\' row "hold magic"')
+check(say('kill tiamat') and holds(m.Wabu) == 'mg' and holds(m.Oriel) == 'm-', 'a primary target touches no hold, neither mine nor the row\'s')
+check(say('pt1 attack tiamat') and holds(m.Oriel) == 'lifted' and holds(m.Wabu) == 'lifted' and holds(m.Paku) == '-g',
+    'pt1 attack: the holds of pt1 are lifted, whatever made them; pt2 was not reached')
+check(m.Wabu.vars.ALLY_GATES == 3, '... for that monster: the engine still knows the hold (an add)')
+check(orders() == 'pt1|hold' and liftLine() == 'Holds lifted for the attack on Tiamat|pt1', 'In force: my hold, and that it is lifted: ' .. liftLine())
+xi.bots.state(m.Oriel.id).order, xi.bots.state(m.Mira.id).order, xi.bots.state(m.Wabu.id).order = nil, nil, nil -- (dead: bots.lua memberOrder)
+A.tickRecord(you, A.record(you), 1001)
+check(holds(m.Oriel) == 'm-' and holds(m.Wabu) == 'mg' and liftLine() == '', 'it is dead: they hold again by themselves')
+tactic('careful', { 'hold melee' })
+say('reset')
+say('tactic careful')
+say('attack tiamat')
+check(holds(m.Koten) == 'lifted' and held(m.Koten) == 'm-', 'a tactic\'s hold is lifted by an attack as well')
+say('pt2 hold magic')
+check(holds(m.Koten) == 'mg' and holds(m.Oriel) == 'lifted', '"pt2 hold magic" during the attack: pt2 holds, the later order counts')
+plans.command(you, { 'inforce', 'off', 'all', 'lift' })
+check(holds(m.Oriel) == 'm-' and liftLine() == '' and xi.bots.state(m.Oriel.id).order ~= nil, 'the x of that line: they hold again although the attack goes on')
+say('attack tiamat')
+check(holds(m.Oriel) == 'lifted', '(attack again)')
+say('stop')
+A.tickRecord(you, A.record(you), 1002)
+check(holds(m.Oriel) == 'm-', 'stop: they hold again')
+say('hold 2hr')
+say('attack tiamat')
+check(A.call(m.Oriel, 'hold2hr') == true and m.Oriel.vars.ALLY_GATES == 5, '"hold two-hours" is not lifted (the engine: squad_alliance.h LiftedGates)')
+say('stop')
+say('tactic careful off')
+say('reset')
+
+-- two rows
+start(false)
+local two = rows({}, { 'pt1 hold melee', 'mages hold magic' })
+check(held(m.Wabu) == 'mg' and held(m.Oriel) == 'm-', 'Defaults "pt1 hold melee" and "mages hold magic": the Black Mage of pt1 holds both')
+check(C.defaultSaid(you, A.record(you), 'hold', m.Wabu.id) == 'hold' and C.defaultSaid(you, A.record(you), 'hold', m.Oriel.id) == 'hold melee',
+    'and C.defaultSaid says the same')
+local said, row = C.rowFor(you, 'hold', { name = 'wabu', jobId = JOB.BLM, party = 1, id = m.Wabu.id })
+check(said == 'hold' and row == 'pt1 hold melee', 'C.rowFor, for a member at home: the sum, and the first row of it: ' .. tostring(said))
+check(say('wabu hold') and orders() == '', 'an order that says what the rows say together is no order')
+-- (2026-12-17, the owner: one meaning) tanks, healers, melee, mages, ranged: the ticks of Plan > Roles, by job until I tick
+start(false)
+check(say('tanks hold') and held(m.Oriel) == 'mg' and held(m.Mira) == '--', 'nobody ticked: the tanks are the Paladin, by job')
+start(false)
+A.plan(you).roles.tanks = { 'oriel' }
+m.Mira.vars.SQUAD_ROLE = 16 + 1 + 16 -- (Tank and Healer ticked)
+check(say('tanks hold') and held(m.Oriel) == 'mg' and held(m.Mira) == 'mg', 'Mira ticked as a Tank as well: "tanks hold" reaches her, though the list names Oriel alone')
+check(A.role(you, 'tanks')[1] == m.Oriel, '... the list still says who goes first')
+say('reset')
+m.Oriel.vars.SQUAD_ROLE = 2
+check(say('tanks hold') and held(m.Oriel) == '--' and held(m.Mira) == 'mg', 'Oriel ticked Melee only: no tank any more, for an order as for a rule')
+rows({}, { 'mages hold magic' })
+check(held(m.Mira) ~= '-g' and held(m.Wabu) == '-g', 'a row too: Mira has no tick Mage now, Wabu is one by job')
+m.Oriel.vars.SQUAD_ROLE, m.Mira.vars.SQUAD_ROLE = nil, nil
+A.plan(you).roles.tanks = nil
+
+-- "position here" is what the menu says for "stay"
+start(true)
+passedOn = {}
+check(say('pt2 position here') and #passedOn == 1 and passedOn[1].line == 'stay' and orders() == 'pt2|place', 'pt2 position here: as "pt2 stay": ' .. tostring(passedOn[1] and passedOn[1].line))
+check(C.rowKey('position here') == C.rowKey('stay') and C.orderOf('position here') == 'here' and C.check(you, 'position behind') == nil, 'one order with two words; "position behind" is still the other')
+
+-- the plan check says who holds more since hold rows add up
+start(false)
+local function holdLine()
+    for _, line in ipairs((plans.check(you))) do
+        if line:find('rows add up now', 1, true) then
+            return line
+        end
+    end
+
+    return nil
+end
+
+rows({}, { 'mira hold melee', 'hold' })
+check(holdLine() == 'Mira holds magic too: rows add up now', 'Check: a row "mira hold melee" above "hold": ' .. tostring(holdLine()))
+rows({}, { 'hold', 'mira hold melee' })
+check(holdLine() == nil, 'Check: the other way round nothing changed')
+rows({}, { 'mira hold melee' })
+check(holdLine() == nil, 'Check: one row: no line')
+rows({}, {})
+tactic('both', { 'wabu hold magic', 'mira hold magic', 'hold melee' })
+check(holdLine() == 'Mira, Wabu hold melee too: rows add up now' or holdLine() == 'Wabu, Mira hold melee too: rows add up now', 'Check: a tactic\'s rows, one line for both: ' .. tostring(holdLine()))
+A.plan(you).tactics.both = nil
+
+-- (2026-12-17) the rows about a fallen member
+start(true)
+rows({}, { 'mages weakness act', 'weakness rest', 'pt2 raisewait 10' })
+check(A.call(m.Wabu, 'weakness') == 'act' and A.call(m.Oriel, 'weakness') == 'rest', 'Weakness: the mages act, everyone else rests')
+check(A.call(m.Koten, 'raisewait') == 10 and A.call(m.Oriel, 'raisewait') == 3, 'Wait for Raise: 10 minutes for pt2, 3 for the others (the row for everyone)')
+check(say('raisewait 7') and A.call(m.Koten, 'raisewait') == 7 and orders() == 'all|raisewait', 'any whole number, as an order too')
+check(C.check(you, 'raisewait 0') ~= nil and C.check(you, 'raisewait 2000') ~= nil and C.check(you, 'weakness sit') ~= nil, 'not 0 minutes, not a word it does not know')
+check(select(1, C.orderOf('raisewait 7')) == 'raisewait' and select(2, C.orderOf('raisewait 7')) == '7' and select(2, C.orderOf('pt2 weakness rest')) == 'rest',
+    'the menu reads them back')
+
+-- follow
+start(true)
+rows({}, { 'pt2 spacing 5' })
+tactic('wide', { 'mages away 20', 'pt2 stack', 'pt1 spread 8', 'pt3 to camp' })
+say('tactic wide')
+check(say('follow') and A.call(m.Wabu, 'away') == '20' and A.call(m.Oriel, 'spacing') == 8 and A.call(m.Koten, 'spacing') == 5, 'follow: the tactic\'s "stand back 20" and "spread" and the Defaults\' spacing stay')
+check(at(m.Sten) == 'nil' and A.call(m.Koten, 'stack') == nil, 'follow: the mark and the stack end: they come to me')
+check(orders() == 'all|place', 'In force: follow')
+C.pruneOrders(you)
+check(orders() == 'all|place', '... for as long as it holds the stack or the mark off')
+C.cancelOrder(you, 'all', 'place')
+check(at(m.Sten) == 'camp' and A.call(m.Koten, 'stack') == true, 'follow taken out of In force: the tactic\'s mark and its stack are back')
+say('tactic wide off')
+start(true)
+check(say('stack') and orders() == 'all|spread' and say('follow') and A.call(m.Koten, 'stack') == nil and orders() == '',
+    'my own "stack up", then "follow": the stack is over and not in force any more: ' .. orders())
+-- (2026-12-17, soak: the line left the list and everybody stayed stacked)
+check(say('stack') and A.call(m.Koten, 'stack') == true and C.cancelOrder(you, 'all', 'spread') ~= nil and
+    A.call(m.Koten, 'stack') == nil and A.call(m.Wabu, 'stack') == nil and orders() == '', 'a stack taken out of In force ends for everyone')
+check(say('pt2 stack') and orders() == 'pt2|spread' and C.cancelOrder(you, 'pt2', 'spread') ~= nil and A.call(m.Koten, 'stack') == nil and
+    orders() == '', '... and one for a party')
+tactic('near', { 'pt2 stack' })
+say('tactic near')
+check(say('stack') and A.call(m.Wabu, 'stack') == true and C.cancelOrder(you, 'all', 'spread') ~= nil and A.call(m.Wabu, 'stack') == nil and
+    A.call(m.Koten, 'stack') == true, '... and the stack of a tactic is back for those it names')
+say('tactic near off')
+
+-- (review of round 4) a shared plan names places, never members; a row of a place nobody has, or of somebody who is not here, reaches nobody
+start(true)
+defaults({ 'gone spacing 9', 'slot12 spacing 8' })
+check(A.call(m.Oriel, 'spacing') == 3 and A.call(m.Mira, 'spacing') == 3, 'a row for a place nobody has, or for a name that is not here, reaches nobody')
+check(C.check(you, 'slot12 spacing 8') == nil, 'and such a row of a place is no mistake')
+local mine = plans.clean({ rowOrder = 1, attackWords = 1, lineup = { { 'oriel', 'mira' }, { 'koten' }, {} },
+    slots = { { { name = 'oriel', job = 'PLD' }, { name = 'mira', job = 'WHM' } }, { { name = 'koten', job = 'NIN' } }, {} },
+    partyNames = { 'alpha' },
+    defaultCalls = { 'follow', 'join defend', 'mira rangedpos behind', 'oriel and koten spacing 6', 'alpha hold 2hr', 'stranger mb fire', 'pt2 healers rest 50' },
+    tactics = { burn = { on = { 'koten autoattack off', 'support oriel', 'tank swap koten', 'mages spacing 6' } } },
+    macros = { '/p koten provoke', '/p hold' } }, true)
+local shared = plans.toShare(mine, function(name) return ({ oriel = { name = 'oriel', job = 'PLD', party = 1 }, mira = { name = 'mira', job = 'WHM', party = 1 },
+    koten = { name = 'koten', job = 'NIN', party = 2 } })[name] end)
+local sharedText = assert(plans.fileText(shared))
+for _, name in ipairs({ 'oriel', 'mira', 'koten', 'stranger' }) do
+    check(string.find(sharedText, name, 1, true) == nil, 'a shared plan does not say ' .. name)
+end
+
+check(string.find(own(shared.defaultCalls), 'slot12 rangedpos behind', 1, true) ~= nil and string.find(own(shared.defaultCalls), 'alpha hold 2hr', 1, true) ~= nil and
+    string.find(own(shared.defaultCalls), 'pt2 healers rest 50', 1, true) ~= nil, 'its rows name places; parties, jobs and roles stay: ' .. own(shared.defaultCalls))
+local theirs = assert(plans.parse(assert(plans.encode(shared))))
+plans.fill(theirs, { { name = 'zora', job = 'WHM', party = 1 }, { name = 'ysolde', job = 'PLD', party = 1 }, { name = 'xeno', job = 'NIN', party = 2 } })
+check(string.find(own(theirs.defaultCalls), 'zora rangedpos behind', 1, true) ~= nil and string.find(own(theirs.defaultCalls), 'ysolde and xeno spacing 6', 1, true) ~= nil and
+    J(theirs.tactics.burn.on) == 'xeno autoattack off;support ysolde;tank swap xeno;mages spacing 6', 'and they are for who sits there: ' .. own(theirs.defaultCalls) .. ' | ' .. J(theirs.tactics.burn.on))
+check(string.find(own(mine.defaultCalls), 'mira rangedpos behind', 1, true) ~= nil, 'the plan itself keeps its names')
+local nine = {}
+for n = 1, 9 do
+    nine[n] = string.format('slot%d%d', math.floor((n - 1) / 6) + 1, (n - 1) % 6 + 1)
+end
+
+local long = plans.rowWords(table.concat(nine, ' ') .. ' meleepos side', 9, function(word)
+    return string.match(word, '^slot') and 'abcdefghijklmno' or word
+end)
+check(#long == 2 and string.match(long[1], ' meleepos side$') ~= nil and string.match(long[2], ' meleepos side$') ~= nil, 'names too long for one row: two rows')
+
+-- and a Position no row could be made of is kept for the check, until the player edits his rows
+local oldPlan = plans.clean({ lineup = { { 'oriel', 'mira' }, {}, {} }, defaultCalls = { 'follow' },
+    slots = { { { name = 'oriel', job = 'PLD', s = { PLD = { pos = 6 }, THF = { pos = 2 } } }, { name = 'mira', s = { WHM = { pos = 1 } } }, { job = 'WAR', s = { WAR = { pos = 1 } } } }, {}, {} } }, true)
+check(oldPlan.joinWas.lost == 'oriel THF,mira WHM,slot13 WAR' and oldPlan.joinWas.attack == true, 'Positions without a row are named: ' .. tostring(oldPlan.joinWas.lost))
+check(plans.clean(oldPlan, true).joinWas.lost == oldPlan.joinWas.lost and plans.clean(oldPlan, true).joinWas.attack == true, 'also when it is read again')
+check(string.find(assert(plans.fileText(plans.toShare(oldPlan))), 'oriel', 1, true) == nil, 'and they do not leave with a share')
+do
+    start(true)
+    local inUse = plans.working(you)
+    local before, attackNow, jobs = inUse.joinWas, A.attackNow, { Mira = 'off', Wabu = 'off', Koten = 'ranged', Oriel = 'melee' }
+    m.Koten.job = 17
+    A.attackNow = function(e) return { mode = jobs[e.name] or 'melee', chosen = e.name == 'Lina', rules = true, value = 0 } end
+    inUse.joinWas = { lost = 'oriel THF,slot13 WAR', attack = true }
+    local said = table.concat(plans.check(you), '\n')
+    check(string.find(said, 'is no row now: Oriel (THF), party 1 place 3 (WAR)', 1, true) ~= nil, 'Check names them: ' .. said)
+    check(string.find(said, '"by job" is new: Mira no longer hits (', 1, true) ~= nil and string.find(said, '"by job" is new: Koten shoots and no longer hits.', 1, true) ~= nil,
+        'Check says who hits or shoots otherwise now; a Black Mage did not hit before')
+    inUse.joinWas, A.attackNow, m.Koten.job = before, attackNow, JOB.NIN
+end
+check(plans.clean(mine, true).joinWas == nil or plans.clean(mine, true).joinWas.attack == nil, 'a plan of now says nothing about Attack')
+xi.bots.partyWords = before
 
 print = realPrint
 print(string.format('test_alliance_row_order: %d passed, %d failed', passed, failed))

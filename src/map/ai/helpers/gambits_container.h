@@ -293,6 +293,10 @@ enum class G_CONDITION : uint16
     // the target MAIN_TANK means (MainTankPlace, IsMainTank), looked for in the whole alliance. squad_alliance.h HateBelowTank
     // has the edge cases: no tank standing = HATE_LT; the member is the tank = true; the tank has no enmity on it = false.
     HATE_LT_TANK = 161,
+    // XI: Forever Offline (2026-12-17, the owner: no hidden block) "the main tank is not on this monster": nobody whom the target
+    // MAIN_TANK means fights this member's enemy (as for ENEMY_FAMILY), or the member is the main tank itself. The Stock
+    // Alliance sets' Provoke, Flash and Shield Bash rows carry it. False with no enemy.
+    MAIN_TANK_NOT_ON = 162,
 };
 
 enum class G_REACTION : uint16
@@ -464,6 +468,7 @@ struct Gambit_t
     uint32                    tactics_not{ 0 };
     bool                      in_turn{ false };
     bool                      free_two_hour{ false };
+    bool                      damage_two_hour{ false }; // (2026-12-17: squad_alliance.h IsDamageTwoHour)
     squad::alliance::Category category{ squad::alliance::Category::Other };
     // XI: Forever Offline (2026-12-14, gear swaps for squads): the number of the gear set a squad mate's body wears for
     // this rule's action (modules/custom/v2/gearswap.lua gives the numbers; CGambitsContainer::SetGearSet). 0 = none.
@@ -574,6 +579,9 @@ public:
     // XI: Forever Offline (2026-12-14, gear swaps): the gear set number of the rule with this identifier (Gambit_t::gear_set)
     auto SetGearSet(const std::string& id, uint16 gearSet) -> bool;
     void RemoveAllGambits();
+
+    // the owner finished casting (CBattleEntity::OnCastFinished; not called for an interrupted cast): a rule's TIMER starts
+    void CastFinished(xi::Spell spell);
     // XI: Forever Offline (2026-12-13): every rule's state now, in their order (the editor asks every few seconds)
     auto RuleReports() -> std::vector<RuleReport_t>;
     // XI: Forever Offline (alliances, 2026-12-13): could this member take a turn of that kind now (an "in turn" rule of the
@@ -646,7 +654,8 @@ private:
     struct AllyState
     {
         uint32 party{ 0 };
-        uint32 gates{ 0 };
+        uint32 gates{ 0 };    // (with what an attack order lifts: squad_alliance.h LiftedGates)
+        uint32 addGates{ 0 }; // ... as they stand, for its rules on an add
         uint32 tank{ 0 };
         uint32 support{ 0 };
         uint32 burst{ 0 };
@@ -656,11 +665,13 @@ private:
     };
 
     auto ReadAlly() const -> AllyState;
+    auto HoldGates() const -> uint32; // (the gates that count against the monster it fights)
     // the party walks: the owner's own party (a trust's: its master's, as before), its whole alliance, the members a rule's
     // scope means now, and the number (1-3) of a party of the alliance
     void ForOwnParty(const std::function<void(CBattleEntity*)>& fn) const;
     void ForOwnAlliance(const std::function<void(CBattleEntity*)>& fn) const;
     auto PartyNumber(const CParty* PParty) const -> uint32;
+    auto ServedFirst(const Gambit_t& gambit, const AllyState& ally, const CBattleEntity* PMember) const -> bool; // ("support ptN")
     auto ScopeMembers(const Gambit_t& gambit, const AllyState& ally) const -> std::vector<CBattleEntity*>;
     auto Foes(const position_t& anchor, float radius) const -> std::vector<CBattleEntity*>; // the monsters fighting the owner's side
     // the built-in gates and safeties
@@ -676,8 +687,9 @@ private:
     auto KeepAsleepAdd(float reach, const AllyState& ally) -> std::vector<CBattleEntity*>;                   // "keep asleep <t>": that add, or none
     auto MainTankPlace() const -> uint32; // the lowest ALLY_TANK alive in the alliance, 0 = none
     // whom the target MAIN_TANK means, and those members in the whole alliance (the condition HATE_LT_TANK)
-    auto IsMainTank(const CBattleEntity* PMember, uint32 mainPlace) const -> bool;
-    auto ActingMainTanks() const -> std::vector<const CBattleEntity*>;
+    auto IsMainTank(const CBattleEntity* PMember, uint32 mainPlace, uint32 activeTank) const -> bool;
+    auto ActingMainTanks(const CBattleEntity* PEnemy) const -> std::vector<const CBattleEntity*>;
+    auto ActiveTank(const CBattleEntity* PEnemy) const -> uint32; // (2026-12-17) told by Lua for this enemy: the player himself, or who took it from him; 0 = the order
     auto HateLeftToTank(const AllyState& ally) const -> bool; // the owner's hate rows wait for a tank that stands
     // taking turns
     auto              TurnOf(const Gambit_t& gambit) const -> squad::alliance::Turn;
@@ -726,7 +738,8 @@ private:
     auto CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto RuleCloses(const std::list<xi::SkillchainType>& resonance, bool windowOpen) -> bool;  // (2026-12-14) by the rules
     auto SataClosePassDue(bool busy) -> bool;                                                  // (2026-12-14)
-    auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
+    auto PotentialCloserReady(const CBattleEntity* target, uint32 opener) const -> bool;       // opener: the weapon skill a rule names, 0 = the opening pick
+    auto ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, uint32 only) const -> bool; // only: 0 = any
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     auto ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool;
     // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by
@@ -802,7 +815,9 @@ private:
     bool              m_sataPausedWas{ true };
     timer::time_point m_sataPauseUntil{};
 
-    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger;
+    void                                    StartTimer(const Gambit_t& gambit, const CBattleEntity* PSubject);
+    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger; // when each rule with a TIMER last acted, by member
+    Maybe<std::pair<xi::Spell, std::string>> m_timerOfCast;               // the spell a rule with a TIMER is casting now, and its key above
 
     // XI: Forever Offline: area rules that keep acting on a member they do not reach rest for a while (gambits_backoff.h)
     backoff::Guard m_AreaGuard;

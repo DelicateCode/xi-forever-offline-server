@@ -1177,6 +1177,7 @@ local SUPPLY_ONE_AT = 60 -- (2026-12-04 review) one bot asks a player about supp
 local supplyAskAt = {} -- [player name] = os.time() a bot last asked it about supplies
 local bagAsked = {} -- ['botId:player'] = os.time() it asked
 local okCraft, CRAFT = pcall(require, 'modules/custom/lua/bots_craft')
+local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 local lastSupplyCheck, supplyWarned = 0, {}
 local supplyGilAt = {} -- ['botId:player'] = its gil when it asked for gil (more gil since: it asks again at once)
 local AMMO_WORD = { [25] = { [0] = 'arrows' }, [26] = { [0] = 'bolts', [1] = 'bullets' } }
@@ -2457,7 +2458,7 @@ local function decide(bot, from, kind, main, sub, clear)
             end
 
             local window = math.floor(os.time() / 1800)
-            local agrees = isLiked or (level >= bot:getMainLvl() * 0.75 and hash(string.format('%s%d%d', bot:getName(), main, window)) % 2 == 0)
+            local agrees = isLiked or (level >= bot:getMainLvl() * 0.75 and hash(string.format('%s%d%d', okBorn and BORN.of(bot) or bot:getName(), main, window)) % 2 == 0)
             if not agrees then
                 local top = liked[1] and string.lower(liked[1].name) or string.lower(api.NAMES[bot:getMainJob()] or '?')
                 -- (2026-12-03, the user) say what would help (how well it knows you: bots_friends.lua's [BotF] points,

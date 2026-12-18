@@ -37,7 +37,12 @@ namespace squad::alliance
 // the member's local vars (0 = unused)
 inline constexpr const char* VarParty   = "ALLY_PARTY";   // 1-3, its party in the game alliance: 1 = the party of the player who formed it, the same numbers for everyone
 inline constexpr const char* VarGates   = "ALLY_GATES";   // Gate bits: the hold calls and kiting
+inline constexpr const char* VarLift    = "ALLY_LIFT";    // the id of the monster an attack order lifts its holds for (LiftedGates)
 inline constexpr const char* VarTank    = "ALLY_TANK";    // 1 = main tank, 2 and up = off tanks in turn order
+// (2026-12-17) on the player: who is the active tank of the monster he fights, when that is not told by the order above: himself with
+// the role Tank, or the member that took it from him. Written by modules/custom/lua/alliance_stand.lua alone (ActiveTankOf)
+inline constexpr const char* VarActiveMob  = "ALLY_TANK_MOB"; // the id of that monster, 0 = the order tells it
+inline constexpr const char* VarActiveTank = "ALLY_TANK_ID";  // the id of that tank
 inline constexpr const char* VarSupport = "ALLY_SUPPORT"; // the party its default-scope rules serve first
 inline constexpr const char* VarBurst   = "ALLY_MB";      // the only element it may magic burst with
 inline constexpr const char* VarKill    = "ALLY_KILL";    // the id of the kill target
@@ -91,7 +96,9 @@ constexpr auto IsDamage(const Category category) -> bool
 }
 
 // a hold call stops this row. A kiting member keeps its hate rows and its support, and nothing that deals damage.
-constexpr auto Held(const Category category, const uint32_t gates, const bool freeTwoHour) -> bool
+// (2026-12-17, the owner: "hold all" is all damage) damagingTwoHour: a two-hour that deals damage or makes the member deal more (Hundred
+// Fists, Manafont ...) also waits while melee and magic are both held, or while it kites, whatever its tick "fires on its own" says
+constexpr auto Held(const Category category, const uint32_t gates, const bool freeTwoHour, const bool damagingTwoHour = false) -> bool
 {
     switch (category)
     {
@@ -100,10 +107,35 @@ constexpr auto Held(const Category category, const uint32_t gates, const bool fr
         case Category::Magic:
             return (gates & (Gate::HoldMagic | Gate::Kiting)) != 0;
         case Category::TwoHour:
-            return (gates & Gate::HoldTwoHour) != 0 && !freeTwoHour;
+            return ((gates & Gate::HoldTwoHour) != 0 && !freeTwoHour) ||
+                   (damagingTwoHour && ((gates & (Gate::HoldMelee | Gate::HoldMagic)) == (Gate::HoldMelee | Gate::HoldMagic) || (gates & Gate::Kiting) != 0));
         default:
             return false;
     }
+}
+
+// (2026-12-17, the owner) an attack order lifts "hold melee" and "hold magic" for the monster it names, while the member fights
+// that one: the gates that count. Not for its rules on an add, not the two-hours, not kiting
+constexpr auto LiftedGates(const uint32_t gates, const uint32_t lift, const uint32_t fights) -> uint32_t
+{
+    return lift != 0 && lift == fights ? gates & ~static_cast<uint32_t>(Gate::HoldMelee | Gate::HoldMagic) : gates;
+}
+
+// the two-hours that are damage (job ability ids): Mighty Strikes, Hundred Fists, Manafont, Chainspell, Blood Weapon, Eagle Eye Shot,
+// Meikyo Shisui, Mijin Gakure, Spirit Surge, Astral Flow, Azure Lore, Overdrive. Not the ones that protect or help
+inline constexpr std::array<uint16_t, 12> DamageTwoHours = { 16, 17, 19, 20, 23, 26, 27, 28, 29, 30, 93, 135 };
+
+constexpr auto IsDamageTwoHour(const uint32_t ability) -> bool
+{
+    for (const auto id : DamageTwoHours)
+    {
+        if (id == ability)
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // the tactics gate of a rule: in play while any of its "in" tactics is on (none listed: always) and none of its "not" ones
@@ -250,6 +282,45 @@ constexpr auto MeansMainTank(const uint32_t mainPlace, const uint32_t place, con
     return place == mainPlace;
 }
 
+// (2026-12-17, the owner: the player may tank himself) the active tank of this enemy as a player's two vars say it, 0 = they say nothing
+// about it and the order counts. enemy 0: the member fights nothing now, so the player's monster is meant
+constexpr auto ActiveTankOf(const uint32_t enemy, const uint32_t activeMob, const uint32_t activeTank) -> uint32_t
+{
+    if (activeMob == 0 || (enemy != 0 && enemy != activeMob))
+    {
+        return 0;
+    }
+
+    return activeTank;
+}
+
+// is this character the main tank, with an active tank told (ActiveTankOf) or by the order?
+constexpr auto IsTheMainTank(const uint32_t activeTank, const uint32_t id, const uint32_t mainPlace, const uint32_t place, const bool roleTank) -> bool
+{
+    if (activeTank != 0)
+    {
+        return id == activeTank;
+    }
+
+    return MeansMainTank(mainPlace, place, roleTank);
+}
+
+// ... or one of the other tanks: every member of the tanks order but the main tank, also one before it that is weakened after a Raise
+constexpr auto IsOffTank(const uint32_t activeTank, const uint32_t id, const uint32_t mainPlace, const uint32_t place) -> bool
+{
+    if (place == 0)
+    {
+        return false;
+    }
+
+    if (activeTank != 0)
+    {
+        return id != activeTank;
+    }
+
+    return mainPlace != 0 && place != mainPlace;
+}
+
 // (2026-12-14, the owner: "only nuke when under 80% of the tank's enmity", the player decides) the condition HATE_LT_TANK, "my
 // hate below N% of the tank's". Enmity as HATE_LT reads it: cumulative + volatile of active entries, in whole percent
 // (enemyname::HatePercent, at most 100). The engine does not think for the player:
@@ -303,35 +374,14 @@ constexpr auto IsAreaMove(const uint8_t aoe) -> bool
     return (aoe > 0 && aoe < 4) || aoe == 4 || aoe == 8;
 }
 
-// (2026-12-14, soak S follow-up) "cannot sleep it" is the monster's, for the whole alliance: once sleeps of a kind (dark: Sleep,
-// Sleepga; light: Repose, the Lullabies) have failed on it (fix 5: two finished casts of that kind from anyone within 90 s
-// that left it awake, gambits_member.lua M.sleepResult writes the mark), every sleep row of that kind leaves the monster
-// alone for NoSleepSeconds (the time is kept on the monster). The other kind still tries; after both, nobody does. A "keep
-// asleep <t>" target is exempt.
+// the kind of a sleep: dark (Sleep, Sleepga) or light (Repose, the Lullabies). (2026-12-17, the owner) Sleep rows keep trying, also
+// after resists: they leave a monster alone only when the game says it is immune to that kind (its immunity flag, what makes a
+// cast answer "completely resists"). No count of failed casts, no pause of three minutes any more
 enum class SleepKind : uint8_t
 {
     Dark,
     Light,
 };
-
-inline constexpr const char* VarNoSleepDark  = "ALLY_NOSLEEP_DARK";  // on the monster: until when (seconds) dark sleeps leave it
-inline constexpr const char* VarNoSleepLight = "ALLY_NOSLEEP_LIGHT"; // ... light sleeps
-inline constexpr uint32_t    NoSleepSeconds  = 180;
-
-constexpr auto NoSleepVar(const SleepKind kind) -> const char*
-{
-    if (kind == SleepKind::Dark)
-    {
-        return VarNoSleepDark;
-    }
-
-    return VarNoSleepLight;
-}
-
-constexpr auto NoSleepNow(const uint32_t until, const uint32_t now) -> bool
-{
-    return now < until;
-}
 
 // (review E1) the TIMER condition's window, kept per rule in `seen` (its key -> when it last opened). A real evaluation opens it
 // (the first time, or once the interval has passed) and starts it anew. A dry run (another member asks whether this one would

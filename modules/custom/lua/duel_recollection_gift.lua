@@ -2,8 +2,14 @@
 -- Crystal Boy thank-you tablets (XI: Forever Offline)
 -- (2026-12-12) The user: "we will also send this one out to every player in their delivery box, a one time thank you."
 -- (2026-12-14, Hurami: "we'll also send a copy to everyone in game too, for the beta testers") the same for the new
--- games: Flappy Moogle (8111) and Forever Folk (8112, only while FOLK_OPEN: its ROM does not ship, see
--- crystalboy_quests.lua). Each tablet is also a Gobbiebag part Bluffnix mends (Parts II-IV).
+-- games: Flappy Moogle (8111) and Part IV's tablet (8112). Each tablet is also a Gobbiebag part Bluffnix mends
+-- (Parts II-IV).
+-- (2026-12-17, Hurami: "replace foreverfolk with this one, remove foreverfolk ... and make sure everyone gets it")
+-- 8112 plays Seasons of Vana'diel: Echoes of the Crystal now and is called the Seasons Recollection; Forever Folk no
+-- longer ships. Its gift has a marker of its own ([CB]SeasonsGift), so every character that exists is looked at
+-- again: one that has the tablet (or was sent it as the Folk Recollection, [CB]FolkGift == 1: it may still be
+-- waiting in the delivery box, where the game's own check can't see it) has the new game already and is told so
+-- once; every other one gets the tablet by delivery box.
 --
 -- For each tablet:
 --   * a character that exists when it arrives: one in the delivery box at the next log in, once
@@ -25,13 +31,14 @@ require('modules/module_utils')
 -----------------------------------
 local m = Module:new('duel_recollection_gift')
 
-local FOLK_OPEN = true -- (keep in step with crystalboy_quests.lua)
-
 local GIFTS =
 {
     { item = 8110, marker = '[CB]DuelGift',   text = 'the Duel Recollection, a fighting game for your Crystal Boy!' },
     { item = 8111, marker = '[CB]FlappyGift', text = 'the Moogle Recollection: Flappy Moogle for your Crystal Boy!' },
-    { item = 8112, marker = '[CB]FolkGift',   text = 'the Folk Recollection: Forever Folk for your Crystal Boy!', open = FOLK_OPEN },
+    { item = 8112, marker = '[CB]SeasonsGift', text = 'the Seasons Recollection: Seasons of Vana\'diel for your Crystal Boy!',
+      sentAs = '[CB]FolkGift',
+      had = 'Your Folk Recollection is now the Seasons Recollection: a new game, Seasons of Vana\'diel, for your Crystal Boy.',
+      boxed = 'The Folk Recollection sent to your delivery box is now the Seasons Recollection: a new game, Seasons of Vana\'diel.' },
     { item = 8113, marker = '[CB]HexPopGift', text = 'the Spire Recollection: Hex Pop! for your Crystal Boy, for the Gobbiebag Part V you finished!',
       only = function(player) -- finished Part V already
           local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_V
@@ -94,8 +101,15 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     for _, g in ipairs(GIFTS) do
         if active(g) and player:getCharVar(g.marker) == 0 then
             -- (a character whose creation this file did not see, e.g. made while the module was off, still counts as new)
-            if firstLogin or has(player, g.item) or (g.only and not g.only(player)) then
+            local hasIt = has(player, g.item)
+            local sentBefore = g.sentAs ~= nil and player:getCharVar(g.sentAs) == 1 -- the same tablet, under its old name
+            if firstLogin or hasIt or sentBefore or (g.only and not g.only(player)) then
                 player:setCharVar(g.marker, 2)
+                if not firstLogin and hasIt and g.had then
+                    player:printToPlayer(g.had, xi.msg.channel.SYSTEM_3)
+                elseif not firstLogin and sentBefore and g.boxed then
+                    player:printToPlayer(g.boxed, xi.msg.channel.SYSTEM_3)
+                end
             elseif SendItemToDeliveryBox ~= nil and onServer(g.item) then
                 -- marked first, so a send never repeats; only a clear failure (2-4) is tried again at the next login
                 player:setCharVar(g.marker, 1)

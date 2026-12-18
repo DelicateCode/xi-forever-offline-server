@@ -58,6 +58,7 @@ function E:getMainJob() return self.job end
 function E:getMainLvl() return self.lvl end
 function E:isAlive() return self.alive end
 function E:getParty() return self.party end
+function E:getAlliance() return self.alliance or self.party end
 function E:getLocalVar(k) return self.vars[k] or 0 end
 function E:setLocalVar(k, v) self.vars[k] = v end
 
@@ -175,6 +176,22 @@ check(w16.vars.SQUAD_ROLE == 19, '7. the Paladin left: the Warrior becomes the t
 w16.party = { w16, pld, r15 }
 P.engineDrives(w16, w16)
 check(w16.vars.SQUAD_ROLE == 19, '7. within 10 s: not looked at again')
+
+-- (2026-12-18, the owner's alliance test) parties 2 and 3 of a player's alliance hold only bots and squadmate bodies, but are
+-- not bot parties: no Gambit Library, no new roles; a party of bots in an alliance of bots still is one
+do
+    local you = char(9001, 'You', 'WAR', 75, false)
+    local a2 = char(9002, 'Allyninja', 'NIN', 75)
+    local b2 = char(9003, 'Allywhite', 'WHM', 75)
+    local p2 = { a2, b2 }
+    a2.party, b2.party = p2, p2
+    local all = { you, a2, b2 }
+    a2.alliance, b2.alliance = all, all
+    check(B.botOnlyParty(a2) == nil, 'alliance: party 2 of a player\'s alliance is not a bot party')
+    a2.alliance, b2.alliance = p2, p2
+    check(B.botOnlyParty(a2) ~= nil, 'alliance: the same bots with no player in their alliance are a bot party')
+    a2.alliance, b2.alliance = nil, nil
+end
 
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 if failed > 0 then os.exit(1) end

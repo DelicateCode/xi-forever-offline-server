@@ -1514,8 +1514,9 @@ end
 -- A Blue Mage bot sets its blue magic the way a player does in the Set Spells menu (BotSetBlueSpells, bots.cpp):
 -- the spells its job rules use first (heals, Cocoon, the physical damage spells), then the rest of what it knows,
 -- strongest first, while it has the slots and points. Done again when its level, job or known spells change.
-local BLUE_PREFER = { 'MAGIC_FRUIT', 'WILD_CARROT', 'HEALING_BREEZE', 'POLLEN', 'COCOON', 'METALLIC_BODY', 'JET_STREAM',
-    'UPPERCUT', 'SCREWDRIVER', 'BLUDGEON', 'HEAD_BUTT', 'BATTLE_DANCE', 'POWER_ATTACK', 'SPROUT_SMACK', 'WILD_OATS' }
+local BLUE_PREFER = { 'MAGIC_FRUIT', 'WILD_CARROT', 'HEALING_BREEZE', 'POLLEN', 'COCOON', 'METALLIC_BODY', 'DISSEVERMENT',
+    'HYSTERIC_BARRAGE', 'FRENETIC_RIP', 'JET_STREAM', 'UPPERCUT', 'SCREWDRIVER', 'BLUDGEON', 'HEAD_BUTT',
+    'BATTLE_DANCE', 'POWER_ATTACK', 'SPROUT_SMACK', 'WILD_OATS' }
 function P.setBlue(bot, st)
     if not BotSetBlueSpells or (bot:getMainJob() ~= BLU and bot:getSubJob() ~= BLU) then
         return
@@ -1760,6 +1761,12 @@ function P.upkeep(bot, st, leader)
 
     st.upkeepAt = now() + P.UPKEEP_EVERY
 
+    -- (!squad puppet off) the automaton that is out goes away, as a Classic squadmate's does
+    local pets = require('modules/custom/lua/bots_pets')
+    if pets.automatonOff(bot) and bot:getPet() ~= nil then
+        bot:despawnPet()
+    end
+
     if P.juice(bot, st) then
         return
     end
@@ -1798,11 +1805,7 @@ function P.upkeep(bot, st, leader)
         end
     end
 
-    if P.eat(bot) then
-        return
-    end
-
-    pcall(P.maneuvers, bot)
+    P.eat(bot)
 end
 
 -- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
@@ -1849,52 +1852,26 @@ function P.eat(bot)
     return meal ~= nil and useCarried(bot, meal) == true
 end
 
--- (2026-12-06, parity audit: Puppetmaster) a Puppetmaster bot keeps three maneuvers up while its automaton fights, as a squad
--- Puppetmaster does (squad_puppet.lua: its next-maneuver choice, overload cap and shared 10 s recast); the elements by frame
--- (a melee frame Fire / Thunder / Wind, Sharpshot Wind / Thunder / Fire, Stormwaker Light / Light / Dark)
-P.MANEUVERS = { [0x20] = { 1, 5, 3 }, [0x21] = { 1, 5, 3 }, [0x22] = { 3, 5, 1 }, [0x23] = { 7, 7, 8 } } -- (PU.ELEMENTS: 1 fire, 3 wind, 5 thunder, 7 light, 8 dark)
-function P.maneuvers(bot)
-    local pet = bot:getPet()
-    local okP, PU = pcall(require, 'modules/custom/lua/squad_puppet')
-    if
-        bot:getMainJob() ~= xi.job.PUP or
-        pet == nil or
-        not pet:isAlive() or
-        not okP or
-        type(PU) ~= 'table' or
-        bot:hasStatusEffect(xi.effect.OVERLOAD) or
-        os.time() < bot:getLocalVar('BOT_PUP_MAN_NEXT')
-    then
-        return
+-- (2026-12-18, Discord Kupo Nut "Drink with (wake)") a squad mate's body eats before it sits down to rest, when it has no food
+-- on (P.mealFor: its food settings decide what, or nothing). Not a bot that is no squad mate, not while an item use is under
+-- way. -> true when it started to eat (it sits once the meal is down)
+function P.eatBeforeRest(bot, st)
+    if st.resting or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5 then
+        return false
     end
 
-    local okF, frame = pcall(function()
-        return pet:getAutomatonFrame()
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and rawget(v2, 'member') or nil
+    local ok, mateId = pcall(function()
+        return type(member) == 'table' and type(member.cardOf) == 'function' and member.cardOf(bot) or nil
     end)
 
-    local wanted = P.MANEUVERS[okF and frame or 0] or P.MANEUVERS[0x20]
-    local have = {}
-    for e = 1, 8 do
-        local effect = xi.effect[string.upper(PU.ELEMENTS[e]) .. '_MANEUVER']
-        have[e] = effect and bot:countEffect(effect) or 0
+    if not (ok and mateId ~= nil) then
+        return false
     end
 
-    local e = PU.nextManeuver(wanted, have)
-    if e == nil then
-        return
-    end
-
-    local okC, chance = pcall(function()
-        return bot:getOverloadChance(e - 1)
-    end)
-
-    if okC and type(chance) == 'number' and chance > PU.OVERLOAD_CAP then
-        bot:setLocalVar('BOT_PUP_MAN_NEXT', os.time() + 3)
-        return
-    end
-
-    bot:setLocalVar('BOT_PUP_MAN_NEXT', os.time() + PU.MANEUVER_SECS)
-    BotAbility(bot:getID(), PU.maneuverAbility(e), bot)
+    local okE, ate = pcall(P.eat, bot)
+    return okE and ate == true
 end
 
 function P.act(bot, st, leader, mob)

@@ -50,7 +50,8 @@ local p2 = party(paku, wabu)
 
 local plansOn = false -- (2026-12-16) squad.lua's answer: plans for this player (the switch on and New squadmates)
 xi.squad.plansOn = function() return plansOn end
-xi.squad.PLANS_CLASSIC = 'Plans need New squadmates.'
+xi.squad.plansClassic = function() return 'Plans need New squadmates.' end
+xi.squad.howNew = function() return 'how' end
 dofile(root .. '/modules/custom/lua/alliance_plans.lua')
 local plans = assert(xi.alliance.plans, 'alliance_plans.lua loads on the real alliance.lua')
 local disk = {}

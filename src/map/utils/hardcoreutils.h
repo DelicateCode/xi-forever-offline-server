@@ -31,8 +31,9 @@ namespace hardcoreutils
     inline const std::string PermaVar = "[HC]Perma"; // (2026-11-25) a Randomized character made with permadeath
 
     // (2026-12-14, Era mode step P1) Era = 6; 5 is the rates row of a Randomized permadeath character (see rate below).
-    // Not hardcore: normal deaths, any party, no shield and no title yet. Its own rules: 1x rates (xi.hardcore.rates[6]),
-    // and noTrading below. Nobody checks them at this step ("Era rules (self-reported)").
+    // Not hardcore: normal deaths. Parties only with Era characters and bot players (canGroup). Its own rules: 1x rates
+    // (xi.hardcore.rates[6]), and noTrading below. (2026-12-17, the team) a mode like Iron, Steel and Silver: its shield
+    // and title are kept on this PC like theirs, and lost the same way (the character editor, mods).
     inline constexpr int32 EraMode = 6;
 
     inline auto isEra(int32 mode) -> bool
@@ -100,14 +101,20 @@ namespace hardcoreutils
     }
 
     // Iron parties with anyone; Steel and Silver only with other hardcore characters (Iron, Steel, Silver) and with
-    // Randomized characters, who may join anyone. Bot players have no mode: they are left out before this is asked
-    // (isBotPlayer above).
+    // Randomized characters, who may join anyone but Era characters. Era characters party only with each other.
+    // Bot players have no mode: they are left out before this is asked (isBotPlayer above), so they join everyone.
     inline auto canGroup(int32 a, int32 b) -> bool
     {
+        // (2026-12-17, the user: an Era character "could only group with other real Era mode users", everywhere) so
+        // no character played at other rates can carry one. Asked first: it also holds against Randomized below.
+        if (isEra(a) || isEra(b))
+        {
+            return a == b;
+        }
+
         // (2026-12-10, Hurami: "a bug, Randomized can party with anyone") 4 = Randomized is not a hardcore mode. The
         // Steel and Silver rule below caught it too (4 >= 2) and kept it away from normal characters.
-        // Era is not a hardcore mode either, and 6 >= 2 would catch it the same way.
-        if (a == 4 || b == 4 || isEra(a) || isEra(b))
+        if (a == 4 || b == 4)
         {
             return true;
         }

@@ -322,7 +322,9 @@ void CTreasurePool::lotItem(CCharEntity* PChar, uint8 SlotID, uint16 Lot)
     }
 
     // XI: Forever Offline (2026-12-15, Discord Syfin): a character that never gets a drop (noshare) passes instead
-    if (noshare::Has(PChar->id))
+    // (2026-12-18, Discord Jaymz "auto loot passes rares you have") unless the item is a Rare every other member already
+    // holds: nobody else can take it then, and it was thrown away (a key, a spell scroll)
+    if (noshare::Has(PChar->id) && !noshareMayTake(SlotID))
     {
         passItem(PChar, SlotID);
         return;
@@ -446,9 +448,11 @@ auto CTreasurePool::allDecided(const uint8 SlotID) const -> bool
 {
     const auto& lotters = m_PoolItems[SlotID].Lotters;
     size_t      decided = lotters.size();
+    // (2026-12-18, Discord Jaymz) a Rare only a noshare member can take waits for its lot (noshareMayTake)
+    const bool mayTake = noshareMayTake(SlotID);
     for (const auto* member : m_Members)
     {
-        if (noshare::Has(member->id) &&
+        if (noshare::Has(member->id) && !mayTake &&
             std::ranges::none_of(lotters,
                                  [member](const LotInfo& info)
                                  {
@@ -460,6 +464,34 @@ auto CTreasurePool::allDecided(const uint8 SlotID) const -> bool
     }
 
     return decided == memberCount();
+}
+
+// XI: Forever Offline (2026-12-18, Discord Jaymz "auto loot passes rares you have"): true when the item is Rare, the pool has
+// a noshare member (a squad mate's body with "Gil and drops"), and every member that is not noshare already holds one. As on
+// retail, where the others could still lot a Rare you hold: the body may lot and win it, instead of the item being lost.
+auto CTreasurePool::noshareMayTake(const uint8 SlotID) const -> bool
+{
+    const uint16 itemId = m_PoolItems[SlotID].ID;
+    const auto*  PItem  = itemId != 0 ? xi::items::lookup(itemId) : nullptr;
+    if (PItem == nullptr || !PItem->hasFlag(xi::ItemFlag::Rare))
+    {
+        return false;
+    }
+
+    bool anyNoshare = false;
+    for (auto* member : m_Members)
+    {
+        if (noshare::Has(member->id))
+        {
+            anyNoshare = true;
+        }
+        else if (!charutils::HasItem(member, itemId))
+        {
+            return false;
+        }
+    }
+
+    return anyNoshare;
 }
 
 auto CTreasurePool::hasLottedItem(CCharEntity* PChar, uint8 SlotID) -> bool
@@ -522,12 +554,13 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
         allDecided(SlotID)) // XI: Forever Offline (2026-12-15, Discord Syfin): was Lotters.size() == memberCount()
     {
         // Find item's highest lotter
-        LotInfo highestInfo;
+        LotInfo    highestInfo;
+        const bool mayTake = noshareMayTake(SlotID); // (2026-12-18, Discord Jaymz) a Rare nobody else can hold
 
         for (auto curInfo : m_PoolItems[SlotID].Lotters)
         {
             // XI: Forever Offline (2026-12-15, Discord Syfin): a noshare member never wins (a lot from before it was set)
-            if (noshare::Has(curInfo.member->id))
+            if (noshare::Has(curInfo.member->id) && !mayTake)
             {
                 continue;
             }
@@ -572,7 +605,7 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
                 }
 
                 // XI: Forever Offline (2026-12-15, Discord Syfin): a noshare member (a squad mate's body) is never drawn
-                if (noshare::Has(member->id))
+                if (noshare::Has(member->id) && !mayTake)
                 {
                     continue;
                 }

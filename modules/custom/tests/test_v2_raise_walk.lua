@@ -75,6 +75,6 @@ check(walks, 'a fallen Trust body: no menu to look for')
 walks, did = turn(function() st.mode = 'stay' end)
 check(not walks and did == '' and healer.vars.GAMBIT_RAISE_SKIP == 1 and healer.vars.GAMBIT_RAISE_SKIP_UNTIL == now + 30, 'told to stay: it stays, and the rule leaves that member alone')
 
-check(src:find('xi.bots.raiseWalk(bot, st) then\n        schedule(bot, token)\n        return', 1, true) ~= nil, 'the brain asks for it and ends the turn there')
+check(src:find('(xi.bots.raiseWalk(bot, st) or xi.bots.castWalk(bot, st, leader))\n    then\n        schedule(bot, token)\n        return', 1, true) ~= nil, 'the brain asks for it and ends the turn there')
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

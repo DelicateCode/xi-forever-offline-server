@@ -9,8 +9,9 @@
 //     * no trades with other characters (0x032 request, 0x033 accepting), either way round
 //     * no delivery box sending (0x04D), neither from a hardcore character nor to one. Items the server sends (the
 //       milestone rewards) still arrive: they do not come through this packet.
-//   And the party rule, with a message: Iron parties with anyone; Steel and Silver only with hardcore characters
-//   (0x06E invite, 0x074 accepting). The core refuses any other way in (party.cpp AddMember).
+//   And the party rule, with a message: Iron parties with anyone; Steel and Silver only with hardcore characters; Era
+//   only with Era characters (0x06E invite, 0x074 accepting). The core refuses any other way in (party.cpp AddMember).
+//   Bot players join every party.
 //
 //   Lua:
 //     HardcoreResetJob(charId) -> bool   Steel: the main job back to level 1 with 0 exp (an online character)
@@ -23,8 +24,9 @@
 //
 //   Randomized characters (mode 4) are not hardcore: none of the blocks below apply to them, and they party with anyone.
 //
-//   Era characters (mode 6, 2026-12-14, "Era rules (self-reported)") are not hardcore either and party with anyone,
-//   but the auction house, bazaar, trade and delivery box blocks apply to them (hardcoreutils::noTrading).
+//   Era characters (mode 6, 2026-12-14, "Era rules") are not hardcore either, but the auction house,
+//   bazaar, trade and delivery box blocks apply to them (hardcoreutils::noTrading), and (2026-12-17) they party only
+//   with other Era characters and bot players (hardcoreutils::canGroup).
 //   NOT TESTED IN THE GAME YET.
 //
 //   GMs are held to the same rules (step the character down to test without them).
@@ -156,8 +158,36 @@ namespace
         return PChar == nullptr;
     }
 
+    // a mode whose characters party only with some others (Steel, Silver, Era)
+    auto picky(int32 mode) -> bool
+    {
+        return hardcoreutils::isEra(mode) || mode == 2 || mode == 3;
+    }
+
+    // who a mode's characters party with, as a sentence
+    auto partyRule(int32 mode) -> std::string
+    {
+        if (hardcoreutils::isEra(mode))
+        {
+            return "Era characters only party with other Era characters and bot players.";
+        }
+
+        return fmt::format("{} characters only party with Iron, Steel, Silver and Randomized characters and bot players.", modeName(mode));
+    }
+
+    // why mine and theirs can't share a party: the rule of whichever of the two is picky (mine first)
+    auto whyNot(int32 mine, int32 theirs) -> std::string
+    {
+        if (picky(mine))
+        {
+            return partyRule(mine);
+        }
+
+        return partyRule(theirs);
+    }
+
     // true when PChar may join the party PLeader is in (or start one with PLeader); else names who is in the way
-    auto partyAllows(const CCharEntity* PChar, CCharEntity* PLeader, std::string& blocker) -> bool
+    auto partyAllows(const CCharEntity* PChar, CCharEntity* PLeader, std::string& blocker, int32& blockerMode) -> bool
     {
         const int32 mine = hardcoreutils::mode(PChar);
         // (2026-12-10) a bot player parties with anyone, and anyone with it (hardcoreutils::isBotPlayer)
@@ -170,7 +200,8 @@ namespace
         {
             if (!hardcoreutils::isBotPlayer(PLeader) && !hardcoreutils::canGroup(mine, hardcoreutils::mode(PLeader)))
             {
-                blocker = PLeader->getName();
+                blocker     = PLeader->getName();
+                blockerMode = hardcoreutils::mode(PLeader);
                 return false;
             }
 
@@ -182,7 +213,8 @@ namespace
             if (const auto* POther = dynamic_cast<const CCharEntity*>(PMember); POther != nullptr && POther != PChar &&
                                                                                !hardcoreutils::isBotPlayer(POther) && !hardcoreutils::canGroup(mine, hardcoreutils::mode(POther)))
             {
-                blocker = POther->getName();
+                blocker     = POther->getName();
+                blockerMode = hardcoreutils::mode(POther);
                 return false;
             }
         }
@@ -506,7 +538,7 @@ class HardcoreModule : public CPPModule
                                return result;
                            });
 
-        ShowInfo("[hardcore] hardcore modes loaded (Iron / Steel / Silver / Randomized)");
+        ShowInfo("[hardcore] hardcore modes loaded (Iron / Steel / Silver / Randomized / Era)");
     }
 
     auto OnIncomingPacket(MapSession* session, CCharEntity* PChar, CBasicPacket& packet) -> bool override
@@ -635,8 +667,15 @@ class HardcoreModule : public CPPModule
             const bool withBot = hardcoreutils::isBotPlayerId(inv->UniqueNo) || hardcoreutils::isBotPlayer(PChar);
             if (!withBot && !hardcoreutils::canGroup(mine, theirs))
             {
-                tell(PChar, theirs >= 2 ? fmt::format("That character is {} hardcore: they only party with Iron, Steel and Silver characters.", modeName(theirs))
-                                        : fmt::format("{} characters only party with Iron, Steel and Silver characters.", modeName(mine)));
+                if (picky(mine))
+                {
+                    tell(PChar, whyNot(mine, theirs));
+                }
+                else
+                {
+                    tell(PChar, "That character can't join you. " + whyNot(mine, theirs));
+                }
+
                 return true;
             }
 
@@ -647,7 +686,8 @@ class HardcoreModule : public CPPModule
                     if (const auto* POther = dynamic_cast<const CCharEntity*>(PMember); POther != nullptr && POther != PChar &&
                                                                                        !hardcoreutils::isBotPlayer(POther) && !hardcoreutils::canGroup(theirs, hardcoreutils::mode(POther)))
                     {
-                        tell(PChar, fmt::format("That character is {} hardcore and can't share a party with {}.", modeName(theirs), POther->getName()));
+                        tell(PChar, fmt::format("That character can't share a party with {}. {}", POther->getName(),
+                                                whyNot(theirs, hardcoreutils::mode(POther))));
                         return true;
                     }
                 }
@@ -667,11 +707,12 @@ class HardcoreModule : public CPPModule
 
             CCharEntity* PInviter = zoneutils::GetCharFromWorld(PChar->InvitePending.entity.UniqueNo, PChar->InvitePending.entity.ActIndex);
             std::string  blocker;
-            if (PInviter != nullptr && !partyAllows(PChar, PInviter, blocker))
+            int32        blockerMode = 0;
+            if (PInviter != nullptr && !partyAllows(PChar, PInviter, blocker, blockerMode))
             {
-                tell(PChar, mine >= 2 ? fmt::format("{} characters only party with Iron, Steel and Silver characters ({} is not one).", modeName(mine), blocker)
-                                      : fmt::format("{} is a Steel or Silver hardcore character: they only party with hardcore characters.", blocker));
-                tell(PInviter, fmt::format("{} could not join: Steel and Silver characters only party with hardcore characters.", PChar->getName()));
+                const std::string why = whyNot(mine, blockerMode);
+                tell(PChar, fmt::format("You can't join because of {}. {}", blocker, why));
+                tell(PInviter, fmt::format("{} could not join. {}", PChar->getName(), why));
                 PChar->InvitePending.clean();
                 return true;
             }

@@ -30,7 +30,7 @@ setmetatable(xi, { __index = function(t, k) local v = setmetatable({}, { __index
 dofile(SERVER .. '/scripts/enum/effect.codegen.lua')
 dofile(SERVER .. '/scripts/enum/mob_mod.codegen.lua')
 dofile(SERVER .. '/scripts/enum/magic.lua')
-dofile(SERVER .. '/scripts/enum/job_ability.lua')
+dofile(SERVER .. '/scripts/enum/job_ability.codegen.lua')
 -- (2026-12-11) the Phoenix update moved enums into generated files (xi.magic.spellFamily, xi.magic.spell ...): every
 -- scripts/enum/*.codegen.lua is loaded, so the rule build finds them (before, squadSpawn stopped at squad.lua's spellFamily)
 do
@@ -57,7 +57,7 @@ for _, e in ipairs({ 'SquadCondSubjectEngine', 'SquadEcosystemEngine', 'SquadNot
                      'SquadItemEngine', 'SquadAlsoOocEngine', 'SquadStatusTierEngine', 'SquadJobExpansionEngine',
                      'SquadDmgTakeEngine', 'SquadFeedbackEngine', 'SquadPartyCountHp', 'SquadGambitsBatchEngine',
                      'SquadWsRuleEngine', 'SquadPetRuleEngine', 'SquadWsOnlyRulesEngine', 'SquadFallenEngine', 'SquadAllianceEngine',
-                     'SquadAllianceStockEngine' }) do
+                     'SquadAllianceStockEngine', 'SquadMainTankNotOnEngine' }) do
     _G[e] = function() return 1 end
 end
 SquadOwnerMerit = function() return 0 end
@@ -209,7 +209,7 @@ end
 local function jaCount(t, name)
     local n = 0
     for _, g in ipairs(t.gambits) do
-        if g.action[1] == ai.r.JA and g.action[3] == xi.ja[name] then n = n + 1 end
+        if g.action[1] == ai.r.JA and g.action[3] == xi.jobAbility[name] then n = n + 1 end
     end
 
     return n
@@ -256,7 +256,7 @@ do
     check(jaCount(thf, 'SNEAK_ATTACK') == 1 and jaCount(thf, 'TRICK_ATTACK') == 1 and thf:getLocalVar('SQUAD_SATA_MANAGED') == 1,
           'a Thief: Sneak / Trick Attack are rules of its Stock set (managed by the set)')
     -- (owner, 2026-12-07: SATA with the weapon skill) they ask for 1000 TP, so the weapon skill is paired with them
-    check(thf:getLocalVar('SQUAD_SATA_WSHOLD') == 1 and thf.gambits[1].action[1] == ai.r.JA and thf.gambits[1].action[3] == xi.ja.SNEAK_ATTACK
+    check(thf:getLocalVar('SQUAD_SATA_WSHOLD') == 1 and thf.gambits[1].action[1] == ai.r.JA and thf.gambits[1].action[3] == xi.jobAbility.SNEAK_ATTACK
           and thf.gambits[3].action[1] == ai.r.WS, 'a Thief: Sneak Attack first, paired with the weapon skill (SQUAD_SATA_WSHOLD), then the weapon skill rows')
     local pairSrc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
     check(has(pairSrc, 'if (WeaponSkillsByRules() ? RuleWeaponSkillNow(true) : TryTrustSkill())') and has(pairSrc, 'return POwner->health.tp >= 1000 && RuleWeaponSkillNow(false);')
@@ -494,7 +494,7 @@ end
 
 -- ---------------------------------------------------------------- 4. the comparison with the built-in lists
 local function rev(t) local out = {} for k, v in pairs(t) do if type(v) == 'number' and out[v] == nil then out[v] = k end end return out end
-local TN, CN, EFF, JAN, SPN, FAMN = rev(ai.t), rev(ai.c), rev(xi.effect), rev(xi.ja), rev(xi.magic.spell), rev(xi.magic.spellFamily)
+local TN, CN, EFF, JAN, SPN, FAMN = rev(ai.t), rev(ai.c), rev(xi.effect), rev(xi.jobAbility), rev(xi.magic.spell), rev(xi.magic.spellFamily)
 local SUBJECT = { [0] = '', ' of itself', ' of its enemy', ' of its enemy\'s target' }
 local function condText(c)
     if type(c) ~= 'table' then return '?' end
@@ -1036,7 +1036,8 @@ do
     local function text(g, plain)
         local conds = {}
         for _, c in ipairs(pairsOf(g.condition)) do
-            local noop = isPair(c) and (c[1] == ai.c.TACTIC_NOT or (c[1] == ai.c.RULE_SCOPE and c[2] == 4))
+            -- (2026-12-17) ... and "the main tank is not on this monster", which only the Stock Alliance rows ask
+            local noop = isPair(c) and (c[1] == ai.c.TACTIC_NOT or c[1] == ai.c.MAIN_TANK_NOT_ON or (c[1] == ai.c.RULE_SCOPE and c[2] == 4))
             if not (plain and noop) then
                 conds[#conds + 1] = c
             end
@@ -1058,6 +1059,22 @@ do
         return '{' .. table.concat(p, ',') .. '}'
     end
 
+    -- (2026-12-17, the owner: no hidden block) every hate row of a Stock Alliance set says itself that the main tank goes first
+    local hateRows, asking = 0, 0
+    for _, job in ipairs(JOBS) do
+        for _, r in ipairs((data.alliance[job] or { rules = {} }).rules) do
+            local name = r.action[2]
+            local interrupt = r.cond ~= nil and r.cond[1] == 'CASTING_MA' -- (Shield Bash on a spell: no hate rule)
+            if r.target == 'TARGET' and not interrupt and (name == 'PROVOKE' or name == 'FLASH' or name == 'SHIELD_BASH' or name == 'ANIMATED_FLOURISH') then
+                hateRows = hateRows + 1
+                for _, c in ipairs(r.conds or { r.cond, r.cond2 }) do
+                    asking = asking + (c[1] == 'MAIN_TANK_NOT_ON' and 1 or 0)
+                end
+            end
+        end
+    end
+
+    check(hateRows == 10 and asking == hateRows, string.format('Stock Alliance sets: %d of %d hate rows hold "the main tank is not on this monster"', asking, hateRows))
     local allianceFields = 0
     for _, job in ipairs(JOBS) do
         for _, r in ipairs(data.sets[job].rules) do
@@ -1217,7 +1234,7 @@ end
 -- alliance words, so it offers no alliance field, condition, target or set (as a server before them).
 do
     local G = dofile(LUA .. '/gambits_squad.lua')
-    local engines = { 'SquadAllianceEngine', 'SquadAllianceStockEngine', 'SquadAllianceHateTankEngine' }
+    local engines = { 'SquadAllianceEngine', 'SquadAllianceStockEngine', 'SquadAllianceHateTankEngine', 'SquadMainTankNotOnEngine' }
     local had = {}
     for i, name in ipairs(engines) do
         had[i] = rawget(_G, name)
@@ -1229,17 +1246,22 @@ do
     end
 
     check(xi.squad.alliancesOn() == true, 'switch on: xi.squad.alliancesOn')
+    check(words():find(',tankyou1,', 1, true) == nil, 'switch on, nothing that counts the player as the main tank: the editor is not told tankyou1')
+    local allianceBefore = rawget(xi, 'alliance')
+    rawset(xi, 'alliance', { stand = { tellEngine = function() end } })
     local on = words()
-    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'allyset1' }) do
+    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'maintank1', 'tankyou1', 'allyset1' }) do
         check(on:find(string.format(',%s,', word), 1, true) ~= nil, string.format('switch on: the editor is told %s', word))
     end
 
     xi.settings.main.SQUAD_ALLIANCES = 0
     check(xi.squad.alliancesOn() == false, 'switch off: xi.squad.alliancesOn')
     local off = words()
-    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'allyset1' }) do
+    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'maintank1', 'tankyou1', 'allyset1' }) do
         check(off:find(string.format(',%s,', word), 1, true) == nil, string.format('switch off: the editor is not told %s', word))
     end
+
+    rawset(xi, 'alliance', allianceBefore)
 
     local said = {}
     local deps = { say = function(_, text) said[#said + 1] = text end, findMate = function() return { id = 49, mjob = xi.job.WHM, name = 'Mira', slot = 2 } end,

@@ -413,6 +413,9 @@ local function logOut(id)
     end
 end
 
+-- (2026-12-16) squad_recruits.lua R.giveWay logs a bot player out the same way before it is renamed
+L.logOut = logOut
+
 function L.tick()
     if not BotPlayerOnline() then
         return

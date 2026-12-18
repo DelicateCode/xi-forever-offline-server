@@ -237,13 +237,14 @@ check(#attacks == had + 7 and attacks[#attacks] == 'Hera>Ouryu', '"pt3 attack"')
 -- order on it (SQUAD_ORDER_TARGET), so the engine's KillTarget names it while the order stands: it is the fight, never an
 -- add, and the sleepers leave it alone; any other monster that fights is an add
 local function killed() return table.concat(A.kill(you) or {}, ' ') end
+xi.bots.state = xi.bots.state or function(id) return T.state[id] end -- (bots.lua's, past the cut this test loads)
 alliance() T.say('hold') T.run(3)
 check(A.call(mira, 'hold') ~= nil, '(a hold first)')
 T.say('attack') T.run(3)
 check(killed() == '9' and mira:getLocalVar('ALLY_KILL') == 9 and hera:getLocalVar('ALLY_KILL') == 9 and
     mira:getLocalVar('SQUAD_ORDER_TARGET') == ouryu:getTargID() and hera:getLocalVar('SQUAD_ORDER_TARGET') == ouryu:getTargID(),
     '"attack" for everyone: Ouryu is the primary target, and the attack order names the same monster: ' .. killed())
-check(A.call(mira, 'hold') == nil and A.call(koten, 'hold') == nil, '"attack" for everyone ends the hold, as "kill it" does')
+check(A.call(mira, 'hold') ~= nil and mira:getLocalVar('ALLY_LIFT') == 9 and koten:getLocalVar('ALLY_LIFT') == 9, '"attack" for everyone lifts the hold for Ouryu')
 check(#A.kill(you) == 1, '(one primary target)')
 T.say('stop') T.run(3)
 check(killed() == '', '"stop" for everyone: the primary target the attack set ends with it')

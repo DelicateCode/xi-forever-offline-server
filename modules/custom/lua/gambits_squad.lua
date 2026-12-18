@@ -397,6 +397,13 @@ function G.reply(player, ...)
         record.write(sess, 'ans', 'who', 'editor', 'word', parts[2], 'what', parts[3])
     end
 
+    -- (2026-12-18, XIFO app) a line the app's Gambits page asked for is answered to the app, not into the chat
+    -- (app_gambits.lua: xi.appGambitsTap says true when it took the line)
+    local tap = rawget(xi, 'appGambitsTap')
+    if type(tap) == 'function' and tap(player, line) == true then
+        return #line
+    end
+
     player:printToPlayer(line, channel())
     return #line
 end
@@ -2015,6 +2022,25 @@ function G.capsMore2()
         words[#words + 1] = 'allyhate1'
     end
 
+    -- (2026-12-17) maintank1: the condition MAIN_TANK_NOT_ON ("the main tank is not on this monster", R.MAIN_TANK_NAMES), offered in
+    -- catm "jmfsohgabtk" / "jmfsohgwabtk" only
+    if
+        allies and
+        R ~= nil and
+        type(R.mainTankReady) == 'function' and
+        R.mainTankReady() and
+        R.allianceReady()
+    then
+        words[#words + 1] = 'maintank1'
+
+        -- (2026-12-17) tankyou1: the player counts as the main tank while he tanks with the role Tank (alliance_stand.lua S.tellEngine):
+        -- the editor says so beside that condition
+        local stand = rawget(xi, 'alliance') ~= nil and xi.alliance.stand or nil
+        if type(stand) == 'table' and type(stand.tellEngine) == 'function' then
+            words[#words + 1] = 'tankyou1'
+        end
+    end
+
     -- (alliances, 2026-12-14) allyset1: the built-in Stock Alliance sets (squad_default_sets.lua `alliance`): a member with no
     -- Rule Set of its own runs it in a formed alliance; "!squad ruleset <slot> alliance" chooses it (chosen = -1 in the mate
     -- line); field 22 of the mate line names the built-in set running (s Stock, a Stock Alliance), field 23 "p" when the plan
@@ -2215,17 +2241,35 @@ requests.gmodeset = function(player, w)
     modeReply(player, w[2], type(saved) == 'table' and saved or { num = num, job = '' }, gear)
 end
 
-requests.hello = function(player, w)
-    local R = rulesets()
-    local more = G.capsMore()
-    if more ~= '-' then
-        G.reply(player, w[2], 'caps', more)
+-- (2026-12-18, the owner's client test of dev: "The Squad editor needs the server update with !gsq") a caps line longer than
+-- REPLY_MAX was never sent (G.reply), and the editor took the server for an old one and did not open. With alliances on,
+-- the second caps line had grown to 146 bytes. The words go out on as many caps lines as they need: the editor reads
+-- every caps line sent before the hello line (squad_editor.lua, Gambits 0.4.13+), and an older one ignores them.
+function G.replyCaps(player, id, list)
+    if list == nil or list == '-' or list == '' then
+        return
     end
 
-    local more2 = G.capsMore2()
-    if more2 ~= '-' then
-        G.reply(player, w[2], 'caps', more2)
+    local room = REPLY_MAX - #string.format('GSQ|%s|caps|', tostring(id))
+    local line = ''
+    for word in string.gmatch(list, '[^,]+') do
+        if line ~= '' and #line + 1 + #word > room then
+            G.reply(player, id, 'caps', line)
+            line = ''
+        end
+
+        line = line == '' and word or (line .. ',' .. word)
     end
+
+    if line ~= '' then
+        G.reply(player, id, 'caps', line)
+    end
+end
+
+requests.hello = function(player, w)
+    local R = rulesets()
+    G.replyCaps(player, w[2], G.capsMore())
+    G.replyCaps(player, w[2], G.capsMore2())
 
     -- (2026-12-16, plans) savenow1: a save is taken at once by every member running the set and answered with a now line
     -- after the ok (G.afterSave); the request pln. Only for a player with plans: the switch on and New squadmates
@@ -2481,7 +2525,7 @@ end
 -- (alliances, 2026-12-14) withAlly2: the addon knows NOT_FOUGHT, READYING_MS_AOE and CASTING_MA_AOE (catm "jmfsohgab" /
 -- "jmfsohgwab"); R.allyStockReady
 -- (alliances, 2026-12-14) withAllyHate: the addon knows HATE_LT_TANK (catm "jmfsohgabt" / "jmfsohgwabt"); R.allyHateReady
-local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo, withName, withAlly, withAlly2, withAllyHate)
+local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo, withName, withAlly, withAlly2, withAllyHate, withMainTank)
     local engineOk = R.engineReady == nil or R.engineReady()
     local healerOk = withHealer and R.healerReady ~= nil and R.healerReady()
     local engine2Ok = R.engine2Ready == nil or R.engine2Ready()
@@ -2527,6 +2571,7 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             or (R.ALLY_COND_NAMES ~= nil and R.ALLY_COND_NAMES[name] and not (withAlly and R.allianceReady ~= nil and R.allianceReady()))
             or (R.ALLY_STOCK_NAMES ~= nil and R.ALLY_STOCK_NAMES[name] and not (withAlly2 and R.allyStockReady ~= nil and R.allyStockReady()))
             or (R.ALLY_HATE_NAMES ~= nil and R.ALLY_HATE_NAMES[name] and not (withAllyHate and R.allyHateReady ~= nil and R.allyHateReady()))
+            or (R.MAIN_TANK_NAMES ~= nil and R.MAIN_TANK_NAMES[name] and not (withMainTank and R.mainTankReady ~= nil and R.mainTankReady()))
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
             -- (2026-12-16) "Ability ready": with an editor of the name conditions (0.4.40+) and this map server
             or (name == 'JA_READY' and not (withName and R.jaReadyReady ~= nil and R.jaReadyReady()))
@@ -2601,7 +2646,7 @@ requests.cat = function(player, w)
     -- checks each one when the mate is called (level, sub job, merits)
     lists.j = {}
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
-    local ids = xi and rawget(xi, 'ja')
+    local ids = xi and (rawget(xi, 'jobAbility') or rawget(xi, 'ja'))
     if okData and type(data) == 'table' and type(data.abilities) == 'table' and type(ids) == 'table' then
         local names = {}
         for name, id in pairs(ids) do
@@ -2780,11 +2825,13 @@ function G.mateSpells(player, mjob, main, sub, subLevel, character)
 end
 
 -- The job abilities a mate may use by the U13 rules (the same A.reason squad.lua's addGambit applies when it is called)
-function G.mateAbilities(player, mjob, main, sub, subLevel)
+-- (2026-12-18, Discord blitz "New squadmate merit abilities...") outMate: the mate's character when it is out (mateOut), so a
+-- body with the Owner Merits perk off is checked against its own merits (A.meritHolder); nil: the player's, as before
+function G.mateAbilities(player, mjob, main, sub, subLevel, outMate)
     local out = {}
     local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
-    local ids = xi and rawget(xi, 'ja')
+    local ids = xi and (rawget(xi, 'jobAbility') or rawget(xi, 'ja'))
     if not okA or type(A) ~= 'table' or type(A.reason) ~= 'function' or not okData or type(data) ~= 'table'
         or type(data.abilities) ~= 'table' or type(ids) ~= 'table' then
         return out -- fail closed: nothing offered without the rules
@@ -2795,7 +2842,13 @@ function G.mateAbilities(player, mjob, main, sub, subLevel)
         names[id] = names[id] or name
     end
 
-    local m = { job = mjob, level = main, subJob = sub, subLevel = subLevel, owner = player }
+    local holder = player
+    if outMate ~= nil and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, outMate)
+        holder = (okH and who ~= nil) and who or player
+    end
+
+    local m = { job = mjob, level = main, subJob = sub, subLevel = subLevel, owner = holder }
     local rows = {}
     for id, row in pairs(data.abilities) do
         if type(row) == 'table' and (row[1] == mjob or (sub ~= 0 and row[1] == sub)) and id < 512 and id ~= 55 and names[id]
@@ -2850,6 +2903,9 @@ requests.catm = function(player, w)
     -- (alliances, 2026-12-13) a trailing "a" ("jmfsohga", "jmfsohgwa"): the addon knows the alliance conditions too
     -- (alliances, 2026-12-14) "ab" ("jmfsohgab", "jmfsohgwab"): and the Stock sets' alliance conditions (cap ally2)
     -- (alliances, 2026-12-14) "abt" ("jmfsohgabt", "jmfsohgwabt"): and the tank-relative hate condition (cap allyhate1)
+    -- (2026-12-17) "abtk": and "the main tank is not on this monster" (cap maintank1)
+    local mainTank = flags == 'jmfsohgabtk' or flags == 'jmfsohgwabtk'
+    flags = mainTank and string.sub(flags, 1, -2) or flags
     local allyHate = flags == 'jmfsohgabt' or flags == 'jmfsohgwabt'
     local allies2 = flags == 'jmfsohgab' or flags == 'jmfsohgwab' or allyHate
     local allies = flags == 'jmfsohga' or flags == 'jmfsohgwa' or allies2
@@ -2859,8 +2915,10 @@ requests.catm = function(player, w)
     local v12 = flags == 'jmfs' or flags == 'jmfso' or healer
     local v11 = flags == 'jmf' or v12
     local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or healer,
-        healer, go, names, allies, allies2, allyHate)
-    lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
+        healer, go, names, allies, allies2, allyHate, mainTank)
+    -- (2026-12-18, Discord blitz "New squadmate merit abilities...") its character when out: a body's own merits count
+    local okOut, outMate = pcall(mateOut, player, mate.id)
+    lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel, okOut and outMate or nil)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel, (mate.bot or mate.me) and mate.entity or nil)
     replyCatalog(player, w[2], lists, CATM_KINDS)
 end
@@ -2940,7 +2998,7 @@ requests.awd = function(player, w)
     end
 
     local lists = { f = {}, s = {}, j = {} }
-    for kind, from in pairs({ f = { 'family', xi.magic.spellFamily }, s = { 'spell', xi.magic.spell }, j = { 'ja', xi.ja } }) do
+    for kind, from in pairs({ f = { 'family', xi.magic.spellFamily }, s = { 'spell', xi.magic.spell }, j = { 'ja', xi.jobAbility or xi.ja } }) do
         for name, id in pairs(type(from[2]) == 'table' and from[2] or {}) do
             -- (spell ids from 896 on are Trusts: their names are people, not spells)
             if type(name) == 'string' and type(id) == 'number' and (kind ~= 's' or id < 896) and R.scopeWide({ from[1], name }) then
@@ -3994,4 +4052,6 @@ if xi and xi.module and xi.module.registerCommand then
 end
 
 G._requests = requests
+-- (2026-12-18, XIFO app) the app's Gambits page hands its lines to this same G.handle (app_gambits.lua)
+rawset(xi, 'gambitsEditor', G)
 return G

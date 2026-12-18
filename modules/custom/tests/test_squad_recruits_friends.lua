@@ -264,6 +264,47 @@ for _, on in ipairs({ true, false }) do
     xi.alliance, xi.effect = nil, nil
 end
 
+-- ---------------------------------------------------------------- 4. (2026-12-17, the owner) two squadmates never have one name: a bot
+-- player whose name is on one of the player's cards is not recruited (squad.lua xi.squad.nameFree)
+do
+    local squadSrc = readAll(root .. '/modules/custom/lua/squad.lua'):gsub('\r\n', '\n')
+    local from = assert(squadSrc:find('xi.squad.nameFree = function', 1, true))
+    local nameFree = squadSrc:sub(from, select(2, squadSrc:find('\nend\n', from, true)))
+    local R4, W4 = boot(mySrc, true, 'mine_on6')
+    assert(loadstring(nameFree))()
+    local me4 = entity(W4, 21, 'Sprinkles')
+    W4.bots[17000050] = { online = true, name = 'Koten', zone = 230 }
+    me4.party = { me4, entity(W4, 17000050, 'Koten') }
+    W4.mates[1] = { charid = 21, slot = 1, name = 'koten', race = 1, face = 1, mjob = 1, sjob = 0 }
+    check(R4.add(me4, 'Koten') == false and R4.loadState()[17000050] == nil and #GetSquad(21) == 1 and
+        W4.told[#W4.told] == '[Recruit] You already have a squadmate named koten. Rename that one first (!squad rename <slot> <name>), then recruit Koten.',
+        'recruit: the name is on a card already: refused, nothing is changed: ' .. tostring(W4.told[#W4.told]))
+    -- (another player's squadmate of that name is no matter)
+    W4.mates[1].charid = 22
+    check(R4.add(me4, 'Koten') == true and #GetSquad(21) == 1 and GetSquad(21)[1].name == 'Koten', 'another player has a squadmate of that name: recruited, with its card')
+
+    -- a recruit from before cards, or one whose card was deleted: its card waits while the name is taken, told once
+    local R5, W5 = boot(mySrc, true, 'mine_on7')
+    assert(loadstring(nameFree))()
+    entity(W5, 21, 'Sprinkles')
+    W5.mates[1] = { charid = 21, slot = 1, name = 'Koten', race = 1, face = 1, mjob = 1, sjob = 0 }
+    W5.bots[17000050] = { online = false, name = 'Koten', zone = 230 }
+    R5.loadState()[17000050] = { owner = 21, at = 1, out = 0, name = 'Koten', mj = 1, ml = 10, sj = 0, sl = 0, ws = {}, mate = 0, rec = 0, built = 0, off = 0, snap = '', g = 0,
+        seen = os.time(), on = 'Sprinkles', mn = '', lk = 0 }
+    local t = os.time()
+    R5.tick(t + 100)
+    R5.tick(t + 2000)
+    local n = 0
+    for _, line in ipairs(W5.told) do
+        n = n + (line == '[Recruit] Koten cannot have a card yet: you already have a squadmate named Koten. Rename that one (!squad rename <slot> <name>).' and 1 or 0)
+    end
+
+    check(n == 1 and #GetSquad(21) == 1 and R5.loadState()[17000050].owner == 21, 'a recruit without a card: it waits, told once: ' .. table.concat(W5.told, ' | '))
+    W5.mates[1].name = 'Zelda'
+    R5.tick(t + 4000)
+    check(#GetSquad(21) == 2 and R5.loadState()[17000050].mate ~= 0, '... and gets its card once the name is free')
+end
+
 print = realPrint
 print(string.format('test_squad_recruits_friends: %d passed, %d failed', passed, failed))
 if failed > 0 then os.exit(1) end

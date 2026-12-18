@@ -1,5 +1,6 @@
--- (2026-12-15) With alliances switched off (SQUAD_ALLIANCES = 0) the server behaves as release v0.4.29: the evidence.
--- The release's files are read from git (git show v0.4.29:<path>, nothing written) and run beside this checkout's, each
+-- (2026-12-15) With alliances switched off (SQUAD_ALLIANCES = 0) the server behaves as the release (the tag, v0.4.30): the
+-- evidence. Squadmates Classic / New is left to each character here (SQUAD_BODIES = 0), as in that release.
+-- The release's files are read from git (git show <tag>:<path>, nothing written) and run beside this checkout's, each
 -- side in a Lua environment of its own (setfenv: its own xi, its own require, its own stand-ins), on the same scripted
 -- inputs; the outputs are compared exactly:
 --   1. every !squad word the release knows (read from its own command function) and the alliance-only words, each with
@@ -12,12 +13,13 @@
 --   6. the keys of settings/default/main.lua
 -- The one documented exception: a command or help word that exists only for alliances (!squad alliance | plan | mark |
 -- route | layout | getup | record | watchlist, !help raid) may answer xi.squad.ALLIANCES_OFF instead of the release's
--- unknown-word answer. The switch itself (SQUAD_ALLIANCES in settings/default/main.lua) is the one new key.
+-- unknown-word answer. The launcher's Squadmates (SQUAD_BODIES in settings/default/main.lua) is the one new key.
 -- A control run with alliances switched ON must differ (else the test could not see a difference at all).
 -- Not meaningful on stand-ins (listed for a server run): see the end of the output.
 --   luajit test_alliance_off_release.lua <server root> [release tag]
 local root = assert(arg[1], 'usage: test_alliance_off_release.lua <server root> [tag]')
-local TAG = arg[2] or 'v0.4.29'
+local TAG = arg[2] or 'v0.4.30'
+local BEFORE = 'v0.4.29' -- (the last release without the alliance files: what it makes of a set they wrote, section 5b)
 local passed, failed = 0, 0
 local realPrint = print
 
@@ -32,18 +34,19 @@ end
 
 -- ---------------------------------------------------------------- reading the two sides
 local gitCache = {}
-local function gitRead(path)
-    if gitCache[path] == nil then
-        local h = io.popen(string.format('git -C "%s" show %s:%s 2>nul', root, TAG, path))
+local function gitRead(path, tag)
+    local key = string.format('%s:%s', tag or TAG, path)
+    if gitCache[key] == nil then
+        local h = io.popen(string.format('git -C "%s" show %s 2>nul', root, key))
         local text = h and h:read('*a') or ''
         if h then
             h:close()
         end
 
-        gitCache[path] = text ~= '' and text or false
+        gitCache[key] = text ~= '' and text or false
     end
 
-    return gitCache[path] or nil
+    return gitCache[key] or nil
 end
 
 local function diskRead(path)
@@ -55,6 +58,17 @@ local function diskRead(path)
     local text = f:read('*a')
     f:close()
     return text
+end
+
+-- the files of a side: 'release' (the tag), 'before' (the release before the alliance files), else this checkout
+local function readerOf(side)
+    if side == 'before' then
+        return function(path)
+            return gitRead(path, BEFORE)
+        end
+    end
+
+    return side == 'release' and gitRead or diskRead
 end
 
 -- an error's text without the chunk name and line number (they differ between the sides)
@@ -71,7 +85,7 @@ end
 
 -- ---------------------------------------------------------------- one side: an environment with its own world
 local function newWorld(side, switchOn)
-    local read = side == 'release' and gitRead or diskRead
+    local read = readerOf(side)
     local W0 = { stubbed = {} }
     local E = setmetatable({}, { __index = function(_, k)
         local v = rawget(_G, k)
@@ -165,7 +179,7 @@ local function newWorld(side, switchOn)
 
     E.xi = { module = { registerCommand = function(name, cmd) W.commands[name] = cmd end }, objType = { PC = 1, TRUST = 2, MOB = 3 },
              animation = { NONE = 0, ATTACK = 1, HEALING = 33 },
-             settings = { map = { EXP_RATE = 1, SUBJOB_RATIO = 1 }, main = { SQUAD_ALLIANCES = switchOn and 1 or 0 } },
+             settings = { map = { EXP_RATE = 1, SUBJOB_RATIO = 1 }, main = { SQUAD_ALLIANCES = switchOn and 1 or 0, SQUAD_BODIES = 0 } },
              msg = { channel = { SYSTEM_3 = 29 } } }
     setmetatable(E.xi, { __index = function(t, k)
         -- (the alliance tables are nil on a server where they did not load: never made up here)
@@ -187,6 +201,8 @@ local function newWorld(side, switchOn)
     E.xi.job = { WAR = 1, MNK = 2, WHM = 3, BLM = 4, RDM = 5, THF = 6, PLD = 7, DRK = 8, BST = 9, BRD = 10, RNG = 11, SAM = 12,
                  NIN = 13, DRG = 14, SMN = 15, BLU = 16, COR = 17, PUP = 18, DNC = 19, SCH = 20 }
     rawset(E.xi, 'jobAbility', nil)
+    -- (late/hardcore.lua, not loaded here: a player of neither Hardcore nor Era mode)
+    rawset(E.xi, 'hardcore', { ERA = 6, mode = function() return 0 end })
     -- (xi.bots is made by bots.lua when it loads: see boot)
     E.SquadOwnerMerit = function() return 0 end
     -- (this map server's markers: the switch alone decides)
@@ -218,12 +234,23 @@ local function newWorld(side, switchOn)
     end
 
     E.__SQUAD_TEST = { chatSink = function(line) W.chat[#W.chat + 1] = line end }
-    for _, path in ipairs({ 'scripts/globals/gambits.lua', 'scripts/enum/job_ability.lua' }) do
-        local chunk = load(path)
-        if chunk ~= nil then
-            pcall(chunk)
-        end
+    local gambits = load('scripts/globals/gambits.lua')
+    if gambits ~= nil then
+        pcall(gambits)
     end
+
+    -- (xi.jobAbility: a file of its own up to v0.4.29, generated by the build since then and the same for both sides)
+    local abilities = load('scripts/enum/job_ability.lua')
+    if abilities == nil then
+        local path = 'scripts/enum/job_ability.codegen.lua'
+        abilities = assert(loadstring(assert(diskRead(path), string.format('%s: build the server first (it is generated)', path)), path))
+        setfenv(abilities, E)
+    end
+
+    abilities()
+    -- (v0.4.30 still asked for the old name, xi.ja, in four files and so knew no job ability; fixed since. Both sides get the
+    -- names here, so everything else is compared with the rules of abilities in it, as v0.4.29 had them)
+    rawset(E.xi, 'ja', E.xi.jobAbility)
 
     W.E, W.load = E, load
     return W
@@ -298,7 +325,7 @@ end
 local function boot(side, switchOn)
     local W = newWorld(side, switchOn)
     W.notReached = {}
-    local init = (side == 'release' and gitRead or diskRead)('modules/init.txt') or ''
+    local init = readerOf(side)('modules/init.txt') or ''
     local paths = {}
     for line in init:gmatch('[^\r\n]+') do
         local entry = line:gsub('#.*$', ''):match('^%s*(.-)%s*$')
@@ -472,6 +499,52 @@ compare('!squad (no word)', function(W)
     W.commands.squad.onTrigger(W.player)
 end)
 
+-- (2026-12-17, review) Attack values only plans write (3 Melee, 4 Ranged, 5 Off), left behind when alliances are switched off: 3 reads as
+-- the release's on, 4 and 5 as its off, in what it shows and in what a member does
+local attackSaid = {}
+for value, was in pairs({ [0] = 0, 1, 2, 1, 2, 2 }) do
+    local function set(W)
+        W.player.vars.SQUAD_AUTOATK_48 = W == rel and was or value
+        W.player.vars.SQUAD_AUTOATK_21000009 = W == rel and was or value
+    end
+
+    compare(string.format('Attack %d: !squad autoattack 1', value), function(W)
+        set(W)
+        W.commands.squad.onTrigger(W.player, 'autoattack', '1')
+        attackSaid[string.format('said%d', value)] = W == off and table.concat(W.out, ' ') or attackSaid[string.format('said%d', value)]
+    end)
+    compare(string.format('Attack %d: the Squads menu', value), function(W)
+        set(W)
+        pcall(W.commands.squad.onTrigger, W.player, 'panel')
+        local out = {}
+        for _, line in ipairs(W.out) do
+            out[#out + 1] = string.find(line, 'squadpanel:atk', 1, true) and line or nil
+        end
+
+        W.out = out
+        attackSaid[string.format('panel%d', value)] = W == off and out[1] or attackSaid[string.format('panel%d', value)]
+    end)
+    compare(string.format('Attack %d: does a bot that joined hit', value), function(W)
+        set(W)
+        local hits, G = {}, W.E
+        G.BotIsBot = function() return true end
+        G.BotAutoAttack = function(_, on) hits[#hits + 1] = tostring(on) end
+        local bot = newEntity(W, { id = 21000009, name = 'Sten', kind = G.xi.objType.PC, job = 1 })
+        local GM = G.require('modules/custom/lua/gambits_member')
+        GM.autoAttack(bot, W.player, false)
+        W.out[#W.out + 1] = table.concat(hits, ' ')
+        attackSaid[string.format('bot%d', value)] = W == off and hits[1] or attackSaid[string.format('bot%d', value)]
+    end)
+end
+
+for _, W in ipairs({ rel, off, on }) do
+    W.player.vars.SQUAD_AUTOATK_48, W.player.vars.SQUAD_AUTOATK_21000009, W.E.BotIsBot, W.E.BotAutoAttack = nil, nil, nil, nil
+end
+
+check(attackSaid.panel3 == 'squadpanel:atk|1|1' and attackSaid.panel4 == 'squadpanel:atk|1|2' and attackSaid.panel5 == 'squadpanel:atk|1|2' and
+    string.find(attackSaid.said3, 'auto-attack on', 1, true) ~= nil and string.find(attackSaid.said5, 'auto-attack off', 1, true) ~= nil and
+    attackSaid.bot3 == 'true' and attackSaid.bot4 == 'false' and attackSaid.bot5 == 'false', 'Melee left by a plan reads on, Ranged and Off read off')
+
 -- ---------------------------------------------------------------- 2. !gsq, the Gambits editor
 local SET = 'WHM,1,My_set;1,PARTY,HPP_LT,50,,,f,CURE,0'
 local GSQ = { 'hello 1', 'ping 2 x', 'mates 3', 'mates 4 m1', 'list 5 WHM', 'get 6 1', 'cat 7 WHM', 'catm 8 1', 'catm 9 1 jmfsohg', 'chk 10 1 1',
@@ -561,6 +634,124 @@ local function dump(v, depth)
     return string.format('{%s}', table.concat(parts, ','))
 end
 
+-- (2026-12-17) The party Stock sets were corrected after the release, whatever the switch says. These rows are the whole
+-- difference, per job, each step { what, the release's row, our row or rows }: 'change' puts ours in its place, 'before' adds ours
+-- right above it. The release's sets with these steps must equal ours row by row and in order; any other difference fails.
+-- All jobs are compared as they are in the file: R.stockSet leaves out the rows this test's server has no engine for (weapon
+-- skills, pets, pacts, rolls, "or", conditions about itself ...), so it shows a change in some of these jobs only.
+-- (A release that has these rows itself: the steps no longer fit and say so. Take them out then.)
+local SELF_MP, ENEMY = { 'MPP_GTE', 30, of = 'SELF' }, 'ENEMY'
+local function blue(spell, level, wait, below)
+    return { on = true, target = 'TARGET', conds = { SELF_MP, below and { 'LVL_LT', below, of = 'SELF' } or nil },
+             action = { 'spell', spell }, retry = wait, level = level }
+end
+
+local CALL = { on = true, target = 'SELF', cond = { 'NOT_HAS_PET' }, action = { 'pet', 'CALL' }, retry = 120 }
+local CALL_IDLE = { on = true, target = 'SELF', cond = { 'NOT_HAS_PET' }, ooc = true, action = { 'pet', 'CALL' }, retry = 120 }
+local STOCK_CHANGES =
+{
+    WHM = { { 'before', { on = true, target = 'TARGET', conds = { { 'MPP_GTE', 40, of = 'SELF' }, { 'NOT_STATUS', 'DIA' } }, action = { 'family', 'DIA' }, retry = 60 },
+        { on = true, target = 'MELEE', include = { 'TANK' }, conds = { { 'NOT_STATUS', 'HASTE' }, { 'MPP_GTE', 50, of = 'SELF' } }, action = { 'family', 'HASTE' } } } },
+    BLM = { { 'change', { on = true, target = 'TARGET', cond = { 'NOT_SC_AVAILABLE' }, action = { 'nuke' }, retry = 12 },
+        { on = true, target = 'TARGET', cond = { 'ALWAYS' }, action = { 'nuke' }, retry = 12 } } },
+    RDM = { { 'before', { on = true, target = 'TARGET', cond = { 'NOT_STATUS', 'DIA' }, action = { 'family', 'DIA' }, retry = 15 },
+        { on = true, target = 'TARGET', conds = { { 'CASTING_MA' }, { 'NOT_STATUS', 'SILENCE' }, { 'NOT_IMMUNE_TO', { immunity = 'SILENCE' }, of = ENEMY } },
+          action = { 'spell', 'SILENCE' }, retry = 10 },
+        { on = true, target = 'TARGET', conds = { { 'DISPELLABLE' }, { 'NOT_IMMUNE_TO', { immunity = 'DISPEL' }, of = ENEMY } },
+          action = { 'spell', 'DISPEL' }, retry = 10 } } },
+    DRK = { { 'before', { on = true, target = 'SELF', cond = { 'NOT_STATUS', 'ARCANE_CIRCLE' }, action = { 'ja', 'ARCANE_CIRCLE' } },
+        { on = true, target = 'TARGET', conds = { { 'CASTING_MA' }, { 'NOT_IMMUNE_TO', { immunity = 'STUN' }, of = ENEMY } }, action = { 'spell', 'STUN' } } } },
+    BST = { { 'change', CALL, CALL_IDLE } },
+    RNG = { { 'before', { on = true, target = 'TARGET', cond = { 'ALWAYS' }, action = { 'ranged' }, retry = 3 },
+        { on = true, target = 'SELF', cond = { 'NOT_STATUS', 'BARRAGE' }, action = { 'ja', 'BARRAGE' } } } },
+    DRG = { { 'change', CALL, CALL_IDLE } },
+    SMN = { { 'change', { on = true, target = 'MASTER', cond = { 'NOT_STATUS', 'HASTE' }, action = { 'pact', 'HASTEGA' } },
+        { on = true, target = 'PARTY', cond = { 'NOT_STATUS', 'HASTE' }, action = { 'pact', 'HASTEGA' } } } },
+    BLU = {
+        { 'before', blue('JET_STREAM', 38, 20), blue('DISSEVERMENT', 72, 35), blue('HYSTERIC_BARRAGE', 69, 30), blue('FRENETIC_RIP', 63, 30, 72) },
+        { 'change', blue('JET_STREAM', 38, 20), blue('JET_STREAM', 38, 20, 69) },
+        { 'change', blue('UPPERCUT', 38, 35), blue('UPPERCUT', 38, 35, 63) },
+    },
+    COR = { { 'change', { on = true, target = 'SELF', cond = { 'ROLL_BELOW', 7 }, action = { 'ja', 'DOUBLE_UP' } },
+        { on = true, target = 'SELF', cond = { 'ROLL_BELOW', 7 }, cond2 = { 'ROLL_NOT_LUCKY' }, action = { 'ja', 'DOUBLE_UP' } } } },
+}
+
+local DEFAULTS = 'modules/custom/lua/squad_default_sets'
+local function stockData(read)
+    return assert(loadstring(read(string.format('%s.lua', DEFAULTS))))()
+end
+
+-- the ids are the places in the set (r1, r2 ...)
+local function numbered(rules)
+    for i, rule in ipairs(rules) do
+        rule.id = string.format('r%d', i)
+    end
+end
+
+-- a row of STOCK_CHANGES as a row of its own in a set (its number is written into it)
+local function rowCopy(row)
+    local copy = {}
+    for k, v in pairs(row) do
+        copy[k] = v
+    end
+
+    return copy
+end
+
+local expected, ours = stockData(gitRead), stockData(diskRead)
+for job, steps in pairs(STOCK_CHANGES) do
+    for n, step in ipairs(steps) do
+        local rules, at, found = expected.sets[job].rules, nil, 0
+        for i, rule in ipairs(rules) do
+            local id = rule.id
+            rule.id = nil
+            if dump(rule) == dump(step[2]) then
+                at, found = i, found + 1
+            end
+
+            rule.id = id
+        end
+
+        check(found == 1, string.format('the Stock set of %s, step %d: the release has the row it names (%d): %s', job, n, found, dump(step[2])))
+        if found == 1 then
+            if step[1] == 'change' then
+                table.remove(rules, at)
+            end
+
+            for i = 3, #step do
+                table.insert(rules, at + i - 3, rowCopy(step[i]))
+            end
+        end
+    end
+
+    numbered(expected.sets[job].rules)
+end
+
+local jobs = {}
+for _, sets in ipairs({ expected.sets, ours.sets }) do
+    for job in pairs(sets) do
+        jobs[job] = true
+    end
+end
+
+for job in pairs(jobs) do
+    local a, b = expected.sets[job] or { rules = {} }, ours.sets[job] or { rules = {} }
+    local wrong = {}
+    for i = 1, math.max(#a.rules, #b.rules) do
+        if dump(a.rules[i]) ~= dump(b.rules[i]) then
+            wrong[#wrong + 1] = string.format('\n    row %d expected: %s\n    row %d ours:     %s', i, dump(a.rules[i]), i, dump(b.rules[i]))
+        end
+    end
+
+    check(#wrong == 0, string.format('the Stock set of %s: the release\'s rows and the stated changes, nothing else%s', job, table.concat(wrong)))
+    check(a.name == b.name and dump(a.smnSettings) == dump(b.smnSettings), string.format('the Stock set of %s: the release\'s name and settings', job))
+end
+
+-- and what the server makes of them: the release's code on the release's sets with the stated changes
+rel.E.package.preload[DEFAULTS] = function()
+    return expected
+end
+
 for job = 1, 20 do
     compare(string.format('the Stock set of job %d', job), function(W)
         local R = W.E.require('modules/custom/lua/squad_rulesets')
@@ -602,7 +793,9 @@ end)
 -- (review 2, finding 1; review R1) A saved Rule Set with a row of alliances (more than 4 conditions, a scope, tactics),
 -- alliances switched off. This build writes such a set as version 2 (R.setVersion), so the release refuses that set alone
 -- (it ran a scope or tactics row as a plain one before). Ours: the set loads, the row is held: left out of play, kept, and
--- the player is told once per set. A set without such a row stays version 1, as the release writes it.
+-- the player is told once per set. A set without such a row stays version 1, as the release writes it. "The release" of this
+-- section is the last one before the alliance files (BEFORE): what a player has who goes back to it.
+local before = boot('before', false)
 local Roff = off.E.require('modules/custom/lua/squad_rulesets')
 local function problemsOf(W, rule)
     local R = W.E.require('modules/custom/lua/squad_rulesets')
@@ -610,18 +803,18 @@ local function problemsOf(W, rule)
     return table.concat(R.setProblems(set) or {}, ' / ')
 end
 
-check(Roff.setVersion({ rules = { RULES[1] } }) == 1 and problemsOf(rel, RULES[1]) == '' and problemsOf(off, RULES[1]) == '',
+check(Roff.setVersion({ rules = { RULES[1] } }) == 1 and problemsOf(before, RULES[1]) == '' and problemsOf(off, RULES[1]) == '',
     'a plain set: written as version 1, the release reads it')
 for i = 2, 4 do
-    check(Roff.setVersion({ rules = { RULES[1], RULES[i] } }) == 2 and problemsOf(rel, RULES[i]):find('version 1', 1, true) ~= nil and problemsOf(off, RULES[i]) == '',
+    check(Roff.setVersion({ rules = { RULES[1], RULES[i] } }) == 2 and problemsOf(before, RULES[i]):find('version 1', 1, true) ~= nil and problemsOf(off, RULES[i]) == '',
         string.format('rule %d (5 conditions / scope / tactics): written as version 2, the release refuses the set (%s), ours keeps it, the row held',
-            i, problemsOf(rel, RULES[i])))
+            i, problemsOf(before, RULES[i])))
 end
 
 check(Roff.heldRow(RULES[2]) and Roff.heldRow(RULES[3]) and Roff.heldRow(RULES[4]) and not Roff.heldRow(RULES[1]),
     'ours, off: the rows of alliances are held, a plain row is not')
 
-for _, W in ipairs({ rel, off }) do
+for _, W in ipairs({ before, off }) do
     local St = W.E.require('modules/custom/lua/squad_rulesets_store')
     W.files[St.PATH] = St.serialize(setsFile(W, true))
 end
@@ -647,7 +840,7 @@ local function setFive(W)
              built = okF and built and #built.rules or -1, again = okG and again and #again.rules or -1, told = table.concat(W.out, ' | ') }
 end
 
-local r5, o5 = setFive(rel), setFive(off)
+local r5, o5 = setFive(before), setFive(off)
 check(not r5.loaded and r5.built ~= 3 and r5.told:find('no longer usable', 1, true) ~= nil,
     string.format('the release: set 5 (version 2) is refused alone, the member runs its Stock set and is told: %d / %s', r5.built, r5.told))
 check(o5.loaded and o5.rows == 3 and o5.usable == 2 and o5.built == 2 and o5.again == 2 and #o5.dropped == 1 and o5.dropped[1][1] == 2,
@@ -663,7 +856,7 @@ local function editor(W, line)
     return table.concat(W.out, '\n')
 end
 
-local relGet, offGet = editor(rel, 'get 40 5'), editor(off, 'get 41 5')
+local relGet, offGet = editor(before, 'get 40 5'), editor(off, 'get 41 5')
 check(relGet:find('GSQ|40|err|missing', 1, true) ~= nil, 'the release: set 5 (version 2) is not offered to its editor: ' .. relGet:gsub('\n', ' / '))
 check(offGet:find('GSQ|41|rule|2|1/1|?', 1, true) ~= nil and offGet:find('GSQ|41|rule|1|1/1|1,PARTY,HPP_LT,50', 1, true) ~= nil,
     'ours, off, the editor of the release (no "h"): the tactics row comes as "?", the others as they are: ' .. offGet:gsub('\n', ' / '))
@@ -692,10 +885,10 @@ local function rawFive(W)
     return five and St.valueText(five) or 'none'
 end
 
-local fiveBefore = rawFive(rel)
-local relSt, relR = rel.E.require('modules/custom/lua/squad_rulesets_store'), rel.E.require('modules/custom/lua/squad_rulesets')
-local relSave = editor(rel, string.format('w 950 1 1 1,%s,WHM,1,Plain;1,PARTY,HPP_LT,40,,,f,CURE,0', tostring(relSt.rev(relR.load().byNum[1]))))
-check(relSave:find('|err|', 1, true) == nil and relR.load().byNum[1].rules[1].cond[2] == 40 and fiveBefore ~= 'none' and rawFive(rel) == fiveBefore,
+local fiveBefore = rawFive(before)
+local relSt, relR = before.E.require('modules/custom/lua/squad_rulesets_store'), before.E.require('modules/custom/lua/squad_rulesets')
+local relSave = editor(before, string.format('w 950 1 1 1,%s,WHM,1,Plain;1,PARTY,HPP_LT,40,,,f,CURE,0', tostring(relSt.rev(relR.load().byNum[1]))))
+check(relSave:find('|err|', 1, true) == nil and relR.load().byNum[1].rules[1].cond[2] == 40 and fiveBefore ~= 'none' and rawFive(before) == fiveBefore,
     'the release: a save of set 1 goes through and set 5 stays in the file as it was: ' .. relSave:gsub('\n', ' / '))
 local offSaved = saveOverFive(off, 951)
 check(offSaved == '45, 30 (tactics), 85', 'ours, off: the held row is kept at its place: ' .. offSaved)
@@ -828,8 +1021,8 @@ for key in pairs(relKeys) do
 end
 
 table.sort(extra)
-check(#missing == 0 and #extra == 1 and extra[1] == 'SQUAD_ALLIANCES',
-    string.format('settings/default/main.lua: the release\'s keys and the switch (extra %s, missing %s)', table.concat(extra, ' '), table.concat(missing, ' ')))
+check(#missing == 0 and #extra == 1 and extra[1] == 'SQUAD_BODIES',
+    string.format('settings/default/main.lua: the release\'s keys and the launcher\'s Squadmates (extra %s, missing %s)', table.concat(extra, ' '), table.concat(missing, ' ')))
 
 -- ---------------------------------------------------------------- the control: with alliances on, ours must differ
 check(onDiffers > 0, string.format('control: with alliances ON %d inputs answer differently (the test sees differences)', onDiffers))

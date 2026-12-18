@@ -185,6 +185,7 @@ end
 local src = readAll(root .. '/modules/custom/lua/bots.lua')
 compile(cut(src, 'xi%.bots%.ORDER_LEASH, xi%.bots%.ORDER_STALE', '\nend\n', 'orderedTarget'), 'bots.lua orderedTarget')()
 compile(cut(src, 'xi%.bots%.orderProblem = function', '\nend\n', 'orderProblem'), 'bots.lua orderProblem')()
+compile(cut(src, 'xi%.bots%.planned = function', '\n%-%- %(alliances, 2026%-12%-13, soak: "attack <t>" in party chat', 'plans: stop and the end of an attack'), 'bots.lua stop')()
 compile(cut(src, 'xi%.bots%.memberOrder = function', '\nend\n', 'memberOrder'), 'bots.lua memberOrder')()
 compile(cut(src, 'xi%.bots%.killFirst = function', '\nend\n', 'killFirst'), 'bots.lua killFirst')()
 compile(cut(src, 'xi%.bots%.awakeFoe = function', '\nend\n', 'awakeFoe'), 'bots.lua awakeFoe')()
