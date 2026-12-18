@@ -50,7 +50,7 @@ local STUCK_PLACE   = 3     -- camps in a row it could not walk to: boxed in, pu
 local PARTY_MIN_LVL = 10
 local GR_AMMO_LOW   = 8     -- rounds: under this a puller hands the pull on (bots_gear.lua AMMO_LOW)
 local PARTY_SPAN    = 3     -- levels: a bot party (no Level Sync) takes bots this close to the first one picked
--- (2026-12-09, Meli: "when they form a party, they should always be plus or minus 3 levels differences") PARTY_SPAN let
+-- (2026-12-09) PARTY_SPAN let
 -- the members be 3 under and 3 over the first one: 6 apart (the 12:01 session: half the party kills by parties 4-7 levels
 -- apart). Now its highest and lowest members are PARTY_SPREAD apart at most; after SPREAD_WAIT s of looking,
 -- PARTY_SPREAD_WIDE (still better than Level Sync, which comes after SYNC_AFTER). (Fields of H: this file's main chunk
@@ -69,7 +69,7 @@ local SYNC_SPAN     = 10
 -- to be idle for no reason") it never waits in town for one: it hunts alone or does its own things, and the party that
 -- forms invites it from there, as players soloed with their seek flag up.
 -- (2026-12-05: "keeping the encouraging parties of 6 most of the time after level 10 or 11": was 0.35 at 10-14, 0.65 at 15-19)
--- (2026-12-11, Meli: "Over level 15, solo becomes inefficient so why are they soloing at all?") from 15 every bot that
+-- (2026-12-11) from 15 every bot that
 -- wants exp seeks a party (a Beastmaster still seldom), and it does not hunt alone meanwhile (H.soloBlocked)
 local PARTY_WANT    = { { 15, 1.0 }, { PARTY_MIN_LVL, 0.75 } }
 local SOLO_JOBS     = { BST = 0.25 }
@@ -106,8 +106,7 @@ local AREAS = {
 -- other big zones with the same level monsters around ... 60% of the time Valkurm and 30% Buburimu, and 10% other areas
 -- ... level 10-14 La Theine, Konschtat, Tahrongi for like 20% of the time ... 12-15 sometimes Maze of Shakhrami, 12-14
 -- Meriphataud ... The goal is to make the world feel alive") so each band is a weighted draw: the classic camp most of
--- the time, the other camps of the era now and then. Camps after the HorizonXI EXP camp list (a 75-cap era server,
--- horizonffxi.wiki/EXP_Camps), each checked against data/zones/*/mobs.yaml for monsters of those levels.
+-- the time, the other camps of the era now and then. Camps from the era leveling guides and forums, each checked against data/zones/*/mobs.yaml for monsters of those levels.
 -- { lowest level, highest level, zone id, weight }: every row whose levels hold the party's level takes part.
 local PARTY_AREAS = {
     -- 10-14: Valkurm, Buburimu; the fields of the three nations; the first dungeons
@@ -179,8 +178,7 @@ local PARTY_AREAS = {
 }
 -- (2026-12-05: "If a zone becomes too full") a zone with parties camping in it already is drawn less: a main camp
 -- (weight 25+) holds ZONE_FULL_BIG parties, any other ZONE_FULL_SMALL; full: left out while the band has room (see partyArea)
--- (2026-12-11, Meli: "Valkurm is enormous zone, why lower the amount of parties? They just have to SPREAD to other
--- PLACES") 10 and 4 as before; the parties spread inside the zone instead (findCamp: H.roomyPick)
+-- (2026-12-11) 10 and 4 as before; the parties spread inside the zone instead (findCamp: H.roomyPick)
 local ZONE_FULL_BIG, ZONE_FULL_SMALL = 10, 4
 
 local HOME_NATION = { [230] = 0, [231] = 0, [232] = 0, [100] = 0, [101] = 0, [102] = 0, [234] = 1, [235] = 1, [236] = 1, [106] = 1, [107] = 1, [108] = 1,
@@ -695,8 +693,7 @@ local CHECK_FLOOR   = 3 -- a party never hunts easier than "decent challenge" (l
 -- So: never more than LEVEL_CAP levels over the weakest member, never easier than decent challenge (its /check), and
 -- among those the lowest monsters first, then the nearest. (Was: very tough / incredibly tough first for six.)
 local LEVEL_CAP = { [6] = 6, [5] = 5, [4] = 4, [3] = 2 }
--- (2026-12-09, Meli: "It makes no sense for a level 11, with 5 other level 14 for example, to still fight lizards or
--- hares when they could fight higher levels") the server gives a party its exp by its HIGHEST member's level
+-- (2026-12-09) the server gives a party its exp by its HIGHEST member's level
 -- (charutils DistributeExperiencePoints: a monster "too weak" to that member gives nobody exp), and the 12:01 session's
 -- parties took 66% of their kills under their highest member's level. So a party of 3+ (no Level Sync) takes:
 --  * exp: decent challenge or harder to its HIGHEST member (CHECK_FLOOR, its /check);
@@ -704,7 +701,7 @@ local LEVEL_CAP = { [6] = 6, [5] = 5, [4] = 4, [3] = 2 }
 --    and at most LOW_CAP over its weakest member (it stays back). LEVEL_CAP over the weakest member was the rule before.
 -- (2026-12-09, the 14:44 session, with the guard +6 / weakest +8 of the first try: 20.7 kills and 12.2 deaths an hour per
 -- party, was 27.2 and 7.7; bot deaths per 10 pulls 1-5 up to the guard +2, 9.7 at +3, 12.5 at +4, 19.3 at +5, and 14-23
--- at the weakest +5 and over; Warrior tanks 67% of the party deaths. Meli: "lower the caps") for six: guard +3, weakest +5.
+-- at the weakest +5 and over; Warrior tanks 67% of the party deaths) for six: guard +3, weakest +5.
 -- A party so spread out that nothing fits both (its cap under its highest member's level - 2): the weakest member's
 -- /check again, as before (`relax`).
 H.GUARD_CAP = { [6] = 3, [5] = 2, [4] = 1, [3] = 0 } -- (fields: the main chunk is at 200 locals)
@@ -729,7 +726,7 @@ H.levelRange = levelRange
 -- that would come along is one it would pull anyway (fits). Two or more links, adds from elsewhere, no way: never.
 H.LINK_CHANCE, H.LINK_EVERY, H.LINK_SIZE, H.LINK_HP, H.LINK_MP = 0.15, 600, 5, 85, 60
 -- (2026-12-16, the 18:09 session: parties gave a camp up 480 times because every pull there would link - Yagudo,
--- sheep, bats, goblins - and moved camp every 7 minutes, 61% of camps after 2 pulls or fewer. Meli: "Yes, go ahead"
+-- sheep, bats, goblins - and moved camp every 7 minutes, 61% of camps after 2 pulls or fewer
 -- to "a full, healthy party pulls a monster that brings one more of the same kind, if that one is its level or
 -- lower") a link at or under the party's highest level: taken every time, once per LINK_EVERY_EASY s at most (the
 -- party fights two, rests, pulls again), as the era's parties did; a stronger link: the old chance above.
@@ -769,8 +766,7 @@ function H.takesChance(bot, h, party, link, t, fits)
     return true
 end
 
--- (2026-12-11, Meli: "Hunting alone the higher level you are, you should take easy prey and decent challenge at most and
--- even that is scary for a solo bot depending on the job") a bot alone (or two) takes what its own /check calls
+-- (2026-12-11) a bot alone (or two) takes what its own /check calls
 -- "decent challenge" at most (was: up to its own level, "even match", one over under Lv6: the 13:40 and 15:22 sessions'
 -- Lv1-4 bots alone died 3-3.6 times an hour, 80 of 88 to a monster one level over them, a third Black Mages); a job that
 -- does not melee (WHM, BLM, BRD, SMN) "easy prey" at most from Lv5. Never "too weak" (no exp). The fit: the toughest
@@ -808,17 +804,14 @@ function H.soloFit(bot, mob)
     return cap - c
 end
 
--- (2026-12-11, Meli: "Gatherers shouldn't be able to go in a zone if monsters are too high level compared to their range,
--- that's why they die. Before going to gather, the bot should check if they can survive at the nodes and cross reference
--- the monsters levels spawns around it") the evening session: 43 of 97 bots that died alone were gatherers, Lv15-20
+-- (2026-12-11) the evening session: 43 of 97 bots that died alone were gatherers, Lv15-20
 -- miners among Lv25 bats. A gathering point is unsafe for a bot of `lvl` alone when an aggressive monster that would
 -- attack it (not "too weak" for it) can reach it: where it stands now, or where it spawns (a dead one comes back while
 -- the bot is there; roamers wander NODE_ROAM yalms from their spawn), within its notice range. Unsafe: one of them at
 -- the bot's level or over (even match and up), or NODE_GANG of them within NODE_GANG_UNDER levels under it (gangs:
 -- three Lv14 Quadav killed Lv17 miners). Returns nil (safe) or the reason ('Seeker_Bats Lv25').
 -- (2026-12-12, the 15:58 session: Bogy Lv28-29, a night ghost, killed 27 bots at the camps of Lv17-22 parties that
--- chose them in the day; a hunt lasts 30-90 min, more than a Vana'diel day. Meli: "The fix number 2 should be taken into
--- account yes") the monsters that spawn only at night or in the evening (bots_night_data.lua, from the zone files:
+-- chose them in the day; a hunt lasts 30-90 min, more than a Vana'diel day) the monsters that spawn only at night or in the evening (bots_night_data.lua, from the zone files:
 -- where they spawn, their levels). They count from NIGHT_AHEAD Vana'diel hours before their time (2.4 min each): the
 -- camp choice leaves their spots out, the camp watch moves a party away before they come, a gatherer leaves its point.
 -- NIGHT_NEAR: their spawn area's middle to the spot (they roam their area, and notice from there).
@@ -878,7 +871,7 @@ H.NODE_GANG = 3
 H.NODE_GANG_UNDER = 3
 -- (2026-12-12, the 15:58 session: a Lv13 Black Mage digging in Tahrongi fought off a goblin with two Fire spells; 30 s
 -- later a Lv19 Poltergeist, an evil weapon that notices by hearing AND by spells, came from far off its spawn area and
--- killed it. Meli: "Yes, do it") opts.caster: a bot that fights back with spells, so monsters that notice spells count
+-- killed it) opts.caster: a bot that fights back with spells, so monsters that notice spells count
 -- with their magic range too (MAGIC_RANGE, 20 by default); opts.watch (the half-minute watch at its point): a monster up
 -- and about counts from NODE_WATCH yalms beyond its notice range (roamers wander in from afar).
 H.NODE_WATCH = 30
@@ -901,8 +894,8 @@ function H.nodeRisk(zone, pos, lvl, opts)
         return nil
     end
 
-    -- (2026-12-12, the 17:32 session: two White Mages alone, Lv20-21, killed by Lv18-19 Poltergeists at their points;
-    -- Meli: "do the fix number 1, 2 and 3") opts.cap with opts.bot: a weak job alone (H.SOLO_WEAK_JOBS) counts any of
+    -- (2026-12-12, the 17:32 session: two White Mages alone, Lv20-21, killed by Lv18-19 Poltergeists at their points)
+    -- opts.cap with opts.bot: a weak job alone (H.SOLO_WEAK_JOBS) counts any of
     -- them tougher than that /check (H.SOLO_CHECK_WEAK: "easy prey") as unsafe, the rule it hunts alone by
     local tough = nil
     local gang, worst, worstLvl = 0, nil, -1
@@ -1030,8 +1023,7 @@ end
 
 -- (2026-12-16, the 13:15 session: parties gave a camp up 266 times because "nothing to pull here", about every 4
 -- minutes; a party then walked through other monsters to a camp it knew nothing about, where the era's parties sat and
--- waited for the respawns. Meli: "wait a few minutes like at least 5 or 10? Look at the respawn tables for monsters and
--- cross reference that for a normal wait time + 1 minute or 2") how long after its last pull a party waits at its camp
+-- waited for the respawns) how long after its last pull a party waits at its camp
 -- for its monsters to come back: the respawn time (the zone files, mob:getRespawnTime) of the dead monsters that fit it
 -- whose spawn is around the camp, the shortest of them, + RESPAWN_MARGIN s; RESPAWN_MIN to RESPAWN_MAX. 0: none of its
 -- monsters is down around here (nothing will come back): it moves on.
@@ -1249,8 +1241,7 @@ end
 H.SPREAD_NEAR = 2 -- levels (partyArea)
 H.partyArea = partyArea
 
--- (2026-12-17, Meli: "bots without room do other things like HELM or try to make money for upgrading their stuff or do
--- quests solo or with small parties or do missions") the 16:11 session had 25 parties in Jugner (it holds 4) and 18-20
+-- (2026-12-17) the 16:11 session had 25 parties in Jugner (it holds 4) and 18-20
 -- in La Theine, Konschtat, Buburimu and Valkurm: with every zone full partyArea still sends a party to the least full.
 -- Now: every zone a party of `lvl` may go to (its band and the bands next to it, as partyArea draws them) holds its
 -- full count of parties: no new party forms for it (formParty), and a bot that would look for one goes on with its
@@ -1294,7 +1285,7 @@ function H.noRoom(bot, st)
     return st ~= nil and st.noRoomUntil ~= nil and now() < st.noRoomUntil and bot:getMainLvl() >= PARTY_MIN_LVL
 end
 
--- (2026-12-17, Meli: "Add the line for parties") a bot party's end, so a session shows how long parties last
+-- (2026-12-17) a bot party's end, so a session shows how long parties last
 function H.partyEndSay(bot, h, party, t, why)
     local okZ, zName = pcall(function()
         return GetZone(h.zone):getName()
@@ -1417,8 +1408,7 @@ function H.farCamps(bot, h, party)
 end
 
 -- (2026-12-17, the 11:35 session: far pulls (60+ yalms) ended with a party death 2.9% of the time, near ones about
--- 1%: Lv12-15 parties' pullers ran out through Jugner's Lv24-25 Forest Tigers, 29 bots killed. Meli: "Yes, all
--- three") no far look while an aggressive monster FAR_SAFE_OVER+ levels over the party's guard is alive within
+-- 1%: Lv12-15 parties' pullers ran out through Jugner's Lv24-25 Forest Tigers, 29 bots killed) no far look while an aggressive monster FAR_SAFE_OVER+ levels over the party's guard is alive within
 -- PULL_FAR + FAR_SAFE_MARGIN yalms of its camp, as a player checks for the tiger before running out. Looked at once per
 -- FAR_SAFE_EVERY s.
 H.FAR_SAFE_OVER, H.FAR_SAFE_MARGIN, H.FAR_SAFE_EVERY = 6, 30, 10
@@ -1599,8 +1589,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         candidates = fit
     end
 
-    -- (2026-12-11, Meli: "I run in Valkurm all the time and I never see parties at all because they're probably all at the
-    -- same places ... So many damselfly and sheeps that are not being taken by parties in their range") a party camped by
+    -- (2026-12-11) a party camped by
     -- the lowest monsters it fits 6 times in 10 (the 13:40 and 15:22 sessions: 58 of 151 Valkurm camps in its east end,
     -- 36 "beside Hill_Lizard"). Now any monster it fits can be the camp's, drawn by room (H.roomyPick below): the
     -- farther its spawn is from the other camps, the likelier. (Was: the lowest group, or 4 in 10 a tougher one.)
@@ -1750,7 +1739,7 @@ end
 H.campsIn = campsIn
 H.realPlayersIn = realPlayersIn
 
--- (2026-12-09, Meli: "why it chooses this camp spot exactly") the last camps findCamp chose, with why, for the combat log's
+-- (2026-12-09) the last camps findCamp chose, with why, for the combat log's
 -- CAMP line (it matches a camp by its spot). Steps 3-4 (the camp table) replace this with the camp's own name and reasons.
 -- Cost: one small record per camp chosen.
 H.campWhy = {}
@@ -2157,7 +2146,7 @@ local function deathAtCamp(bot, h, t)
 end
 
 -- (2026-12-16, the 13:15 session: one Malboro Lv27 in Pashhow killed 11 bots of two Lv13-19 parties, 13 minutes apart,
--- both on their way to the same camp; Meli: "Fix 3 yes") a party member killed WAY_FAR+ yalms from its camp by a monster
+-- both on their way to the same camp) a party member killed WAY_FAR+ yalms from its camp by a monster
 -- WAY_OVER+ levels above it: for WAY_BLOCK s no party up to that monster's level camps within WAY_NEAR yalms of where it
 -- fell (findCamp), nor at the camp it was walking to when that is a camp table spot (bots_camps.lua H.onWayBlockSpot)
 H.WAY_FAR, H.WAY_OVER, H.WAY_BLOCK, H.WAY_NEAR = 60, 2, 3600, 100
@@ -3016,15 +3005,20 @@ local function fightTurn(bot, h, target)
     local back = inParty and partyPlay and partyPlay.stayBack(bot) or false
     if back then
         -- (2026-12-16, the 14:42 session: Black Mages in bot parties never nuked - a Lv17 one stood a whole hour at full MP
-        -- and cast nothing; Meli: "I use gambits on my squads and my BLM always nukes when it doesn't have enmity") one that
+        -- and cast nothing) one that
         -- stays back engages too, as it does in your party and as a squad mate does (bots.lua: "a mage that does not melee
         -- engages too ... the gambit engine runs its fight rules, with the monster as its target, only while it is engaged"):
         -- not engaged, the engine ran only its support rules (cures, -na), never a nuke, Dia or Paralyze. It keeps its place
         -- at the back (backLineTurn) and does not melee.
-        if partyPlay and partyPlay.ENGINE and bot:getGambitsEnabled() and not (xi.bots.isCasting and xi.bots.isCasting(bot)) and
-            (h.attacking ~= target:getID() or (not bot:isEngaged() and now() >= (h.attackAt or 0))) then
-            h.attackAt = now() + 3
-            h.attacking = BotAttack(id, target) and target:getID() or nil
+        -- The shared attack (xi.bots.attackTurn) is used when the server has it, as for the bots that melee.
+        if partyPlay and partyPlay.ENGINE and bot:getGambitsEnabled() then
+            if xi.bots.attackTurn then
+                xi.bots.attackTurn(bot, h, target)
+            elseif not (xi.bots.isCasting and xi.bots.isCasting(bot)) and
+                (h.attacking ~= target:getID() or (not bot:isEngaged() and now() >= (h.attackAt or 0))) then
+                h.attackAt = now() + 3
+                h.attacking = BotAttack(id, target) and target:getID() or nil
+            end
         end
 
         backLineTurn(bot, h, target)
@@ -3234,7 +3228,7 @@ end
 
 local REST_MAX = 5 * 60 -- seconds: a party rest never lasts longer (a member that cannot get there does not hold it)
 
--- (2026-12-12, Meli: "A bot should heal way more if it is alone. Even 100% would be fine") the 12:12 session: Lv5-9
+-- (2026-12-12) the 12:12 session: Lv5-9
 -- bots alone pulled again 2-3 s after a kill at 57-67% HP (the party rule below: rest only under 55%), two of them won
 -- against a Forest Funguar and died to its poison right after; 87 of the 132 deaths of bots alone were Lv5-9. Alone (a
 -- party of one, its pet aside): it rests under SOLO_REST_BELOW of its HP or MP, up to full, and while it is poisoned (no
@@ -3580,8 +3574,7 @@ local WALK_REPLAN = 10
 -- (2026-12-16, the 13:15 session: 33 bots fell 200+ yalms from their camp, twice as many as the session before: a
 -- Malboro Lv27 in Pashhow killed 11 of two Lv13-19 parties walking 800 yalms to their camp, and White Mages walking back
 -- alone from their Home Point fell to goblins and a Bogy on the way. The way around was planned once at the start of a
--- walk, from where the monsters stood then, or not at all on a long one. Meli: "can the bot just look around and just
--- don't aggro, aggros monsters and walk around them like normal player without items?") on every walk it looks ahead as
+-- walk, from where the monsters stood then, or not at all on a long one) on every walk it looks ahead as
 -- a player does: every LOOK_EVERY s, the next LOOK_AHEAD yalms of its way; an aggressive monster that would attack it
 -- there (bots_senses.lua watchers: its notice range, "too weak" left out) and it walks around it (a short way past it,
 -- S.route); no way around, it stops and waits up to LOOK_WAIT s for the monster to move on, then goes on.
@@ -3937,7 +3930,7 @@ function H.noWayEscape(bot, st, h, why)
     return 'zoning'
 end
 
--- (2026-12-11, the 11:22 session: with Meli in Valkurm, a party pulled a flying Night_Bats with a spell; at its camp the
+-- (2026-12-11, the 11:22 session: with a real player in Valkurm, a party pulled a flying Night_Bats with a spell; at its camp the
 -- melee could not walk to it (bots.cpp's strict walk near a real player) and never hit it, the leader stood, and the RDM
 -- and WHM fell 23 times in 70 minutes: Home Point, back, fall again. The pull give-up never saw it: the pull had landed.)
 -- A fight whose monster has lost no HP for H.FIGHT_STALL s is one this party cannot win. It lets the monster be and
@@ -4751,7 +4744,7 @@ function H.think(bot, st)
     local reach = CAMP_RADIUS + (((h.empty or 0) >= 3 and #party > 1) and 15 or 0)
     -- (2026-12-16, the 20:35 session: 219 camps given up for "nothing to pull here", 170 of them right after the
     -- respawn wait: the monsters here respawn anywhere in their area - 130 to 240 yalms wide in Valkurm, Jugner,
-    -- Konschtat, La Theine - out of the 45-60 yalms a party looked. Meli: "Yes, pull farther") a party about to give its
+    -- Konschtat, La Theine - out of the 45-60 yalms a party looked) a party about to give its
     -- camp up looks out to PULL_FAR first (H.farLook), as the era's pullers ran out for one; from then on at this camp
     -- every quiet spell ends with a look that far. A monster in another party's hunting circle stays theirs.
     local others = H.farCamps(bot, h, party)
@@ -4837,8 +4830,7 @@ function H.think(bot, st)
             break
         end
 
-        -- (2026-12-11, Meli: "For parties to take chances sometimes and even if they might link a monster, if they are
-        -- strong enough, they could do it even if rarely") a full, healthy party takes a pull that brings one more of
+        -- (2026-12-11) a full, healthy party takes a pull that brings one more of
         -- the same kind now and then (H.takesChance)
         if not cut and #adds == 0 and #links == 1 and sizeProbe and H.takesChance(bot, h, party, links[1], t, function(m)
             return partyFit(sizeProbe, m, #party, lvl, levels) ~= nil
@@ -5600,9 +5592,7 @@ function H.missionParty(leader, minutes, what)
 end
 
 -----------------------------------
--- (2026-12-11, Meli: "if they are doing quests, bots can invite one or two other bots to tag along, a bit like real
--- players. They don't need a full party if they can do it but if they are on quests that are hard or if some bots are
--- doing the same quests, they can group together") a quest group: the quest bot, the bots on the same quest that waited
+-- (2026-12-11) a quest group: the quest bot, the bots on the same quest that waited
 -- with it at the questgiver (bots_quests.lua), and up to `extra` idle bots of its level (QUEST_HELP_LEVELS) that tag
 -- along. They go out as one small party for the errand: the camp for its size, its lowest level. The quest bots keep
 -- their quest (back to the questgiver after it, credit for each); the helpers go home.

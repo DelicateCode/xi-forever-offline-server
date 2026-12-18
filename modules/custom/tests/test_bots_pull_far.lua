@@ -1,6 +1,6 @@
 -- (2026-12-16) bots_hunt.lua: a party about to give its camp up looks farther out for a pull first (H.PULL_FAR).
 -- The 20:35 session: monsters respawn anywhere in their area (130-240 yalms wide), out of the 45-60 yalms a party
--- looked, and 219 camps were given up for "nothing to pull here". Meli: "Yes, pull farther".
+-- looked, and 219 camps were given up for "nothing to pull here"
 --   luajit test_bots_pull_far.lua <server root>
 local root = assert(arg[1], 'usage: test_bots_pull_far.lua <server root>')
 local passed, failed = 0, 0

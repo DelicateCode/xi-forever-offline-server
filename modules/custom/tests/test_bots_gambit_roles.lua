@@ -156,7 +156,7 @@ check(pld.vars.SQUAD_ROLE == 1, '6. the leader (the tank) keeps its role after a
 local pct = false
 for _, l in ipairs(printed) do pct = pct or l:find('%', 1, true) ~= nil end
 check(not pct, '6. no percent sign in a printed line (the server log would drop it)')
-local me = char(99, 'Meli', 'WHM', 20, false)
+local me = char(99, 'Player', 'WHM', 20, false)
 local mine = { me, w16 }
 w16.party, me.party = mine, mine
 GM.install(w16, me)

@@ -1,6 +1,4 @@
--- Quest groups (bots_quests.lua). Meli (2026-12-11): "if they are doing quests, bots can invite one or two other bots to
--- tag along, a bit like real players ... if some bots are doing the same quests, they can group together or check if
--- other bots are doing the same quests and wait in town for x amount of time if other bots would be interested."
+-- Quest groups (bots_quests.lua). (2026-12-11)
 local root = arg and arg[1] or '.'
 local passed, failed = 0, 0
 local function check(ok, label)

@@ -69,7 +69,7 @@ local function fits(party, levels, lvl)
     return partyFit(weakest, mob(lvl), #party, weakest.lvl, levels) ~= nil
 end
 
--- 1. Meli's example: a Lv11 with five Lv14s (the tank and the healer Lv14)
+-- 1. Example: a Lv11 with five Lv14s (the tank and the healer Lv14)
 local p1 = { bot('THF', 11), bot('WAR', 14), bot('WHM', 14), bot('BLM', 14), bot('RDM', 14), bot('MNK', 14) }
 local L1 = H.partyLevels(p1)
 check(L1 and L1.low == 11 and L1.high == 14 and L1.guard == 14, '1. its levels: lowest 11, highest 14, guard 14', L1 and (L1.low .. ' ' .. L1.high .. ' ' .. L1.guard))

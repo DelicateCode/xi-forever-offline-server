@@ -47,10 +47,7 @@ local QUEST_GAP   = 40 * 60      -- seconds before the same bot tries a quest it
 local HELP_MIN    = { 20, 45 }   -- minutes the party is out
 local HELP_EVERY  = 20           -- seconds between two looks for helpers at the questgiver
 local HELP_WAIT   = 5 * 60       -- seconds it looks before it leaves the mission for later
--- (2026-12-11, Meli: "bots can invite one or two other bots to tag along, a bit like real players. They don't need a
--- full party if they can do it but if they are on quests that are hard or if some bots are doing the same quests, they
--- can group together or check if other bots are doing the same quests and wait in town for x amount of time if other
--- bots would be interested") before an errand a quest bot may want company: always for a hard one (from GROUP_HARD_LVL,
+-- (2026-12-11) before an errand a quest bot may want company: always for a hard one (from GROUP_HARD_LVL,
 -- where alone it takes easy prey at most, or a job that does not melee), now and then (GROUP_CASUAL) for an easy one. It
 -- waits at the questgiver (GROUP_WAIT) for bots on the same quest, who join it; then idle bots of its level tag along
 -- up to its wish (1 or 2 more). Nobody: it goes alone, as before.

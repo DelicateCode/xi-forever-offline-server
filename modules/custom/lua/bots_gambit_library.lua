@@ -1,8 +1,7 @@
 -----------------------------------
 -- Bot-only parties: the community Gambit Library instead of the Stock sets (2026-12-15)
 --
--- Meli: "see how possible would it be to add to bots only parties" / "Like if we want a WHM/RDM and it's not in the list,
--- at least 80% of the stuff on the html still applies". A bot in a party with no real player (bots_gambit_roles.lua decides
+-- A bot in a party with no real player (bots_gambit_roles.lua decides
 -- that) gets, instead of its job's Stock set, the library profile of its main job (bots_gambit_library_data.lua, made by
 -- tools/gen_bots_gambit_library.py from the library page):
 --   * the profile for its exact main/support pair when there is one, else the profile of its main job (its own rules
@@ -33,8 +32,8 @@ L.SUB_DONOR_SKIP = { WHM = { RDM = true, PLD = true } } -- (a Red Mage's or Pala
 L.FIRST = { UTSUSEMI_ICHI = true, UTSUSEMI_NI = true } -- (sub rows put at the top; the others go before the weapon skills)
 -- Conditions read differently for bots: { [name] = replacement }. (2026-12-16: "My hate below N%" was read as "the
 -- monster is not on me" for one session, on a wrong reading of the 13:15 logs - the nukes missing were those of bots
--- alone on library sets, not of a hate check; the 14:42 session's bots alone cast none at all with it. Undone, Meli:
--- "Yes, both": the library's rows run as written.)
+-- alone on library sets, not of a hate check; the 14:42 session's bots alone cast none at all with it. Undone: the library's rows run as
+-- written.)
 L.SWAP_CONDS = {}
 
 local data = nil

@@ -1209,11 +1209,10 @@ local function freePoints(zone, kind, botId)
     return out
 end
 
--- (2026-12-11, Meli: "the bot should check if they can survive at the nodes and cross reference the monsters levels
--- spawns around it") the free points no monster around would kill it at (bots_hunt.lua nodeRisk); and why the others
+-- (2026-12-11) the free points no monster around would kill it at (bots_hunt.lua nodeRisk); and why the others
 -- are not (the first reason, for the log)
 -- (2026-12-12, the 17:32 session: Poltergeists roam most of north-east Tahrongi, far past their spawn area, and killed
--- three gatherers there; Meli: "do the fix number 1, 2 and 3") a gatherer killed at its work closes that zone's points
+-- three gatherers there) a gatherer killed at its work closes that zone's points
 -- for DEATH_BLOCK seconds to gatherers up to its level or its killer's, the higher; C.deaths[zoneId] = { {lvl, untilT, why} }
 C.DEATH_BLOCK = 60 * 60
 C.REST_MAX = 6 * 60 -- seconds: a gatherer's rest never lasts longer
@@ -1369,7 +1368,7 @@ local function endGather(bot, st, why)
         busyPoint[task.point] = nil
     end
 
-    -- (2026-12-11, Meli: "make sure we have a lot of logs data to pinpoint everything a bot does")
+    -- (2026-12-11)
     if task then
         note(string.format('%s stops %s after %d min: %s | %d tries, %d items more in its bag', bot:getName(),
             string.lower(tostring(task.helm)), math.floor((now() - (task.since or now())) / 60), why or '?', task.trades or 0,
@@ -1448,7 +1447,7 @@ local function thinkGather(bot, st)
     end
 
     -- (2026-12-12, the 17:32 session: a Lv21 White Mage won against a Ghost with 1 MP left and dug on; a Poltergeist
-    -- killed it 40 s later. Meli: "It should always rest anyway") hurt or low on MP: it rests to full first, the rule of a
+    -- killed it 40 s later) hurt or low on MP: it rests to full first, the rule of a
     -- bot hunting alone (bots_hunt.lua needsRest / rested: from under 95%, up to 100%, and while poisoned)
     if hunt and hunt.needsRest and hunt.rested then
         if not task.resting and hunt.needsRest(bot, { bot }) then

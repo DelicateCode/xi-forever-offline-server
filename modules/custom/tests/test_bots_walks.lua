@@ -1,6 +1,6 @@
 -- The 13:15 session fixes (2026-12-16): bots look ahead while walking and go around aggressive monsters (H.lookAhead),
 -- a death on the way closes that place (H.onWayDeath), a party waits for its monsters' respawn (H.campWait), and the
--- death line names the killer (xi.bots.killerOf). Meli: "Fix 1 yes ... Fix 5 yes".
+-- death line names the killer (xi.bots.killerOf)
 local root = arg and arg[1] or '.'
 local passed, failed = 0, 0
 local function check(ok, label)
@@ -224,9 +224,11 @@ end
 -----------------------------------
 do
     local a = hunt:find('    if back then', 1, true)
-    local b = a and hunt:find('    else', a, true)
+    local b = a and hunt:find('\n    else\n', a, true)
     local block = a and b and hunt:sub(a, b) or ''
     check(block:find('BotAttack(id, target)', 1, true) ~= nil, 'the back line engages its target (bots_hunt.lua fightTurn)')
+    check(block:find('if xi.bots.attackTurn then\n                xi.bots.attackTurn(bot, h, target)', 1, true) ~= nil,
+        '... through the shared xi.bots.attackTurn when the server has it')
     check(block:find('bot:getGambitsEnabled()', 1, true) ~= nil, '... only while the gambit engine runs it')
     check(block:find('backLineTurn(bot, h, target)', 1, true) ~= nil and not block:find('BotFollow(id, target, MELEE_STOP)', 1, true),
         '... and keeps its place at the back, no melee follow')

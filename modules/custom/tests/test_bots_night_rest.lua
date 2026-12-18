@@ -1,6 +1,5 @@
--- (2026-12-12) Meli: "A bot should heal way more if it is alone. Even 100% would be fine" (H.needsRest / H.rested), and
--- the night monsters (H.nightNow / nightStrong / nightRisk, bots_night_data.lua): "The fix number 2 should be taken
--- into account yes" (Bogy, a night ghost, killed 27 bots at camps chosen in the day).
+-- (2026-12-12) a bot alone rests more (H.needsRest / H.rested), and the night monsters (H.nightNow / nightStrong /
+-- nightRisk, bots_night_data.lua) (Bogy, a night ghost, killed 27 bots at camps chosen in the day).
 local root = arg and arg[1] or '.'
 local passed, failed = 0, 0
 local function check(ok, label)

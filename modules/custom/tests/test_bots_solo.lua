@@ -1,7 +1,5 @@
 -- (2026-12-11) bots_hunt.lua: a bot alone takes easy prey to decent challenge at most (H.soloFit), and from Lv15 a bot
--- seeking a party does not hunt alone meanwhile (H.soloBlocked, bots.lua). Meli: "Over level 15, solo becomes inefficient
--- so why are they soloing at all? Hunting alone the higher level you are, you should take easy prey and decent challenge
--- at most and even that is scary for a solo bot depending on the job."
+-- seeking a party does not hunt alone meanwhile (H.soloBlocked, bots.lua)
 --   luajit test_bots_solo.lua <server root>
 local root = assert(arg[1], 'usage: test_bots_solo.lua <server root>')
 local passed, failed = 0, 0

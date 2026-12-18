@@ -1,5 +1,4 @@
--- (2026-12-11) bots_hunt.lua partyArea: the zone a bot party is drawn to. Meli: "I want bots to be spread throughout the
--- world and zones in parties for their levels" (the 15:22 session: 16-17 parties each in Valkurm and Buburimu). Run on the
+-- (2026-12-11) bots_hunt.lua partyArea: the zone a bot party is drawn to (the 15:22 session: 16-17 parties each in Valkurm and Buburimu). Run on the
 -- real code, cut out of the file (PARTY_AREAS, the zone caps and partyArea).
 --   luajit test_bots_spread.lua <server root>
 local root = assert(arg[1], 'usage: test_bots_spread.lua <server root>')

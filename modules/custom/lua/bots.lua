@@ -1486,7 +1486,7 @@ end
 -- (2026-12-06, the user: "are bots dying a lot, and why?") one line per bot death, to count causes: level, job, zone, the
 -- monster and its level, alone / bot party / with a player, party size, whether the gambit engine ran it, the party's HP
 -- (2026-12-16, the 13:15 session: 17 death lines said "by ?", all White and Black Mages beaten while they stood back or
--- walked: their own last target was nothing; Meli: "Fix 5 yes") the monster that killed it: one attacking it now (the
+-- walked: their own last target was nothing) the monster that killed it: one attacking it now (the
 -- nearest), else its last target when it is near, else the nearest monster in a fight within KILLER_NEAR yalms, else
 -- (the 14:42 session: 12 still "by ?", mages killed alone far from the party: the monster lets go of its target the moment
 -- it falls) the nearest monster within KILLER_CLOSE yalms, fighting or not
@@ -3260,7 +3260,7 @@ think = function(bot, token)
             if plan == 'hunt' and hunt and hunt.warmingUp and hunt.warmingUp() then
                 plan = 'town'
             end
-            -- (2026-12-11, Meli: "make sure we have a lot of logs data to pinpoint everything a bot does") what it
+            -- (2026-12-11) what it
             -- does next, and the personality behind it
             pcall(function()
                 print(string.format('[bots] %s (Lv%d %s, %s, goal: %s) chooses what to do next: %s', bot:getName(),
@@ -3274,8 +3274,7 @@ think = function(bot, token)
                     hunt.lookForParty(bot, st)
                 end
 
-                -- (2026-12-17, Meli: "bots without room do other things like HELM or try to make money for upgrading
-                -- their stuff or do quests solo or with small parties or do missions") every zone for its level holds
+                -- (2026-12-17) every zone for its level holds
                 -- its parties (bots_hunt.lua H.bandFull): its own things instead, a quest or mission trip included
                 if hunt.noRoom and hunt.noRoom(bot, st) then
                     local other = 'quest'
@@ -3292,7 +3291,7 @@ think = function(bot, token)
                     plan = other
                 end
 
-                -- (2026-12-11, Meli: "Over level 15, solo becomes inefficient so why are they soloing at all?") from
+                -- (2026-12-11) from
                 -- Lv15, seeking a party: something else meanwhile (no quest: a quest keeps a party from taking it)
                 if hunt.soloBlocked and hunt.soloBlocked(bot, st) then
                     local other = 'town'

@@ -1,6 +1,4 @@
 -- (2026-12-11) bots_hunt.lua H.takesChance: a full, healthy party sometimes takes a pull that brings one more monster.
--- Meli: "For parties to take chances sometimes and even if they might link a monster, if they are strong enough, they
--- could do it even if rarely".
 --   luajit test_bots_chance.lua <server root>
 local root = assert(arg[1], 'usage: test_bots_chance.lua <server root>')
 local passed, failed = 0, 0

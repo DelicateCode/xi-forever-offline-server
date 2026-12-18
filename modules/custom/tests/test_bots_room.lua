@@ -1,7 +1,5 @@
 -- (2026-12-17) bots_hunt.lua / bots.lua: no new party when every zone for its levels is full (H.bandFull), its bots do
 -- other things (H.noRoom), and a line when a bot party ends (H.partyEndSay).
--- Meli: "bots without room do other things like HELM or try to make money ... or do quests ... or do missions",
--- "Add the line for parties".
 --   luajit test_bots_room.lua <server root>
 local root = assert(arg[1], 'usage: test_bots_room.lua <server root>')
 local passed, failed = 0, 0
@@ -43,7 +41,7 @@ check(lp and nr and sb and lp < nr and nr < sb, 'bots.lua: no room is asked righ
 check(bots:find("if p ~= 'hunt' then", 1, true) ~= nil, 'and quests stay a choice then (not hunting)')
 
 -- the helpers
-local a = assert(hunt:find('\n-- (2026-12-17, Meli: "bots without room', 1, true))
+local a = assert(hunt:find('\n-- (2026-12-17) the 16:11 session had 25 parties', 1, true))
 local _, b = assert(hunt:find('\nfunction H%.partyEndSay%(.-\nend\n', a))
 local H, said, T = {}, {}, 1000
 local AREAS = {

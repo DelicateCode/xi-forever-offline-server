@@ -1,5 +1,4 @@
 -- Bot-only parties on the community Gambit Library (bots_gambit_library.lua + bots_gambit_library_data.lua, 2026-12-15).
--- Meli: "if we want a WHM/RDM and it's not in the list, at least 80% of the stuff on the html still applies".
 local root = arg and arg[1] or '.'
 local passed, failed = 0, 0
 local function check(ok, label)
@@ -111,7 +110,7 @@ for _, r in ipairs(s.rules) do
 end
 check(hate >= 3 and not words:find('hate checks', 1, true), 'BLM: its "My hate below 80%" rows as the library wrote them')
 
--- (2026-12-16, Meli: "a solo bots shouldn't really take those gambits") only a party of 2+ gets library sets
+-- (2026-12-16) only a party of 2+ gets library sets
 local f = assert(io.open(root .. '/modules/custom/lua/bots_gambit_roles.lua', 'r'))
 local roles = f:read('*a')
 f:close()

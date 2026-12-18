@@ -1,7 +1,4 @@
--- Gathering points checked for the monsters around them (bots_hunt.lua H.nodeRisk). Meli (2026-12-11): "Gatherers
--- shouldn't be able to go in a zone if monsters are too high level compared to their range, that's why they die. Before
--- going to gather, the bot should check if they can survive at the nodes and cross reference the monsters levels spawns
--- around it."
+-- Gathering points checked for the monsters around them (bots_hunt.lua H.nodeRisk). (2026-12-11)
 local root = arg and arg[1] or '.'
 local passed, failed = 0, 0
 local function check(ok, label)

@@ -1,4 +1,4 @@
--- (2026-12-11, Meli: "make sure we have a lot of logs data to pinpoint everything a bot does") the log lines that say what
+-- (2026-12-11) the log lines that say what
 -- a bot does and why: its next activity, a solo hunt's start (or why none), HELM gathering's start, stop and reasons.
 -- And none of them may hold a percent sign: the server's logger drops such a line ("Encountered logging exception").
 --   luajit test_bots_logs.lua <server root>
