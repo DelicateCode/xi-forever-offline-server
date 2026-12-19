@@ -59,6 +59,7 @@
 #include "map/map_session.h"
 #include "map/map_constants.h"
 #include "map/navmesh/navmesh.h"
+#include "map/ximesh/ximesh.h"
 #include "map/packets/basic.h"
 #include "map/packets/c2s/0x00a_login.h"
 #include "map/packets/c2s/0x011_zone_transition.h"
@@ -457,6 +458,35 @@ bool enhancedMovementFor(CCharEntity* character)
     return watched;
 }
 
+// (2026-12-19) a character off the walking map, near enough to step straight back onto it at `ground` (its nearest
+// point): at most stepOnReach away sideways, 1.5 up or down, and no wall in between (the zone's collision mesh, at
+// chest height as in line of sight checks).
+constexpr float stepOnReach = 2.5f; // (the reach of the navmesh's own start search, DetourNavMesh polyPickExt)
+
+auto canStepOnto(CZone* PZone, const position_t& at, const position_t& ground) -> bool
+{
+    if (!PZone || botnav::horizontalDistanceSquared(at, ground) > stepOnReach * stepOnReach || std::abs(at.y - ground.y) > 1.5f)
+    {
+        return false;
+    }
+
+    constexpr float chest = 2.0f;
+    return !PZone->xiMesh()->rayIntersect(Vector3{ at.x, at.y - chest, at.z }, Vector3{ ground.x, ground.y - chest, ground.z });
+}
+
+// (2026-12-19) is it standing off the walking map (more than a step's tolerance from the ground under it)?
+auto offWalkingMap(NavMesh* nav, const position_t& at, position_t& ground) -> bool
+{
+    const auto nearest = nav->findClosestValidPoint(at);
+    if (!nearest)
+    {
+        return false;
+    }
+
+    ground = *nearest;
+    return botnav::horizontalDistanceSquared(at, ground) > 0.15f * 0.15f || std::abs(at.y - ground.y) > 1.5f;
+}
+
 auto legacyPlanPath(CCharEntity* PChar, const position_t& goal) -> std::vector<position_t>
 {
     std::vector<position_t> out;
@@ -545,8 +575,12 @@ auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<positio
     position_t end = goal;
     const auto groundStart = nav->findClosestValidPoint(start);
     const auto groundEnd = nav->findClosestValidPoint(end);
-    if (!groundStart || !groundEnd ||
-        botnav::horizontalDistanceSquared(start, *groundStart) > 0.75f * 0.75f || std::abs(start.y - groundStart->y) > 1.5f ||
+    // (2026-12-19) a member standing a little off the walking map (by a wall, or set down there by a warp or a call)
+    // never walked again: the start was refused. Within stepOnReach of the ground, with no wall in between, the plan
+    // starts there and the first leg steps back onto it (stepMovement walks that leg straight).
+    const bool startOk = groundStart && std::abs(start.y - groundStart->y) <= 1.5f &&
+                         (botnav::horizontalDistanceSquared(start, *groundStart) <= 0.75f * 0.75f || canStepOnto(PChar->loc.zone, start, *groundStart));
+    if (!startOk || !groundEnd ||
         botnav::horizontalDistanceSquared(end, *groundEnd) > 0.75f * 0.75f || std::abs(end.y - groundEnd->y) > 2.0f)
     {
         return out;
@@ -1037,9 +1071,24 @@ void stepMovement(Bot* b, float dt)
         if (enhanced && (!nav || !botnav::groundStep(pos, wanted, checked, [nav](const position_t& from, const position_t& to, position_t& result)
             { return nav->moveAlongSurface(from, to, result); })))
         {
-            b->path.clear();
-            b->followRepath = timer::now() + std::chrono::milliseconds(1000);
-            break;
+            // (2026-12-19) off the walking map (planPath allowed the start, canStepOnto), it walks straight back onto
+            // the nearest ground first: the ground check slid every step to the map's edge and refused it, so a member
+            // by a wall never moved again. The path's own first point may lie further in (the corridor keeps clear of walls).
+            position_t ground{};
+            if (!nav || b->pathIdx != 0 || !offWalkingMap(nav, pos, ground) || !canStepOnto(PChar->loc.zone, pos, ground))
+            {
+                b->path.clear();
+                b->followRepath = timer::now() + std::chrono::milliseconds(1000);
+                break;
+            }
+
+            if (botnav::horizontalDistanceSquared(next, ground) > 0.15f * 0.15f || std::abs(next.y - ground.y) > 0.5f)
+            {
+                b->path.insert(b->path.begin(), ground); // (next is a reference into the path: the loop reads it again)
+                continue;
+            }
+
+            checked = wanted;
         }
         pos = checked;
         budget -= step;
