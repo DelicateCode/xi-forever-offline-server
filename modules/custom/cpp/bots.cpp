@@ -3373,7 +3373,9 @@ class BotsModule : public CPPModule
         // puts on its pearl of this linkshell (linkshell 2), the same packet the client sends from the Linkshell menu.
         // (addLinkpearl(name, true) is not used: it reloads the whole inventory, and what the bot wears then points at
         // freed items - saved as garbage, it crashed the next login.)
-        ::lua.set_function("BotEquipPearl", [pearlSlot](uint32 charId, uint32 lsId) -> bool
+        // (2026-12-19, given pearls) link = 1 puts it on as linkshell 1: a pearl a player gave the bot (bots_given_ls.lua) goes
+        // there, so the bot's own linkshell (always linkshell 2) never takes its place. Nothing or 2: linkshell 2, as before.
+        ::lua.set_function("BotEquipPearl", [pearlSlot](uint32 charId, uint32 lsId, sol::optional<uint8> link) -> bool
                            {
                                Bot*         b     = botOf(charId);
                                CCharEntity* PChar = charOf(b);
@@ -3382,8 +3384,15 @@ class BotsModule : public CPPModule
                                    return false;
                                }
 
+                               const bool first    = link && *link == 1;
+                               const auto wantSlot = first ? SLOT_LINK1 : SLOT_LINK2;
                                for (const auto slot : { SLOT_LINK1, SLOT_LINK2 })
                                {
+                                   if (first && slot != wantSlot)
+                                   {
+                                       continue; // (asked for linkshell 1: only that one counts as "already on")
+                                   }
+
                                    if (auto* worn = PChar->getLinkshell(slot); worn && worn->GetLSID() == lsId)
                                    {
                                        return true; // (already on)
@@ -3401,19 +3410,23 @@ class BotsModule : public CPPModule
                                pkt.ItemIndex   = static_cast<uint8_t>(slot);
                                pkt.Category    = static_cast<uint8_t>(xi::Container::Inventory);
                                pkt.ActiveFlg   = static_cast<uint8_t>(GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_ACTIVEFLG::EquipOrCreate);
-                               pkt.LinkshellId = static_cast<uint8_t>(GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell2);
+                               pkt.LinkshellId = static_cast<uint8_t>(first ? GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell1
+                                                                            : GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell2);
                                if (!inject(b, pkt))
                                {
                                    return false;
                                }
 
-                               auto* worn = PChar->getLinkshell(SLOT_LINK2);
+                               auto* worn = PChar->getLinkshell(wantSlot);
                                return worn && worn->GetLSID() == lsId;
                            });
 
         // it left its linkshell: pearls off (the client's unequip packet), then the linkpearls thrown away (a shell
         // item, 513, is kept)
-        ::lua.set_function("BotDropPearls", [](uint32 charId) -> uint32
+        // (2026-12-19, given pearls) keep = a linkshell whose pearl stays on and in the bag (the pearl a player gave it:
+        // leaving its own bot linkshell no longer throws that one away). only = that linkshell's pearls alone go
+        // (BotRemovePearl: it leaves a player's linkshell).
+        auto dropPearls = [](uint32 charId, uint32 keep, uint32 only) -> uint32
                            {
                                Bot*         b     = botOf(charId);
                                CCharEntity* PChar = charOf(b);
@@ -3422,10 +3435,16 @@ class BotsModule : public CPPModule
                                    return 0;
                                }
 
+                               auto spare = [keep, only](CItemLinkshell* PItem) -> bool
+                               {
+                                   const uint32 lsId = PItem->GetLSID();
+                                   return (keep != 0 && lsId == keep) || (only != 0 && lsId != only);
+                               };
+
                                for (const auto slot : { SLOT_LINK1, SLOT_LINK2 })
                                {
                                    auto* worn = PChar->getLinkshell(slot);
-                                   if (!worn || worn->getLocationID() != static_cast<uint8>(xi::Container::Inventory))
+                                   if (!worn || worn->getLocationID() != static_cast<uint8>(xi::Container::Inventory) || spare(worn))
                                    {
                                        continue;
                                    }
@@ -3445,7 +3464,7 @@ class BotsModule : public CPPModule
                                for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
                                {
                                    auto* PItem = dynamic_cast<CItemLinkshell*>(inv->GetItem(slot));
-                                   if (!PItem || PItem->getID() == 513 || PItem->isBusy())
+                                   if (!PItem || PItem->getID() == 513 || PItem->isBusy() || spare(PItem))
                                    {
                                        continue;
                                    }
@@ -3458,6 +3477,77 @@ class BotsModule : public CPPModule
                                }
 
                                return dropped;
+                           };
+
+        ::lua.set_function("BotDropPearls", [dropPearls](uint32 charId, sol::optional<uint32> keep) -> uint32
+                           { return dropPearls(charId, keep.value_or(0), 0); });
+
+        // (2026-12-19, given pearls) it leaves this linkshell only: that pearl off and thrown away. -> how many went
+        ::lua.set_function("BotRemovePearl", [dropPearls](uint32 charId, uint32 lsId) -> uint32
+                           { return lsId == 0 ? 0 : dropPearls(charId, 0, lsId); });
+
+        // (2026-12-19, given pearls) the linkpearls in its bag (a Linkshell item, 513, and broken pearls left out):
+        // { { slot, ls = linkshell id, item = 514 or 515, name = the linkshell's name }, ... }
+        ::lua.set_function("BotPearls", [](uint32 charId) -> sol::table
+                           {
+                               auto         t     = ::lua.create_table();
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (!PChar)
+                               {
+                                   return t;
+                               }
+
+                               CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
+                               for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
+                               {
+                                   auto* PItem = dynamic_cast<CItemLinkshell*>(inv->GetItem(slot));
+                                   if (!PItem || PItem->getID() == 513 || PItem->GetLSType() == LSTYPE_BROKEN || PItem->GetLSID() == 0)
+                                   {
+                                       continue;
+                                   }
+
+                                   std::string name;
+                                   if (CLinkshell* PLinkshell = linkshell::GetLinkshell(PItem->GetLSID()))
+                                   {
+                                       name = PLinkshell->getName();
+                                   }
+                                   else
+                                   {
+                                       name = PItem->getSignature();
+                                   }
+
+                                   auto row    = ::lua.create_table();
+                                   row["slot"] = slot;
+                                   row["ls"]   = PItem->GetLSID();
+                                   row["item"] = PItem->getID();
+                                   row["name"] = name;
+                                   t.add(row);
+                               }
+
+                               return t;
+                           });
+
+        // (2026-12-19, given pearls) the linkshells a character wears now, a bot or a real player in this map server:
+        // { ls1 = id, ls2 = id, name1, name2 } (0 and "" for an empty slot), or nil when it is not here
+        ::lua.set_function("WornLinkshells", [](uint32 charId) -> sol::object
+                           {
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (!PChar)
+                               {
+                                   PChar = zoneutils::GetChar(charId);
+                               }
+
+                               if (!PChar)
+                               {
+                                   return sol::lua_nil;
+                               }
+
+                               auto t     = ::lua.create_table();
+                               t["ls1"]   = PChar->PLinkshell1 ? PChar->PLinkshell1->getID() : 0u;
+                               t["ls2"]   = PChar->PLinkshell2 ? PChar->PLinkshell2->getID() : 0u;
+                               t["name1"] = PChar->PLinkshell1 ? std::string(PChar->PLinkshell1->getName()) : std::string();
+                               t["name2"] = PChar->PLinkshell2 ? std::string(PChar->PLinkshell2->getName()) : std::string();
+                               return t;
                            });
 
         // a /tell from the bot to someone (the same packet the client sends)
@@ -4406,6 +4496,19 @@ class BotsModule : public CPPModule
 
         const auto length = std::min<std::size_t>((chat->header.size * 4u) > 6u ? (chat->header.size * 4u) - 6u : 0u, sizeof(chat->Str));
         std::string text(reinterpret_cast<const char*>(chat->Str), strnlen(reinterpret_cast<const char*>(chat->Str), length));
+        if (ls)
+        {
+            // (2026-12-19, given pearls) which linkshell it was said on: xi.bots.lsChatOn(player, { text, ls = id, slot = 1 or 2 })
+            const bool  first     = chat->Kind == static_cast<uint8_t>(GP_CLI_COMMAND_CHAT_STD_KIND::Linkshell1);
+            CLinkshell* PLinkshell = first ? PChar->PLinkshell1 : PChar->PLinkshell2;
+            auto        info       = ::lua.create_table();
+            info["text"]           = polmail::plainChat(text);
+            info["ls"]             = PLinkshell ? PLinkshell->getID() : 0u;
+            info["slot"]           = first ? 1 : 2;
+            callLua("lsChatOn", PChar, sol::make_object(::lua, info));
+            return false; // the message still goes to linkshell chat as normal
+        }
+
         callLua(shout ? "playerShout" : (party ? "partyOrder" : "lsChat"), PChar, sol::make_object(::lua, polmail::plainChat(text)));
         return false; // the message still goes to party / linkshell chat as normal
     }

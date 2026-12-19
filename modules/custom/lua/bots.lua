@@ -1023,6 +1023,13 @@ if not lsOk or type(linkshells) ~= 'table' then
     linkshells = nil
 end
 
+-- (2026-12-19) linkpearls a player gives a bot (or a squad mate's body): it wears it and talks on that linkshell
+local givenOk, given = pcall(require, 'modules/custom/lua/bots_given_ls')
+if not givenOk or type(given) ~= 'table' then
+    print('[bots] given linkpearls are off: bots_given_ls.lua could not be loaded: ' .. tostring(given))
+    given = nil
+end
+
 local inviteOk, invites = pcall(require, 'modules/custom/lua/bots_invite')
 if not inviteOk or type(invites) ~= 'table' then
     print('[bots] bot invites are off: bots_invite.lua could not be loaded: ' .. tostring(invites))
@@ -2826,6 +2833,11 @@ local function diary(bot, text, public)
     if linkshells and linkshells.onBotEvent then
         pcall(linkshells.onBotEvent, bot, text)
     end
+
+    -- (2026-12-19) and on a linkshell a player gave it a pearl of (bots_given_ls.lua)
+    if given then
+        pcall(given.onBotEvent, bot, text)
+    end
 end
 
 xi.bots.diary = function(bot, text, public)
@@ -4226,6 +4238,14 @@ xi.bots.onLogin = function(bot)
         end
     end
 
+    -- (2026-12-19) a pearl a player gave it: on again (bots_given_ls.lua)
+    if given then
+        local okG, errG = pcall(given.onLogin, bot)
+        if not okG then
+            print('[bots] given linkpearl at log in: ' .. tostring(errG))
+        end
+    end
+
     if growth then
         local ok, err = pcall(growth.catchUp, bot) -- what it did while you were away
         if not ok then
@@ -4339,6 +4359,22 @@ xi.bots.onTick = function()
         pcall(linkshells.tick, list)
     end
 
+    -- (2026-12-19) the linkshells players gave bots pearls of (bots_given_ls.lua)
+    if given then
+        local list = {}
+        for id in pairs(realPlayers) do
+            local p = GetPlayerByID(id)
+            if p then
+                list[#list + 1] = p
+            end
+        end
+
+        local okG, errG = pcall(given.tick, list)
+        if not okG then
+            print('[bots] given linkpearls: ' .. tostring(errG))
+        end
+    end
+
     if tele then
         local list = {}
         for pid in pairs(realPlayers) do
@@ -4433,6 +4469,14 @@ local function facts(bot)
         f.ls = linkshells.of(bot)
         f.lsKind = linkshells.kindOf and linkshells.kindOf(bot) or nil
     end
+
+    -- (2026-12-19) the linkshell a player gave it a pearl of
+    if given then
+        local okN, gname = pcall(given.nameOf, bot)
+        if okN and type(gname) == 'string' and gname ~= '' then
+            f.ls = f.ls and (f.ls .. ', and also ' .. gname) or gname
+        end
+    end
     if craft then
         pcall(function()
             local style, craftName, helm, craftLvl, goal = craft.styleName(bot)
@@ -4524,6 +4568,10 @@ if dialogue then
     dialogue.setup({ facts = facts })
 end
 
+if given then
+    given.setup({ linkshells = linkshells, dialogue = dialogue, talk = talk })
+end
+
 -- (2026-12-14, the owner: leaving ends positions, as it ends the alliance) at a player's log in its members follow it
 -- again: told to stay, the spot is forgotten, and an attack order ends. Quietly. (After a server restart nothing of it is
 -- left anyway: this state is kept in memory only.) Members are known by the player they last played with (st.withName)
@@ -4554,6 +4602,10 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             pcall(linkshells.onPlayerLogin, player) -- (your linkshell says hi)
         end
 
+        if not zoning and given then
+            pcall(given.onPlayerLogin, player) -- (2026-12-19: and the bots on a linkshell of yours)
+        end
+
         if not zoning and friends then
             pcall(friends.onPlayerLogin, player) -- (a bot friend online may say hi)
         end
@@ -4567,6 +4619,10 @@ xi.bots.beforeLogout = function(id)
     local bot = GetPlayerByID(id)
     if bot and linkshells and linkshells.onBotLogout then
         pcall(linkshells.onBotLogout, bot)
+    end
+
+    if bot and given then
+        pcall(given.onBotLogout, bot) -- (2026-12-19: and on a linkshell a player gave it a pearl of)
     end
 end
 
@@ -4598,6 +4654,72 @@ xi.bots.lsChat = function(player, text)
         if not okShell then
             print('[squad] linkshell chat: ' .. tostring(err))
         end
+    end
+end
+
+-- (2026-12-19) you talked in linkshell chat, and on which linkshell (bots.cpp, the rebuilt map server: t = { text, ls = id,
+-- slot = 1 or 2 }). Each listener hears only its own linkshell: the bot linkshell you joined (bots_ls.lua), a linkshell
+-- you gave bots pearls of (bots_given_ls.lua), and your squad on your linkshell (squad_shell.lua).
+xi.bots.lsChatOn = function(player, t)
+    if type(t) ~= 'table' or BotIsBot(player:getID()) then
+        return
+    end
+
+    local text, ls = t.text or '', tonumber(t.ls) or 0
+    realPlayers[player:getID()] = true
+    if linkshells then
+        local mine = type(linkshells.playerShellId) == 'function' and linkshells.playerShellId(player) or 0
+        if ls == 0 or mine == 0 or mine == ls then
+            local okL, errL = pcall(linkshells.onPlayerChat, player, text)
+            if not okL then
+                print('[bots] linkshell chat: ' .. tostring(errL))
+            end
+        end
+    end
+
+    if given then
+        local okG, errG = pcall(given.onPlayerChat, player, text, ls)
+        if not okG then
+            print('[bots] linkshell chat (given pearls): ' .. tostring(errG))
+        end
+    end
+
+    if type(xi.v2.party) == 'table' and type(xi.v2.party.shell) == 'table' then
+        local sh = xi.v2.party.shell
+        local okShell, err = pcall(function()
+            if type(sh.heardOn) == 'function' and not sh.heardOn(player, ls) then
+                return
+            end
+
+            sh.onPlayerChat(player, text)
+        end)
+        if not okShell then
+            print('[squad] linkshell chat: ' .. tostring(err))
+        end
+    end
+end
+
+-- (2026-12-19) a bot says a line on a linkshell, on the slot that holds it: ls = a linkshell id, or nil for its own bot
+-- linkshell (bots_chat.lua, bots_dialogue.lua, bots_ls.lua, squad_shell.lua)
+xi.bots.lsSay = function(botId, ls, text)
+    if given then
+        local ok, said = pcall(given.say, botId, ls, text)
+        return ok and said == true
+    end
+
+    if ls == nil and BotChat then
+        BotChat(botId, 5, text)
+        BotChat(botId, 27, text)
+        return true
+    end
+
+    return false
+end
+
+-- (2026-12-19) a squad mate's body said this on a linkshell (squad_shell.lua): a bot there may answer it
+xi.bots.lsOverheard = function(botId, ls, text)
+    if given then
+        pcall(given.overheard, botId, ls, text)
     end
 end
 
@@ -4816,6 +4938,14 @@ xi.bots.onTell = function(bot, t)
         end
     end
 
+    -- (2026-12-19) "leave the ls" (a pearl you gave it), "want to join my ls?" (bots_given_ls.lua)
+    if given and type(t) == 'table' then
+        local okG, handled = pcall(given.onTell, bot, t.from, t.text or '')
+        if okG and handled then
+            return
+        end
+    end
+
     if linkshells and type(t) == 'table' and linkshells.askedPearl(bot, t.from, t.text) then
         return -- (it sent you a pearl, and said so)
     end
@@ -4890,6 +5020,14 @@ end
 xi.bots.onGift = function(bot, t)
     if friends and type(t) == 'table' and friends.onGift then
         pcall(friends.onGift, bot, t.from)
+    end
+
+    -- (2026-12-19) a linkpearl: it puts it on and says hello on that linkshell (bots_given_ls.lua)
+    if given and type(t) == 'table' then
+        local okG, errG = pcall(given.onGift, bot, t)
+        if not okG then
+            print('[bots] a linkpearl given to ' .. bot:getName() .. ': ' .. tostring(errG))
+        end
     end
 end
 

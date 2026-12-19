@@ -4176,8 +4176,18 @@ local function chatRead(player)
             xi.squad.aiSaidAt = os.time() -- (the pack's fight and idle lines stay quiet while the AI talks)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
             local channel = type(xi.squad.shell) == 'table' and xi.squad.shell.channelForReply(player, mate) or 4
-            player:printToPlayer(text, channel, mate)
-            squadPartyEcho(player, text, channel, mate)
+            -- (2026-12-19) on the linkshell: said by its body, when it wears your pearl (a real linkshell line)
+            local real = false
+            if channel ~= 4 and type(xi.squad.shell) == 'table' and type(xi.squad.shell.sayReal) == 'function' then
+                local okR, said = pcall(xi.squad.shell.sayReal, player, mate, text)
+                real = okR and said == true
+            end
+
+            if not real then
+                player:printToPlayer(text, channel, mate)
+                squadPartyEcho(player, text, channel, mate)
+            end
+
             print(string.format('[squad] chat %s: %s', mate, text))
         elseif kind == 'NOTE' and text ~= '' then
             player:printToPlayer('[Squad] ' .. text)
