@@ -322,6 +322,11 @@ local function joins(player, p, t)
                 end
             elseif t >= (j.leftAt or 0) + K.LEAVE_WAIT and xi.bots.joinBack(id, player) then
                 p.joins[id] = nil
+            elseif lead == nil and t >= (j.leftAt or 0) + K.LEAVE_WAIT + 1 then
+                -- (final soak) the join failed and nobody leads its party: his own old party, which a short relog leaves
+                -- behind with its bots in it. Out of it first (no party at all: nothing happens)
+                j.leftAt = t
+                BotLeaveParty(id)
             end
         end
     end
