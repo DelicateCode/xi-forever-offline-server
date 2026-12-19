@@ -4,8 +4,8 @@
 -- The retail New Year event (2003 on): each New Year a lucky creature and its family wander the outdoor zones, and
 -- trading it anything gives a buff or a prize. Built in phases (the plan: "New Year for XI: Forever Offline: review
 -- and plan"):
---   phase 0 (this file so far): the dates, the switches, the year's animal and !newyear
---   phase 1: the lucky creature families in the 24 zones and their trades
+--   phase 0 (this file): the dates, the switches, the year's animal and !newyear
+--   phase 1 (new_year_creatures.lua): the lucky creature families in the 25 field zones and their trades
 --   phase 2: New Year's Gift, the children (Bunta, Jeanparmand, Pyru-Copyru) and Dilauriome's Hoary Spire
 --   phase 3: the Tenshodo card hunt (Overturned Soil and Goblin Riders, already in the zone data)
 --   phase 4: the towns (stall moogles, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah)
@@ -27,6 +27,7 @@
 --   !newyear                  is it on, why, the dates and this year's animal
 --   !newyear on|off|auto      force the event on or off until the server restarts (auto = back to the dates)
 --   !newyear animal <name>    try another year's family until the server restarts (!newyear animal auto = back)
+--   !newyear where | route    phase 1: the family in this zone, and its route (new_year_creatures.lua)
 --
 -- NOT FROM RETAIL CAPTURES: the notice text is our own, in the chat log.
 -----------------------------------
@@ -53,7 +54,7 @@ N.SWITCH = 'new_year'
 N.ANIMALS =
 {
     { key = 'rat',     name = 'Rat',     years = { 2008 },       family = { 'Lucky Mouse', 'Lucky Rat' } },
-    { key = 'ox',      name = 'Ox',      years = { 2009, 2021 }, family = { 'Felific Buffalo', 'Rancher' } },
+    { key = 'ox',      name = 'Ox',      years = { 2009, 2021 }, family = { 'Felific Buffalo' } },
     { key = 'tiger',   name = 'Tiger',   years = { 2022 },       family = { 'Waghoba' } },
     { key = 'rabbit',  name = 'Rabbit',  years = { 2011, 2023 }, family = { 'Celebratory Coney', 'Harbinger Hare', 'Revelry Rarab', 'Bountiful Bunny', 'Rejoicing Rabbit' } },
     { key = 'dragon',  name = 'Dragon',  years = { 2012, 2024 }, family = { 'Dragatama', 'Wassailer Whitby', 'Lucky Ladon', 'Delightful Drake', 'Auspicious Ajattara' } },
@@ -254,8 +255,20 @@ N.command = function(player, a1, a2)
         return
     end
 
+    -- later phases add their own words (phase 1: where, route)
+    if a1 ~= nil and N.extraCommands and N.extraCommands[a1] then
+        N.extraCommands[a1](player, a2)
+        return
+    end
+
     if a1 ~= nil then
-        tell(player, 'Usage: !newyear [on | off | auto | animal <name|auto>]')
+        local extra = {}
+        for k in pairs(N.extraCommands or {}) do
+            table.insert(extra, k)
+        end
+
+        table.sort(extra)
+        tell(player, 'Usage: !newyear [on | off | auto | animal <name|auto>' .. (#extra > 0 and (' | ' .. table.concat(extra, ' | ')) or '') .. ']')
         return
     end
 

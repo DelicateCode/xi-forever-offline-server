@@ -188,6 +188,8 @@ custom/lua/doll_festival.lua
 
 # New Year (Dec 31 - Jan 15): the year's zodiac family, built in phases (!newyear shows it, the launcher's New Year switch)
 custom/lua/new_year.lua
+# New Year phase 1: the year's lucky creature family walks each of the 25 field zones; trade it anything (!newyear where)
+custom/lua/new_year_creatures.lua
 
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua
