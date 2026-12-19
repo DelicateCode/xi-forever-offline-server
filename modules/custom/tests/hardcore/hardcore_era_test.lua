@@ -9,7 +9,7 @@ local function write(name, text) local f = io.open('modules/custom/lua/' .. name
 -- a profile file that tries to raise Era's rates, and a session started from an Era card
 write('hardcore_profiles.lua', "return { [6] = { ['map.EXP_RATE'] = 9, ['main.GIL_RATE'] = 9 } }\n")
 write('hardcore_world.lua', "return { world = 'Test World', share = true, session = 6 }\n")
-write('hardcore_pending.lua', "return { { name = 'Eraline', mode = 6 }, { name = 'Fivey', mode = 5 } }\n")
+write('hardcore_pending.lua', "return { { name = 'Eraline', mode = 6 }, { name = 'Fivey', mode = 5 }, { name = 'Plusy', mode = 6, plus = 1 } }\n")
 dofile('hardcore.lua')
 applyAll()
 local H = xi.hardcore
@@ -88,4 +88,25 @@ xi.player.onGameIn(edited, false, false)
 runTimers()
 check(H.mode(edited) == 0 and table.concat(edited.msgs, '\n'):find('no longer plays by Era rules', 1, true) ~= nil,
     'an Era character changed with the character editor is a regular character now, and is told so')
+-- (2026-12-18, the user) Era+: an Era character with [HC]Plus, at its own rates (row 7)
+check(H.rates[7]['map.EXP_RATE'] == 2 and H.rates[7]['main.BOOK_EXP_RATE'] == 2 and H.rates[7]['main.GIL_RATE'] == 2 and
+    H.rates[7]['map.MOB_GIL_MULTIPLIER'] == 2 and H.rates[7]['map.CRAFT_CHANCE_MULTIPLIER'] == 2 and
+    H.rates[7]['map.FISHING_SKILL_MULTIPLIER'] == 2 and H.rates[7]['map.DROP_RATE_MULTIPLIER'] == 1 and
+    H.rates[7]['map.CRAFT_HQ_CHANCE_MULTIPLIER'] == 1 and H.rates[7]['map.CRYSTAL_DROP_RATE'] == 1,
+    'Era+ rates: 2x experience, page experience, gil, crafting and fishing; drops and HQ 1x')
+local plus = newPlayer(8, 'Plusy')
+xi.player.onGameIn(plus, true, false)
+runTimers()
+check(H.mode(plus) == 6 and H.eraPlus(plus) and not H.eraPlus(era) and not kicked[8],
+    'a waiting Era+ character becomes an Era character with the plus mark, in the same Era session')
+check(H.rateFor(plus, 'map.EXP_RATE') == 2 and H.rateFor(plus, 'main.BOOK_EXP_RATE') == 2 and H.rateFor(era, 'map.EXP_RATE') == 1,
+    'it plays at 2x; a plain Era character still at 1x')
+local plusSaid = table.concat(plus.msgs, '\n')
+check(plusSaid:find('an Era+ character', 1, true) ~= nil and plusSaid:find('auction house is open', 1, true) ~= nil and
+    said:find('auction house is open', 1, true) ~= nil and said:find('an Era character', 1, true) ~= nil,
+    'both are told the auction house is open; each by its own name')
+xi.settings.main.GIL_RATE = 5
+check(npcUtil.giveReward(plus) == 2 and xi.settings.main.GIL_RATE == 5, 'quest gil at 2x in a 5x world')
+xi.settings.main.GIL_RATE = 1
+check(plus:getTitle() == 1082, 'the same title')
 print('ERA PASSED')

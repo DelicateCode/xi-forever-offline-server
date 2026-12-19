@@ -29,6 +29,7 @@ namespace hardcoreutils
     inline const std::string ModeVar = "[HC]Mode";
     inline const std::string ModdedVar = "[HC]Modded"; // (2026-12-14, Hurami) played with launcher mods on: no shield, for good
     inline const std::string PermaVar = "[HC]Perma"; // (2026-11-25) a Randomized character made with permadeath
+    inline const std::string PlusVar = "[HC]Plus"; // (2026-12-18) an Era+ character: an Era character at its own rates (row 7)
 
     // (2026-12-14, Era mode step P1) Era = 6; 5 is the rates row of a Randomized permadeath character (see rate below).
     // Not hardcore: normal deaths. Parties only with Era characters and bot players (canGroup). Its own rules: 1x rates
@@ -58,6 +59,8 @@ namespace hardcoreutils
     }
 
     // no auction house, bazaars, trades or delivery box: Iron, Steel, Silver and Era
+    // (2026-12-18, the user: for Era and Era+ the auction house is open, and they trade with each other: hardcore.cpp
+    // asks isHardcore for the auction house and its own eraTrade for trades. Bazaars and the delivery box are as here.)
     inline auto noTrading(int32 mode) -> bool
     {
         return isHardcore(mode) || isEra(mode);
@@ -168,6 +171,11 @@ namespace hardcoreutils
                 if (m == 4 && PChar->getCharVar(PermaVar) == 1)
                 {
                     row = (*rates)[5].get<sol::optional<sol::table>>();
+                }
+                // (2026-12-18, the user) Era+: an Era character with [HC]Plus reads row 7 (late/hardcore.lua)
+                if (m == EraMode && PChar->getCharVar(PlusVar) == 1)
+                {
+                    row = (*rates)[7].get<sol::optional<sol::table>>();
                 }
                 if (!row)
                 {

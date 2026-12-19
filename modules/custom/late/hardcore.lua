@@ -73,6 +73,12 @@ local VAR_RESETS  = '[HC]Resets'   -- Steel: how many times a job went back to 1
 local VAR_GIFTS   = '[HC]GiftsDue' -- cosmetics earned but not sent yet (the delivery box refused)
 local VAR_MS      = '[HC]MS'       -- .. job: the highest milestone paid on that job
 local VAR_PERMA   = '[HC]Perma'    -- (2026-11-25) Randomized with permadeath: falls like Silver (1); 0 = normal deaths
+-- (2026-12-18, the user: Era+ = Era at "2x xp, page xp 2x, gil 2x, crafting and fishing 2x", "suggested is fine" for the
+-- rest; "era and era plus can party and trade together") An Era+ character IS an Era character ([HC]Mode 6) with this
+-- var at 1, as a Randomized permadeath character is a Randomized one with [HC]Perma: every Era rule holds for it
+-- unchanged (level cap, no Trusts, the squad as characters, parties and trades with Era characters only), and it reads
+-- the rates row [7] instead of [6]. NOT TESTED IN THE GAME YET.
+local VAR_PLUS    = '[HC]Plus'
 local VAR_SAFE    = '[HC]Safe'     -- .. job: (2026-12-14) 1 = that job reached 75, so a knock-out on it costs nothing
 H.SAFE_LEVEL = 75
 
@@ -146,8 +152,18 @@ local DEFAULT_RATES =
         ['map.ALL_MOBS_GIL_BONUS'] = 0, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 1, ['map.BLUE_LEARN_MULTIPLIER'] = 1,
         ['map.CRAFT_CHANCE_MULTIPLIER'] = 1, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1,
         ['map.FISHING_SKILL_MULTIPLIER'] = 1, ['main.GIL_RATE'] = 1, ['main.TABS_RATE'] = 1,
+        ['main.EXP_RATE'] = 1, -- (2026-12-18) quest and mission experience too, so an Era character keeps 1x in an Era+ session
+    },
+    [7] = -- (2026-12-18) Era+ (an Era character with [HC]Plus): 2x for what you earn by doing; drops, HQ chance 1x
+    {
+        ['map.EXP_RATE'] = 2, ['map.DROP_RATE_MULTIPLIER'] = 1, ['map.MOB_GIL_MULTIPLIER'] = 2,
+        ['map.ALL_MOBS_GIL_BONUS'] = 0, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 2, ['map.BLUE_LEARN_MULTIPLIER'] = 2,
+        ['map.CRAFT_CHANCE_MULTIPLIER'] = 2, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1,
+        ['map.FISHING_SKILL_MULTIPLIER'] = 2, ['main.GIL_RATE'] = 2, ['main.TABS_RATE'] = 2,
+        ['main.BOOK_EXP_RATE'] = 2, ['main.DIG_SKILL_RATE'] = 2, ['main.EXP_RATE'] = 2,
     },
 }
+H.ERA_PLUS_ROW = 7
 
 -- these always hold, whatever a profile file says (the user's rules, not rates)
 local FIXED =
@@ -155,6 +171,7 @@ local FIXED =
     [2] = { ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0 },
     [3] = { ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0 },
     [6] = DEFAULT_RATES[6], -- Era is 1x, whatever the profile file says
+    [7] = DEFAULT_RATES[7], -- and Era+ its own numbers
 }
 
 local function readLuaFile(path)
@@ -174,7 +191,7 @@ end
 local function loadRates()
     local rates = {}
     local file = readLuaFile(PROFILES) or {}
-    for mode = 1, 6 do
+    for mode = 1, 7 do
         local row = {}
         for key, value in pairs(DEFAULT_RATES[mode]) do
             row[key] = value
@@ -230,7 +247,7 @@ end
 -- row here, hardcoreutils::rate, H.withRates, H.noFastTravel and the squad's exp all fall back to the world's settings.
 -- (2026-12-04, Hurami: hardcore and randomized characters "should be unable to change rates, they're locked in") every
 -- mode now carries its own profile everywhere, at home and visiting; [5] is the row of a Randomized permadeath character.
-H.OWN_RATES = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true }
+H.OWN_RATES = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true }
 for mode in pairs(H.rates) do
     if not H.OWN_RATES[mode] then
         H.rates[mode] = nil
@@ -366,6 +383,10 @@ H.rowOf = function(player)
 
     if mode == 4 and H.rates[5] ~= nil and player ~= nil and player:getCharVar(VAR_PERMA) == 1 then
         return H.rates[5]
+    end
+
+    if mode == H.ERA and H.rates[H.ERA_PLUS_ROW] ~= nil and player ~= nil and player:getCharVar(VAR_PLUS) == 1 then
+        return H.rates[H.ERA_PLUS_ROW]
     end
 
     return H.rates[mode]
@@ -531,6 +552,11 @@ local function pendingFor(player)
     return 0
 end
 
+-- (2026-12-18) an Era+ character: an Era character with [HC]Plus
+H.eraPlus = function(player)
+    return player ~= nil and H.mode(player) == H.ERA and player:getCharVar(VAR_PLUS) == 1
+end
+
 -- (2026-11-25, the user) a character that falls for good: Silver, and a Randomized character made with permadeath
 H.permadeath = function(player)
     local mode = H.mode(player)
@@ -540,8 +566,10 @@ end
 local function becomeHardcore(player, mode, entry)
     entry = type(entry) == 'table' and entry or {}
     local perma = mode == H.RANDOM and (entry.perma == true or entry.perma == 1)
+    local plus  = mode == H.ERA and (entry.plus == true or entry.plus == 1)   -- (2026-12-18) Era+
     player:setCharVar(VAR_MODE, mode)
     player:setCharVar(VAR_PERMA, perma and 1 or 0)
+    player:setCharVar(VAR_PLUS, plus and 1 or 0)
     -- the launcher asks "randomize the squad too?" when it makes a Randomized character ([HC]RSquad, !squad random)
     if mode == H.RANDOM and (entry.rsquad == true or entry.rsquad == 1) then
         player:setCharVar('[HC]RSquad', 1)
@@ -563,9 +591,10 @@ local function becomeHardcore(player, mode, entry)
         [4] = 'Fate picks your looks and your jobs; every drop, chest and casket is a surprise. Your squad can still learn any job. Your auction house is your own: its stock changes every 6 hours and its prices swing up to 20% more.',
     }
     if mode == H.ERA then
-        tell(player, string.format('You are now an Era character. %s: level cap %d, 1x rates, no Trusts, no auction house, bazaars or delivery box, and bot players give you nothing. You trade only with other Era characters, and party only with them and bot players.',
-            H.ERA_LABEL, H.ERA_LEVEL_CAP))
-        announce(player, string.format('%s has begun an Era journey (%s).', player:getName(), H.ERA_LABEL))
+        -- (2026-12-18, the user: the auction house "should be open on both era and era plus")
+        tell(player, string.format('You are now an %s character. %s: level cap %d, %s, no Trusts, no bazaars or delivery box, and bot players give you nothing. The auction house is open. You trade and party only with other Era and Era+ characters (and party with bot players).',
+            plus and 'Era+' or 'Era', H.ERA_LABEL, H.ERA_LEVEL_CAP, plus and '2x experience, gil and skills, 1x drops' or '1x rates'))
+        announce(player, string.format('%s has begun an %s journey (%s).', player:getName(), plus and 'Era+' or 'Era', H.ERA_LABEL))
     elseif mode == H.RANDOM then
         tell(player, 'You are now a Randomized character. ' .. rules[mode])
         if perma then
@@ -898,7 +927,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         end
 
         if not zoning then
-            tell(player, string.format('Era for %s. Deaths: %d.', H.survivalText(survived(player)), player:getCharVar(VAR_DEATHS)))
+            tell(player, string.format('%s for %s. Deaths: %d.', H.eraPlus(player) and 'Era+' or 'Era', H.survivalText(survived(player)), player:getCharVar(VAR_DEATHS)))
         end
 
         player:timer(4000, function(entity)
@@ -2848,6 +2877,10 @@ local function iconMode(player)
     local mode = H.mode(player)
     if mode == H.RANDOM and H.permadeath(player) then
         return 5
+    end
+
+    if H.eraPlus(player) then
+        return H.ERA_PLUS_ROW   -- (2026-12-18) 7: the Era+ shield (letter B8 in the name-marks plan)
     end
 
     return mode
