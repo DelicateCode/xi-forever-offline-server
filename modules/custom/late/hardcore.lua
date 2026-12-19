@@ -38,7 +38,8 @@ H.IRON, H.STEEL, H.SILVER, H.RANDOM = 1, 2, 3, 4
 -- (2026-12-14, Era mode step P1) Era = 6 (5 is the rates row of a Randomized permadeath character). Not hardcore: normal
 -- deaths and no milestone rewards, but (2026-12-17, the team: "a mode like Iron/Steel/Silver") its own shield (the
 -- hourglass) and title (Keeper of the Bygone Age), lost to the character editor or mods like the others. Its rules:
--- level cap 75, 1x rates in every world, no Trust magic, no auction house, bazaars, trades or delivery box
+-- level cap 75, 1x rates in every world, no Trust magic, no auction house, bazaars or delivery box, trades only
+-- with other Era characters (2026-12-18)
 -- (hardcore.cpp), parties only with Era characters and bot players (hardcoreutils::canGroup), and bot players pay it
 -- nothing.
 -- NOT TESTED IN THE GAME YET: only by modules/custom/tests/hardcore/hardcore_era_test.lua.
@@ -562,7 +563,7 @@ local function becomeHardcore(player, mode, entry)
         [4] = 'Fate picks your looks and your jobs; every drop, chest and casket is a surprise. Your squad can still learn any job. Your auction house is your own: its stock changes every 6 hours and its prices swing up to 20% more.',
     }
     if mode == H.ERA then
-        tell(player, string.format('You are now an Era character. %s: level cap %d, 1x rates, no Trusts, no auction house, bazaars, trades or delivery box, and bot players give you nothing. You party only with other Era characters and bot players.',
+        tell(player, string.format('You are now an Era character. %s: level cap %d, 1x rates, no Trusts, no auction house, bazaars or delivery box, and bot players give you nothing. You trade only with other Era characters, and party only with them and bot players.',
             H.ERA_LABEL, H.ERA_LEVEL_CAP))
         announce(player, string.format('%s has begun an Era journey (%s).', player:getName(), H.ERA_LABEL))
     elseif mode == H.RANDOM then

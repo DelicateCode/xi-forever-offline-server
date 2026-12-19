@@ -25,7 +25,8 @@
 //   Randomized characters (mode 4) are not hardcore: none of the blocks below apply to them, and they party with anyone.
 //
 //   Era characters (mode 6, 2026-12-14, "Era rules") are not hardcore either, but the auction house,
-//   bazaar, trade and delivery box blocks apply to them (hardcoreutils::noTrading), and (2026-12-17) they party only
+//   bazaar, trade and delivery box blocks apply to them (hardcoreutils::noTrading; 2026-12-18: they trade with each
+//   other, eraTrade below), and (2026-12-17) they party only
 //   with other Era characters and bot players (hardcoreutils::canGroup).
 //   NOT TESTED IN THE GAME YET.
 //
@@ -156,6 +157,21 @@ namespace
     auto exempt(const CCharEntity* PChar) -> bool
     {
         return PChar == nullptr;
+    }
+
+    // (2026-12-18, the user: "era and era plus should only be allowed to trade with each other") The Era family: Era
+    // characters, and Era+ characters once that mode exists (add its number here). Its characters trade with each other
+    // and with nobody else, a bot player included; the auction house, bazaars and the delivery box stay closed to them
+    // (hardcoreutils::noTrading). Iron, Steel and Silver trade with nobody, as before.
+    auto eraFamily(int32 mode) -> bool
+    {
+        return hardcoreutils::isEra(mode);
+    }
+
+    // may these two trade? Both of the Era family, and neither a bot player
+    auto eraTrade(int32 mine, int32 theirs) -> bool
+    {
+        return eraFamily(mine) && eraFamily(theirs);
     }
 
     // a mode whose characters party only with some others (Steel, Silver, Era)
@@ -593,6 +609,26 @@ class HardcoreModule : public CPPModule
                 }
             }
 
+            // (2026-12-18) the Era family trades among itself (a bot player has no mode, so it is never one of them)
+            if (eraFamily(mine) || eraFamily(theirs))
+            {
+                if (eraTrade(mine, theirs) && !hardcoreutils::isBotPlayerId(req->UniqueNo) && !hardcoreutils::isBotPlayer(PChar))
+                {
+                    return false;
+                }
+
+                if (eraFamily(mine))
+                {
+                    tell(PChar, fmt::format("{} characters trade only with other Era characters.", modeName(mine)));
+                }
+                else
+                {
+                    tell(PChar, fmt::format("That character is {} and trades only with other Era characters.", modeLabel(theirs)));
+                }
+
+                return true;
+            }
+
             if (hardcoreutils::noTrading(mine))
             {
                 tell(PChar, fmt::format("{} characters can't trade with other characters.", modeName(mine)));
@@ -612,6 +648,13 @@ class HardcoreModule : public CPPModule
         {
             const auto* res  = packet.as<GP_CLI_COMMAND_TRADE_RES>();
             const auto  kind = static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(res->Kind);
+            // (2026-12-18) with another character of the Era family: as any trade
+            if (const CCharEntity* PPartner = PChar->tradePartner();
+                PPartner != nullptr && !hardcoreutils::isBotPlayer(PPartner) && eraTrade(mine, hardcoreutils::mode(PPartner)))
+            {
+                return false;
+            }
+
             // (2026-12-14) OK on a trade to your own squad mate, as long as it gives nothing back
             if (kind == GP_CLI_COMMAND_TRADE_RES_KIND::Make)
             {
