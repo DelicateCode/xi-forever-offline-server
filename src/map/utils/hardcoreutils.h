@@ -103,6 +103,25 @@ namespace hardcoreutils
         return charId >= 16000000 && charId < 0x01000000;
     }
 
+    // (2026-12-18) The player a New squad mate (a bot player of its own) belongs to, 0 = nobody's: a bot player of the
+    // world, or a real character. Lua knows (modules/custom/v2/items.lua SquadBodyOwnerId); without it, nobody's.
+    inline auto squadMateOwnerId(const CCharEntity* PChar) -> uint32
+    {
+        if (!isBotPlayer(PChar))
+        {
+            return 0;
+        }
+
+        sol::object fn = ::lua["SquadBodyOwnerId"];
+        if (fn.get_type() != sol::type::function)
+        {
+            return 0;
+        }
+
+        auto result = fn.as<sol::protected_function>()(PChar->id);
+        return result.valid() && result.get_type() == sol::type::number ? result.get<uint32>() : 0;
+    }
+
     // Iron parties with anyone; Steel and Silver only with other hardcore characters (Iron, Steel, Silver) and with
     // Randomized characters, who may join anyone but Era characters. Era characters party only with each other.
     // Bot players have no mode: they are left out before this is asked (isBotPlayer above), so they join everyone.
