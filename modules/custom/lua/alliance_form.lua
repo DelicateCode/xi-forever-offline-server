@@ -1140,6 +1140,22 @@ local function summon(controller, who)
     end
 
     freeForPlayer(id)
+    -- (2026-12-19, the owner's rule: a relog never charges a call/death timer, and never cancels one that runs) brought
+    -- back (who.untimed) while its wait still runs ([Bot]BackAt ahead: its travel time, its Home Point after a fall): not
+    -- beside the player. It logs in where it was, or stays where it is; its party join is the caller's, and the zone
+    -- follow brings it when the wait is over (bots.lua backReady). bots_party_keep.lua K.waitRunning
+    local keep = type(rawget(xi, 'bots')) == 'table' and rawget(xi.bots, 'partyKeep') or nil
+    if who.untimed and type(keep) == 'table' and type(keep.waitRunning) == 'function' and keep.waitRunning(controller, id) then
+        if not row.online then
+            local ok, why = BotLogin(id)
+            if not ok then
+                return false, string.format('%s could not log in: %s.', who.show, tostring(why))
+            end
+        end
+
+        return true
+    end
+
     local pos, zone = controller:getPos(), controller:getZoneID()
     -- (you are in Dynamis: one that is offline logs in at the entrance and walks in; one that would be removed stays
     -- where it is and you are told why, alliance_entry.lua)

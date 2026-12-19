@@ -2194,10 +2194,22 @@ do
     F.loginNote(back)
     check(back:getCharVar(F.FORMED_VAR) == 1 and F.restoreDue[back.id] == nil, '(logout) the log in ends nothing and plans no restore: the run brings them')
     quit.recruitsBack(pt2, back)
+    -- (2026-12-19: a relog never cancels a wait that runs) pt1[2] has its wait ahead: it logs in where it was, not beside him
+    local placedAt = {}
+    local gamePlace = BotPlace
+    BotPlace = function(id, zone, ...)
+        placedAt[id] = zone
+        return gamePlace(id, zone, ...)
+    end
+
+    xi.bots.partyKeep = { waitRunning = function(_, id) return id == pt1[2].id end }
     ticks(F.ZONE_GRACE + F.LEAVE_WAIT + 8)
     local qTold = told(back)
     check(pt1[1].party == back.party and pt1[2].party == back.party and back.party ~= nil and back.party.leader == back,
         '(logout) the pt1 bots logged in again and are back in his party: ' .. partyNames(back))
+    check(placedAt[pt1[1].id] == back.zone and placedAt[pt1[2].id] == nil and roster[pt1[2].id].online,
+        '(logout) the one whose wait runs logged in where it was and joined; the other beside him')
+    xi.bots.partyKeep, BotPlace = nil, gamePlace
     check(pt2[1].party ~= nil and pt2[1].party == pt2[2].party and pt2[1].party ~= back.party and #back:getAlliance() == 5 and A.formed(back),
         '(logout) pt2 is its own party again, in his alliance: ' .. tostring(#back:getAlliance()))
     check(not qTold:find('ended', 1, true) and not qTold:find('could not', 1, true), '(logout) nothing is said about an end: ' .. qTold)
@@ -2272,6 +2284,14 @@ do
     ticks(F.RESTORE_WAIT + 3)
     check(F.runs[back3.id] == nil and F.restoreDue[back3.id] ~= nil and roster[pt1c[1].id].online == false,
         '(restart) inside his Mog House nobody is called yet')
+    local placed3 = {}
+    local gamePlace3 = BotPlace
+    BotPlace = function(id, zone, ...)
+        placed3[id] = zone
+        return gamePlace3(id, zone, ...)
+    end
+
+    xi.bots.partyKeep = { waitRunning = function(_, id) return id == pt1c[2].id end }
     back3.inMog = false
     ticks(1)
     check(F.runs[back3.id] ~= nil and F.restoreDue[back3.id] == nil and roster[pt1c[1].id].online == true,
@@ -2284,6 +2304,9 @@ do
     q3Told = q3Told .. told(back3)
     check(A.formed(back3) and #back3:getAlliance() == 5 and pt1c[1].party == back3.party and pt2c[1].party ~= back3.party and pt2c[1].party == pt2c[2].party,
         '(restart) the alliance stands as before: ' .. tostring(#back3:getAlliance()))
+    check(placed3[pt1c[1].id] == back3.zone and placed3[pt1c[2].id] == nil and pt1c[2].party == back3.party,
+        '(restart) a pt1 bot whose wait runs logs in where it was (not beside him) and still joins his party')
+    xi.bots.partyKeep, BotPlace = nil, gamePlace3
     check(q3Told:find('Your alliance is back together:', 1, true) ~= nil and F.runs[back3.id].restoring == nil and back3:getCharVar(F.FORMED_VAR) == 1,
         '(restart) and he is told: ' .. q3Told)
     F.command(back3, { 'breakup' })

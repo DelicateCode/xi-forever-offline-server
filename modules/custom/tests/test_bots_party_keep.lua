@@ -69,6 +69,10 @@ function BotPlace(id, zone)
     placed[id] = zone
 end
 
+function GetCharVar(id, name)
+    return chars[id] ~= nil and chars[id].charVars[name] or 0
+end
+
 function BotLogin(id)
     roster[id].online = true
     world[id] = chars[id]
@@ -428,6 +432,60 @@ check(cid.party == other.party and roster[dee.id].online == false and roster[ann
 s = saved(back)
 check(s[1] == 0, 'they are all dropped from the list: ' .. table.concat(s, ','))
 held[ann.id] = nil
+
+-----------------------------------
+-- (2026-12-19, the owner's rule: a relog never charges a call/death timer, and never cancels one that runs) a bot whose
+-- wait still runs ([Bot]BackAt ahead: invited in the field from another area, or at its Home Point after a fall) is not put
+-- beside the player: it logs in where it was, or stays where it is, and joins; the zone follow brings it later
+-----------------------------------
+local walker = character(6, 'Walker', false)
+walker.zone = 100
+onGameIn(walker, false)
+local far, home, near = bot('Farone'), bot('Homeone'), bot('Nearone')
+for _, b in ipairs({ far, home, near }) do
+    BotJoinParty(b.id, walker.id)
+end
+
+ticks(K.SETTLE_S + 1, walker)
+far.zone, home.zone, near.zone = 200, 300, 200
+far.charVars['[Bot]BackAt'] = os.time() + 300 -- (invited from another area: its travel time)
+home.charVars['[Bot]BackAt'] = os.time() + 120 -- (at its Home Point after a fall)
+logOut(walker, { home })
+leaveParty(far)
+leaveParty(near)
+far.party = { leader = far, members = { far, near } } -- (still in the world: a quick relog, in a party of their own)
+near.party = far.party
+placed = {}
+local walker2 = logIn(walker)
+onGameIn(walker2, false)
+ticks(K.LOGIN_WAIT + 4, walker2)
+local wSaid = told(walker2)
+check(roster[home.id].online and placed[home.id] == nil and home.zone == 300, 'a bot at its Home Point logs in where it was, not beside him')
+check(far.zone == 200 and far.party == walker2.party and home.party == walker2.party,
+    'one on its way from another area stays there; both join his party: ' .. partyOf(walker2))
+check(far.charVars['[Bot]BackAt'] > os.time() and home.charVars['[Bot]BackAt'] > os.time(), 'their waits are left as they were')
+check(near.zone == walker2.zone and near.party == walker2.party, 'one with no wait comes beside him as before')
+check(wSaid:find('Back with you from your last session: Nearone.', 1, true) ~= nil and
+    wSaid:find('still on the way to you: Farone, Homeone.', 1, true) ~= nil, 'the lines say which are on their way: ' .. wSaid)
+-- the call/death timer (call_timer.lua) says wait, with no [Bot]BackAt: the same
+logOut(walker2, { far, home, near })
+far.charVars['[Bot]BackAt'], home.charVars['[Bot]BackAt'] = 0, 0
+far.zone, near.zone = 200, 200
+local asked = {}
+xi.callTimer = { left = function(player, id) asked[#asked + 1] = id return id == far.id and 90 or 0 end }
+placed = {}
+local walker3 = logIn(walker2)
+onGameIn(walker3, false)
+ticks(K.LOGIN_WAIT + 4, walker3)
+check(#asked > 0 and placed[far.id] == nil and far.zone == 200 and far.party == walker3.party, 'xi.callTimer.left > 0: it logs in where it was and joins')
+check(placed[near.id] == walker3.zone and placed[home.id] == walker3.zone, 'the others (timer 0) log in beside him')
+told(walker3)
+xi.callTimer = nil
+-- the alliance's summon is asked with the same check (who.untimed): K.waitRunning answers it
+far.charVars['[Bot]BackAt'] = os.time() + 60
+check(K.waitRunning(walker3, far.id) == true and K.waitRunning(walker3, near.id) == false, 'K.waitRunning: a wait ahead, none')
+far.charVars['[Bot]BackAt'] = os.time() - 5
+check(K.waitRunning(walker3, far.id) == false, 'K.waitRunning: a wait that is over')
 
 -----------------------------------
 -- nothing saved: the log in says nothing

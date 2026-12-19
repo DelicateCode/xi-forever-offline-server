@@ -20,6 +20,9 @@
 --     (alliance_form.lua summon when alliances are on: Dynamis entrances and battlefields as for the line-up), then it
 --     joins his party (bots.lua xi.bots.joinBack). No call/death timer is charged or stamped (who.untimed). One line says
 --     who came back and who could not; one that could not is dropped from the list.
+--     A relog never cancels a wait that runs either (K.waitRunning): a bot whose [Bot]BackAt lies ahead (its travel time
+--     after an invite in the field, its Home Point after a fall) logs in where it was or stays where it is, joins his
+--     party, and comes when its wait is over (bots.lua zone follow, backReady).
 --
 -- Wiring: one init.txt line after custom/lua/bots.lua; bots.lua's heartbeat calls K.tick. Lua only, no rebuild.
 -----------------------------------
@@ -40,6 +43,7 @@ K.SETTLE_S   = 10            -- seconds after a change of area or a log in befor
 K.AFTER_S    = 30            -- seconds after the restore before the party is read again (the bots on their way join)
 K.JOIN_FOR   = 30            -- seconds a bot brought back keeps trying to join
 K.LEAVE_WAIT = 2             -- seconds a leave (a packet) gets before the join
+K.BACK_VAR   = '[Bot]BackAt' -- (a bot's own char var: the moment it may come to its player, os.time; bots.lua backReady)
 
 K.players = K.players or {} -- [player id] = { saved = { ids }, due = second | nil, holdUntil = second, joins = { [id] = join } }
 
@@ -184,11 +188,40 @@ local function bringPlain(player, id, row)
     return true
 end
 
+-- (2026-12-19, the owner's rule: a relog never charges a call/death timer, and never cancels one that runs) is this bot's
+-- wait still running: its [Bot]BackAt (an invite in the field from another area: its travel time; its Home Point after a
+-- fall, the Hardcore floor included) lies ahead, or the call/death timer (call_timer.lua T.left, when that file is there)
+-- says it may not come yet. Such a bot is not put beside the player at a log in: it logs in where it was, or stays where it
+-- is, joins his party, and the zone follow brings it when its wait is over (bots.lua backReady). Without a timer: false.
+-- Also asked by alliance_form.lua summon for a member brought back (who.untimed)
+K.waitRunning = function(player, id)
+    local bot = GetPlayerByID(id)
+    local at = 0
+    if bot ~= nil then
+        at = tonumber(bot:getCharVar(K.BACK_VAR)) or 0
+    elseif type(GetCharVar) == 'function' then
+        local ok, v = pcall(GetCharVar, id, K.BACK_VAR)
+        at = ok and tonumber(v) or 0
+    end
+
+    if at > os.time() then
+        return true
+    end
+
+    local T = rawget(xi, 'callTimer')
+    if type(T) ~= 'table' or type(T.left) ~= 'function' then
+        return false
+    end
+
+    local ok, left = pcall(T.left, player, id)
+    return ok and type(left) == 'number' and left > 0
+end
+
 -- the saved bots back beside the player, untimed. -> how many come
 K.restore = function(player, p, t)
     local pid, f = player:getID(), form()
     local room = K.PARTY_MAX - #player:getPartyWithTrusts()
-    local kept, back, could = {}, {}, {}
+    local kept, back, could, onWay = {}, {}, {}, {}
     for _, id in ipairs(p.saved) do
         local row = BotIsBot(id) and BotList()[id] or nil
         local bot = row ~= nil and row.online and GetPlayerByID(id) or nil
@@ -203,7 +236,13 @@ K.restore = function(player, p, t)
             could[#could + 1] = string.format('No room in your party for %s.', row.name)
         else
             local ok, why = false, nil
-            if f ~= nil and type(f.summon) == 'function' then
+            local waits = K.waitRunning(player, id)
+            if waits and row.online then
+                ok = true -- (it stays where it is: its wait goes on)
+            elseif waits then
+                ok, why = BotLogin(id) -- (where it was, not beside him)
+                why = not ok and string.format('%s could not log in: %s.', row.name, tostring(why)) or nil
+            elseif f ~= nil and type(f.summon) == 'function' then
                 ok, why = f.summon(player, { id = id, kind = 'bot', show = row.name, untimed = true })
             else
                 ok, why = bringPlain(player, id, row)
@@ -212,7 +251,11 @@ K.restore = function(player, p, t)
             if ok then
                 room = room - 1
                 kept[#kept + 1] = id
-                back[#back + 1] = row.name
+                if waits then
+                    onWay[#onWay + 1] = row.name
+                else
+                    back[#back + 1] = row.name
+                end
                 p.joins[id] = { untilAt = t + K.JOIN_FOR }
             else
                 could[#could + 1] = tostring(why or string.format('%s cannot come now.', row.name))
@@ -224,6 +267,10 @@ K.restore = function(player, p, t)
     K.write(player, kept)
     if #back > 0 then
         say(player, string.format('Back with you from your last session: %s.', table.concat(back, ', ')))
+    end
+
+    if #onWay > 0 then
+        say(player, string.format('Back in your party from your last session, still on the way to you: %s.', table.concat(onWay, ', ')))
     end
 
     for _, line in ipairs(could) do
