@@ -4436,6 +4436,21 @@ xi.bots.onTick = function()
     if xi.alliance and type(xi.alliance.form) == 'table' then
         xi.alliance.form.tick(os.time())
     end
+
+    -- (2026-12-19) the bots of each player's party, kept over a log out (bots_party_keep.lua). After the alliance's pass:
+    -- its restore takes its own pt1 first
+    local keep = rawget(xi.bots, 'partyKeep')
+    if type(keep) == 'table' and type(keep.tick) == 'function' then
+        local list = {}
+        for pid in pairs(realPlayers) do
+            local p = GetPlayerByID(pid)
+            if p then
+                list[#list + 1] = p
+            end
+        end
+
+        keep.tick(list, os.time())
+    end
 end
 
 -- online bots in an area (crowds.lua makes room for them)
@@ -4880,6 +4895,32 @@ local function joinAskedParty(bot, from)
     end
 
     tryJoin(1)
+    return true
+end
+
+-- (2026-12-19, the owner's decision: quitting or reloading keeps your bots, with no wait) bots_party_keep.lua: a bot of the
+-- player's party before his log out joins it again. The join of joinAskedParty, without its tell (the player gets one
+-- line) and without anything a call charges: no call/death timer is stamped for it. A newer join of its own ends an
+-- older one's retries. -> true when it is in the party
+xi.bots.joinBack = function(id, player)
+    local playerId = player:getID()
+    joinTicket[id] = (joinTicket[id] or 0) + 1
+    if not BotJoinParty(id, playerId) then
+        return false
+    end
+
+    local st = state[id] or { mode = 'follow' }
+    st.mode, st.awaySince, st.attacking = 'follow', nil, nil
+    st.hunt, st.bf, st.task, st.errand = nil, nil, nil, nil
+    state[id] = st
+    local bot = GetPlayerByID(id)
+    local lead = bot ~= nil and bot:getPartyLeader() or nil
+    if lead ~= nil and lead:getID() == id then
+        BotMakeLeader(id, player:getName())
+    end
+
+    BotFollow(id, player, 3)
+    joinEnded(id, playerId, true)
     return true
 end
 
