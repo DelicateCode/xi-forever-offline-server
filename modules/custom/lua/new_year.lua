@@ -7,7 +7,7 @@
 --   phase 0 (this file): the dates, the switches, the year's animal and !newyear
 --   phase 1 (new_year_creatures.lua): the lucky creature families in the 25 field zones and their trades
 --   phase 2 (new_year_gifts.lua): New Year's Gift, the children (Bunta, Jeanparmand, Pyru-Copyru) and Dilauriome's Hoary Spire
---   phase 3: the Tenshodo card hunt (Overturned Soil and Goblin Riders, already in the zone data)
+--   phase 3 (new_year_cards.lua): the Tenshodo card hunt (Overturned Soil and Goblin Riders, already in the zone data)
 --   phase 4: the towns (stall moogles, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah)
 --   phase 5: the world joins in (town crowds, bot players, squad mates, festival_now.txt, a delivery box gift)
 --
@@ -28,6 +28,7 @@
 --   !newyear on|off|auto      force the event on or off until the server restarts (auto = back to the dates)
 --   !newyear animal <name>    try another year's family until the server restarts (!newyear animal auto = back)
 --   !newyear where | route    phase 1: the family in this zone, and its route (new_year_creatures.lua)
+--   !newyear soil [n]         phase 3: the card hunt's soil spots here (new_year_cards.lua)
 --
 -- NOT FROM RETAIL CAPTURES: the notice text is our own, in the chat log.
 -----------------------------------
