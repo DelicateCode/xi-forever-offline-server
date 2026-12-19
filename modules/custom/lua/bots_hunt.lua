@@ -3945,6 +3945,209 @@ function H.noWayEscape(bot, st, h, why)
     return 'zoning'
 end
 
+-----------------------------------
+-- (2026-12-18) a player asks a bot party to move: "go away", "this is my spot", "I'm camping here", "scram" ... in a tell
+-- to any member (bots.lua xi.bots.onTell -> H.onMoveAsk). Words, not the chat AI: it works the same with AI chatter on
+-- or off. Only near its camp (MOVE_NEAR yalms), once per MOVE_EVERY s. The party finishes its fight, then (H.moveAway)
+-- takes another camp in the zone (the camp finder keeps 80 yalms from you), else another zone of its levels with room,
+-- else it ends (its bots go on with their day). The camp it left stays closed to bot parties for MOVE_CLOSE s.
+-----------------------------------
+H.MOVE_NEAR, H.MOVE_EVERY, H.MOVE_CLOSE = 100, 180, 3600
+H.MOVE_PHRASES = {
+    'go away', 'move away', 'get lost', 'move now', 'move please', 'please move', 'pls move', 'plz move', 'can you move',
+    'could you move', 'would you move', 'can u move', 'can you guys move', 'can you all move', 'move it', 'move along',
+    'move camp', 'move your camp', 'move ur camp', 'change camp', 'find another camp', 'find another spot',
+    'find a new camp', 'find a new spot', 'find your own camp', 'find your own spot', 'go somewhere else', 'go elsewhere',
+    'camp somewhere else', 'camp elsewhere', 'somewhere else', 'another camp', 'another spot', 'this is my spot',
+    'this is my camp', 'this is our spot', 'this is our camp', 'this spot is mine', 'this spot is ours',
+    'this camp is mine', 'this camp is ours', "i'm camping here",
+    'im camping here', 'i am camping here', "we're camping here", 'were camping here', 'we are camping here',
+    'i was here first', 'we were here first', "you're in my spot", 'youre in my spot', "you're in my camp",
+    'youre in my camp', "you're in our spot", "you're in our camp", 'stealing my camp', 'stealing my spot',
+    'stealing our camp', 'camp stealer', 'beat it', 'buzz off', 'back off', 'get out', 'get outta here',
+    'take a hike', 'bugger off', 'piss off', 'leave now', 'leave please', 'please leave', 'pls leave', 'go home',
+}
+H.MOVE_WORDS = { move = true, leave = true, scram = true, shoo = true, begone = true, away = true, out = true,
+    vamoose = true, skedaddle = true, git = true, mine = true }
+H.MOVE_NOT = { "don't move", 'dont move', 'do not move', "don't leave", 'dont leave', 'do not leave', "don't go", 'dont go' }
+H.MOVE_SAY = {
+    ok = { "Oh, sorry! We'll find another spot.", "No problem, we'll move once this fight is done.",
+        'Sorry about that! Moving on after this one.', "Ah, didn't see you there. We'll go somewhere else.",
+        "Okay okay, we're moving.", "Fair enough, it's all yours. We'll head out." },
+    alone = { "Oh, sorry! I'll move.", "Sure, I'll go somewhere else.", 'My bad, moving after this one.' },
+    far = { "We're not camping near you, though.", "Hm, we're not anywhere near you, I think?" },
+    busy = { "We're already on our way, just finishing this fight.", 'Moving already, give us a sec!' },
+    idle = { "We're not camping anywhere right now.", "I'm not camping anywhere right now." },
+}
+
+-- true when the line asks to move away
+function H.isMoveAsk(text)
+    local s = string.lower(tostring(text or '')):gsub('\226\128\153', "'"):gsub('`', "'"):gsub("[^%w' ]", ' ')
+    s = ' ' .. s:gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '') .. ' '
+    for _, n in ipairs(H.MOVE_NOT) do
+        if s:find(' ' .. n .. ' ', 1, true) then
+            return false
+        end
+    end
+
+    for _, p in ipairs(H.MOVE_PHRASES) do
+        if s:find(' ' .. p .. ' ', 1, true) then
+            return true
+        end
+    end
+
+    local bare = s:gsub(' please ', ' '):gsub(' pls ', ' '):gsub(' plz ', ' '):gsub(' now ', ' '):gsub(' you ', ' ')
+    bare = bare:gsub(' u ', ' '):gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')
+    return H.MOVE_WORDS[bare] == true
+end
+
+function H.moveSay(bot, to, kind)
+    local list = H.MOVE_SAY[kind] or H.MOVE_SAY.ok
+    local text = list[math.random(#list)]
+    if type(BotTell) == 'function' then
+        pcall(BotTell, bot:getID(), to, text)
+    end
+
+    return text
+end
+
+-- a tell to `bot` from player `from` (a name): true when it was a move request (answered), false: not one
+function H.onMoveAsk(bot, from, text)
+    if not H.isMoveAsk(text) then
+        return false
+    end
+
+    local player = type(from) == 'string' and type(GetPlayerByName) == 'function' and GetPlayerByName(from) or nil
+    if player == nil or isBot(player) then
+        return false
+    end
+
+    local leader = bot
+    local st = state[bot:getID()]
+    if not (st and st.hunt and st.hunt.leaderOf) and bot:getPartySize() > 1 then
+        leader = bot:getPartyLeader() or bot
+    end
+
+    local party = partyBots(leader)
+    for _, m in ipairs(party) do
+        if not isBot(m) then
+            return false -- (a party with a real player in it: not a bot party, the other answers take it)
+        end
+    end
+
+    local lst = state[leader:getID()]
+    local h = lst and lst.hunt
+    local t = now()
+    if not h or not h.camp then
+        print(string.format('[bots] %s asks %s to move: it is not camping anywhere', from, bot:getName()))
+        H.moveSay(bot, from, 'idle')
+        return true
+    end
+
+    local okP, pp = pcall(function()
+        return player:getPos()
+    end)
+    if player:getZoneID() ~= h.zone or not okP or d2(pp, h.camp) > H.MOVE_NEAR * H.MOVE_NEAR then
+        print(string.format("[bots] %s asks %s to move: its party's camp is not near them", from, bot:getName()))
+        H.moveSay(bot, from, 'far')
+        return true
+    end
+
+    if h.moveAsk or t < (h.moveAskAt or -1e9) + H.MOVE_EVERY then
+        H.moveSay(bot, from, 'busy')
+        return true
+    end
+
+    h.moveAsk, h.moveAskAt = { by = player:getName(), at = t }, t
+    local zoneId = h.zone
+    local list = H.wayDanger[zoneId] or {}
+    H.wayDanger[zoneId] = list
+    list[#list + 1] = { x = h.camp.x, z = h.camp.z, lvl = 99, untilT = t + H.MOVE_CLOSE, name = "a player's camp" }
+    if H.onWayBlockSpot then
+        pcall(H.onWayBlockSpot, zoneId, h.camp, 99, t + H.MOVE_CLOSE)
+    end
+
+    print(string.format("[bots] %s asks %s to move (%d yalms from its camp): it moves after this fight, and its camp stays closed for %d minutes",
+        from, #party > 1 and (leader:getName() .. "'s party") or leader:getName(), math.floor(math.sqrt(d2(pp, h.camp))),
+        math.floor(H.MOVE_CLOSE / 60)))
+    H.moveSay(bot, from, #party > 1 and 'ok' or 'alone')
+    return true
+end
+
+-- the party leaves no bot behind: its members go home and look for something else to do (ROOM_WAIT)
+function H.endPartyNow(bot, st, h, party, why)
+    local t = now()
+    if #party > 1 then
+        pcall(H.partyEndSay, bot, h, party, t, why)
+    end
+
+    for _, m in ipairs(party) do
+        local ms = m:getID() ~= bot:getID() and state[m:getID()]
+        if ms then
+            ms.hunt, ms.goHome, ms.noRoomUntil = nil, true, t + H.ROOM_WAIT
+            BotLeaveParty(m:getID())
+        end
+    end
+
+    st.noRoomUntil = t + H.ROOM_WAIT
+    return stopHunt(bot, st, true)
+end
+
+-- (in H.think) asked to move: nothing while any member fights; then another camp here, another zone, or the end.
+-- Returns 'zoning' / 'home' as H.think does, nil when it stays in the zone.
+function H.moveAway(bot, st, h, party)
+    for _, m in ipairs(party) do
+        if m:isEngaged() then
+            return nil
+        end
+    end
+
+    local by = h.moveAsk and h.moveAsk.by or 'a player'
+    h.moveAsk = nil
+    local who = bot:getName() .. (#party > 1 and "'s party" or '')
+    local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
+    local probe = senses and senses.probe(party)
+    local levels = #party > 1 and H.partyLevels(party, h) or nil
+    local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, levels)
+    if camp then
+        h.camp, h.skip, h.risky, h.riskyWhy, h.empty = camp, {}, nil, nil, 0
+        print(string.format('[bots] %s moves away, as %s asked: a camp elsewhere in the zone', who, by))
+        return nil
+    end
+
+    if #party <= 1 then
+        print(string.format('[bots] %s moves away, as %s asked: no other camp for it here, it ends this hunt', who, by))
+        return stopHunt(bot, st, true)
+    end
+
+    local zoneId, newCamp
+    if not H.bandFull(lvl) then
+        zoneId, newCamp = H.partyCamp(lvl, #party, probe, bot:getZoneID(), levels)
+    end
+
+    if not zoneId or zoneId == bot:getZoneID() then
+        return H.endPartyNow(bot, st, h, party, string.format('asked to move by %s, no room for it anywhere', by))
+    end
+
+    local okZ, zName = pcall(function()
+        return GetZone(zoneId):getName()
+    end)
+    print(string.format('[bots] %s moves away, as %s asked: no other camp here, it leaves for %s', who, by,
+        okZ and zName or ('zone ' .. zoneId)))
+    h.zone, h.camp, h.noWayMoves, h.skip, h.risky, h.riskyWhy = zoneId, newCamp, 0, {}, nil, nil
+    for _, m in ipairs(party) do
+        local mst = m:getID() ~= bot:getID() and state[m:getID()]
+        if mst and mst.hunt then
+            mst.hunt.zone, mst.hunt.camp = zoneId, newCamp
+        end
+    end
+
+    BotStop(bot:getID())
+    local g = grounded(GetZone(zoneId), newCamp)
+    bot:setPos(g.x, g.y, g.z, 0, zoneId)
+    return 'zoning'
+end
+
 -- (2026-12-11, the 11:22 session: with a real player in Valkurm, a party pulled a flying Night_Bats with a spell; at its camp the
 -- melee could not walk to it (bots.cpp's strict walk near a real player) and never hit it, the leader stood, and the RDM
 -- and WHM fell 23 times in 70 minutes: Home Point, back, fall again. The pull give-up never saw it: the pull had landed.)
@@ -4344,6 +4547,14 @@ function H.think(bot, st)
     local partyIds = {}
     for _, m in ipairs(party) do
         partyIds[m:getID()] = true
+    end
+
+    -- (2026-12-18) a player asked it to move (H.onMoveAsk): after the fight, another camp, another zone, or the end
+    if h.moveAsk then
+        local moved = H.moveAway(bot, st, h, party)
+        if moved then
+            return moved
+        end
     end
 
     -- time is up: back to town (the party breaks up)

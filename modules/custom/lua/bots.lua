@@ -4806,6 +4806,14 @@ xi.bots.onTell = function(bot, t)
         return
     end
 
+    -- (2026-12-18) "go away", "this is my spot", "scram" ...: the bot party camped near you moves (bots_hunt.lua H.onMoveAsk)
+    if type(t) == 'table' and type(t.text) == 'string' and hunt and hunt.onMoveAsk then
+        local okM, handled = pcall(hunt.onMoveAsk, bot, t.from, t.text)
+        if okM and handled then
+            return
+        end
+    end
+
     if type(t) == 'table' and type(t.text) == 'string' and partyAsk(t.text) and joinAskedParty(bot, t.from) then
         return -- the bot answered for itself (joining, or saying why it cannot)
     end
