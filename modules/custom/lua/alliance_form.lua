@@ -62,8 +62,12 @@ F.runs     = F.runs or {}     -- [controller char id] = run (below)
 F.wantedBy = F.wantedBy or {} -- [member char id] = controller char id
 F.breaking = F.breaking or {} -- [controller char id] = { at = second, said = bool }: its breakup is on its way (F.breakup)
 F.ended    = F.ended or {}    -- [controller char id] = { at, home, gone }: the alliance that ended while he was away (F.endAway)
+-- (2026-12-19) [controller char id] = second: the formed alliance is formed again then, at a log in after a server restart (F.restore)
+F.restoreDue = F.restoreDue or {}
+-- (2026-12-19) [controller char id] = true: his alliance ended while he was away (F.AWAY_END, co-op); his log in says so (F.endAway)
+F.awayEnded  = F.awayEnded or {}
 -- (fix 8) char var on the player: 1 while his line-up stands formed. The run is memory only, so after a map server restart this is
--- what tells a formed line-up (its pt2 / pt3 members wait for their party) from one never formed (nobody is held back)
+-- what tells a formed line-up (formed again at the log in, F.restore) from one never formed (nobody is held back)
 F.FORMED_VAR = '[Ally]Formed'
 
 -- run = {
@@ -437,27 +441,42 @@ F.wanted = function(bot)
     return r.awayAt == nil or GetSystemTime() - r.awayAt < F.GONE_AFTER
 end
 
--- (2026-12-14, the owner: "But what if I didn't want to play in an alliance right now, why would my other squadmates be
--- standing around?") A formed alliance does not outlive the run that formed it: after a map server restart (the run is
--- memory only) or the end of a long absence (F.AWAY_END), the player's log in with the formed mark still set ends it. The
--- mark is cleared; for F.ENDED_FOR seconds his recruits and squadmates that come out (squad_recruits.lua asks F.places)
--- are sorted: one lined up for pt1 joins his party while it has room, as today; one lined up for pt2 or pt3, and a pt1
--- member beyond the room, goes home quietly. One line F.LOGIN_NOTE seconds after the log in says how many went home and
--- that the line-up is saved. Nothing waits; Form calls the saved line-up from home. A relog while the server runs keeps
--- its run (r.awayAt): the alliance stands and is waited for, as before.
-F.LOGIN_NOTE = 20
-F.ENDED_FOR  = 60
-F.SEAT_WAIT  = 3 -- seconds after a log in before "no party seat" is read as a log out on purpose (the seat comes at a reload)
--- home: members already sent home by the caller (F.leftOnPurpose), counted in the line
+-- (2026-12-19, the owner's decision: "If someone logs out with their bots in the field, they should log back in and keep
+-- their bots present in the party if possible. Same for squadmates and alliances, so players can quit/reload without
+-- having to impose a long time penalty on themselves.") A formed alliance outlives a log out, on purpose or not, and a
+-- server restart. This replaces the 2026-12-14 rule that a deliberate /logout (or a restart) ended it.
+--   * A relog while the map server runs keeps the run (memory, r.awayAt): the pass brings every member back as after a
+--     lost connection. A bot the game logged out meanwhile (bots.cpp, 60 s after the last real player) logs in beside the
+--     player again (place, summon), squadmates that were out are logged in by their own tick (squad_recruits.lua).
+--   * After a restart the run is gone. What is kept: the line-up (the plan in use, written to alliance_plans.lua's data
+--     file a few seconds after each change) and the formed mark (F.FORMED_VAR, a char var). The log in plans a restore
+--     (F.loginNote): F.RESTORE_WAIT seconds later, outside a Mog House and a battlefield (F.tick), the saved line-up is
+--     formed again as "form" does (F.start), except that a squadmate at home when he left stays home. Until then a
+--     squadmate lined up for pt2 or pt3 waits beside him (F.places).
+--   * Nothing that brings a member back charges the call/death timer (who.untimed in summon).
+-- Only the end of a long absence while another player kept the world going (F.AWAY_END, co-op) still ends it: his next
+-- log in with the formed mark (F.awayEnded) clears the mark; for F.ENDED_FOR seconds his recruits and squadmates that come
+-- out (squad_recruits.lua asks F.places) are sorted: one lined up for pt1 joins his party while it has room; one lined up
+-- for pt2 or pt3, and a pt1 member beyond the room, goes home quietly. One line F.LOGIN_NOTE seconds after the log in
+-- says how many went home and that the line-up is saved.
+F.LOGIN_NOTE   = 20
+F.ENDED_FOR    = 60
+F.RESTORE_WAIT = 3 -- seconds after the log in before a formed alliance is formed again (the game puts his party together)
+-- home: members already sent home by the caller, counted in the line
 F.endAway = function(owner, home)
     local cid = owner:getID()
     if
         home == nil and
-        ((F.runs[cid] ~= nil and F.runs[cid].state ~= nil) or owner:getCharVar(F.FORMED_VAR) ~= 1)
+        (
+            (F.runs[cid] ~= nil and F.runs[cid].state ~= nil) or
+            owner:getCharVar(F.FORMED_VAR) ~= 1 or
+            not F.awayEnded[cid]
+        )
     then
         return F.ended[cid]
     end
 
+    F.awayEnded[cid] = nil
     owner:setCharVar(F.FORMED_VAR, 0)
     F.ended[cid] = { at = GetSystemTime(), home = home or 0, gone = {} }
     owner:timer(F.LOGIN_NOTE * 1000, function(player)
@@ -477,22 +496,60 @@ F.endAway = function(owner, home)
     return F.ended[cid]
 end
 
+-- (2026-12-19) is a restore of the formed alliance on its way for this player (F.restore)? Planned here when it is not yet:
+-- formed mark, no run, and it did not end while he was away. A recruit may ask (F.places) before the log in hook has run.
+local function restoreComing(owner)
+    local cid = owner:getID()
+    if F.restoreDue[cid] ~= nil then
+        return true
+    end
+
+    local r = F.runs[cid]
+    if
+        (r ~= nil and r.state ~= nil) or
+        F.awayEnded[cid] or
+        owner:getCharVar(F.FORMED_VAR) ~= 1
+    then
+        return false
+    end
+
+    F.restoreDue[cid] = GetSystemTime() + F.RESTORE_WAIT
+    return true
+end
+
+-- (bots_party_keep.lua) the invited bots of the party come back after the alliance, which takes its own pt1 members
+F.restorePending = function(player)
+    return F.restoreDue[player:getID()] ~= nil
+end
+
 -- (alliance_plans.lua, at a log in that is no change of area)
 F.loginNote = function(player)
+    F.restoreDue[player:getID()] = nil -- (planned again from this log in: one left from a log in that ended before it came)
+    if restoreComing(player) then
+        return
+    end
+
     F.endAway(player)
 end
 
 -- (squad_recruits.lua, the join tick) this recruit's place in its owner's alliance is kept here: the tick neither takes
 -- it out of "a party of its own" nor pulls it into the owner's own party. A recruit called while an alliance stands
 -- gets the first party with room.
--- With no run: as in a plain party, except in the minute after the log in that ended a formed alliance (F.endAway): then a
--- member lined up for pt2 or pt3, or for pt1 beyond the party's room, goes home quietly and is counted for the one line.
+-- With no run: as in a plain party, except while a restore is on its way (2026-12-19: a member lined up for pt2 or pt3
+-- waits beside the player for it, F.restore) and in the minute after the log in that ended a formed alliance (F.endAway):
+-- then a member lined up for pt2 or pt3, or for pt1 beyond the party's room, goes home quietly and is counted for the one line.
 F.places = function(bot, owner)
     -- (fix 5, review 3-B finding 1) a line-up that is not formed never holds a member back from the player's own party:
-    -- with no run (a restart, /acmd breakup, the end of a long absence, a line-up never formed) the recruit joins as in a
-    -- plain party. A relog keeps its run (r.awayAt), so a formed alliance is still waited for then
+    -- with no run (/acmd breakup, the end of a long absence, a line-up never formed) the recruit joins as in a plain party.
+    -- A relog keeps its run (r.awayAt), so a formed alliance is still waited for then; a restart forms it again (F.restore)
     local cid = owner:getID()
     local r = F.runs[cid]
+    if (r == nil or r.state == nil) and restoreComing(owner) then
+        local e = type(xi.recruits) == 'table' and type(xi.recruits.loadState) == 'function' and xi.recruits.loadState()[bot:getID()] or nil
+        local party = lineupFind(lineupOf(owner), string.lower(bot:getName()), e ~= nil and string.lower(tostring(e.mn or '')) or nil)
+        return party ~= nil and party ~= 1
+    end
+
     if r == nil or r.state == nil then
         local ended = F.endAway(owner)
         if ended == nil or GetSystemTime() - ended.at > F.ENDED_FOR then
@@ -995,6 +1052,9 @@ end
 -- calling a member over
 -----------------------------------
 -- as !squad call and !bots come do. -> false and why when it cannot come
+-- (2026-12-19, the owner's decision: quitting or reloading costs no wait) who.untimed: a member brought back after a log
+-- out or a restart (the pass of a formed alliance, F.restore, bots_party_keep.lua). No call/death timer may be charged or
+-- stamped for it. Nothing here reads a timer yet; the call/death timer must leave such a member out.
 local function summon(controller, who)
     local id = who.id
     if who.kind == 'mate' then
@@ -1080,6 +1140,22 @@ local function summon(controller, who)
     end
 
     freeForPlayer(id)
+    -- (2026-12-19, the owner's rule: a relog never charges a call/death timer, and never cancels one that runs) brought
+    -- back (who.untimed) while its wait still runs ([Bot]BackAt ahead: its travel time, its Home Point after a fall): not
+    -- beside the player. It logs in where it was, or stays where it is; its party join is the caller's, and the zone
+    -- follow brings it when the wait is over (bots.lua backReady). bots_party_keep.lua K.waitRunning
+    local keep = type(rawget(xi, 'bots')) == 'table' and rawget(xi.bots, 'partyKeep') or nil
+    if who.untimed and type(keep) == 'table' and type(keep.waitRunning) == 'function' and keep.waitRunning(controller, id) then
+        if not row.online then
+            local ok, why = BotLogin(id)
+            if not ok then
+                return false, string.format('%s could not log in: %s.', who.show, tostring(why))
+            end
+        end
+
+        return true
+    end
+
     local pos, zone = controller:getPos(), controller:getZoneID()
     -- (you are in Dynamis: one that is offline logs in at the entrance and walks in; one that would be removed stays
     -- where it is and you are told why, alliance_entry.lua)
@@ -2318,7 +2394,8 @@ local function place(r, controller, c, id, t)
     if bot == nil then
         if not online and w.kind == 'bot' and t >= (w.loginAt or 0) then
             w.loginAt = t + F.LOGIN_EVERY
-            local ok, why = summon(controller, { id = id, kind = 'bot', show = w.show })
+            -- (2026-12-19) a member of a formed alliance, or of one formed again after a restart, comes back untimed
+            local ok, why = summon(controller, { id = id, kind = 'bot', show = w.show, untimed = r.state == 'formed' or r.restoring == true })
             if not ok then
                 r.issues[w.name] = why
                 drop(r, id)
@@ -2652,16 +2729,14 @@ local function dissolve(r, controller)
     return home
 end
 
--- (2026-12-14, the owner: "I may have quit from alliance gameplay and be logging in to play non-alliance gameplay") the
--- player left the game on purpose (/logout, /shutdown: the game's LEAVEGAME countdown, or the core's mark "[seat]leftGame",
--- seen by the pass while he was still here; or he came back without the party seat a lost connection keeps, charutils
--- keepPartySeat). The alliance ends quietly: the members of pt2 and pt3 leave their parties, a recruit or squadmate of
--- them goes home, a bot goes back to its own plans; pt1 is left as a plain party's members are at a log out. controller:
--- the player back in the game (his single line follows, F.endAway), or nil while he is away and another player keeps the
--- heartbeat going (co-op: only his own extra parties end; the other player's party is not touched; the formed mark,
--- which cannot be written while he is offline, ends it at his next log in, F.endAway). -> how many went home
-F.leftOnPurpose = function(r, controller)
-    local home = 0
+-- (review F2) the player has been away for F.AWAY_END while another player keeps the heartbeat going (co-op): his alliance
+-- ends quietly, so no party of bots is left standing without its player. The members of pt2 and pt3 leave their parties
+-- (a bot goes back to its own plans; a squadmate is sent home at his next log in, F.endAway); pt1 is left as a plain
+-- party's members are at a log out; the other player's party is not touched. The formed mark, which cannot be written
+-- while he is offline, ends it at his next log in (F.awayEnded, F.endAway).
+-- (2026-12-19, the owner's decision) A log out on purpose no longer ends the alliance (it ended it from 2026-12-14): a
+-- relog keeps the run and the pass brings everyone back, a restart forms it again (F.restore). Only this long absence ends it.
+F.endWhileAway = function(r)
     for _, id in ipairs(ordered(r)) do
         local w = r.want[id]
         if w.party ~= 1 then
@@ -2670,19 +2745,8 @@ F.leftOnPurpose = function(r, controller)
                 BotLeaveParty(id)
             end
 
-            if w.kind == 'recruit' and controller ~= nil then
-                xi.recruits.dismiss(controller, tostring(id), true) -- (quiet: the one line counts them)
-                home = home + 1
-            end
-
             drop(r, id)
         end
-    end
-
-    if controller ~= nil then
-        dissolve(r, controller)
-        F.endAway(controller, home)
-        return home
     end
 
     for id in pairs(r.want) do
@@ -2694,9 +2758,9 @@ F.leftOnPurpose = function(r, controller)
         kept.formed, kept.leaders = false, {}
     end
 
+    F.awayEnded[r.id] = true
     r.state = nil
     F.runs[r.id] = nil
-    return home
 end
 
 local function pass(r, t)
@@ -2707,17 +2771,8 @@ local function pass(r, t)
             r.sawAllied, r.noAlliance = false, 0 -- (a log out: the alliance is built again when the player is back)
         end
 
-        -- (2026-12-14) he left on purpose and another player keeps the world ticking: it ends now
-        if r.leftGame and t - r.awayAt >= F.GONE_AFTER then
-            F.leftOnPurpose(r, nil)
-            return
-        end
-
-        -- (review F2) as a log out on purpose ends it: the members of pt2 and pt3 leave their parties, so no party of
-        -- bots is left standing without its player
         if t - r.awayAt >= F.AWAY_END then
-            F.leftOnPurpose(r, nil)
-            -- (the player is offline, his char var cannot be written: his next log in ends it, F.endAway)
+            F.endWhileAway(r)
         end
 
         return
@@ -2727,21 +2782,14 @@ local function pass(r, t)
     -- simply there again, in the same area, without the alliance (the game drops it), and that was taken for the
     -- player's own breakup ("The alliance has ended" a few seconds after the log in). The sign of a log in: the
     -- character is a new object (its local var is gone) in the area this run saw it in last.
+    -- (2026-12-19, the owner's decision) a log in, after a log out on purpose or a lost connection, rebuilds the alliance
+    -- as it stood: the members of pt1 join his party again (a party seat the core kept, charutils keepPartySeat, or a
+    -- join), pt2 and pt3 their parties, and a bot the game logged out meanwhile logs in beside him (place, untimed)
     leaderReleased(r, controller, t)
 
     local zone = controller:getZoneID()
     if controller:getLocalVar('ALLY_RUN_SEEN') == 0 then
         controller:setLocalVar('ALLY_RUN_SEEN', 1)
-        -- (2026-12-14) back after leaving on purpose (seen leaving): the alliance ends. Else, with pt1 members, a look in
-        -- F.SEAT_WAIT seconds whether the core put him back among them (a lost connection keeps that seat, charutils
-        -- keepPartySeat, at his first party reload)
-        if r.body and r.state == 'formed' and r.leftGame then
-            F.leftOnPurpose(r, controller)
-            return
-        elseif r.body and r.state == 'formed' and countIn(r, 1) > 0 then
-            r.seatCheck = t + F.SEAT_WAIT
-        end
-
         if r.body == true and r.zone == zone then
             r.awayAt = r.awayAt or t
             r.sawAllied, r.noAlliance = false, 0 -- (built again below, as after a log out seen above)
@@ -2749,24 +2797,6 @@ local function pass(r, t)
 
         r.body = true
     end
-
-    -- (2026-12-14) back without the seat: he left on purpose (no seat is kept then). The alliance ends
-    if r.seatCheck ~= nil and t >= r.seatCheck then
-        r.seatCheck = nil
-        local seated = false
-        for _, member in pairs(controller:getParty() or {}) do
-            seated = seated or (member:getID() ~= r.id and r.want[member:getID()] ~= nil)
-        end
-
-        if not seated then
-            F.leftOnPurpose(r, controller)
-            return
-        end
-    end
-
-    -- (2026-12-14) leaving on purpose: the 30 s countdown of /logout or /shutdown, or the core's mark of leaveGame. Seen
-    -- each pass while he is here; moving ends the countdown, and the next pass forgets it
-    r.leftGame = controller:hasStatusEffect(xi.effect.LEAVEGAME) or controller:getLocalVar('[seat]leftGame') ~= 0
 
     if r.awayAt ~= nil or r.zone ~= zone then
         r.awayAt, r.zone, r.settleAt, r.noAlliance = nil, zone, t + F.ZONE_GRACE, 0
@@ -2848,7 +2878,8 @@ local function pass(r, t)
 
         local lines = news(r)
         if parties == 0 then
-            lines[#lines + 1] = 'The alliance could not be formed. The line-up is kept: !squad alliance shows it.'
+            lines[#lines + 1] = r.restoring and 'Your alliance from your last session could not be formed again. The line-up is kept: !squad alliance shows it.' or
+                'The alliance could not be formed. The line-up is kept: !squad alliance shows it.'
             dissolve(r, controller)
             tell(controller, lines)
             return
@@ -2861,7 +2892,8 @@ local function pass(r, t)
             A.setFormed(controller) -- (ALLY_PARTY on every member, the 'formed' event)
         end
 
-        table.insert(lines, 1, string.format('The alliance is formed: %s.', summary(r, controller)))
+        table.insert(lines, 1, string.format(r.restoring and 'Your alliance is back together: %s.' or 'The alliance is formed: %s.', summary(r, controller)))
+        r.restoring = nil
         if pending > 0 then
             lines[#lines + 1] = 'Whoever is still on the way joins when it arrives.'
         end
@@ -2877,9 +2909,52 @@ local function pass(r, t)
     end
 end
 
+-- (2026-12-19, the owner's decision) the formed alliance after a server restart: the saved line-up is formed again, untimed
+-- (F.start with restoring). -> true when it is on its way
+F.restore = function(controller)
+    local cid = controller:getID()
+    F.restoreDue[cid] = nil
+    local r = F.runs[cid]
+    if (r ~= nil and r.state ~= nil) or controller:getCharVar(F.FORMED_VAR) ~= 1 then
+        return false
+    end
+
+    local lines, ok = F.start(controller, true)
+    if not ok then
+        controller:setCharVar(F.FORMED_VAR, 0)
+        table.insert(lines, 1, 'Your alliance from your last session could not be formed again. The line-up is kept: !squad alliance shows it.')
+    end
+
+    tell(controller, lines)
+    return ok
+end
+
 -- once a second, from the bots' heartbeat (bots.lua xi.bots.onTick). Nothing for a player without an alliance
 F.tick = function(t)
     local now = t or GetSystemTime()
+    -- (2026-12-19) a restore that is due: not inside a Mog House or a battlefield (nobody can come in there); it waits
+    -- until he is out. Offline again before it came: his next log in plans it again (F.loginNote)
+    for cid, due in pairs(F.restoreDue) do
+        local controller = GetPlayerByID(cid)
+        if controller ~= nil and now >= due then
+            local okM, inMog = pcall(function()
+                return controller:isInMogHouse()
+            end)
+
+            local okB, field = pcall(function()
+                return controller:getBattlefield()
+            end)
+
+            if not (okM and inMog == true) and not (okB and field ~= nil) then
+                local ok, err = pcall(F.restore, controller)
+                if not ok then
+                    F.restoreDue[cid] = nil
+                    print(string.format('[alliance] form, restore: %s', tostring(err)))
+                end
+            end
+        end
+    end
+
     for _, r in pairs(F.runs) do
         if r.state ~= nil then
             local ok, err = pcall(pass, r, now)
@@ -3570,7 +3645,9 @@ F.invited = function(controller)
 end
 
 -- call everyone lined up and build the alliance (only them: the rule below). -> lines, ok
-F.start = function(controller)
+-- restoring (2026-12-19, F.restore): the formed alliance of his last session, formed again after a server restart. Its members
+-- come back untimed, and a squadmate at home when he left stays home (only who was out comes back)
+F.start = function(controller, restoring)
     local cid = controller:getID()
     local old = F.runs[cid]
     if old ~= nil and old.state ~= nil then
@@ -3649,12 +3726,13 @@ F.start = function(controller)
     {
         id = cid, state = 'forming', want = {}, names = {}, issues = {}, said = {}, leaderWait = {}, seq = 0,
         zone = controller:getZoneID(), deadline = GetSystemTime() + F.FORM_WAIT, hardDeadline = GetSystemTime() + 3 * F.FORM_WAIT,
+        restoring = restoring == true or nil,
     }
 
     -- F.runs holds it from here on: a recruit that is called asks F.places at once
     F.runs[cid] = r
     F.ended[cid] = nil -- (a new alliance: the members that come out are its own, F.places)
-    local called, fromHome = 0, {}
+    local called, fromHome, stayed = 0, {}, {}
     for n = 1, 3 do
         local party = {}
         -- (fix 4, co-op) with another player's party in the alliance there is room for one more party of his: pt2 (pt3 when
@@ -3677,6 +3755,11 @@ F.start = function(controller)
                 lines[#lines + 1] = why
             elseif with ~= nil then
                 lines[#lines + 1] = string.format('%s is playing with %s.', who.show, with)
+            elseif
+                restoring and
+                (who.kind == 'mate' or (who.kind == 'recruit' and (xi.recruits.loadState()[who.id] or {}).out ~= 1))
+            then
+                stayed[#stayed + 1] = who.show -- (2026-12-19: at home when he left, it stays home)
             else
                 party[#party + 1] = who
             end
@@ -3690,6 +3773,7 @@ F.start = function(controller)
 
         for _, who in ipairs(party) do
             local home = who.id == nil or not BotIsOnline(who.id)
+            who.untimed = restoring == true or nil -- (2026-12-19: brought back, no call/death timer)
             want(r, controller, who, n) -- (before the call: a recruit's own tick asks F.places)
             local ok, why = summon(controller, who)
             if ok then
@@ -3714,6 +3798,12 @@ F.start = function(controller)
     A.ensure(controller).leaders = {}
     -- (the player sees that it is his line-up: how many per party, and who comes from home or logs in)
     local from = #fromHome > 0 and string.format(' From home: %s.', A.nameList(fromHome)) or ' All are out already.'
+    if restoring then
+        local home = #stayed > 0 and string.format(' At home when you left, not called: %s.', A.nameList(stayed)) or ''
+        table.insert(lines, shown + 1, string.format('Your alliance from your last session comes back together (%s).%s', summary(r, controller), home))
+        return lines, true
+    end
+
     table.insert(lines, shown + 1, string.format('Forming the alliance: %d are called (%s).%s', called, summary(r, controller), from))
     return lines, true
 end

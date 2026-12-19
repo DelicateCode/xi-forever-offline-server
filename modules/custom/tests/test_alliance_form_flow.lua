@@ -1207,8 +1207,8 @@ check(me:getCharVar(F.FORMED_VAR) == 0, '(fix 8) the breakup clears the formed m
 -- (fix 5, review 3-B finding 1) a line-up that is not formed never holds a member back from the player's own party
 check(F.places(ulli, me) == false, '(fix 5) after a restart (no run) a recruit of pt2 / pt3 of a line-up not formed joins the player\'s party as in a plain party')
 -- (2026-12-14, the owner: "what if I didn't want to play in an alliance right now, why would my other squadmates be standing
--- around?") a formed alliance does not outlive its run: the log in after a restart (or the end of a long absence) with the
--- formed mark set ends it. pt1 members out join his party while it has room; pt2 / pt3 members out, and pt1 members beyond
+-- around?") (2026-12-19, the owner's decision: a restart forms it again, F.restore, tested below) the end of a long absence
+-- while another player kept the world going (F.AWAY_END, F.awayEnded) still ends it: the log in with the formed mark set ends it. pt1 members out join his party while it has room; pt2 / pt3 members out, and pt1 members beyond
 -- the room, go home quietly; one line says how many; the mark is 0; nothing waits. (Replaces fix rounds 8 and 11: waiting.)
 do
     local timers = {}
@@ -1251,6 +1251,7 @@ do
     local stranger = { getID = function() return 9999 end, getName = function() return 'Unlisted' end }
     me:setCharVar(F.FORMED_VAR, 1)
     F.ended[me.id] = nil
+    F.awayEnded[me.id] = true -- (2026-12-19: it ended while he was away; a restart alone forms it again)
     told(me)
     -- a recruit may ask before the log in hook has run: it ends the alliance all the same
     check(F.places(ulli, me) == true and me:getCharVar(F.FORMED_VAR) == 0, '(restart) a pt2 / pt3 member out: held from the party, the mark is 0 at once')
@@ -1307,6 +1308,7 @@ do
     end
 
     me:setCharVar(F.FORMED_VAR, 1)
+    F.awayEnded[me.id] = true
     F.loginNote(me)
     local outAfter = 0
     for _, e in pairs(recruits) do
@@ -2119,10 +2121,11 @@ check(leftWhileBack == 0 and #back:getAlliance() == hostCount and #hostParty.all
 check(not backTold:find('ended', 1, true) and not backTold:find('could not', 1, true), 'and nothing is said about it ending: ' .. backTold)
 BotLeaveParty = gameLeave
 
--- (2026-12-14, the owner: "I may have quit from alliance gameplay and be logging in to play non-alliance gameplay") leaving
--- the game on purpose ends the alliance: the pt2 / pt3 members go home or back to their own plans, the mark is cleared, the
--- next log in is a plain one with one line. Seen two ways: the /logout countdown while he is still here, or back without
--- the party seat a lost connection keeps
+-- (2026-12-19, the owner's decision: "If someone logs out with their bots in the field, they should log back in and keep
+-- their bots present in the party if possible. Same for squadmates and alliances, so players can quit/reload without having
+-- to impose a long time penalty on themselves.") Leaving the game on purpose no longer ends the alliance (the 2026-12-14
+-- rule): a relog rebuilds it, a restart forms it again. Only a long absence while another player keeps the world going
+-- (F.AWAY_END, co-op) still ends it, with one line at the next log in.
 local quit = {}
 do
     function quit.make(cid, name)
@@ -2159,59 +2162,164 @@ do
 
 end
 
--- the countdown seen, then gone; another player keeps the world ticking: it ends while he is away
+-- the members the game logged out while he was away (bots.cpp, 60 s after the last real player): offline, out of every party
+function quit.loggedOut(list)
+    for _, e in ipairs(list) do
+        leaveParty(e)
+        roster[e.id].online, world[e.id] = false, nil
+    end
+end
+
+-- squad_recruits.lua at the log in: a squadmate that was out logs in beside its owner, in no party
+function quit.recruitsBack(list, owner)
+    for _, e in ipairs(list) do
+        roster[e.id].online, world[e.id], e.zone = true, e, owner.zone
+    end
+end
+
+-- a /logout in the field, single player: the countdown is seen, nothing ticks while he is away (the heartbeat stands
+-- still), the game logs every bot out. At the log in the alliance is rebuilt as it stood, with nothing said about an end
 do
     local q, _, pt1, pt2 = quit.make(41, 'Quitone')
     check(A.formed(q) and q:getCharVar(F.FORMED_VAR) == 1 and recruits[pt2[1].id].out == 1, '(logout) an alliance of two parties is formed: ' .. told(q))
     q.effects[xi.effect.LEAVEGAME] = true
     ticks(1)
     away(q)
-    ticks(F.GONE_AFTER + 2)
-    check(F.runs[q.id] == nil and A.formed(q) == false and pt2[1].party == nil and pt2[2].party == nil,
-        '(logout) seen leaving on purpose: the alliance ends while he is away, pt2 leaves its party')
-    check(pt1[1].party ~= nil, '(logout) pt1 is left as a plain party\'s members are at a log out')
-    local back = character(41, 'Quitone', false) -- (the log in: a new object, no party seat)
+    quit.loggedOut({ pt1[1], pt1[2], pt2[1], pt2[2] })
+    check(F.runs[q.id] ~= nil and F.runs[q.id].state == 'formed' and recruits[pt2[1].id].out == 1,
+        '(logout) leaving on purpose ends nothing: the run stands, the squadmates stay out')
+    local back = character(41, 'Quitone', false) -- (the log in: a new object, no party seat: /logout keeps none)
     back:setCharVar(F.FORMED_VAR, q:getCharVar(F.FORMED_VAR)) -- (a char var is kept in the database)
-    check(back:getCharVar(F.FORMED_VAR) == 1, '(logout) away, the mark could not be written')
-    local bt = {}
-    back.timer = function(self, ms, fn)
-        bt[#bt + 1] = { ms = ms, fn = fn }
+    back.timer = function() end
+    F.loginNote(back)
+    check(back:getCharVar(F.FORMED_VAR) == 1 and F.restoreDue[back.id] == nil, '(logout) the log in ends nothing and plans no restore: the run brings them')
+    quit.recruitsBack(pt2, back)
+    -- (2026-12-19: a relog never cancels a wait that runs) pt1[2] has its wait ahead: it logs in where it was, not beside him
+    local placedAt = {}
+    local gamePlace = BotPlace
+    BotPlace = function(id, zone, ...)
+        placedAt[id] = zone
+        return gamePlace(id, zone, ...)
     end
 
-    F.loginNote(back)
-    check(back:getCharVar(F.FORMED_VAR) == 0, '(logout) the next log in clears the mark')
-    check(F.places(pt2[1], back) == true and F.places(pt2[2], back) == true, '(logout) the pt2 members still out go home instead of waiting')
-    quit.run(bt, back)
+    xi.bots.partyKeep = { waitRunning = function(_, id) return id == pt1[2].id end }
+    ticks(F.ZONE_GRACE + F.LEAVE_WAIT + 8)
     local qTold = told(back)
-    check(recruits[pt2[1].id].out == 0 and recruits[pt2[2].id].out == 0 and qTold:find('Your alliance ended when you left: 2 members went home.', 1, true) ~= nil,
-        '(logout) quietly home, one line: ' .. qTold)
-    check(#A.plan(back).lineup[2] == 2, '(logout) the line-up stays saved')
-
+    check(pt1[1].party == back.party and pt1[2].party == back.party and back.party ~= nil and back.party.leader == back,
+        '(logout) the pt1 bots logged in again and are back in his party: ' .. partyNames(back))
+    check(placedAt[pt1[1].id] == back.zone and placedAt[pt1[2].id] == nil and roster[pt1[2].id].online,
+        '(logout) the one whose wait runs logged in where it was and joined; the other beside him')
+    xi.bots.partyKeep, BotPlace = nil, gamePlace
+    check(pt2[1].party ~= nil and pt2[1].party == pt2[2].party and pt2[1].party ~= back.party and #back:getAlliance() == 5 and A.formed(back),
+        '(logout) pt2 is its own party again, in his alliance: ' .. tostring(#back:getAlliance()))
+    check(not qTold:find('ended', 1, true) and not qTold:find('could not', 1, true), '(logout) nothing is said about an end: ' .. qTold)
+    check(#A.plan(back).lineup[2] == 2, '(logout) the line-up is unchanged')
+    F.command(back, { 'breakup' })
+    ticks(F.LEAVE_WAIT + 2)
+    told(back)
 end
 
--- no countdown seen (a GM's logoff, the Mog House): back without the seat, it ends at the log in
+-- co-op: another player keeps the world ticking while he is away for F.AWAY_END: it ends then, and his log in says so
 do
     local q2, _, pt1b, pt2b = quit.make(42, 'Quittwo')
     told(q2)
     away(q2)
+    ticks(F.GONE_AFTER + 2)
+    check(F.runs[q2.id] ~= nil and pt2b[1].party ~= nil, '(away) a log out alone ends nothing while another player plays on')
+    ticks(F.AWAY_END)
+    check(F.runs[q2.id] == nil and A.formed(q2) == false and pt2b[1].party == nil and pt2b[2].party == nil and F.awayEnded[q2.id] == true,
+        '(away) after F.AWAY_END it ends while he is away, pt2 leaves its party')
+    check(pt1b[1].party ~= nil, '(away) pt1 is left as a plain party\'s members are at a log out')
     local back2 = character(42, 'Quittwo', false)
     back2:setCharVar(F.FORMED_VAR, q2:getCharVar(F.FORMED_VAR))
+    check(back2:getCharVar(F.FORMED_VAR) == 1, '(away) away, the mark could not be written')
     local b2t = {}
     back2.timer = function(self, ms, fn)
         b2t[#b2t + 1] = { ms = ms, fn = fn }
     end
 
-    ticks(1)
-    check(F.runs[q2.id] ~= nil, '(logout) the first second back: the seat may still come (a party reload)')
-    ticks(F.SEAT_WAIT + 1)
-    check(F.runs[q2.id] == nil and back2:getCharVar(F.FORMED_VAR) == 0 and recruits[pt2b[1].id].out == 0 and recruits[pt2b[2].id].out == 0,
-        '(logout) back without his party seat: the alliance ends at once, pt2 goes home, the mark is 0')
+    F.loginNote(back2)
+    check(back2:getCharVar(F.FORMED_VAR) == 0 and F.restoreDue[back2.id] == nil and F.awayEnded[back2.id] == nil,
+        '(away) the next log in clears the mark, nothing is formed again')
+    check(F.places(pt2b[1], back2) == true and F.places(pt2b[2], back2) == true, '(away) the pt2 members still out go home instead of waiting')
     quit.run(b2t, back2)
     local q2Told = told(back2)
     local _, q2Lines = q2Told:gsub('%[Alliance%]', '')
-    check(q2Lines == 1 and q2Told:find('Your alliance ended when you left: 2 members went home.', 1, true) ~= nil and pt2b[1].party == nil,
-        '(logout) one line: ' .. q2Told)
-    check(pt1b[1].party ~= nil and #A.plan(back2).lineup[2] == 2, '(logout) pt1 as a plain party, the line-up kept')
+    check(recruits[pt2b[1].id].out == 0 and recruits[pt2b[2].id].out == 0 and q2Lines == 1 and
+        q2Told:find('Your alliance ended when you left: 2 members went home.', 1, true) ~= nil, '(away) quietly home, one line: ' .. q2Told)
+    check(#A.plan(back2).lineup[2] == 2, '(away) the line-up stays saved')
+end
+
+-- a server restart (closing the game): the run, the records and every party are gone; the line-up (the plan's data file),
+-- the formed mark (a char var) and who is out (squad_body) are kept. The log in forms it again, untimed, once he is out
+-- of his Mog House; a squadmate at home when he left stays home
+do
+    local q3, _, pt1c, pt2c = quit.make(43, 'Quitthree')
+    check(A.formed(q3), '(restart) formed: ' .. told(q3))
+    local homebody = bot('Quitthreee', false)
+    recruits[homebody.id] = { owner = 43, name = homebody.name, mn = '', out = 0, off = 0, mate = 0 }
+    table.insert(A.plan(q3).lineup[2], string.lower(homebody.name))
+    away(q3)
+    quit.loggedOut({ pt1c[1], pt1c[2], pt2c[1], pt2c[2] })
+    -- (the map server stops: what is kept in memory only is gone)
+    for id in pairs(F.runs[q3.id].want) do
+        F.wantedBy[id] = nil
+    end
+
+    F.runs[q3.id] = nil
+    A.records[q3.id].formed, A.records[q3.id].leaders = false, {}
+    local back3 = character(43, 'Quitthree', false)
+    back3:setCharVar(F.FORMED_VAR, 1)
+    back3.timer = function() end
+    function back3:isInMogHouse()
+        return self.inMog == true
+    end
+
+    back3.inMog = true
+    quit.recruitsBack(pt2c, back3)
+    check(F.places(pt2c[1], back3) == true and back3:getCharVar(F.FORMED_VAR) == 1 and F.restoreDue[back3.id] ~= nil,
+        '(restart) a pt2 squadmate that asks before the log in hook waits beside him; a restore is planned, the mark stays')
+    F.loginNote(back3)
+    check(F.ended[back3.id] == nil and back3:getCharVar(F.FORMED_VAR) == 1, '(restart) the log in hook ends nothing')
+    ticks(F.RESTORE_WAIT + 3)
+    check(F.runs[back3.id] == nil and F.restoreDue[back3.id] ~= nil and roster[pt1c[1].id].online == false,
+        '(restart) inside his Mog House nobody is called yet')
+    local placed3 = {}
+    local gamePlace3 = BotPlace
+    BotPlace = function(id, zone, ...)
+        placed3[id] = zone
+        return gamePlace3(id, zone, ...)
+    end
+
+    xi.bots.partyKeep = { waitRunning = function(_, id) return id == pt1c[2].id end }
+    back3.inMog = false
+    ticks(1)
+    check(F.runs[back3.id] ~= nil and F.restoreDue[back3.id] == nil and roster[pt1c[1].id].online == true,
+        '(restart) out of the Mog House: the line-up is formed again, the pt1 bots log in beside him')
+    local q3Told = told(back3)
+    check(q3Told:find('Your alliance from your last session comes back together', 1, true) ~= nil and
+        q3Told:find('At home when you left, not called: Quitthreee.', 1, true) ~= nil and recruits[homebody.id].out == 0,
+        '(restart) one line; the squadmate at home stays home: ' .. q3Told)
+    ticks(F.ZONE_GRACE + F.LEAVE_WAIT + 8)
+    q3Told = q3Told .. told(back3)
+    check(A.formed(back3) and #back3:getAlliance() == 5 and pt1c[1].party == back3.party and pt2c[1].party ~= back3.party and pt2c[1].party == pt2c[2].party,
+        '(restart) the alliance stands as before: ' .. tostring(#back3:getAlliance()))
+    check(placed3[pt1c[1].id] == back3.zone and placed3[pt1c[2].id] == nil and pt1c[2].party == back3.party,
+        '(restart) a pt1 bot whose wait runs logs in where it was (not beside him) and still joins his party')
+    xi.bots.partyKeep, BotPlace = nil, gamePlace3
+    check(q3Told:find('Your alliance is back together:', 1, true) ~= nil and F.runs[back3.id].restoring == nil and back3:getCharVar(F.FORMED_VAR) == 1,
+        '(restart) and he is told: ' .. q3Told)
+    F.command(back3, { 'breakup' })
+    ticks(F.LEAVE_WAIT + 2)
+    told(back3)
+    -- nothing left to form again (the line-up has nobody for pt2 / pt3): the mark is cleared, he is told once
+    back3:setCharVar(F.FORMED_VAR, 1)
+    A.plan(back3).lineup[2], A.plan(back3).lineup[3] = {}, {}
+    F.loginNote(back3)
+    ticks(F.RESTORE_WAIT + 1)
+    local none = told(back3)
+    check(back3:getCharVar(F.FORMED_VAR) == 0 and F.runs[back3.id] == nil and F.restoreDue[back3.id] == nil and
+        none:find('could not be formed again', 1, true) ~= nil, '(restart) a line-up that cannot form again: the mark is cleared, said once: ' .. none)
 end
 
 -- squad_recruits.lua: a recruit in an alliance that goes on without its owner keeps the owner's place as long as an

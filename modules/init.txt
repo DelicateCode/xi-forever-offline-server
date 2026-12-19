@@ -318,6 +318,8 @@ custom/cpp/squad_body.cpp
 custom/sql/squad_body.sql
 custom/lua/squad_recruits.lua
 custom/lua/squad_recruit_merits.lua
+# (2026-12-19) your invited bot players stay in your party over a log out or a restart (char vars [Keep]Bot1-5); needs custom/lua/bots.lua above
+custom/lua/bots_party_keep.lua
 # (2026-12-15) XIFO app: change your gear and your squad mates' gear from the Me tab; the game carries it out (needs custom/lua/squad.lua above)
 custom/lua/app_gear.lua
 # Gambits in the XIFO app (2026-12-18): the lines of the app's Gambits page reach gambits_squad.lua and squad.lua through this

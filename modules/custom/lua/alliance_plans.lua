@@ -7769,7 +7769,8 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         plans.guard('the session record at the log in', record.login, player)
     end
 
-    -- (2026-12-14) at a log in with the formed mark and no run: the alliance ends (alliance_form.lua F.endAway), one line
+    -- at a log in with the formed mark and no run: (2026-12-19, the owner's decision) the alliance is formed again a few
+    -- seconds later (alliance_form.lua F.restore); only one that ended while he was away ends here, one line (F.endAway)
     local form = rawget(xi.alliance, 'form')
     if
         not zoning and
