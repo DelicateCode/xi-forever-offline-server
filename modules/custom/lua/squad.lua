@@ -3834,7 +3834,8 @@ local function chatStoryField(player)
         if ids then
             local done = {}
             for _, id in pairs(ids) do
-                if type(id) == 'number' and player:hasCompletedMission(logId, id) then
+                -- (2026-12-19, Discord Dexee) 65535 is "no mission" (xi.mission.id.*.NONE): the server logs an error when asked for it
+                if type(id) == 'number' and id ~= 65535 and player:hasCompletedMission(logId, id) then
                     table.insert(done, id)
                 end
             end
