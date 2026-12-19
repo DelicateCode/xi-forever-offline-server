@@ -22,7 +22,8 @@
 --     who came back and who could not; one that could not is dropped from the list.
 --     A relog never cancels a wait that runs either (K.waitRunning): a bot whose [Bot]BackAt lies ahead (its travel time
 --     after an invite in the field, its Home Point after a fall) logs in where it was or stays where it is, joins his
---     party, and comes when its wait is over (bots.lua zone follow, backReady).
+--     party, and comes when its wait is over (bots.lua zone follow, backReady). A call stamp alone is no wait. A bot inside a
+--     battlefield is never taken out of it.
 --
 -- Wiring: one init.txt line after custom/lua/bots.lua; bots.lua's heartbeat calls K.tick. Lua only, no rebuild.
 -----------------------------------
@@ -88,6 +89,12 @@ local function playsWith(player, bot)
     end
 
     return nil
+end
+
+-- inside a battlefield (a bot is never taken out of one)
+local function inField(bot)
+    local ok, field = pcall(bot.getBattlefield, bot)
+    return ok and field ~= nil
 end
 
 local function inParty(player, id)
@@ -213,8 +220,21 @@ K.waitRunning = function(player, id)
         return false
     end
 
-    local ok, left = pcall(T.left, player, id)
-    return ok and type(left) == 'number' and left > 0
+    -- (the fall part only: a call stamp alone is no wait to keep. A bot called in his area walked over and has long arrived;
+    -- one called from another area has its [Bot]BackAt, read above)
+    local ok, left, why = pcall(T.left, player, id)
+    if not ok or type(left) ~= 'number' or left <= 0 then
+        return false
+    elseif why == 'fight' then
+        return true
+    end
+
+    local okF, fell = false, 0
+    if type(T.fell) == 'function' then
+        okF, fell = pcall(T.fell, player, id)
+    end
+
+    return okF and type(fell) == 'number' and fell > 0
 end
 
 -- the saved bots back beside the player, untimed. -> how many come
@@ -237,7 +257,9 @@ K.restore = function(player, p, t)
         else
             local ok, why = false, nil
             local waits = K.waitRunning(player, id)
-            if waits and row.online then
+            if waits and bot ~= nil and inField(bot) then
+                why = string.format('%s is inside a battlefield and cannot leave it now.', row.name)
+            elseif waits and row.online then
                 ok = true -- (it stays where it is: its wait goes on)
             elseif waits then
                 ok, why = BotLogin(id) -- (where it was, not beside him)
@@ -289,6 +311,8 @@ local function joins(player, p, t)
             p.joins[id] = nil -- (it never made it: the next read of the party drops it)
         elseif bot ~= nil and inParty(player, id) then
             p.joins[id] = nil
+        elseif bot ~= nil and inField(bot) then
+            -- (inside a battlefield by now: not taken out of it; the next read of the party drops it)
         elseif bot ~= nil then
             local lead = bot:getPartyLeader()
             if lead ~= nil and lead:getID() ~= pid then

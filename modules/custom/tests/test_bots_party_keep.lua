@@ -472,12 +472,16 @@ logOut(walker2, { far, home, near })
 far.charVars['[Bot]BackAt'], home.charVars['[Bot]BackAt'] = 0, 0
 far.zone, near.zone = 200, 200
 local asked = {}
-xi.callTimer = { left = function(player, id) asked[#asked + 1] = id return id == far.id and 90 or 0 end }
+xi.callTimer =
+{
+    left = function(player, id) asked[#asked + 1] = id return id == far.id and 90 or 0, id == far.id and 'wait' or nil end,
+    fell = function(player, id) return id == far.id and os.time() - 10 or 0 end, -- (far fell: its wait runs)
+}
 placed = {}
 local walker3 = logIn(walker2)
 onGameIn(walker3, false)
 ticks(K.LOGIN_WAIT + 4, walker3)
-check(#asked > 0 and placed[far.id] == nil and far.zone == 200 and far.party == walker3.party, 'xi.callTimer.left > 0: it logs in where it was and joins')
+check(#asked > 0 and placed[far.id] == nil and far.zone == 200 and far.party == walker3.party, 'xi.callTimer: its fall wait runs: it logs in where it was and joins')
 check(placed[near.id] == walker3.zone and placed[home.id] == walker3.zone, 'the others (timer 0) log in beside him')
 told(walker3)
 xi.callTimer = nil
@@ -486,6 +490,43 @@ far.charVars['[Bot]BackAt'] = os.time() + 60
 check(K.waitRunning(walker3, far.id) == true and K.waitRunning(walker3, near.id) == false, 'K.waitRunning: a wait ahead, none')
 far.charVars['[Bot]BackAt'] = os.time() - 5
 check(K.waitRunning(walker3, far.id) == false, 'K.waitRunning: a wait that is over')
+-- (second review) a call stamp alone is no wait: a bot called in his area (it walked over long ago) comes beside him; the
+-- fall part and the fight are waits
+xi.callTimer =
+{
+    left = function(player, id) return 90, 'wait' end, -- (every one has a call stamp running)
+    fell = function(player, id) return id == home.id and os.time() - 30 or 0 end,
+}
+check(K.waitRunning(walker3, near.id) == false, 'K.waitRunning: the call part alone is no wait')
+check(K.waitRunning(walker3, home.id) == true, 'K.waitRunning: the fall part is a wait')
+xi.callTimer.left = function(player, id) return 1, 'fight' end
+check(K.waitRunning(walker3, near.id) == true, 'K.waitRunning: a fallen one while the fight goes on')
+xi.callTimer.left = function(player, id) return 90, 'wait' end
+logOut(walker3, { far, home, near })
+far.charVars['[Bot]BackAt'] = 0
+far.zone, near.zone, home.zone = 200, 200, 300
+placed = {}
+local walker4 = logIn(walker3)
+onGameIn(walker4, false)
+ticks(K.LOGIN_WAIT + 4, walker4)
+check(placed[near.id] == walker4.zone and placed[far.id] == walker4.zone and placed[home.id] == nil and home.zone == 300,
+    'a quick relog: the ones with only a call stamp come beside him, the fallen one logs in where it was')
+told(walker4)
+xi.callTimer = nil
+-- (second review) a waiting bot inside a battlefield is not taken out of it
+logOut(walker4, { home })
+far.charVars['[Bot]BackAt'] = os.time() + 300
+leaveParty(far)
+far.zone, far.battlefield = 200, {}
+far.party = { leader = far, members = { far } }
+local walker5 = logIn(walker4)
+onGameIn(walker5, false)
+ticks(K.LOGIN_WAIT + 4, walker5)
+local bfSaid = told(walker5)
+check(far.party ~= walker5.party and far.party ~= nil and far.party.leader == far and far.party.members[1] == far and
+    bfSaid:find('Farone is inside a battlefield and cannot leave it now.', 1, true) ~= nil, 'a waiting bot in a battlefield stays in it: ' .. bfSaid)
+check(saved(walker5)[1] ~= far.id and saved(walker5)[2] ~= far.id and saved(walker5)[3] ~= far.id, 'and it is dropped from the list')
+far.battlefield = nil
 
 -----------------------------------
 -- nothing saved: the log in says nothing
