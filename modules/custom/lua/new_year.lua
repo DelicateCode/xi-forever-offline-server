@@ -10,6 +10,8 @@
 --   phase 3 (new_year_cards.lua): the Tenshodo card hunt (Overturned Soil and Goblin Riders, already in the zone data)
 --   phase 4 (new_year_towns.lua): the towns (stall, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah)
 --   phase 5 (new_year_world.lua): the world joins in (town talk, bot players, squad mates, festival_now.txt, a package)
+--   phase 6 (new_year_extras.lua): the town decorations (!newyear peek), the Snake's tokens; Chacharoon's daily key
+--     and voucher (new_year_towns.lua); using a New Year's Gift yourself (scripts/items/new_years_gift.lua)
 --
 -- The owner's choices (2026-12-18, "use the defaults"): retail dates by the PC's date; the creature follows the
 -- real zodiac year and rotates through all 12 retail families; later years' prizes on (like Starlight and the Egg
@@ -218,7 +220,7 @@ local function yearsText(a)
     return table.concat(out, ' and ')
 end
 
-N.command = function(player, a1, a2)
+N.command = function(player, a1, a2, a3)
     a1 = a1 and string.lower(a1) or nil
     a2 = a2 and string.lower(a2) or nil
 
@@ -258,7 +260,7 @@ N.command = function(player, a1, a2)
 
     -- later phases add their own words (phase 1: where, route)
     if a1 ~= nil and N.extraCommands and N.extraCommands[a1] then
-        N.extraCommands[a1](player, a2)
+        N.extraCommands[a1](player, a2, a3)
         return
     end
 
@@ -281,9 +283,9 @@ N.command = function(player, a1, a2)
 end
 
 xi.module.registerCommand('newyear', {
-    cmdprops  = { permission = 0, parameters = 'ss' },
-    onTrigger = function(player, a1, a2)
-        N.command(player, a1, a2)
+    cmdprops  = { permission = 0, parameters = 'sss' },
+    onTrigger = function(player, a1, a2, a3)
+        N.command(player, a1, a2, a3)
     end,
 })
 

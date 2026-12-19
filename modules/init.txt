@@ -198,6 +198,8 @@ custom/lua/new_year_cards.lua
 custom/lua/new_year_towns.lua
 # New Year phase 5: town talk, squad mates, bot players, the chat AIs and a New Year's Day package
 custom/lua/new_year_world.lua
+# New Year phase 6: the Snake's tokens and the town decorations (!newyear peek)
+custom/lua/new_year_extras.lua
 
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua

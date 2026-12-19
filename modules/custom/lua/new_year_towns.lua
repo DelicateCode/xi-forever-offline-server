@@ -11,16 +11,15 @@
 --    retail it unlocks the New Year Mandragora in Monstrosity, which this server's era leaves off.
 --  * Chacharoon (Ru'Lude Gardens, retail 2018 on): trade him 1 to 100,000 gil for a New Year's Pouch with that much
 --    in it, signed with your name. You can't open your own pouch, but your other characters can (send it by the
---    delivery box): the gil goes to whoever opens it. Retail's keys and vouchers from him are later content and are
---    left out.
+--    delivery box): the gil goes to whoever opens it. Phase 6, with the later years' prizes (retail 2024 on): a pouch
+--    of 5,000 gil or more also brings a Special Gobbiedial Key, and 10,000 or more a Silver A.M.A.N. Voucher, one of
+--    each an Earth day (the PC's date).
 --  * Year of the Ox: the buffalo sometimes give one of the three Blazing Buffaloes cowbells (retail 2021). Bring all
 --    three to Macchi Gazlitah (Ru'Lude Gardens) for the Buffalo mount.
 --  * Year of the Horse: the Gleeful Alicorn very rarely gives the Alicorn mount (retail 2026).
 --  The mounts follow the launcher's Mounts switch (mounts.lua) and are earned once.
 --
--- Left out: the Snake's Lamia Powder and Peiste Concoction tokens (retail 2025 swapped 25 for a Lapis Lazuli at an
--- NPC that was not recorded), and the New Year decorations: the towns' hidden decorations are unnamed ("???") in the
--- zone data, so finding the New Year ones takes a look in game, as !dollpeek did for the Doll Festival.
+-- Phase 6 (new_year_extras.lua) adds the Snake's tokens and the town decorations (!newyear peek).
 --
 -- NOT FROM RETAIL CAPTURES: the text (our own, in the chat log), the cowbell and Alicorn odds, and the stall's later
 -- prices. Check them in game.
@@ -41,6 +40,8 @@ T.ITEM =
     AKE_OME_SPIRIT = 8736,
     POUCH          = 6536,
     COWBELLS       = { 4091, 4092, 4093 }, -- Blazing Buffaloes' Cowbell Alpha, Beta, Gamma
+    SP_KEY         = 8973, -- Special Gobbiedial Key (phase 6)
+    SILVER_VOUCHER = 9277, -- Silver A.M.A.N. Voucher (phase 6)
 }
 
 -- the stall: { item, price, later = after 2008 }
@@ -71,6 +72,11 @@ T.MACCHI     = 17772598 -- Ru'Lude Gardens
 
 T.POUCH_MIN = 1
 T.POUCH_MAX = 100000
+
+-- phase 6 (retail 2024 on, with the later years' prizes): one key and one voucher an Earth day (the PC's date);
+-- a trade of 10,000 gil or more brings the voucher, 5,000 or more the key (two trades a day get both)
+T.KEY_MIN     = 5000
+T.VOUCHER_MIN = 10000
 
 T.COWBELL_CHANCE = 0.08  -- an Ox family trade
 T.ALICORN_CHANCE = 0.01  -- a Gleeful Alicorn trade
@@ -205,6 +211,37 @@ T.chacharoonTrigger = function(player, npc)
     return true
 end
 
+-- phase 6: the daily key or voucher on top of the pouch (the gil all goes in the pouch)
+local function earthDay()
+    return tonumber(os.date('%Y%m%d')) or 0
+end
+
+T.chacharoonBonus = function(player, gil)
+    if N.LATER == false then
+        return nil
+    end
+
+    local today = earthDay()
+    local pick = nil
+    if gil >= T.VOUCHER_MIN and player:getCharVar('[NewYear]ChaVoucher') ~= today then
+        pick = { T.ITEM.SILVER_VOUCHER, '[NewYear]ChaVoucher', 'a Silver A.M.A.N. Voucher' }
+    elseif gil >= T.KEY_MIN and player:getCharVar('[NewYear]ChaKey') ~= today then
+        pick = { T.ITEM.SP_KEY, '[NewYear]ChaKey', 'a Special Gobbiedial Key' }
+    end
+
+    if not pick then
+        return nil
+    end
+
+    if npcUtil.giveItem(player, pick[1]) then
+        player:setCharVar(pick[2], today)
+        say(player, 'Chacharoon', string.format('And for such a generous pouch, %s, nya! One a day, so come back tomorrow.', pick[3]))
+        return pick[1]
+    end
+
+    return nil
+end
+
 T.chacharoonTrade = function(player, npc, trade)
     local gil = trade:getGil()
     if gil <= 0 or trade:getSlotCount() ~= 1 then
@@ -226,6 +263,7 @@ T.chacharoonTrade = function(player, npc, trade)
     end)
     if ok and item then
         say(player, 'Chacharoon', string.format('One New Year\'s Pouch with %d gil inside, signed by you. Happy New Year, nya!', gil))
+        T.chacharoonBonus(player, gil)
     else
         player:addGil(gil)
         say(player, 'Chacharoon', 'Your bag is too full for a pouch, nya. Here\'s your gil back.')
