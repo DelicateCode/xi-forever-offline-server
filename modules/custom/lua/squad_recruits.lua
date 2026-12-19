@@ -607,7 +607,7 @@ local function noteFall(bot, owner, e, r)
     if dead and not r.fell then
         local pos = bot:getPos()
         r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
-        T.noteFall(owner, { mate = e.mate }) -- (2026-12-19: an older fall still waiting is kept, call_timer.lua: logged out dead)
+        T.noteFall(owner, { mate = e.mate }, nil, bot) -- (2026-12-19: logged in dead, or an older fall still waiting: the same fall)
         pcall(R.chargeFall, bot, e, r) -- (Squadmates V2 step 3: its fall's exp is taken from its row)
     elseif not dead and r.fell then
         local pos, at = bot:getPos(), r.fell
@@ -624,6 +624,12 @@ end
 local function heldAfterFall(bot, owner, e, t)
     if bot:isDead() or bot:getZoneID() == owner:getZoneID() then
         return false
+    end
+
+    -- (2026-12-19, review) a fallen one never comes while you, your party or your alliance fight, at timer 0 too
+    local okF, _, whyF = pcall(T.left, owner, timerOf(bot:getID(), e))
+    if okF and whyF == 'fight' then
+        return true
     end
 
     -- (Squadmates V2 step 5) "Back after a fall" off: no squad wait and no call. It comes back as any bot player does,
@@ -673,6 +679,7 @@ R.riseOnCall = function(bot, owner, e)
     end
 
     bot:setCharVar('[Bot]BackAt', 0) -- (no wait at its Home Point: the call brings it)
+    bot:setCharVar(T.HOME_TRIP, 1) -- (2026-12-19: a fallen one's trip home, for the Dynamis rule)
     BotHomepoint(bot:getID())
     return true
 end
@@ -2554,7 +2561,13 @@ local function step(id, e, list, t, cache)
                 print(string.format('[recruits] %s: its own name: %s', tostring(e.name), tostring(whyN)))
             end
 
-            place(id, owner)
+            -- (2026-12-19, the owner's call/death timer decisions, review) a log in never charges a timer, nor ends one: one
+            -- that still waits after a fall logs in where it is and comes once its wait is over (heldAfterFall)
+            local okW, waiting = pcall(fallWait, owner, e, id)
+            if not (okW and waiting ~= nil) then
+                place(id, owner)
+            end
+
             local ok, why = BotLogin(id)
             if not ok then
                 print(string.format('[recruits] %s could not log in: %s', tostring(e.name), tostring(why)))
@@ -3180,6 +3193,16 @@ R.call = function(player, word, timed)
         local bot = row.online and GetPlayerByID(id) or nil
         -- (2026-12-11, Discord bug report) a fallen mate that may be called now rises first (R.riseOnCall)
         local rose = bot ~= nil and R.riseOnCall(bot, player, e)
+        -- (2026-12-19, review) one that lies fallen in your party: its wait, not "with you already"
+        if bot and inParty(bot, player) and not rose and bot:isDead() then
+            local waitHere = fallWait(player, e, id)
+            if waitHere then
+                tell(player, R.waitLine(waitHere, bot, player))
+                why = 'it waits after a fall'
+                return false
+            end
+        end
+
         if bot and inParty(bot, player) and not rose then
             e.out, e.away = 1, nil
             -- (2026-12-16, plans, review) one the player had taken out, still here (a fight): called back, it stays and is in
@@ -3529,6 +3552,16 @@ R.callMate = function(player, mate, timed)
         if era then
             tell(player, string.format('%s: an Era squad comes only as characters, so %s stays home until it can be enlisted.',
                 xi.hardcore.ERA_LABEL, tostring(mate.name)))
+            return true
+        end
+
+        -- (2026-12-19, review) it comes as a Trust after all (its enlistment was refused): squad.lua callWithCooldown leaves
+        -- the call timer of a New squadmate to R.call, so the Classic timer is asked here (SQUAD_CALLED_<mate id>, the
+        -- launcher's minutes, no town rule), as callWithCooldown asks it for a Classic one
+        local calledAt = timed and tonumber(player:getCharVar(string.format('SQUAD_CALLED_%d', mate.id))) or 0
+        local left = calledAt > 0 and calledAt + T.baseSeconds() - os.time() or 0
+        if left > 0 and not onVenture(player, mate) then
+            tell(player, string.format('%s is not ready to come out yet: %d min %02d s left.', tostring(mate.name), math.floor(left / 60), left % 60))
             return true
         end
 

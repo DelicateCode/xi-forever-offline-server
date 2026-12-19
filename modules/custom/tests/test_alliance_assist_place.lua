@@ -301,15 +301,18 @@ local since = st.deadAt
         return 'waits'
 ]], dead), 'bots.lua dead branch')
 local back = {}
-local bot = { getID = function() return 99 end, setCharVar = function(_, k, v) back[k] = v end }
+local bot = { getID = function() return 99 end, setCharVar = function(_, k, v) back[k] = v end, getCharVar = function(_, k) return back[k] or 0 end }
 BotHomepoint = function() end
 -- (2026-12-19, the owner's call/death timer decisions) the call/death timer counts from the fall (call_timer.lua)
 package.preload['modules/custom/lua/squad_config'] = function() return { call_cooldown_min = 5 } end
 require('modules/custom/lua/call_timer')
 xi.callTimer.forget()
+-- (its fall on the timer, [Bot]FellAt: noted when it fell, bots.lua)
+back['[Bot]FellAt'] = F.clock - 100
 local stB = { releaseNow = true, deadAt = F.clock - 100 }
 check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == F.clock - 100 + 300,
     'one party: "release" sends it home, and it comes back to you after the call/death timer from its fall (5 minutes here)')
+back['[Bot]FellAt'] = F.clock
 stB = { releaseNow = true, releaseBack = true, deadAt = F.clock }
 check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == F.clock + 300,
     'an alliance\'s "release yes": no longer at once (Q2), after the call/death timer from its fall')

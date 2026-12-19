@@ -36,6 +36,10 @@ T.CONFIG_EVERY = 10
 T.BOT_CALLED   = '[Bot]CalledAt'
 T.BOT_FELL     = '[Bot]FellAt'
 T.BOT_BACK     = '[Bot]BackAt'
+T.BOT_TRIP     = '[Bot]JobTrip'  -- (bot_job_request.lua) the [Bot]BackAt of a job-change trip: a town does not end it
+T.HOME_TRIP    = '[Bot]HomeTrip' -- 1 while a fallen member is on its way to its Home Point (Dynamis: late/dynamis_squad_mates.lua)
+T.DEAD_IN      = 'CT_DEAD_IN'     -- local var: 1 on a member that logged in dead, until it stands (late/call_timer_town.lua)
+T.FIGHT_HOLD_S = 1800
 
 local cache = { at = nil, sec = nil }
 
@@ -83,14 +87,20 @@ T.seconds = function(player)
     return T.baseSeconds()
 end
 
--- Iron, Steel or Silver (modules/custom/late/hardcore.lua: 1-3)
+-- Iron, Steel or Silver ([HC]Mode 1-3, modules/custom/late/hardcore.lua), or a Randomized character made with permadeath
+-- ([HC]Mode 4 with [HC]Perma 1: it "falls like Silver"; the owner, 2026-12-19)
 T.hardcore = function(player)
     local ok, mode = pcall(player.getCharVar, player, '[HC]Mode')
     mode = ok and tonumber(mode) or 0
+    if mode == 4 then
+        local okP, perma = pcall(player.getCharVar, player, '[HC]Perma')
+        return okP and tonumber(perma) == 1
+    end
+
     return mode >= 1 and mode <= 3
 end
 
--- the wait after a fall, for this player: the timer, at least T.HC_FALL_S for Iron, Steel and Silver (in towns too)
+-- the wait after a fall, for this player: the timer, at least T.HC_FALL_S for Iron, Steel, Silver and permadeath (in towns too)
 T.fallSeconds = function(player)
     local wait = T.seconds(player)
     if T.hardcore(player) then
@@ -261,7 +271,9 @@ T.left = function(player, member)
     local left = called > 0 and (called + timer - now) or 0
     if fell > 0 then
         local fellLeft = fell + T.fallSeconds(player) - now
-        if T.fighting(player) then
+        -- (the fight rule holds while its wait runs, and for T.FIGHT_HOLD_S after its fall: a member that came back clears its
+        -- fall on arrival, T.arrived, so an old stamp of one that never came back does not hold it for ever)
+        if (fellLeft > 0 or now - fell < T.FIGHT_HOLD_S) and T.fighting(player) then
             return math.max(1, left, fellLeft), 'fight'
         end
 
@@ -311,10 +323,23 @@ end
 
 -- this member fell. An older fall that is still waiting is kept: a body that logged out dead and logs in dead is the same
 -- fall, not a new one
-T.noteFall = function(player, member, at)
+T.noteFall = function(player, member, at, bot)
     local key = player ~= nil and T.who(player, member) or nil
     if key == nil then
         return
+    end
+
+    -- (review) it logged in dead (late/call_timer_town.lua marks that, T.DEAD_IN): the fall it logged out with, never a new one
+    local body = bot
+    if body == nil and type(member) ~= 'number' and not (type(member) == 'table' and (member.mate ~= nil or member.bot ~= nil)) then
+        body = member
+    end
+
+    if body ~= nil then
+        local okD, deadIn = pcall(body.getLocalVar, body, T.DEAD_IN)
+        if okD and deadIn == 1 then
+            return
+        end
     end
 
     at = at or os.time()
@@ -324,6 +349,14 @@ T.noteFall = function(player, member, at)
     end
 
     write(player, key, 'fall', at)
+end
+
+-- (review) it is back with its player, whatever the way (a call, a Raise, its way back, a log in): its fall is over
+T.arrived = function(player, member)
+    local key = player ~= nil and T.who(player, member) or nil
+    if key ~= nil and read(player, key, 'fall') ~= 0 then
+        write(player, key, 'fall', 0)
+    end
 end
 
 -- a Raise (or its own Reraise) brought it up where it fell: the fall part ends
@@ -475,10 +508,11 @@ T.clearAll = function(player)
             n = n + 1
         end
 
-        -- (its way back: at once, or for Iron, Steel and Silver at the end of the fall wait)
+        -- (its way back: at once, or for Iron, Steel and Silver at the end of the fall wait. The owner, 2026-12-19: not the
+        -- way back of a job-change trip, bot_job_request.lua T.BOT_TRIP)
         local back = botVar(id, T.BOT_BACK)
         local target = keepFall and math.min(back, fell + T.HC_FALL_S) or 0
-        if back > now and target ~= back then
+        if back > now and target ~= back and botVar(id, T.BOT_TRIP) ~= back then
             setBotVar(id, T.BOT_BACK, target)
             n = n + 1
         end

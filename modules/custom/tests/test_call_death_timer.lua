@@ -77,6 +77,9 @@ local function character(id, name, zone)
     function e:getPos() return { x = 0, y = 0, z = 0, rot = 0 } end
     function e:printToPlayer() end
     function e:getPreviousZone() return self.prev or 0 end
+    e.locals = {}
+    function e:getLocalVar(k) return self.locals[k] or 0 end
+    function e:setLocalVar(k, v) self.locals[k] = v end
     people[id] = e
     return e
 end
@@ -188,6 +191,30 @@ far.engaged = false
 you.vars.SQUAD_FELL_7 = 0
 check(T.who(you, body).mate == 7 and T.who(you, bot).bot == bot.id, 'a body\'s times are its squad row\'s, a bot player\'s its own')
 
+-- (review) back by any way: its fall is over; an old fall of one that never came back holds a fight only so long
+T.noteFall(you, MATE)
+T.arrived(you, body)
+you.engaged = true
+check(you.vars.SQUAD_FELL_7 == 0 and T.left(you, MATE) == 0, 'it came back (T.arrived): a later fight does not hold it')
+T.noteFall(you, MATE)
+clock = clock + T.FIGHT_HOLD_S + 1
+check(select(2, T.left(you, MATE)) ~= 'fight', 'a fall older than T.FIGHT_HOLD_S whose wait is over: no fight rule')
+you.engaged = false
+you.vars.SQUAD_FELL_7 = 0
+
+-- (review) a member that logged in dead lies with the fall it logged out with: no new fall
+body.locals[T.DEAD_IN] = 1
+you.vars.SQUAD_FELL_7 = clock - 5000
+T.noteFall(you, body, clock)
+check(you.vars.SQUAD_FELL_7 == clock - 5000, 'logged in dead: its old fall is kept, even with its wait over')
+you.vars.SQUAD_FELL_7 = 0
+T.noteFall(you, MATE, clock, body)
+check(you.vars.SQUAD_FELL_7 == 0, '... and none is written when it had none')
+body.locals[T.DEAD_IN] = 0
+T.noteFall(you, body, clock)
+check(you.vars.SQUAD_FELL_7 == clock, 'once it stood again, a fall is a fall')
+you.vars.SQUAD_FELL_7 = 0
+
 -- ---------------------------------------------------------------- 5. Iron, Steel, Silver: 2 minutes after a fall at least
 for mode = 1, 6 do
     you.vars['[HC]Mode'] = mode
@@ -202,6 +229,13 @@ you.vars.SQUAD_FELL_7 = 0
 you.zone = CITY
 T.noteFall(you, MATE)
 check(T.left(you, MATE) == 120, 'Steel in a town: the 2 minutes hold')
+for _, case in ipairs({ { perma = 1, floor = 120 }, { perma = 0, floor = 0 } }) do
+    you.vars['[HC]Mode'], you.vars['[HC]Perma'], you.vars.SQUAD_FELL_7 = 4, case.perma, 0
+    T.noteFall(you, MATE)
+    check(T.left(you, MATE) == case.floor, string.format('Randomized, [HC]Perma %d: %d s after a fall (permadeath falls like Silver)', case.perma, case.floor))
+end
+
+you.vars['[HC]Perma'] = 0
 you.zone = FIELD
 you.vars['[HC]Mode'], you.vars.SQUAD_FELL_7 = 0, 0
 setTimer(5)
@@ -260,6 +294,19 @@ stampAll(clock)
 onGameIn(you, false, true)
 check(you.vars.SQUAD_CALLED_7 == clock and you.vars.SQUAD_FELL_7 == clock, 'Classic squadmates keep their own timers (Q9)')
 classicOnly = false
+-- (the owner) a job-change trip's way back is no call/death timer: a town leaves it (bot_job_request.lua marks it)
+bot.vars['[Bot]BackAt'], bot.vars['[Bot]JobTrip'] = clock + 200, clock + 200
+onGameIn(you, false, true)
+check(bot.vars['[Bot]BackAt'] == clock + 200, 'into a town: a bot\'s job-change trip goes on')
+-- a member that logs in dead is marked: its fall stays the one it logged out with
+local corpse = character(16000070, 'Corpse', FIELD)
+corpse.hp = 0
+onGameIn(corpse, true, false)
+check(corpse.locals[T.DEAD_IN] == 1, 'a bot that logs in dead is marked (T.DEAD_IN)')
+corpse.hp, corpse.locals = 1000, {}
+onGameIn(corpse, false, true)
+check((corpse.locals[T.DEAD_IN] or 0) == 0, '... not one that changes areas, nor one alive')
+people[corpse.id] = nil
 you.zone = FIELD
 for k in pairs(you.vars) do you.vars[k] = 0 end
 bot.vars, body.vars = {}, {}
@@ -283,6 +330,32 @@ you.zone = FIELD
 check(T.arrive(you, RECRUIT, FIELD + 5) == 'travel' and offline[RECRUIT]['[Bot]BackAt'] == clock + 300,
     'an offline one: its way back is written while it is offline')
 
+-- (soak J4) the game's own party invite (bots.cpp asks xi.bots.onInvite): the same travel rule
+local told = {}
+local onInvite = assert(loadstring(string.format([[
+local tell, tele, state = ...
+%s
+return xi.bots.onInvite]], cut(botsSrc, 'xi.bots.onInvite = function(bot, inviterName)', '\nend\n', 'onInvite'))))(
+    function(_, text) told[#told + 1] = text end, nil, {})
+local answers = {}
+BotAnswerInvite = function(id, yes) answers[#answers + 1] = yes end
+function GetPlayerByName(name) return name == 'You' and you or nil end
+bot.timer = function() end
+bot.vars = {}
+bot.zone = FIELD + 5
+onInvite(bot, 'You')
+check(answers[1] == true and bot.vars['[Bot]BackAt'] == clock + 300 and told[1] ~= nil and told[1]:find('on the way: about 5 min 00 s', 1, true) ~= nil,
+    'a party invite in the field from another area: it accepts and travels 5 minutes, you are told')
+bot.vars, told = {}, {}
+bot.zone = FIELD
+onInvite(bot, 'You')
+check((bot.vars['[Bot]BackAt'] or 0) == 0 and #told == 0, 'a party invite in your area: it walks over')
+you.zone = CITY
+bot.zone = FIELD + 5
+onInvite(bot, 'You')
+check((bot.vars['[Bot]BackAt'] or 0) == 0, 'a party invite in a town: at once')
+you.zone, bot.zone, bot.vars = FIELD, FIELD, {}
+
 -- a fallen bot player: the fight rule (Q3). Its player is found through its party (call_timer.lua T.playerOf)
 bot.party = you.party
 bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 1000, 0
@@ -290,6 +363,12 @@ you.engaged = true
 check(xi.bots.backReady(bot) == false, 'a fallen bot player does not come while you fight, its time over or not')
 you.engaged = false
 check(xi.bots.backReady(bot) == true and bot.vars['[Bot]FellAt'] == 0, 'the fight is over: it comes')
+local realLeft, asked = T.left, 0
+T.left = function(...) asked = asked + 1 return realLeft(...) end
+you.engaged = true
+check(xi.bots.backReady(bot) == true and asked == 0, 'no fall on its timer: the fight is not even asked about')
+you.engaged = false
+T.left = realLeft
 bot.vars = {}
 
 -- the dead branch: its way back counts from its fall; "release" no longer skips it (Q2)
@@ -303,10 +382,16 @@ local since = st.deadAt
         return 'waits'
 ]], dead)))
 BotHomepoint = function() end
+bot.vars['[Bot]FellAt'] = clock - 100 -- (noted when it fell)
 check(release(bot, { releaseNow = true, releaseBack = true, deadAt = clock - 100 }, you, bot.id, math.huge) == 'home' and
     bot.vars['[Bot]BackAt'] == clock - 100 + 300, 'released after a wipe: back 5 minutes after its fall, not at once')
+check(bot.vars[T.HOME_TRIP] == 1, 'its trip to its Home Point is flagged (the Dynamis rule)')
+bot.vars['[Bot]FellAt'] = 0
+release(bot, { releaseNow = true, deadAt = clock - 100 }, you, bot.id, math.huge)
+check(bot.vars['[Bot]BackAt'] == 0, 'its fall ended meanwhile (a town): no wait, the clear is not undone')
 setTimer(0)
 you.vars['[HC]Mode'] = 3
+bot.vars['[Bot]FellAt'] = clock - 10
 release(bot, { releaseNow = true, deadAt = clock - 10 }, you, bot.id, math.huge)
 check(bot.vars['[Bot]BackAt'] == clock - 10 + 120, 'Silver, timer 0: 2 minutes after its fall')
 you.vars['[HC]Mode'] = 0
@@ -427,6 +512,43 @@ check(R.heldAfterFall(zelda, you, state[body.id], clock) == true and zelda.vars[
     'at its Home Point 100 s after its fall: held')
 clock = clock + 200
 check(R.heldAfterFall(zelda, you, state[body.id], clock) == false, '... 5 minutes after its fall: it comes')
+-- (review) at timer 0 a fallen one is still held while you fight
+setTimer(0)
+you.vars.SQUAD_FELL_7 = clock - 10
+you.engaged = true
+check(R.heldAfterFall(zelda, you, state[body.id], clock) == true, 'timer 0, you fight: held at its Home Point')
+you.engaged = false
+check(R.heldAfterFall(zelda, you, state[body.id], clock) == false, 'timer 0, the fight is over: it comes')
+setTimer(5)
+
+-- (review) called while it lies fallen in your party: its wait, not "with you already"
+function BotList()
+    return { [body.id] = { online = true, name = 'Zelda' }, [RECRUIT] = { online = online[RECRUIT] == true, name = 'Rest' } }
+end
+people[body.id] = zelda
+zelda.hp, zelda.zone, zelda.party = 0, FIELD, { you, zelda }
+you.party = { you, zelda }
+zelda.getPartyLeader = function() return you end
+you.vars.SQUAD_FELL_7 = clock - 10
+state[body.id].out = 1
+R.call(you, tostring(body.id), true)
+check(lastSaid('still recovering from the last fight'), 'called while it lies in your party: you are told its wait')
+people[body.id], zelda.hp, you.vars.SQUAD_FELL_7, state[body.id].out = nil, 1000, 0, 0
+
+-- (review) a log in does not end a running fall wait: the log-in pass places it beside you only when it may come
+local recruitsSrc = readAll(string.format('%s/modules/custom/lua/squad_recruits.lua', SERVER))
+check(recruitsSrc:find('local okW, waiting = pcall(fallWait, owner, e, id)\n            if not (okW and waiting ~= nil) then\n                place(id, owner)', 1, true) ~= nil,
+    'squad_recruits.lua: one that still waits after a fall logs in where it is')
+
+-- (review) a squadmate whose enlistment is refused comes as a Trust: the Classic call timer still holds it
+local enlist = R.enlist
+R.enlist = function() return false end
+local ROW2 = { id = 9, slot = 2, name = 'Ayame', race = 1, face = 1, mjob = 1, sjob = 0, jobs = { [1] = { level = 30, exp = 0 } } }
+you.vars.SQUAD_CALLED_9 = clock - 10
+check(R.callMate(you, ROW2, true) == true and lastSaid('Ayame is not ready to come out yet: 4 min 50 s left.'), 'Trust after a refused enlistment: its call timer holds')
+you.vars.SQUAD_CALLED_9 = 0
+check(R.callMate(you, ROW2, true) == false, '... over: it comes as a Trust (squad.lua callMate)')
+R.enlist = enlist
 you.vars.SQUAD_FELL_7 = 0
 
 -- ---------------------------------------------------------------- 10. Classic keeps its own call timer and fall wait (Q9)
@@ -492,9 +614,9 @@ setTimer(5)
 walker.zone, walker.vars = FIELD, {}
 gameIn(walker, true, false)
 check((walker.vars[leftKey] or 0) == 0, 'a log in (it was dismissed inside): not marked')
-walker.vars['[Bot]FellAt'] = clock - 5
+walker.vars[T.HOME_TRIP] = 1 -- (bots.lua sets it as it sends a fallen one to its Home Point)
 gameIn(walker, false, true)
-check((walker.vars[leftKey] or 0) == 0, 'at its Home Point after a fall: not marked')
+check((walker.vars[leftKey] or 0) == 0 and walker.vars[T.HOME_TRIP] == 0, 'at its Home Point after a fall: not marked, the flag used up')
 walker.vars = {}
 walker.zone = FIELD + 4
 gameIn(walker, false, true)

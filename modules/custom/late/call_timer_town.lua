@@ -6,6 +6,7 @@
 -- ended: the squad rows' call and fall times, and those of the bots with the player and of the player's recruits
 -- (modules/custom/lua/call_timer.lua T.clearAll). Iron, Steel and Silver keep their wait after a fall. Classic squadmates
 -- (Trusts) keep their own timers, unchanged.
+-- A member (a bot) that logs in dead is marked (T.DEAD_IN): its fall is the one it logged out with, not a new one.
 -----------------------------------
 require('modules/module_utils')
 local T = require('modules/custom/lua/call_timer')
@@ -15,7 +16,12 @@ local m = Module:new('call_timer_town')
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
     local ok, err = pcall(function()
+        -- (review) a member that logs in dead lies with the fall it logged out with: no new fall is noted for it (T.noteFall)
         if type(BotIsBot) == 'function' and BotIsBot(player:getID()) then
+            if not zoning and player:getHP() == 0 then
+                player:setLocalVar(T.DEAD_IN, 1)
+            end
+
             return
         end
 

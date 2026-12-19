@@ -394,7 +394,10 @@ local function goToTown(bot)
 
     local d = CAPITAL[nation] or CAPITAL[0]
     -- back to the party once the call timer has run from now (at least a few seconds, so it changes first)
-    bot:setCharVar('[Bot]BackAt', os.time() + math.max(10, api.tripSeconds()))
+    -- (2026-12-19, the owner) marked as a trip ([Bot]JobTrip = the same time): entering a town does not end it (call_timer.lua)
+    local back = os.time() + math.max(10, api.tripSeconds())
+    bot:setCharVar('[Bot]BackAt', back)
+    bot:setCharVar('[Bot]JobTrip', back)
     if xi.navguard and type(xi.navguard.setPos) == 'function' then
         xi.navguard.setPos(bot, d[1], d[2], d[3], d[4], d[5], { x = d[1], y = d[2], z = d[3], rot = d[4] })
     else
@@ -932,6 +935,7 @@ local function sweep()
             pcall(function()
                 if (bot:getCharVar('[Bot]BackAt') or 0) < t + 15 then
                     bot:setCharVar('[Bot]BackAt', t + 15)
+                    bot:setCharVar('[Bot]JobTrip', t + 15)
                 end
             end)
         end

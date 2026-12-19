@@ -93,9 +93,20 @@ m:addOverride('xi.dynamis.zoneOnZoneInEra', function(player, prevZone)
 end)
 
 -- (Q1) a bot body arrives outside a running Dynamis it was in, alive and by a change of area (not a log in, not its Home
--- Point after a fall: its fall is still on its call/death timer), where its player is: it walked out of the run with its
--- player
+-- Point after a fall: bots.lua and squad_recruits.lua flag that trip, [Bot]HomeTrip), where its player is: it walked out of
+-- the run with its player
 local function markLeftRun(player)
+    local timer = rawget(xi, 'callTimer')
+    if type(timer) ~= 'table' then
+        return
+    end
+
+    -- (the Home Point flag is used up at every arrival)
+    local homeTrip = player:getCharVar(timer.HOME_TRIP) ~= 0
+    if homeTrip then
+        player:setCharVar(timer.HOME_TRIP, 0)
+    end
+
     local prev = tonumber(player:getPreviousZone()) or 0
     local info = xi.dynamis ~= nil and xi.dynamis.dynaInfoEra or nil
     if type(info) ~= 'table' or info[prev] == nil or prev == player:getZoneID() then
@@ -103,13 +114,12 @@ local function markLeftRun(player)
     end
 
     local startTime = GetServerVariable(string.format('[DYNA]StartTime_%s', prev))
-    local timer = rawget(xi, 'callTimer')
-    if startTime == 0 or type(timer) ~= 'table' or player:getHP() == 0 then
+    if startTime == 0 or homeTrip or player:getHP() == 0 then
         return
     end
 
     local owner = timer.playerOf(player)
-    if owner == nil or owner:getZoneID() ~= player:getZoneID() or timer.fell(owner, player) > 0 then
+    if owner == nil or owner:getZoneID() ~= player:getZoneID() then
         return
     end
 
@@ -118,8 +128,16 @@ end
 
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
-    if zoning and type(BotIsBot) == 'function' and BotIsBot(player:getID()) then
-        local ok, err = pcall(markLeftRun, player)
+    if type(BotIsBot) == 'function' and BotIsBot(player:getID()) then
+        -- (a log in is no walk out; it ends a Home Point flag left over)
+        local ok, err = pcall(function()
+            if zoning then
+                markLeftRun(player)
+            elseif rawget(xi, 'callTimer') ~= nil and player:getCharVar(xi.callTimer.HOME_TRIP) ~= 0 then
+                player:setCharVar(xi.callTimer.HOME_TRIP, 0)
+            end
+        end)
+
         if not ok then
             print(string.format('[dynamis_squad_mates] left run: %s', tostring(err)))
         end
