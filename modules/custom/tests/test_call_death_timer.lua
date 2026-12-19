@@ -452,6 +452,20 @@ you.vars.SQUAD_FELL_7, other.zone = clock - 20, CITY
 setTimer(5)
 check(xi.bots.backReady(body, other) == true, 'co-op: your squadmate follows a player in a town: no fall wait there')
 you.vars.SQUAD_FELL_7, other.zone = 0, FIELD
+-- (review 2) the player it follows fights: only within T.FIGHT_HOLD_S of the fall, as T.left's own fight rule
+body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = clock - 7200, 0
+other.engaged = true
+check(xi.bots.backReady(body, other) == true, 'co-op: a fall two hours old is not held by the fight of the player it follows')
+other.engaged = false
+-- (review 3) the town that counts is the followed player's: you in a town, it follows a player in the field: the timer
+you.zone, other.zone = CITY, FIELD
+you.vars.SQUAD_FELL_7, body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = clock - 20, 0, 0
+check(xi.bots.backReady(body, other) == false, 'co-op: you in a town, it follows a player in the field: the 5 minutes from its fall hold it')
+you.zone = FIELD
+-- (review 1) back with the player it follows: its fall ends on your squad row too (bots.lua's arrival asks its owner)
+check(botsSrc:find('pcall(xi.callTimer.arrived, owner, bot)', 1, true) ~= nil, 'the arrival also ends the fall on its owner\'s squad row')
+T.arrived(you, body)
+check(you.vars.SQUAD_FELL_7 == 0, '... T.arrived on its owner clears SQUAD_FELL_<mate>')
 cards[recruit.id], recruit.vars, body.vars = nil, {}, {}
 setTimer(prevMin)
 you.zone = FIELD

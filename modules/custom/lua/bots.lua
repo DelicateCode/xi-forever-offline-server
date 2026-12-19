@@ -995,7 +995,7 @@ xi.bots.backReady = function(bot, leader)
         end
 
         local okW, fights = false, false
-        if follows ~= nil and follows ~= keeper then
+        if follows ~= nil and follows ~= keeper and os.time() - fell < T.FIGHT_HOLD_S then -- (review: as T.left's fight rule)
             okW, fights = pcall(T.fighting, follows)
         end
 
@@ -1007,9 +1007,14 @@ xi.bots.backReady = function(bot, leader)
         -- wrote no [Bot]BackAt, and it came back early. Following a player in a town: only the keeper's Hardcore floor
         local now = os.time()
         local okS, secs = pcall(T.fallSeconds, keeper)
-        if okT and town == true and follows ~= keeper then
+        if follows ~= keeper then
+            -- (review) the town that counts is the one of the player it follows: there only the keeper's Hardcore floor holds,
+            -- elsewhere the timer (at least that floor), whether or not the keeper stands in a town
             local okH, hard = pcall(T.hardcore, keeper)
-            okS, secs = true, (okH and hard == true) and T.HC_FALL_S or 0
+            local floor = (okH and hard == true) and T.HC_FALL_S or 0
+            local okB, base = pcall(T.baseSeconds)
+            okS = true
+            secs = (okT and town == true) and floor or math.max(floor, okB and base or 0)
         end
 
         if okS and type(secs) == 'number' and fell <= now and fell + secs > now then
@@ -4002,6 +4007,18 @@ think = function(bot, token)
         -- (2026-12-19, review) back with its player, whatever the way: its fall is over (call_timer.lua T.arrived)
         if leader and leader:getZoneID() == bot:getZoneID() then
             pcall(xi.callTimer.arrived, leader, bot)
+            -- (review) and on its owner's squad row, when it follows another player (co-op): else, once that player left a
+            -- town, the owner's old fall would hold it again although it is back
+            local v2 = rawget(xi, 'v2')
+            local okH, ownerId = false, nil
+            if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.heldBy) == 'function' then
+                okH, ownerId = pcall(v2.member.heldBy, bot)
+            end
+
+            local owner = okH and ownerId and ownerId ~= leader:getID() and GetPlayerByID(ownerId) or nil
+            if owner ~= nil then
+                pcall(xi.callTimer.arrived, owner, bot)
+            end
         end
     end
 
