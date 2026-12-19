@@ -6823,6 +6823,22 @@ auto restorePartySeat(CCharEntity* PChar) -> bool
 
 } // namespace
 
+// (XI: Forever Offline, 2026-12-18, Discord Dexee: "Crossed zone line, tracking of buffs are gone ... Upon entering
+// combat and states getting updated, it fills out") The party's effect list (packet 0x076, what party windows such as
+// XIUI's draw the members' buffs from) is only sent when somebody's status icons change, and it lists the members that
+// are in the receiver's area at that moment. A member that arrives in the area afterwards (a New squad mate walks in
+// after its player; a co-op friend zones in) changed no icon by arriving, so nobody was sent its buffs until the next
+// buff or debuff. A character that has just been put back in its party says so here: the list goes out again to every
+// member at this tick (CCharEntity::PostTick, right after this reload).
+static void partyEffectsAfterReload(CCharEntity* PChar)
+{
+    if (PChar != nullptr && PChar->PParty != nullptr)
+    {
+        PChar->m_EffectsChanged = true;
+        PChar->PParty->EffectsChanged();
+    }
+}
+
 void ReloadParty(CCharEntity* PChar)
 {
     TracyZoneScoped;
@@ -6830,6 +6846,7 @@ void ReloadParty(CCharEntity* PChar)
     if (PChar->PParty == nullptr && restorePartySeat(PChar))
     {
         PChar->ReloadPartyDec();
+        partyEffectsAfterReload(PChar);
         return;
     }
 
@@ -6937,6 +6954,7 @@ void ReloadParty(CCharEntity* PChar)
 
         // once parties and alliances have been reassembled, reload the party/parties
         PChar->PParty->ReloadParty();
+        partyEffectsAfterReload(PChar);
     }
     else
     {
