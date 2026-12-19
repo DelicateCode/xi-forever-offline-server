@@ -1007,14 +1007,11 @@ xi.bots.backReady = function(bot, leader)
         -- wrote no [Bot]BackAt, and it came back early. Following a player in a town: only the keeper's Hardcore floor
         local now = os.time()
         local okS, secs = pcall(T.fallSeconds, keeper)
-        if follows ~= keeper then
-            -- (review) the town that counts is the one of the player it follows: there only the keeper's Hardcore floor holds,
-            -- elsewhere the timer (at least that floor), whether or not the keeper stands in a town
+        if okT and town == true and follows ~= keeper then
+            -- following a player in a town: only the keeper's Hardcore floor holds. (review) The keeper's own town ends the
+            -- keeper's timers as everywhere else (T.left, T.clearAll, squad_recruits' wait): one rule for every part
             local okH, hard = pcall(T.hardcore, keeper)
-            local floor = (okH and hard == true) and T.HC_FALL_S or 0
-            local okB, base = pcall(T.baseSeconds)
-            okS = true
-            secs = (okT and town == true) and floor or math.max(floor, okB and base or 0)
+            okS, secs = true, (okH and hard == true) and T.HC_FALL_S or 0
         end
 
         if okS and type(secs) == 'number' and fell <= now and fell + secs > now then

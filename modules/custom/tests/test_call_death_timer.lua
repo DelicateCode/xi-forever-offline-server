@@ -457,11 +457,18 @@ body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = clock - 7200, 0
 other.engaged = true
 check(xi.bots.backReady(body, other) == true, 'co-op: a fall two hours old is not held by the fight of the player it follows')
 other.engaged = false
--- (review 3) the town that counts is the followed player's: you in a town, it follows a player in the field: the timer
+-- (review) one rule everywhere: your town ends your timers, also for a member that follows another player; asked twice,
+-- so a hold that only lasts one think is caught
 you.zone, other.zone = CITY, FIELD
 you.vars.SQUAD_FELL_7, body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = clock - 20, 0, 0
-check(xi.bots.backReady(body, other) == false, 'co-op: you in a town, it follows a player in the field: the 5 minutes from its fall hold it')
-you.zone = FIELD
+check(xi.bots.backReady(body, other) == true and xi.bots.backReady(body, other) == true,
+    'co-op: you in a town, it follows a player in the field: your town ended its wait (twice the same)')
+-- and the other way round, held until its fall wait is over, think after think
+you.zone, other.zone, you.vars['[HC]Mode'] = FIELD, CITY, 1
+you.vars.SQUAD_FELL_7, body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = clock - 20, 0, 0
+check(xi.bots.backReady(body, other) == false and xi.bots.backReady(body, other) == false,
+    'co-op, Iron: it follows a player in a town, you in the field: your 2 minutes hold it, think after think')
+you.zone, other.zone, you.vars['[HC]Mode'], you.vars.SQUAD_FELL_7 = FIELD, FIELD, 0, 0
 -- (review 1) back with the player it follows: its fall ends on your squad row too (bots.lua's arrival asks its owner)
 check(botsSrc:find('pcall(xi.callTimer.arrived, owner, bot)', 1, true) ~= nil, 'the arrival also ends the fall on its owner\'s squad row')
 T.arrived(you, body)
