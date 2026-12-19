@@ -470,13 +470,16 @@ check(not xi.bots.raiseNear(oriel, me, false), 'no Raise in sight: its time runs
 check(xi.bots.raiseNear(oriel, me, true), 'a Raise is offered: it does not go to its Home Point')
 coming = true
 check(xi.bots.raiseNear(oriel, me, false) and not xi.bots.raiseNear(mira, me, false), 'nor while one is being cast on it')
-check(src:find('if xi.bots.raiseNear(bot, leader, okR and offered) then\n            wait = math.huge', 1, true) ~= nil, '(asked before it goes)')
+check(src:find('if xi.bots.raiseNear(bot, leader, okR and offered, st) then\n            wait = math.huge', 1, true) ~= nil, '(asked before it goes)')
 
 -----------------------------------
 -- without plans: the release's way
 -----------------------------------
 plans = false
-check(not xi.bots.raiseNear(oriel, me, true), 'no plans: the Home Point as in the release')
+-- (2026-12-19, Discord Jaymz) a Raise on its way holds it without plans too; the rest is in test_discord_1219.lua
+check(xi.bots.raiseNear(oriel, me, false), 'no plans: not to the Home Point under a Raise being cast')
+coming = false
+check(not xi.bots.raiseNear(oriel, me, false), 'no plans, no Raise: the Home Point as in the release')
 check(xi.bots.raiseWait(oriel, me) == nil, 'no plans: the times of the release (180 and 30 seconds)')
 fresh()
 F.put(orc, 8, 0)

@@ -55,6 +55,8 @@ xi = xi or {}
 xi.recruits = xi.recruits or {}
 local R = xi.recruits
 local okMember, MEMBER = pcall(require, 'modules/custom/v2/member')
+-- (2026-12-19, the owner's call/death timer decisions) one wait for calling and falling (xi.callTimer)
+local T = require('modules/custom/lua/call_timer')
 
 -- xi.v2.member, or nil on a server without the V2 folder
 local function member()
@@ -572,16 +574,25 @@ local function bring(bot, owner)
     bot:setPos(x, y, z, owner:getPos().rot, owner:getZoneID())
 end
 
--- (2026-12-11, the owner) an enlisted mate that fell waits as a squad mate that fell (squad.lua xi.squad.fallenWait:
--- not while the fight goes on, not before main.SQUAD_FALLEN_WAIT_MIN minutes; a Raise ends the wait). Its fall is
--- kept in the same char var on the owner, SQUAD_FELL_<mate id>. -> the line to say while it must wait, or nil
-local function fallWait(owner, e)
-    if (e.mate or 0) == 0 or type(xi.squad) ~= 'table' or type(xi.squad.fallenWait) ~= 'function' then
+-- whose times a recruit's are (call_timer.lua): its squad row's (on the owner), or a recruited bot player's own
+local function timerOf(id, e)
+    return (e.mate or 0) ~= 0 and { mate = e.mate } or { bot = id }
+end
+
+R.timerOf = timerOf
+
+-- (2026-12-11, the owner) an enlisted mate that fell waits as a squad mate that fell. (2026-12-19, the owner's call/death
+-- timer decisions) the call/death timer (call_timer.lua): not while you, your party or your alliance fight, not before the
+-- timer has run from its fall (Iron, Steel, Silver: 2 minutes at least); a Raise ends the wait. A recruited bot player
+-- (mate 0) waits the same (Q7). A squadmate's fall is kept on the owner, SQUAD_FELL_<mate id>; a recruited bot player's on
+-- itself, [Bot]FellAt. -> the line to say while it must wait, or nil
+local function fallWait(owner, e, id)
+    local who = timerOf(id, e)
+    if T.fell(owner, who) <= 0 then
         return nil
     end
 
-    local ok, line = pcall(xi.squad.fallenWait, owner, { id = e.mate, name = e.name })
-    return ok and line or nil
+    return T.line(owner, who, e.name)
 end
 
 -- its fall noted on the owner; up again where it fell (a Raise, its Reraise): no wait, as for a squad mate
@@ -596,13 +607,13 @@ local function noteFall(bot, owner, e, r)
     if dead and not r.fell then
         local pos = bot:getPos()
         r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
-        owner:setCharVar('SQUAD_FELL_' .. e.mate, os.time())
+        T.noteFall(owner, { mate = e.mate }, nil, bot) -- (2026-12-19: logged in dead, or an older fall still waiting: the same fall)
         pcall(R.chargeFall, bot, e, r) -- (Squadmates V2 step 3: its fall's exp is taken from its row)
     elseif not dead and r.fell then
         local pos, at = bot:getPos(), r.fell
         r.fell = nil
         if bot:getZoneID() == at.zone and (pos.x - at.x) ^ 2 + (pos.z - at.z) ^ 2 <= R.RAISED_NEAR ^ 2 then
-            owner:setCharVar('SQUAD_FELL_' .. e.mate, 0)
+            T.raised(owner, { mate = e.mate })
             pcall(R.returnFall, bot, e, at.charge) -- (raised: what the Raise gave back goes back to the row)
         end
     end
@@ -611,18 +622,26 @@ end
 -- after a fall it went to its Home Point: it stays there while it must wait (the bots' own way back, [Bot]BackAt,
 -- included), and comes back once the wait is over. -> true while it waits
 local function heldAfterFall(bot, owner, e, t)
-    if (e.mate or 0) == 0 or bot:isDead() or bot:getZoneID() == owner:getZoneID() then
+    if bot:isDead() or bot:getZoneID() == owner:getZoneID() then
         return false
+    end
+
+    -- (2026-12-19, review) a fallen one never comes while you, your party or your alliance fight, at timer 0 too
+    local okF, _, whyF = pcall(T.left, owner, timerOf(bot:getID(), e))
+    if okF and whyF == 'fight' then
+        return true
     end
 
     -- (Squadmates V2 step 5) "Back after a fall" off: no squad wait and no call. It comes back as any bot player does,
     -- once the bots' own wait at its Home Point is over ([Bot]BackAt, bots.lua: set when it homepoints), or with a Raise
     -- where it fell.
-    if not perkOn(bot, 'callBack') then
+    -- (2026-12-19, the owner's call/death timer decisions) the bots' wait now runs from the fall, with the call/death timer
+    -- and the fight rule (bots.lua dead branch, backReady); a recruited bot player (mate 0, Q7) comes back that way too
+    if (e.mate or 0) == 0 or not perkOn(bot, 'callBack') then
         return (tonumber(bot:getCharVar('[Bot]BackAt')) or 0) > t
     end
 
-    if fallWait(owner, e) ~= nil then
+    if fallWait(owner, e, bot:getID()) ~= nil then
         bot:setCharVar('[Bot]BackAt', t + R.HOLD_STEP_S)
         return true
     end
@@ -644,8 +663,8 @@ R.waitLine = function(line, bot, owner)
     return here and line or (tostring(line):gsub(' A Raise brings them back now%.', ''))
 end
 
--- (2026-12-11, Discord bug report) a fallen mate called when it may be called (its wait is over, or the comfort "Call fallen
--- mates anytime" is on: xi.squad.fallenWait says nothing) comes back up, as a Classic mate is called back fresh: its body
+-- (2026-12-11, Discord bug report) a fallen mate called when it may be called (its wait is over: the call/death timer from
+-- its fall, call_timer.lua, 2026-12-19) comes back up, as a Classic mate is called back fresh: its body
 -- goes to its Home Point now (the game's own way up, as for any character) and the call brings it to its owner. While the
 -- wait is on (the default) it stays down; a Raise brings it back at once. "Back after a fall" off: the bots' own way, as
 -- any bot player. -> true when it was sent up
@@ -654,12 +673,13 @@ R.riseOnCall = function(bot, owner, e)
         not bot:isDead() or
         not perkOn(bot, 'callBack') or
         type(BotHomepoint) ~= 'function' or
-        fallWait(owner, e) ~= nil
+        fallWait(owner, e, bot:getID()) ~= nil
     then
         return false
     end
 
     bot:setCharVar('[Bot]BackAt', 0) -- (no wait at its Home Point: the call brings it)
+    bot:setCharVar(T.HOME_TRIP, 1) -- (2026-12-19: a fallen one's trip home, for the Dynamis rule)
     BotHomepoint(bot:getID())
     return true
 end
@@ -1231,9 +1251,12 @@ R.HOME_VAR = '[V2]Home' -- (on the character: 1 once its row is the one home of 
 -- character -> row once a minute, is gone: design 5.1, one home for each fact). The game takes its fall's exp from the
 -- character (charutils DelExperiencePoints, char var expLost); the same exp is taken from the row's main job when the
 -- fall is noticed (noteFall). With the "keep its level" perk (xi.v2.member, design 3.3; on for every squad mate in
--- step 3) never below the start of its level, as Classic: the character, put down a level by the game, is put back to
--- the row's level once it is up (syncRecord). A Raise gives back part of it (char_entity.cpp: 50% or 90% of expLost):
--- what came back on the character is given back to the row, never more than was taken. Needs jobExp for the Raise part.
+-- step 3) never below the start of its level, as Classic. (2026-12-19, Discord Euthice) The character keeps its level
+-- too: the game asks xi.v2.member.keepsLevel before it puts a body down a level (charutils DelExperiencePoints). It
+-- used to put it down ("falls to level N", gear above it taken off) and this put it back to the row's level only once
+-- it was up and out of the fight (syncRecord); that stays for a map server from before the question. A Raise gives
+-- back part of it (char_entity.cpp: 50% or 90% of expLost): what came back on the character is given back to the row,
+-- never more than was taken. Needs jobExp for the Raise part.
 R.chargeFall = function(bot, e, r)
     local mate, read = mateRow(e.owner, e.mate, nil)
     if not read or not mate or type(SetSquadJob) ~= 'function' then
@@ -2538,7 +2561,13 @@ local function step(id, e, list, t, cache)
                 print(string.format('[recruits] %s: its own name: %s', tostring(e.name), tostring(whyN)))
             end
 
-            place(id, owner)
+            -- (2026-12-19, the owner's call/death timer decisions, review) a log in never charges a timer, nor ends one: one
+            -- that still waits after a fall logs in where it is and comes once its wait is over (heldAfterFall)
+            local okW, waiting = pcall(fallWait, owner, e, id)
+            if not (okW and waiting ~= nil) then
+                place(id, owner)
+            end
+
             local ok, why = BotLogin(id)
             if not ok then
                 print(string.format('[recruits] %s could not log in: %s', tostring(e.name), tostring(why)))
@@ -2717,8 +2746,16 @@ local function step(id, e, list, t, cache)
             return #head:getPartyWithTrusts()
         end)
         local full = okS and size >= 6
-        print(string.format('[recruits] %s could not join the party of %s after %d tries (party size %s)', e.name,
-            head:getName(), R.JOIN_TRIES, okS and tostring(size) or '?'))
+        -- (2026-12-18, Discord Yumainai: still on HC Silver in v0.5.0, and the line above said nothing of why) the reason,
+        -- as bots.cpp BotJoinPartyWhy reads it now: which of the join's ways out it would take
+        local why = ''
+        if type(BotJoinPartyWhy) == 'function' then
+            local okW, said = pcall(BotJoinPartyWhy, id, head:getID())
+            why = (okW and type(said) == 'string' and said ~= '') and (': ' .. said) or ''
+        end
+
+        print(string.format('[recruits] %s could not join the party of %s after %d tries (party size %s)%s', e.name,
+            head:getName(), R.JOIN_TRIES, okS and tostring(size) or '?', why))
         -- (alliances, fix 5) several at one moment (after a restart with a line-up of 17) in one line (alliance.lua A.notice);
         -- one alone reads as before
         local alliance = rawget(xi, 'alliance')
@@ -3156,6 +3193,16 @@ R.call = function(player, word, timed)
         local bot = row.online and GetPlayerByID(id) or nil
         -- (2026-12-11, Discord bug report) a fallen mate that may be called now rises first (R.riseOnCall)
         local rose = bot ~= nil and R.riseOnCall(bot, player, e)
+        -- (2026-12-19, review) one that lies fallen in your party: its wait, not "with you already"
+        if bot and inParty(bot, player) and not rose and bot:isDead() then
+            local waitHere = fallWait(player, e, id)
+            if waitHere then
+                tell(player, R.waitLine(waitHere, bot, player))
+                why = 'it waits after a fall'
+                return false
+            end
+        end
+
         if bot and inParty(bot, player) and not rose then
             e.out, e.away = 1, nil
             -- (2026-12-16, plans, review) one the player had taken out, still here (a fight): called back, it stays and is in
@@ -3181,8 +3228,8 @@ R.call = function(player, word, timed)
             return false
         end
 
-        -- (2026-12-11) a mate that fell waits, as a Trust mate does
-        local wait = fallWait(player, e)
+        -- (2026-12-11) a mate that fell waits, as a Trust mate does (2026-12-19: the call/death timer, call_timer.lua)
+        local wait = fallWait(player, e, id)
         if wait then
             tell(player, R.waitLine(wait, bot, player))
             why = 'it waits after a fall'
@@ -3190,8 +3237,10 @@ R.call = function(player, word, timed)
         end
 
         -- (a fallen one that rises has waited already; one that is out was let through when it was called)
-        if timed and (e.mate or 0) ~= 0 then
-            local left = (rose or e.out == 1) and 0 or xi.squad.callTimerLeft(player, { id = e.mate })
+        -- (2026-12-19, the owner's call/death timer decisions) the call/death timer: no sooner than the timer after its
+        -- last call and its fall (none in a town); a recruited bot player (mate 0) waits the same (Q7)
+        if timed then
+            local left = (rose or e.out == 1) and 0 or T.left(player, timerOf(id, e))
             if left > 0 then
                 local line = string.format('%d min %02d s left', math.floor(left / 60), left % 60)
                 tell(player, string.format('%s is not ready to come out yet: %s.', e.name, line))
@@ -3199,7 +3248,7 @@ R.call = function(player, word, timed)
                 return false
             end
 
-            player:setCharVar(string.format('SQUAD_CALLED_%d', e.mate), os.time())
+            T.noteCall(player, timerOf(id, e))
         end
 
         e.out, e.away = 1, nil
@@ -3506,6 +3555,16 @@ R.callMate = function(player, mate, timed)
             return true
         end
 
+        -- (2026-12-19, review) it comes as a Trust after all (its enlistment was refused): squad.lua callWithCooldown leaves
+        -- the call timer of a New squadmate to R.call, so the Classic timer is asked here (SQUAD_CALLED_<mate id>, the
+        -- launcher's minutes, no town rule), as callWithCooldown asks it for a Classic one
+        local calledAt = timed and tonumber(player:getCharVar(string.format('SQUAD_CALLED_%d', mate.id))) or 0
+        local left = calledAt > 0 and calledAt + T.baseSeconds() - os.time() or 0
+        if left > 0 and not onVenture(player, mate) then
+            tell(player, string.format('%s is not ready to come out yet: %d min %02d s left.', tostring(mate.name), math.floor(left / 60), left % 60))
+            return true
+        end
+
         return false
     end
 
@@ -3514,9 +3573,9 @@ R.callMate = function(player, mate, timed)
         return true
     end
 
-    -- (2026-12-11) a mate that fell waits, as a Trust mate does (squad.lua callMate asks xi.squad.fallenWait only after
-    -- this module had its say)
-    local wait = e and fallWait(player, e) or nil
+    -- (2026-12-11) a mate that fell waits, as a Trust mate does (2026-12-19: the call/death timer, call_timer.lua; squad.lua
+    -- callMate asks xi.squad.fallenWait only for Classic)
+    local wait = e and fallWait(player, e, id) or nil
     if wait then
         local bot = GetPlayerByID(id)
         if not (bot and inParty(bot, player)) then

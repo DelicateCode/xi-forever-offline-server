@@ -543,10 +543,10 @@ auto CCharEntity::isAnon() const -> bool
 
 auto CCharEntity::isAway() const -> bool
 {
-    // (XI: Forever Offline, 2026-12-01, the user: "take away the /away command") the away mark is the permadeath
-    // Randomized shield now (hardcoreutils::modeMarks), so nobody is ever away: tells always go through, and a flag
-    // saved before this change does nothing
-    return false;
+    // (XI: Forever Offline) from 2026-12-01 to 2026-12-18 nobody was ever away: the away mark was lent to the
+    // permadeath Randomized shield. The shields have letters of their own now (hardcoreutils::modeMarks), so /away
+    // is the game's own again.
+    return playerConfig.AwayFlg;
 }
 
 auto CCharEntity::hasAutoTargetEnabled() const -> bool

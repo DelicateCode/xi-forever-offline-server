@@ -342,6 +342,16 @@ M.perk = function(entity, name)
     return M.heldBy(entity) ~= nil
 end
 
+-- (2026-12-19, Discord Euthice: "I have it selected to prevent squadmates from leveling down, but they just did when
+-- dying") asked by the game at a fall that would cost a level (charutils.cpp DelExperiencePoints, through
+-- luautils::KeepsLevelOnFall): true = the perk "Never lose a level" holds for this body, so the game takes the exp it
+-- has in its level and keeps the level. The squad record is charged as before (squad_recruits.lua R.chargeFall).
+-- False for every character that is not a squad mate's body, and with the perk off: the game's own rule.
+M.keepsLevel = function(entity)
+    local ok, on = pcall(M.perk, entity, 'keepLevel')
+    return ok and on == true
+end
+
 -- is this entry rule waived for every AI member in this world (M.WAIVERS)? A GM's own setting first, then the preset.
 -- A name not on the list is false (not waived), with one line in the log
 M.waived = function(name)

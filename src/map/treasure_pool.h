@@ -127,3 +127,19 @@ void Set(uint32 charId, bool on);
 auto Has(uint32 charId) -> bool;
 
 } // namespace noshare
+
+// XI: Forever Offline (2026-12-18): a place drops can go to instead of the inventory, for a member who asked for it (the
+// XITrove module: modules/custom/cpp/xitrove.cpp; without it nothing here does anything). It is asked only for the
+// member the item goes to, after the lots, the passes and the Rare rule, so who gets a drop never changes by it.
+//   Wants: would this item go there for this member now? (then a full inventory does not stop the member)
+//   Take:  put one there. false = nothing was stored, and the item goes to the inventory as always.
+namespace dropstore
+{
+
+using Fn = auto (*)(CCharEntity* PChar, uint16 itemId) -> bool;
+
+void Set(Fn wants, Fn take);
+auto Wants(CCharEntity* PChar, uint16 itemId) -> bool;
+auto Take(CCharEntity* PChar, uint16 itemId) -> bool;
+
+} // namespace dropstore

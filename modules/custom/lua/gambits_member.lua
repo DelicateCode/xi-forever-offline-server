@@ -338,7 +338,9 @@ M.BOT_LISTENERS =
                 local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
                 local owner = type(IT) == 'table' and (IT.bodyOwner(bot:getID()) or M.leaderOf(bot)) or nil
                 -- (2026-12-12, the owner) world level 3: what its bag holds is enough (nothing is unlocked there)
-                local bagOnly = type(IT) == 'table' and type(IT.levelThree) == 'function' and IT.levelThree()
+                -- (2026-12-19, Discord jamiehavok) the same for a mate whose Supplies perk is off: nothing given to it is unlocked
+                local bagOnly = type(IT) == 'table' and ((type(IT.levelThree) == 'function' and IT.levelThree()) or
+                    (type(IT.ownBag) == 'function' and IT.ownBag(bot:getID())))
                 if owner == nil or IT.why(itemId) ~= nil or not (bagOnly or IT.unlocked(owner, itemId)) then
                     return
                 end
@@ -358,6 +360,14 @@ M.BOT_LISTENERS =
                 local kit = rawget(xi, 'recruits') and xi.recruits.kit
                 if type(kit) == 'table' and type(kit.supplyFor) == 'function' and kit.supplyFor(bot, itemId) then
                     slot = itemSlot(bot, itemId)
+                end
+            end
+
+            -- (2026-12-19, Discord blitz and Dation) an enemy out of the item's reach: it walks there first, then back to its place
+            if slot and on ~= bot then
+                local items = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'items') or nil
+                if type(items) == 'table' and type(items.ruleReach) == 'function' and not items.ruleReach(bot, on) then
+                    return
                 end
             end
 

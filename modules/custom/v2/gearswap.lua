@@ -525,7 +525,7 @@ function S.put(bot, owner, base, target)
             local loc = may and carried(bot, want) or nil
             if loc ~= nil then
                 pcall(bot.equipItem, bot, want, loc, slot)
-            elseif may then
+            elseif may and want ~= base[0] then
                 missing(bot, owner, want)
             end
 
@@ -546,7 +546,7 @@ function S.put(bot, owner, base, target)
             local loc = may and carried(bot, want) or nil
             if loc ~= nil then
                 pcall(bot.equipItem, bot, want, loc, slot)
-            elseif may then
+            elseif may and want ~= base[slot] then -- (2026-12-19) a piece of the outfit itself is the kit's to hand out: no set's
                 missing(bot, owner, want)
             end
 

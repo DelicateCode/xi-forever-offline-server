@@ -346,7 +346,12 @@ body.vars.expLost = 300
 r = { fell = { zone = 100, x = 0, z = 0 } }
 R.chargeFall(body, e, r)
 check(jobs[7][5].level == 31 and jobs[7][5].exp == 0, 'on: its exp, never a level (as test_v2_body)')
+-- (2026-12-19, Discord Euthice) the game asks before it puts a body down a level (charutils DelExperiencePoints)
+check(M.keepsLevel(body) == true, 'on: the game keeps the body\'s level at a fall')
+check(M.keepsLevel(stranger) == false, 'on: an invited bot loses its level as a player does')
+check(M.keepsLevel(nil) == false, 'no character: the game\'s own rule')
 serverVars[M.PERK_VAR .. 'keepLevel'] = 0
+check(M.keepsLevel(body) == false, 'off: the game puts the body down a level, as the release does')
 body.vars.expLost = 0
 body.jobs[5] = { level = 31, exp = 0 }
 
@@ -357,11 +362,12 @@ body.vars['[Bot]BackAt'] = 1000 + 300
 check(R.heldAfterFall(body, owner, e, 1000) == true, 'off: it waits out the bots\' own wait at its Home Point')
 check(body.vars['[Bot]BackAt'] == 1300, 'off: the bots\' own wait is kept (no squad wait in its place)')
 check(R.heldAfterFall(body, owner, e, 1400) == false, 'off: then it comes back by itself')
-xi.squad.fallenWait = function() return 'wait' end
+-- (2026-12-19) it fell just now: the call/death timer holds it (call_timer.lua; it was xi.squad.fallenWait)
+owner.vars['SQUAD_FELL_' .. e.mate] = os.time()
 serverVars[M.PERK_VAR .. 'callBack'] = 1
 check(R.heldAfterFall(body, owner, e, 1400) == true and body.vars['[Bot]BackAt'] == 1400 + R.HOLD_STEP_S, 'on: the squad\'s wait, as before')
 serverVars[M.PERK_VAR .. 'callBack'] = 0
-xi.squad.fallenWait = nil
+owner.vars['SQUAD_FELL_' .. e.mate] = nil
 body.getZoneID = function() return 100 end
 -- (round 7) a change of area is no fall: isDead() reads true while it zones (status Disappear), its HP is not 0
 do
@@ -386,10 +392,10 @@ BotHomepoint = function(id) homepoints[#homepoints + 1] = id end
 body.dead = true
 body.vars['[Bot]BackAt'] = 5000
 serverVars[M.PERK_VAR .. 'callBack'] = 1
-xi.squad.fallenWait = function() return 'wait' end
+owner.vars['SQUAD_FELL_' .. e.mate] = os.time() -- (2026-12-19: its fall on the call/death timer)
 check(R.riseOnCall(body, owner, e) == false and #homepoints == 0, 'its wait is on (the default after a fall): it stays down')
-xi.squad.fallenWait = function() return nil end
-check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), 'its wait is over or "Call fallen mates anytime": it rises at its Home Point')
+owner.vars['SQUAD_FELL_' .. e.mate] = os.time() - 100000 -- (its wait is over)
+check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), 'its wait is over (the call/death timer from its fall): it rises at its Home Point')
 check(body.vars['[Bot]BackAt'] == nil, 'and no bots\' wait keeps it there: the call brings it')
 serverVars[M.PERK_VAR .. 'callBack'] = 0
 check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '"Back after a fall" off: the bots\' own way, as any bot')
@@ -397,7 +403,7 @@ serverVars[M.PERK_VAR .. 'callBack'] = 1
 body.dead = false
 check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, 'alive: nothing (a call never heals a living body)')
 serverVars[M.PERK_VAR .. 'callBack'] = 0
-xi.squad.fallenWait = nil
+owner.vars['SQUAD_FELL_' .. e.mate] = nil
 BotHomepoint = nil
 
 -- ------------------------------------------------------------ 4. "Gil and drops" off: it keeps its share
@@ -729,7 +735,7 @@ do
     local homes, online = {}, false
     BotHomepoint = function(id) homes[#homes + 1] = id end
     BotList = function() return { [16000020] = { online = online } } end
-    xi.squad.fallenWait = function() return nil end
+    owner.vars['SQUAD_FELL_' .. e.mate] = 0 -- (2026-12-19: no fall waiting, call_timer.lua)
     serverVars[M.PERK_VAR .. 'callBack'] = 1
     e.out = 0
     R.call(owner, tostring(16000020))
@@ -746,7 +752,7 @@ do
     R.tick(clock)
     check(#homes == 0 and (owner.vars['SQUAD_FELL_' .. e.mate] or 0) > 0, 'still down at the next look: a fall, as before')
     body.dead, e.out, body.getHP = false, 1, hpBefore
-    BotList, players[16000020], BotHomepoint, xi.squad.fallenWait = realBotList, nil, nil, nil
+    BotList, players[16000020], BotHomepoint = realBotList, nil, nil
     serverVars[M.PERK_VAR .. 'callBack'] = 0
 end
 

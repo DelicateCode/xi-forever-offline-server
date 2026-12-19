@@ -29,6 +29,7 @@ namespace hardcoreutils
     inline const std::string ModeVar = "[HC]Mode";
     inline const std::string ModdedVar = "[HC]Modded"; // (2026-12-14, Hurami) played with launcher mods on: no shield, for good
     inline const std::string PermaVar = "[HC]Perma"; // (2026-11-25) a Randomized character made with permadeath
+    inline const std::string PlusVar = "[HC]Plus"; // (2026-12-18) an Era+ character: an Era character at its own rates (row 7)
 
     // (2026-12-14, Era mode step P1) Era = 6; 5 is the rates row of a Randomized permadeath character (see rate below).
     // Not hardcore: normal deaths. Parties only with Era characters and bot players (canGroup). Its own rules: 1x rates
@@ -58,6 +59,8 @@ namespace hardcoreutils
     }
 
     // no auction house, bazaars, trades or delivery box: Iron, Steel, Silver and Era
+    // (2026-12-18, the user: for Era and Era+ the auction house is open, and they trade with each other: hardcore.cpp
+    // asks isHardcore for the auction house and its own eraTrade for trades. Bazaars and the delivery box are as here.)
     inline auto noTrading(int32 mode) -> bool
     {
         return isHardcore(mode) || isEra(mode);
@@ -98,6 +101,25 @@ namespace hardcoreutils
     inline auto isBotPlayerId(uint32 charId) -> bool
     {
         return charId >= 16000000 && charId < 0x01000000;
+    }
+
+    // (2026-12-18) The player a New squad mate (a bot player of its own) belongs to, 0 = nobody's: a bot player of the
+    // world, or a real character. Lua knows (modules/custom/v2/items.lua SquadBodyOwnerId); without it, nobody's.
+    inline auto squadMateOwnerId(const CCharEntity* PChar) -> uint32
+    {
+        if (!isBotPlayer(PChar))
+        {
+            return 0;
+        }
+
+        sol::object fn = ::lua["SquadBodyOwnerId"];
+        if (fn.get_type() != sol::type::function)
+        {
+            return 0;
+        }
+
+        auto result = fn.as<sol::protected_function>()(PChar->id);
+        return result.valid() && result.get_type() == sol::type::number ? result.get<uint32>() : 0;
     }
 
     // Iron parties with anyone; Steel and Silver only with other hardcore characters (Iron, Steel, Silver) and with
@@ -169,6 +191,11 @@ namespace hardcoreutils
                 {
                     row = (*rates)[5].get<sol::optional<sol::table>>();
                 }
+                // (2026-12-18, the user) Era+: an Era character with [HC]Plus reads row 7 (late/hardcore.lua)
+                if (m == EraMode && PChar->getCharVar(PlusVar) == 1)
+                {
+                    row = (*rates)[7].get<sol::optional<sol::table>>();
+                }
                 if (!row)
                 {
                     row = (*rates)[m].get<sol::optional<sol::table>>();
@@ -218,48 +245,24 @@ namespace hardcoreutils
         }
     }
 
-    // The mode's mark beside the name (2026-11-23). The game only draws its own fixed marks there, so four that the
-    // era never uses carry the four shields (the launcher draws them into the game's icon sheet, launcher_client.py):
-    //   Iron = trial account mark (the leaf), Steel = PlayOnline mark (the blue orb), Silver = mentor mark (the globe),
-    //   Randomized = "accepting party requests" (the goblet), Era = the link-dead mark (the red circle with a bar)
-    // Nobody else ever shows these four (a client's own mentor / recruit switch is ignored), and a character with a
-    // mode doesn't show the new-player mark (it would hide the shield).
+    // The mode's mark beside the name. From 2026-11-23 to 2026-12-18 the shields were lent six of the game's own marks
+    // (trial, PlayOnline, mentor, accepting party requests, away, link-dead), because the game only drew its own
+    // fixed marks there. (2026-12-18, Hurami: "i want all the marks we've made to have their own place so the marks
+    // they took up are back") The shields are letters of the name font of their own now: the launcher adds the letters
+    // and paints the shields in empty cells of the game's icon sheet (launcher_client.py, section 8b), and the hcicons
+    // add-on has the game draw them from the list hardcore.lua sends it ("[HC-ICONS] !~own~Name=1,..."). So the
+    // server leaves the game's marks alone: they mean what they say again, and /away works again
+    // (CCharEntity::isAway, 0x0dc_config).
+    // What stays: a character with a mode doesn't show the new-player mark (char_update.cpp, char_status.cpp).
     struct ModeMarks
     {
-        int32 mode    = 0;
-        bool  pol     = false;
-        bool  trial   = false;
-        bool  mentor  = false;
-        bool  recruit = false;
-        bool  away    = false; // (2026-12-01) Randomized with permadeath: the away mark (see modeMarks)
-        bool  linkDead = false; // (2026-12-15) Era: the link-dead mark (see modeMarks)
+        int32 mode = 0;
     };
 
     inline auto modeMarks(const CCharEntity* PChar) -> ModeMarks
     {
         ModeMarks marks;
-        marks.mode    = mode(PChar);
-        marks.trial   = marks.mode == 1;
-        marks.pol     = marks.mode == 2;
-        marks.mentor  = marks.mode == 3;
-        // (2026-12-01, the user: "when adding permadeath can we add a mark onto the randomized shield ... also their icon
-        // in game", then "do the away icon and take away the /away command") a Randomized character made with
-        // permadeath has its own shield: the away mark, which the launcher draws as the Randomized shield cursed, with
-        // a skull. Nobody else shows the away mark any more (/away is switched off: CCharEntity::isAway, 0x0dc_config).
-        const bool perma = marks.mode == 4 && PChar->getCharVar(PermaVar) == 1;
-        marks.recruit    = marks.mode == 4 && !perma;
-        marks.away       = perma;
-        // (2026-12-15, Era mode) an Era character's shield is the link-dead mark, which the launcher draws as the Era
-        // hourglass (launcher_client.py, mode_marks.json). Nobody else shows the link-dead mark any more: a player
-        // whose connection dropped is shown without it (char_update.cpp, char_status.cpp).
-        marks.linkDead   = isEra(marks.mode);
-        // (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
-        // character that was played with a launcher mod on (launcher_mods.py, hardcore.lua) keeps its mode and rules,
-        // but shows none of the four shields (nor the permadeath one) from then on
-        if (marks.mode != 0 && PChar->getCharVar(ModdedVar) > 0)
-        {
-            marks.pol = marks.trial = marks.mentor = marks.recruit = marks.away = marks.linkDead = false;
-        }
+        marks.mode = mode(PChar);
         return marks;
     }
 

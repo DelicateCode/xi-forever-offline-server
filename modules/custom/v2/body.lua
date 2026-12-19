@@ -53,8 +53,23 @@ end
 
 -- (2026-12-12) pay exp into the record through fn (the squad's own payment), then build the body again when its level
 -- changed. false, and nothing paid: it is at the top.
+-- (2026-12-18, Discord Albe: "level 49 with 4 level 75 squad members, they do not gain limit points"; tealeah: still
+-- in v0.5.0) "At the top" was asked of the level it plays at. Since "Level: never above yours" a mate of 75 with an
+-- owner of 49 plays at 49, which is under the owner's cap: its share was paid into a record that is 75 and can take
+-- nothing, and the character got 0, so no limit points ever (v0.4.29 put it on limit points, but nothing arrived to
+-- count). A mate whose own job is at the top level is at the top whatever level it plays at.
+B.atTop = function(owner, member)
+    local played = tonumber(member:getMainLvl()) or 0
+    if played >= capOf(owner) then
+        return true
+    end
+
+    local ok, own = pcall(function() return member:getJobLevel(member:getMainJob()) end)
+    return ok and (tonumber(own) or 0) >= B.MAX_LEVEL
+end
+
 B.record = function(owner, member, fn)
-    if (tonumber(member:getMainLvl()) or 0) >= capOf(owner) then
+    if B.atTop(owner, member) then
         return false
     end
 

@@ -17,7 +17,7 @@ local m = Module:new('xifo_help')
 local CH = xi.msg.channel.SYSTEM_3
 local HINT_OFF = '[Help]HintOff'
 local GUIDE = 'xiforever.com/guides/commands.html'
-local NEW_IN = 'v0.4.0'
+local NEW_IN = 'v0.5.0'      -- (2026-12-18, Discord Quaiton: !help still listed v0.4.0's) the newest commands, see 'new' below
 
 local TOPICS =
 {
@@ -101,12 +101,13 @@ local TOPICS =
         '/cb  Crystal Boy  |  /vanasync open  |  /port  the FFXIPort window (if installed)',
         '/weather (or /wx)  Biscuit\'s weather window  |  /sqtrade  give gear and scrolls to your squad  |  /sqexp  squad exp bars',
     } },
-    { 'new', 'new in ' .. NEW_IN, {
-        '!help  this list  |  !help hint off  stops the reminder at log in',
-        '!mounts  your mounts: earned from drops, NMs, battlefields and milestones, ridden with /mount',
-        '!squad random on  Randomized: fills every free squad slot with a new mate, each on its own job',
-        '!choco  your raised chocobo follows you  |  /weather  live weather and forecasts (add-on, off by default)',
-        '!mobinfo  for add-ons: monster levels and checks',
+    { 'new', 'newest commands (up to ' .. NEW_IN .. ')', {
+        '/sl <text>  Stinkshell, the chat between worlds (Alt+L)  |  /stink ignore <Name>  |  /stink unignore <Name>',
+        '/craftzilla  the crafting window (add-on)  |  /gambits  your own gambits too: !gambits on | off',
+        '!pitbots  |  !pitwatch  |  !pitshop  the Pit ladders and Zandjarl\'s wares for jettons',
+        '!merits up <name> [n]  |  !merits down <name>  with Expanded merit caps (Mog House)',
+        '!bountyhunters on | off  Goblin Bounty Hunters in your world  |  !squad autoequip never <item>',
+        '!mounts  |  !choco  |  !squad random on  (Randomized)  |  !help hint off  stops the reminder at log in',
     } },
     { 'gm', 'GM commands (GM characters only)', {
         'GM commands start with ! too, e.g. !pos, !zone, !additem, !addkeyitem, !setplayerlevel, !exec.',
@@ -181,7 +182,7 @@ command.onTrigger = function(player, word, arg)
 
     say(player, '[Help] Type !help <topic> for its commands. <slot> is the mate\'s number from !squad.')
     say(player, '[Help] Topics: ' .. topicList(player))
-    say(player, '[Help] New in ' .. NEW_IN .. ': !help new  |  Everything with examples: ' .. GUIDE)
+    say(player, '[Help] Newest commands: !help new  |  Everything with examples: ' .. GUIDE)
 end
 
 xi.module.registerCommand('help', command)

@@ -10,7 +10,8 @@
 --     when a member comes out (a new character object after it zoned or logged in: A.tick sees ALLIANCE_SEEN at 0). All
 --     are 0 when unused. ALLY_TACTICS is written by the Rule Set loader, which knows the bit order of the member's set.
 --   * The state is kept in memory by character id and name, never by entity: it outlives the controller zoning. It is
---     gone at a server restart; the plan is saved by alliance_plans.lua.
+--     gone at a server restart; the plan is saved by alliance_plans.lua. (2026-12-19) A formed alliance is formed
+--     again at the log in after a restart, from the saved line-up and the formed mark (alliance_form.lua F.restore).
 --   * A player who never uses any of this has no record: every function answers "no alliance, party 1, nothing set" and
 --     the tick does nothing.
 --   * More than one player (design 4.5). A member belongs to one player: a recruit or squadmate to its owner, a bot to

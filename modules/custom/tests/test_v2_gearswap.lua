@@ -196,6 +196,12 @@ check('a piece it does not carry: its player is told once', #TOLD == 1 and TOLD[
 check('and everything is back', wears(OUTFIT))
 SETS['3:cure'][6] = nil
 
+-- (2026-12-19, Discord Yurial) a piece of the outfit itself that is not in the bag yet: the kit's matter, no line about a set
+TOLD, OUTFIT[6] = {}, 14001
+S.before(bot, 'ma', 3, 1); S.after(bot)
+check('a piece of its outfit it does not have yet: no line', #TOLD == 0, TOLD[1])
+OUTFIT[6] = nil
+
 print('== what the kit must hand out')
 local used = S.setsFor(bot)
 check('the sets of its modes and of its rules', table.concat(used.modes, ',') == 'TP,Rest' and table.concat(used.rules, ',') == 'Cure')

@@ -216,6 +216,12 @@ function LS.slotOf(bot)
     return (slotOf(bot))
 end
 
+-- (2026-12-19, given pearls) the id of its bot linkshell, or nil
+function LS.idOf(bot)
+    local _, s = slotOf(bot)
+    return s and s.id or nil
+end
+
 local function addCount(i, n)
     local s = load()[i]
     if s then
@@ -254,10 +260,10 @@ local function wearPearl(bot, s)
     return false
 end
 
--- its old pearls off and away (it left)
+-- its old pearls off and away (it left). (2026-12-19) The pearl a player gave it stays (bots_given_ls.lua: [Bot]GivenLS).
 local function dropPearls(bot)
     if BotDropPearls then
-        pcall(BotDropPearls, bot:getID())
+        pcall(BotDropPearls, bot:getID(), bot:getCharVar('[Bot]GivenLS'))
     end
 end
 
@@ -591,6 +597,13 @@ local function yourSlot(player)
     return i
 end
 
+-- (2026-12-19, given pearls) the id of the bot linkshell you are in, or 0
+function LS.playerShellId(player)
+    local i = yourSlot(player)
+    local s = i > 0 and load()[i] or nil
+    return s and s.id or 0
+end
+
 -- you said something in linkshell chat: a member may answer (AI)
 function LS.onPlayerChat(player, text)
     local i = yourSlot(player)
@@ -800,8 +813,12 @@ function LS.tick(players)
                     if ok and type(line) == 'string' and line ~= '' and not (b:getMainLvl() < 70 and (line:lower():find('meri') or line:find('75'))) then
                         -- (bots wear their pearl as linkshell 2, and kind 5 is linkshell 1: every line they said in
                         --  the shell was dropped by the server. Both are sent; the one it does not wear is ignored.)
-                        BotChat(b:getID(), 5, line)
-                        BotChat(b:getID(), 27, line)
+                        if xi.bots and type(xi.bots.lsSay) == 'function' then
+                            xi.bots.lsSay(b:getID(), nil, line) -- (2026-12-19: on the slot that holds its bot linkshell)
+                        else
+                            BotChat(b:getID(), 5, line)
+                            BotChat(b:getID(), 27, line)
+                        end
                     end
                 end
             end

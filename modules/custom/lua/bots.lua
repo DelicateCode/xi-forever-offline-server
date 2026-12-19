@@ -38,6 +38,7 @@ require('modules/custom/v2/arena') -- (Squadmates V2, 2026-12-12) xi.v2.arena: i
 require('modules/custom/v2/pace') -- (Squadmates V2, 2026-12-13) xi.v2.pace: keeps up with you
 require('modules/custom/v2/words') -- (Squadmates V2, 2026-12-12) xi.v2.words: one reading of a party chat line
 require('modules/custom/v2/requests') -- (Squadmates V2) xi.v2.requests: what you ask for in party chat
+require('modules/custom/lua/call_timer') -- (2026-12-19) xi.callTimer: the call/death timer, one wait for calling and falling
 pcall(require, 'modules/custom/lua/nav_guard') -- (xi.navguard: keeps units out of walls, nav_guard.lua)
 -----------------------------------
 local m = Module:new('bot_players') -- (module names need 5+ letters)
@@ -157,14 +158,15 @@ local function thiefSpot(bot, target, kind, leader)
     return { x = tp.x + (kp.x - tp.x) * 1.2 / apart, y = tp.y, z = tp.z + (kp.z - tp.z) * 1.2 / apart }
 end
 
-local function thiefMove(bot, spot)
+-- partner: the Trick Attack partner spot, which is close to the player on purpose (bots.cpp: players do not push it aside)
+local function thiefMove(bot, spot, partner)
     local id = bot:getID()
     local last = thiefSpots[id]
     local moved = not last or not last.x or (last.x - spot.x) ^ 2 + (last.z - spot.z) ^ 2 > 1
     if moved or not BotIsMoving(id) then
         thiefSpots[id] = { x = spot.x, z = spot.z, ja = last and last.ja }
         if type(BotCombatMoveTo) == 'function' then
-            BotCombatMoveTo(id, spot.x, spot.y, spot.z)
+            BotCombatMoveTo(id, spot.x, spot.y, spot.z, partner == true)
         else
             BotMoveTo(id, spot.x, spot.y, spot.z)
         end
@@ -266,6 +268,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
         -- (2026-12-17, plans) nothing is being prepared: it stands where its Position says: your Trick Attack partner here, a direction
         -- by alliance_stand.lua (below in its turn). A Position was never read with such a rule in the set
         local pos = bot:getLocalVar('SQUAD_POSITION')
+        local partner = false
         if
             spot == nil and
             okF and
@@ -274,7 +277,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             not (tank ~= nil and tank:getID() == id) and
             xi.bots.planned(bot, leader)
         then
-            spot = thiefSpot(bot, target, 3, leader)
+            spot, partner = thiefSpot(bot, target, 3, leader), true
         end
 
         if spot == nil then
@@ -282,7 +285,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             return false
         end
 
-        thiefMove(bot, spot)
+        thiefMove(bot, spot, partner)
         return true
     end
 
@@ -293,7 +296,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
     if pos == 1 or pos == 2 then
         local spot = thiefSpot(bot, target, pos == 1 and 1 or 3, leader)
         if spot and not (tank ~= nil and tank:getID() == id) then
-            thiefMove(bot, spot)
+            thiefMove(bot, spot, pos == 2)
             if lvl < 15 then
                 return true
             end
@@ -824,13 +827,10 @@ end
 -- (2026-11-30, Discord SprinklesAK) a bot that died with you and went to its Home Point waits there for the squad call
 -- timer (the launcher's "Squad call timer", squad_config.lua call_cooldown_min, 0-30 minutes, default 5) before it
 -- follows you again, as a dead squad mate cannot be called again at once. 0 minutes: it comes back as before.
-xi.bots.backWaitSec = function()
-    local ok, c = pcall(function()
-        package.loaded['modules/custom/lua/squad_config'] = nil
-        return require('modules/custom/lua/squad_config')
-    end)
-    local minutes = ok and type(c) == 'table' and tonumber(c.call_cooldown_min) or 5
-    return math.max(0, math.min(30, minutes)) * 60
+-- (2026-12-19, the owner's call/death timer decisions) the call/death timer (call_timer.lua): 0 while the player is in a
+-- town. No player: the launcher's value.
+xi.bots.backWaitSec = function(player)
+    return xi.callTimer.seconds(player)
 end
 
 -- (2026-12-15, the owner: "giving the player a configuration option ... reraise after combat or hold for the player to call")
@@ -951,6 +951,17 @@ xi.bots.reraiseHold = function(bot, st, offered, fellNow, leader)
 end -- (end of the Reraise hold)
 
 xi.bots.backReady = function(bot)
+    -- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen member never comes back while its player, the party
+    -- or the alliance fight (call_timer.lua T.left: 'fight')
+    local T = xi.callTimer
+    local okP, player = pcall(T.playerOf, bot)
+    if okP and player ~= nil and T.fell(player, bot) > 0 then -- (no fall: no fight rule to ask about)
+        local okL, _, why = pcall(T.left, player, bot)
+        if okL and why == 'fight' then
+            return false
+        end
+    end
+
     local ok, at = pcall(function() return bot:getCharVar('[Bot]BackAt') end)
     if not ok or type(at) ~= 'number' or at <= 0 then
         return true
@@ -1019,6 +1030,13 @@ local lsOk, linkshells = pcall(require, 'modules/custom/lua/bots_ls')
 if not lsOk or type(linkshells) ~= 'table' then
     print('[bots] linkshells are off: bots_ls.lua could not be loaded: ' .. tostring(linkshells))
     linkshells = nil
+end
+
+-- (2026-12-19) linkpearls a player gives a bot (or a squad mate's body): it wears it and talks on that linkshell
+local givenOk, given = pcall(require, 'modules/custom/lua/bots_given_ls')
+if not givenOk or type(given) ~= 'table' then
+    print('[bots] given linkpearls are off: bots_given_ls.lua could not be loaded: ' .. tostring(given))
+    given = nil
 end
 
 local inviteOk, invites = pcall(require, 'modules/custom/lua/bots_invite')
@@ -1104,7 +1122,9 @@ local REST_STILL_S = 8                 -- you stood still this long, out of a fi
 -- low on MP and never sat) it sits where it follows, within this many yalms of you (was 10)
 xi.bots.REST_NEAR = 20
 
--- someone alive in the bot's party who can cast Raise (WHM 25+, RDM 35+)
+-- someone alive in the bot's party who can cast Raise, by main or support job and level (data/spells.yaml).
+-- (2026-12-19, Discord Jaymz) it was WHM 25+ and RDM 35+ as the main job only: with a PLD, a SCH or a /WHM to raise it, it left after 30 s
+xi.bots.RAISE_JOBS = { [3] = 25, [5] = 38, [7] = 50, [20] = 35 }
 -- (alliances, 2026-12-13) or in another party of its alliance: Raise reaches any alliance member. Outside an alliance
 -- getAlliance is the party.
 -- (2026-12-14) the party only, as before, with alliances switched off (xi.v2.party.alliancesOn)
@@ -1112,8 +1132,8 @@ local function partyCanRaise(bot)
     local around = xi.v2.party.alliancesOn() and bot:getAlliance() or bot:getParty()
     for _, m in pairs(around or {}) do
         if m:getID() ~= bot:getID() and m:isAlive() then
-            local job, lvl = m:getMainJob(), m:getMainLvl()
-            if (job == 3 and lvl >= 25) or (job == 5 and lvl >= 35) then
+            local main, sub = xi.bots.RAISE_JOBS[m:getMainJob()], xi.bots.RAISE_JOBS[m:getSubJob()]
+            if (main and m:getMainLvl() >= main) or (sub and m:getSubLvl() >= sub) then
                 return true
             end
         end
@@ -1953,6 +1973,8 @@ xi.bots.raiseWalk = function(bot, st)
         return false
     end
 
+    xi.bots.raiseDue(fallen, 5) -- (2026-12-19) it waits for the one on its way
+
     if xi.bots.isCasting(bot) then
         return true -- (it stands still until the spell is out)
     end
@@ -2163,14 +2185,38 @@ end
 
 -- (2026-12-17, review) with plans nobody goes to its Home Point while a Raise is offered to it or being cast on it: it came a second too
 -- late (SquadRaiseComing: modules/custom/cpp/squad.cpp, an older map server has none)
-xi.bots.raiseNear = function(bot, leader, offered)
-    if not xi.bots.planned(bot, leader) then
+-- (2026-12-19, Discord Jaymz: "gave a raise command, healer started, target noped out") without plans too: while one is cast, while a
+-- member is on its way to raise it (xi.bots.raiseDue), and for RAISE_TAKE_S after one was offered (it takes it 3-8 s later)
+xi.bots.RAISE_DUE, xi.bots.RAISE_TAKE_S = 'BOT_RAISE_DUE', 20
+xi.bots.raiseDue = function(fallen, seconds)
+    fallen:setLocalVar(xi.bots.RAISE_DUE, math.max(fallen:getLocalVar(xi.bots.RAISE_DUE), os.time() + seconds))
+end
+
+xi.bots.raiseNear = function(bot, leader, offered, st)
+    if leader == nil then
         return false
     end
 
     local coming = rawget(_G, 'SquadRaiseComing')
     local okC, cast = pcall(coming or function() return false end, bot)
-    return offered == true or (okC and cast == true)
+    if okC and cast == true then
+        return true
+    elseif xi.bots.planned(bot, leader) then
+        return offered == true
+    end
+
+    if st ~= nil then
+        if (st.offeredAt or 0) < (st.deadAt or 0) then
+            st.offeredAt = nil -- (an offer from an earlier fall)
+        end
+
+        st.offeredAt = offered == true and (st.offeredAt or os.time()) or nil
+        if st.offeredAt ~= nil and os.time() - st.offeredAt < xi.bots.RAISE_TAKE_S then
+            return true
+        end
+    end
+
+    return os.time() < bot:getLocalVar(xi.bots.RAISE_DUE)
 end
 
 -- a member of the player's party (a character or a squad mate) by id, looked up now; nil when gone
@@ -2796,6 +2842,11 @@ local function diary(bot, text, public)
     if linkshells and linkshells.onBotEvent then
         pcall(linkshells.onBotEvent, bot, text)
     end
+
+    -- (2026-12-19) and on a linkshell a player gave it a pearl of (bots_given_ls.lua)
+    if given then
+        pcall(given.onBotEvent, bot, text)
+    end
 end
 
 xi.bots.diary = function(bot, text, public)
@@ -3113,6 +3164,9 @@ think = function(bot, token)
     -- (round 7) whether it had Reraise the last time it stood: the game offers that Reraise the moment it falls (reraise.lua)
     if bot:isAlive() then
         st.hadReraise, st.ownReraise, st.getUp = bot:hasStatusEffect(xi.effect.RERAISE), nil, nil
+        if bot:getLocalVar(xi.callTimer.DEAD_IN) ~= 0 then
+            bot:setLocalVar(xi.callTimer.DEAD_IN, 0) -- (2026-12-19: it logged in dead and stands now: a later fall is a new one)
+        end
     end
 
     if bot:isDead() and not (st.hunt and hunt) then
@@ -3127,6 +3181,11 @@ think = function(bot, token)
         local holding = xi.bots.reraiseHold(bot, st, okR and offered, fellNow, leader)
         if fellNow then
             st.holdSaid = nil
+            -- (2026-12-19, the owner's call/death timer decisions) its fall starts the call/death timer for its player (at 0
+            -- HP only: isDead() is also true while it changes areas)
+            if leader and bot:getHP() == 0 then
+                pcall(xi.callTimer.noteFall, leader, bot, st.deadAt, bot)
+            end
         end
 
         if holding and leader and not st.holdSaid then
@@ -3148,6 +3207,10 @@ think = function(bot, token)
                     -- (2026-12-08) it is up again: the next tick goes on as alive. Falling through reached the Home Point
                     -- timer below with deadAt cleared, the arithmetic failed and the bot's brain stopped for good
                     st.deadAt, st.deadWait = nil, nil
+                    -- (2026-12-19) raised: the fall part of the call/death timer ends
+                    if leader then
+                        pcall(xi.callTimer.raised, leader, bot)
+                    end
                     -- (alliances) raised in an alliance: weak, it rests until you call it in (alliance_form.lua F.turn)
                     if xi.alliance and type(xi.alliance.form) == 'table' then
                         xi.alliance.form.raised(bot, st, leader)
@@ -3175,7 +3238,7 @@ think = function(bot, token)
             wait = math.huge -- (round 7) it holds its Reraise: only the call or the player's release ends that
         end
 
-        if xi.bots.raiseNear(bot, leader, okR and offered) then
+        if xi.bots.raiseNear(bot, leader, okR and offered, st) then
             wait = math.huge
         end
 
@@ -3187,13 +3250,20 @@ think = function(bot, token)
             st.deadAt, st.deadWait = nil, nil
             -- (2026-11-30, Discord SprinklesAK "dead bots come back at full HP after 30 s") with a leader it waits at its Home
             -- Point for the squad call timer (as a squad mate does) before it comes back to you
-            -- (round 7, alliances) released with its player after a wipe, or by "release all yes": no wait, it comes to you
-            -- (alliance_form.lua F.releaseFallen)
-            if leader and st.releaseBack then
-                pcall(function() bot:setCharVar('[Bot]BackAt', 0) end)
-            elseif leader then
-                pcall(function() bot:setCharVar('[Bot]BackAt', os.time() + xi.bots.backWaitSec()) end)
+            -- (2026-12-19, the owner's call/death timer decisions) the call/death timer counts from its fall, not from its
+            -- Home Point (Iron, Steel, Silver: 2 minutes at least), and a release with its player after a wipe or by "release
+            -- all yes" (st.releaseBack, alliance_form.lua F.releaseFallen) no longer skips it (Q2). A town ends it
+            -- (late/call_timer_town.lua); a fallen one never comes while you fight (backReady)
+            -- (review) from the fall that is on its timer (T.fell), not this lying-down: a town may have ended it meanwhile, and
+            -- one that logged in dead keeps the fall it logged out with. The trip is flagged for the Dynamis rule (T.HOME_TRIP)
+            if leader then
+                pcall(function()
+                    local fell = xi.callTimer.fell(leader, bot)
+                    bot:setCharVar('[Bot]BackAt', fell > 0 and fell + xi.callTimer.fallSeconds(leader) or 0)
+                end)
             end
+
+            pcall(function() bot:setCharVar(xi.callTimer.HOME_TRIP, 1) end)
 
             st.releaseBack = nil
             BotHomepoint(id)
@@ -3864,6 +3934,10 @@ think = function(bot, token)
         end
     else
         st.awaySince = nil
+        -- (2026-12-19, review) back with its player, whatever the way: its fall is over (call_timer.lua T.arrived)
+        if leader and leader:getZoneID() == bot:getZoneID() then
+            pcall(xi.callTimer.arrived, leader, bot)
+        end
     end
 
     -- not with you: crafting / gathering / at the auction house (bots_craft.lua), out hunting (bots_hunt.lua),
@@ -4196,6 +4270,14 @@ xi.bots.onLogin = function(bot)
         end
     end
 
+    -- (2026-12-19) a pearl a player gave it: on again (bots_given_ls.lua)
+    if given then
+        local okG, errG = pcall(given.onLogin, bot)
+        if not okG then
+            print('[bots] given linkpearl at log in: ' .. tostring(errG))
+        end
+    end
+
     if growth then
         local ok, err = pcall(growth.catchUp, bot) -- what it did while you were away
         if not ok then
@@ -4309,6 +4391,22 @@ xi.bots.onTick = function()
         pcall(linkshells.tick, list)
     end
 
+    -- (2026-12-19) the linkshells players gave bots pearls of (bots_given_ls.lua)
+    if given then
+        local list = {}
+        for id in pairs(realPlayers) do
+            local p = GetPlayerByID(id)
+            if p then
+                list[#list + 1] = p
+            end
+        end
+
+        local okG, errG = pcall(given.tick, list)
+        if not okG then
+            print('[bots] given linkpearls: ' .. tostring(errG))
+        end
+    end
+
     if tele then
         local list = {}
         for pid in pairs(realPlayers) do
@@ -4370,6 +4468,21 @@ xi.bots.onTick = function()
     if xi.alliance and type(xi.alliance.form) == 'table' then
         xi.alliance.form.tick(os.time())
     end
+
+    -- (2026-12-19) the bots of each player's party, kept over a log out (bots_party_keep.lua). After the alliance's pass:
+    -- its restore takes its own pt1 first
+    local keep = rawget(xi.bots, 'partyKeep')
+    if type(keep) == 'table' and type(keep.tick) == 'function' then
+        local list = {}
+        for pid in pairs(realPlayers) do
+            local p = GetPlayerByID(pid)
+            if p then
+                list[#list + 1] = p
+            end
+        end
+
+        keep.tick(list, os.time())
+    end
 end
 
 -- online bots in an area (crowds.lua makes room for them)
@@ -4402,6 +4515,14 @@ local function facts(bot)
     if linkshells then
         f.ls = linkshells.of(bot)
         f.lsKind = linkshells.kindOf and linkshells.kindOf(bot) or nil
+    end
+
+    -- (2026-12-19) the linkshell a player gave it a pearl of
+    if given then
+        local okN, gname = pcall(given.nameOf, bot)
+        if okN and type(gname) == 'string' and gname ~= '' then
+            f.ls = f.ls and (f.ls .. ', and also ' .. gname) or gname
+        end
     end
     if craft then
         pcall(function()
@@ -4494,6 +4615,10 @@ if dialogue then
     dialogue.setup({ facts = facts })
 end
 
+if given then
+    given.setup({ linkshells = linkshells, dialogue = dialogue, talk = talk, friends = friends })
+end
+
 -- (2026-12-14, the owner: leaving ends positions, as it ends the alliance) at a player's log in its members follow it
 -- again: told to stay, the spot is forgotten, and an attack order ends. Quietly. (After a server restart nothing of it is
 -- left anyway: this state is kept in memory only.) Members are known by the player they last played with (st.withName)
@@ -4524,6 +4649,10 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             pcall(linkshells.onPlayerLogin, player) -- (your linkshell says hi)
         end
 
+        if not zoning and given then
+            pcall(given.onPlayerLogin, player) -- (2026-12-19: and the bots on a linkshell of yours)
+        end
+
         if not zoning and friends then
             pcall(friends.onPlayerLogin, player) -- (a bot friend online may say hi)
         end
@@ -4537,6 +4666,10 @@ xi.bots.beforeLogout = function(id)
     local bot = GetPlayerByID(id)
     if bot and linkshells and linkshells.onBotLogout then
         pcall(linkshells.onBotLogout, bot)
+    end
+
+    if bot and given then
+        pcall(given.onBotLogout, bot) -- (2026-12-19: and on a linkshell a player gave it a pearl of)
     end
 end
 
@@ -4568,6 +4701,72 @@ xi.bots.lsChat = function(player, text)
         if not okShell then
             print('[squad] linkshell chat: ' .. tostring(err))
         end
+    end
+end
+
+-- (2026-12-19) you talked in linkshell chat, and on which linkshell (bots.cpp, the rebuilt map server: t = { text, ls = id,
+-- slot = 1 or 2 }). Each listener hears only its own linkshell: the bot linkshell you joined (bots_ls.lua), a linkshell
+-- you gave bots pearls of (bots_given_ls.lua), and your squad on your linkshell (squad_shell.lua).
+xi.bots.lsChatOn = function(player, t)
+    if type(t) ~= 'table' or BotIsBot(player:getID()) then
+        return
+    end
+
+    local text, ls = t.text or '', tonumber(t.ls) or 0
+    realPlayers[player:getID()] = true
+    if linkshells then
+        local mine = type(linkshells.playerShellId) == 'function' and linkshells.playerShellId(player) or 0
+        if ls == 0 or mine == 0 or mine == ls then
+            local okL, errL = pcall(linkshells.onPlayerChat, player, text)
+            if not okL then
+                print('[bots] linkshell chat: ' .. tostring(errL))
+            end
+        end
+    end
+
+    if given then
+        local okG, errG = pcall(given.onPlayerChat, player, text, ls)
+        if not okG then
+            print('[bots] linkshell chat (given pearls): ' .. tostring(errG))
+        end
+    end
+
+    if type(xi.v2.party) == 'table' and type(xi.v2.party.shell) == 'table' then
+        local sh = xi.v2.party.shell
+        local okShell, err = pcall(function()
+            if type(sh.heardOn) == 'function' and not sh.heardOn(player, ls) then
+                return
+            end
+
+            sh.onPlayerChat(player, text)
+        end)
+        if not okShell then
+            print('[squad] linkshell chat: ' .. tostring(err))
+        end
+    end
+end
+
+-- (2026-12-19) a bot says a line on a linkshell, on the slot that holds it: ls = a linkshell id, or nil for its own bot
+-- linkshell (bots_chat.lua, bots_dialogue.lua, bots_ls.lua, squad_shell.lua)
+xi.bots.lsSay = function(botId, ls, text)
+    if given then
+        local ok, said = pcall(given.say, botId, ls, text)
+        return ok and said == true
+    end
+
+    if ls == nil and BotChat then
+        BotChat(botId, 5, text)
+        BotChat(botId, 27, text)
+        return true
+    end
+
+    return false
+end
+
+-- (2026-12-19) a squad mate's body said this on a linkshell (squad_shell.lua): a bot there may answer it
+xi.bots.lsOverheard = function(botId, ls, text)
+    if given then
+        pcall(given.overheard, botId, ls, text)
     end
 end
 
@@ -4679,6 +4878,17 @@ local function joinAskedParty(bot, from)
                 BotMakeLeader(id, from)
             end
             BotFollow(id, leader, 3)
+            -- (2026-12-19, the owner's call/death timer decisions, Q4) in the field, from another area it travels: it comes
+            -- after the call/death timer (its [Bot]BackAt, the zone follow); in your area it walks over, in a town it comes
+            -- at once
+            local okA, how = pcall(xi.callTimer.arrive, leader, id, bot:getZoneID())
+            if okA and how == 'travel' then
+                local left = math.max(0, bot:getCharVar('[Bot]BackAt') - os.time())
+                if left > 0 then
+                    tell(leader, string.format('%s joins your party and is on the way: about %d min %02d s (the call/death timer).',
+                        bot:getName(), math.floor(left / 60), left % 60))
+                end
+            end
         end
 
         BotTell(id, from, ({ 'ok, joining you - on my way', 'sure! coming to you', 'yes! otw' })[math.random(1, 3)])
@@ -4728,6 +4938,32 @@ local function joinAskedParty(bot, from)
     end
 
     tryJoin(1)
+    return true
+end
+
+-- (2026-12-19, the owner's decision: quitting or reloading keeps your bots, with no wait) bots_party_keep.lua: a bot of the
+-- player's party before his log out joins it again. The join of joinAskedParty, without its tell (the player gets one
+-- line) and without anything a call charges: no call/death timer is stamped for it. A newer join of its own ends an
+-- older one's retries. -> true when it is in the party
+xi.bots.joinBack = function(id, player)
+    local playerId = player:getID()
+    joinTicket[id] = (joinTicket[id] or 0) + 1
+    if not BotJoinParty(id, playerId) then
+        return false
+    end
+
+    local st = state[id] or { mode = 'follow' }
+    st.mode, st.awaySince, st.attacking = 'follow', nil, nil
+    st.hunt, st.bf, st.task, st.errand = nil, nil, nil, nil
+    state[id] = st
+    local bot = GetPlayerByID(id)
+    local lead = bot ~= nil and bot:getPartyLeader() or nil
+    if lead ~= nil and lead:getID() == id then
+        BotMakeLeader(id, player:getName())
+    end
+
+    BotFollow(id, player, 3)
+    joinEnded(id, playerId, true)
     return true
 end
 
@@ -4783,6 +5019,14 @@ xi.bots.onTell = function(bot, t)
             if okH and handled then
                 return
             end
+        end
+    end
+
+    -- (2026-12-19) "leave the ls" (a pearl you gave it), "want to join my ls?" (bots_given_ls.lua)
+    if given and type(t) == 'table' then
+        local okG, handled = pcall(given.onTell, bot, t.from, t.text or '')
+        if okG and handled then
+            return
         end
     end
 
@@ -4869,6 +5113,14 @@ xi.bots.onGift = function(bot, t)
     if friends and type(t) == 'table' and friends.onGift then
         pcall(friends.onGift, bot, t.from)
     end
+
+    -- (2026-12-19) a linkpearl: it puts it on and says hello on that linkshell (bots_given_ls.lua)
+    if given and type(t) == 'table' then
+        local okG, errG = pcall(given.onGift, bot, t)
+        if not okG then
+            print('[bots] a linkpearl given to ' .. bot:getName() .. ': ' .. tostring(errG))
+        end
+    end
 end
 
 xi.bots.onFriendReply = function(bot, t)
@@ -4938,6 +5190,19 @@ xi.bots.onInvite = function(bot, inviterName)
         pcall(tele.onInvite, bot, inviterName)
     end
 
+    -- (2026-12-19, the owner's call/death timer decisions, soak J4) the game's own party invite from a player: in the field,
+    -- from another area it travels (the call/death timer), as when it is asked by tell (joinAskedParty). Set at once: its
+    -- area follow can start before the join is seen
+    local inviter = GetPlayerByName(inviterName)
+    if inviter ~= nil and not BotIsBot(inviter:getID()) then
+        local okA, how = pcall(xi.callTimer.arrive, inviter, id, bot:getZoneID())
+        local left = (okA and how == 'travel') and math.max(0, bot:getCharVar('[Bot]BackAt') - os.time()) or 0
+        if left > 0 then
+            tell(inviter, string.format('%s accepts and is on the way: about %d min %02d s (the call/death timer).',
+                bot:getName(), math.floor(left / 60), left % 60))
+        end
+    end
+
     bot:timer(2500, function(b)
         if b:getPartySize() <= 1 then
             return
@@ -4963,6 +5228,7 @@ xi.bots.onInvite = function(bot, inviterName)
 end
 
 -- (2026-12-16) a bot that is not in the world logs in beside the player, as an alliance's line-up brings one
+-- (2026-12-19: in a town; in the field where it was, then it travels: the call/death timer, call_timer.lua T.arrive)
 -- (alliance_form.lua summon, when it is exported; else the same steps: a free place beside the player, BotLogin).
 -- -> ok, why
 local function wakeBeside(player, id)
@@ -4972,14 +5238,19 @@ local function wakeBeside(player, id)
         return form.summon(player, { id = id, kind = 'bot', show = row.name or tostring(id) })
     end
 
-    local zone, rot = player:getZoneID(), player:getPos().rot or 0
-    local x, y, z = xi.v2.pace.beside(id, player)
-    local entry = type(rawget(xi, 'alliance')) == 'table' and xi.alliance.entry or nil
-    if entry and entry.loginSpot then
-        zone, x, y, z, rot = entry.loginSpot(zone, x, y, z, rot)
+    -- (2026-12-19, the owner's call/death timer decisions) in the field it logs in where it was and travels to you (the
+    -- call/death timer, joinAskedParty); in a town beside you
+    if xi.callTimer.inTown(player) then
+        local zone, rot = player:getZoneID(), player:getPos().rot or 0
+        local x, y, z = xi.v2.pace.beside(id, player)
+        local entry = type(rawget(xi, 'alliance')) == 'table' and xi.alliance.entry or nil
+        if entry and entry.loginSpot then
+            zone, x, y, z, rot = entry.loginSpot(zone, x, y, z, rot)
+        end
+
+        BotPlace(id, zone, x, y, z, rot)
     end
 
-    BotPlace(id, zone, x, y, z, rot)
     local ok, why = BotLogin(id)
     if not ok then
         return false, string.format('%s could not log in: %s.', tostring(row.name), tostring(why))
@@ -5684,6 +5955,10 @@ local function requestRun(run)
         return
     end
 
+    if wantDead then
+        xi.bots.raiseDue(m, 12) -- (2026-12-19) it does not go to its Home Point under the Raise you asked for
+    end
+
     -- (a bot that sat down to rest stands up for the request; the spell's recast is waited out: Protect's 5 s recast
     -- refused every other cast of "protect all", which reached 3 of 6)
     if st.resting or caster:getAnimation() == xi.animation.HEALING then
@@ -6237,6 +6512,10 @@ local function spellRequest(player, read)
         dead = target:isDead(),
         enemy = enemy,
     }
+    if run.dead then
+        xi.bots.raiseDue(target, 20) -- (the request may wait its turn behind another one)
+    end
+
     requestBegin(run.casterId, function()
         local c = GetPlayerByID(run.casterId)
         if c then
@@ -6588,6 +6867,10 @@ local function bodyRequest(player, text)
             local st = state[run.casterId] or {}
             state[run.casterId] = st
             claimForRequest(caster, run.spellId, { target }, 20)
+            if run.dead then
+                xi.bots.raiseDue(target, 20) -- (2026-12-19) it waits for it, also while the caster finishes something else
+            end
+
             requestLog('%s asks %s on %s, %s (%.0f yalms)', player:getName(), run.spellName, target:getName(), caster:getName(), caster:checkDistance(target))
             requestBegin(run.casterId, function()
                 requestRun(run)

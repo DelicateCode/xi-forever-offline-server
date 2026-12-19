@@ -6,6 +6,8 @@
 -- Squad mates do not go through xi.trust.canCast, so the usual Trust zone/battlefield limits do not apply.
 -----------------------------------
 require('modules/module_utils')
+-- (2026-12-19) the call/death timer of New squadmates and bot players (xi.callTimer; no local here: squad.lua is at Lua's limit)
+require('modules/custom/lua/call_timer')
 
 -- (2026-11-19, from Jon Tanta's Squad Update) the server's Lua print goes through a format string, so a "{" or "}" in a message threw
 -- "Encountered logging exception: argument not found" (hundreds of times a session, hiding real errors). Braces are dropped; the rest
@@ -2032,6 +2034,44 @@ function SQUAD_CAMPX.neighbours(pool, mob, pos, yalms)
     return n
 end
 
+-- (2026-11-28, Discord "Squad Members pulling from below ground", Beadeaux) is there no walkable way from `from` (the camp
+-- spot) to a monster at pos, d yalms away on the flat? True: no way at all, or one far longer than the straight line (a room
+-- under the floor). The pull pick and "Pull my target" ask it. SquadPathLength missing or failing: false, as before.
+-- (2026-12-19, Discord Jaymz "pullers are vertically blind": a THF puller kept going for a Yagudo on a rock ledge above the camp,
+-- close on the flat, and stood under it until it gave up) the navmesh's answer for a monster on a ledge nobody can climb to is
+-- a path that stops short of it (SquadPathLength -2), which counted as "cannot tell" and so as a way. Within PATH_SURE yalms
+-- the search never runs out before the monster, so a path that stops short there means there is no way up (or down). And a
+-- monster standing high above the walkable ground (its nearest walkable point more than OFF_MESH yalms below it, a ledge too
+-- small to be walked) is not reached on foot either: the path is then measured to the ground below it. Only the height counts
+-- (in FFXI y grows downward): a monster out over water or hovering a little beside the ground is still pulled from there.
+SQUAD_CAMPX.PATH_SURE = 100
+SQUAD_CAMPX.OFF_MESH = 5
+function SQUAD_CAMPX.noWalk(player, from, pos, d, zone)
+    if type(rawget(_G, 'SquadPathLength')) ~= 'function' then
+        return false
+    end
+
+    local okP, walk = pcall(SquadPathLength, player, from.x, from.y, from.z, pos.x, pos.y, pos.z)
+    if not okP or type(walk) ~= 'number' then
+        return false
+    elseif walk == -1 or (walk == -2 and d <= SQUAD_CAMPX.PATH_SURE) then
+        return true
+    elseif walk < 0 then
+        return false
+    elseif walk > math.max(d * 2.5, d + 40) then
+        return true
+    end
+
+    local okN, ground = pcall(function()
+        return zone ~= nil and zone:findClosestNavPoint(pos) or nil
+    end)
+    if okN and type(ground) == 'table' and ground.y ~= nil then
+        return ground.y - pos.y > SQUAD_CAMPX.OFF_MESH
+    end
+
+    return false
+end
+
 -- (2026-12-01, Discord Josh / FalconX51; the owner's choice: per puller) how a mate puller opens on its monster. Char var
 -- SQUAD_PULLOPEN_<mate id>: 0 Auto (a pull spell, else a shot), 1 Ranged, 2 Spell, 3 Provoke. What the mate cannot do falls
 -- back to Auto (trust_controller.cpp). squadpanel:pullopen|<the current puller's choice, 0 when you or a bot pull>
@@ -2551,7 +2591,7 @@ local function campPick(player, c)
     local avoid = SQUAD_CAMPX.linkAvoid(player)
     local linkPool = (SQUAD_LINK.on or avoid > 0) and squadLinkPool(zone) or {}
     local skippedLinks = 0
-    c.avoidedLinks = 0
+    c.avoidedLinks, c.noWay = 0, 0
     local dg = { alive = 0, kind = 0, range = 0, others = 0 }
     -- (2026-12-16, Discord blitz, Takabe) pull priority and the Valor page: a bonus in yalms off the score, both off by
     -- default (then nil, and the pick is as before). squad_camp_prio.lua
@@ -2645,13 +2685,11 @@ local function campPick(player, c)
 
                 -- (2026-11-28, Discord "Squad Members pulling from below ground", Beadeaux) a monster the camp has no walkable
                 -- way to, or only a way far longer than the straight line (a room under the floor), is not picked. Only asked of
-                -- the one that would be picked (a few path searches per pick); SquadPathLength missing or unsure: as before.
-                if free and score < bestD and type(rawget(_G, 'SquadPathLength')) == 'function' then
-                    local okP, walk = pcall(SquadPathLength, player, c.x, c.y, c.z, pos.x, pos.y, pos.z)
-                    if okP and type(walk) == 'number' and (walk == -1 or (walk >= 0 and walk > math.max(d * 2.5, d + 40))) then
-                        free = false
-                        dg.unreachable = (dg.unreachable or 0) + 1
-                    end
+                -- the one that would be picked (a few path searches per pick). (2026-12-19, Discord Jaymz) a ledge above the camp
+                -- too: SQUAD_CAMPX.noWalk
+                if free and score < bestD and SQUAD_CAMPX.noWalk(player, c, pos, d, zone) then
+                    free = false
+                    c.noWay = c.noWay + 1
                 end
 
                 if free and score < bestD then
@@ -2666,8 +2704,9 @@ local function campPick(player, c)
         local nowT = os.time()
         if nowT - (SQUAD_PICKDIAG or 0) >= 15 then
             SQUAD_PICKDIAG = nowT
-            print(string.format('[squad] pull: nothing to pull: %d match the kind or level window (party level %d, window %s), %d of them within %d yalms of camp, %d skipped as links',
-                dg.kind, lvl, (#wants > 0) and ('kinds ' .. table.concat(wants, ',') .. ' up to +' .. CAMP_WANT_ABOVE) or table.concat({ squadCampLevels(player) }, '..', 1, 2), dg.range, range, skippedLinks))
+            print(string.format('[squad] pull: nothing to pull: %d match the kind or level window (party level %d, window %s), %d of them within %d yalms of camp, %d skipped as links, %d with no way on foot',
+                dg.kind, lvl, (#wants > 0) and ('kinds ' .. table.concat(wants, ',') .. ' up to +' .. CAMP_WANT_ABOVE) or table.concat({ squadCampLevels(player) }, '..', 1, 2), dg.range, range, skippedLinks,
+                c.noWay))
         end
     end
 
@@ -3041,6 +3080,11 @@ function SQUAD_CAMPX.pick(player, c, now)
         local okText, window = pcall(squadCampWindowText, player)
         local linksNote = (c.avoidedLinks or 0) > 0
             and string.format(' (%d skipped: another monster within %d yalms, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
+        -- (2026-12-19, Discord Jaymz) and the ones in range that cannot be walked to from camp (a ledge above it)
+        if (c.noWay or 0) > 0 then
+            linksNote = linksNote .. string.format(' (%d skipped: no way on foot from camp)', c.noWay)
+        end
+
         local text
         if wantLabel then
             -- (2026-12-05, Discord notsensible) the level is counted from the lowest in the party: say from whom
@@ -3834,7 +3878,8 @@ local function chatStoryField(player)
         if ids then
             local done = {}
             for _, id in pairs(ids) do
-                if type(id) == 'number' and player:hasCompletedMission(logId, id) then
+                -- (2026-12-19, Discord Dexee) 65535 is "no mission" (xi.mission.id.*.NONE): the server logs an error when asked for it
+                if type(id) == 'number' and id ~= 65535 and player:hasCompletedMission(logId, id) then
                     table.insert(done, id)
                 end
             end
@@ -4091,11 +4136,27 @@ local function chatRead(player)
         return
     end
 
+    -- (2026-12-19, Discord Xen Light: with an empty party in a Mog House, one mate was called and another one, not out,
+    -- spoke) the helper still writes for the party it was last told of (for up to 90 s, and a slow model's line comes
+    -- later), and nobody reads this file while no mate is out: the next call then said that line under the old mate's
+    -- name. Only a mate that is out now speaks; a line of any other is dropped.
+    local outNow = nil
+    if #lines > chatOutCount then
+        local okN, names = pcall(chatActiveNames, player)
+        if okN and type(names) == 'string' then
+            outNow = {}
+            for name in string.gmatch(names, '[^,]+') do
+                outNow[name] = true
+            end
+        end
+    end
+
     -- (2026-11-28, Jaymz: a pile of lines on zone / spawn) lines that waited while no mate was out to read them are
     -- not all said at once: only the newest few
     local first, says = chatOutCount + 1, 0
     for index = #lines, chatOutCount + 1, -1 do
-        if string.sub(lines[index], 1, 4) == 'SAY\t' then
+        local speaker = string.match(lines[index], '^SAY\t([^\t]*)\t')
+        if speaker ~= nil and (outNow == nil or outNow[speaker]) then
             says = says + 1
             if says > 3 then
                 first = index + 1
@@ -4111,12 +4172,24 @@ local function chatRead(player)
             -- characters literally, so strip them before the line goes into party chat.
             text = chatClean(text):gsub('^%s+', ''):gsub('%s+$', '')
         end
-        if kind == 'SAY' and mate ~= '' and text ~= '' and not xi.squad.quiet() then
+        if kind == 'SAY' and outNow ~= nil and not outNow[mate] then
+            print(string.format('[squad] chat: a line of %s was dropped (not out now)', tostring(mate)))
+        elseif kind == 'SAY' and mate ~= '' and text ~= '' and not xi.squad.quiet() then
             xi.squad.aiSaidAt = os.time() -- (the pack's fight and idle lines stay quiet while the AI talks)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
             local channel = type(xi.squad.shell) == 'table' and xi.squad.shell.channelForReply(player, mate) or 4
-            player:printToPlayer(text, channel, mate)
-            squadPartyEcho(player, text, channel, mate)
+            -- (2026-12-19) on the linkshell: said by its body, when it wears your pearl (a real linkshell line)
+            local real = false
+            if channel ~= 4 and type(xi.squad.shell) == 'table' and type(xi.squad.shell.sayReal) == 'function' then
+                local okR, said = pcall(xi.squad.shell.sayReal, player, mate, text)
+                real = okR and said == true
+            end
+
+            if not real then
+                player:printToPlayer(text, channel, mate)
+                squadPartyEcho(player, text, channel, mate)
+            end
+
             print(string.format('[squad] chat %s: %s', mate, text))
         elseif kind == 'NOTE' and text ~= '' then
             player:printToPlayer('[Squad] ' .. text)
@@ -4773,7 +4846,7 @@ end
 
 function squadAutoPoolFits(info, race, job)
     local skill = info.skill or 0
-    if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0) then
+    if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0 and not squadAutoIsGrip(info)) then
         return false
     end
 
@@ -4786,6 +4859,12 @@ function squadAutoPoolFits(info, race, job)
 
     local only = type(info.mods) == 'table' and xi.mod and info.mods[xi.mod.EQUIPMENT_ONLY_RACE] or 0
     return not (only > 0 and math.floor(only / 2 ^ (race - 1)) % 2 == 0)
+end
+
+-- (2026-12-19, Discord krazy: "Squad gets all gear" never put a grip on) a grip has damage 1 and no weapon skill in the item
+-- data: it is known by its slot, Sub only (bit 1), and no shield.
+function squadAutoIsGrip(info)
+    return (info.slot or 0) == 2 and (info.skill or 0) == 0 and (info.shield or 0) == 0
 end
 
 function squadGearPool(job)
@@ -5386,6 +5465,8 @@ end
 -- a level match or zoning) while you or your squad is still fighting, nor before main.SQUAD_FALLEN_WAIT_MIN minutes
 -- (default 2) have passed since it fell. A Raise still brings it back at once. Kept in a char var, so logging out or
 -- zoning does not clear it. Returns the line to say while the mate must wait, or nil.
+-- (2026-12-19, the owner's call/death timer decisions) Classic squadmates only, with their own settings; New squadmates and
+-- bot players wait by the call/death timer (call_timer.lua, squad_recruits.lua fallWait).
 xi.squad.fallenWaitSeconds = function()
     local minutes = tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)
     if minutes == nil then
@@ -6415,7 +6496,7 @@ local function cooldownLeft(player, mate)
 end
 
 local function callWithCooldown(player, mate)
-    local outAsNew = xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate)
+    local outAsNew = xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate) -- (2026-12-19, the owner's call/death timer decisions: a New one is judged by R.call alone)
     if not outAsNew and not isSummoned(player, mate.id) then
         local left = cooldownLeft(player, mate)
         if left > 0 then
@@ -8499,8 +8580,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
         -- (servermenu 1.12) cd|<slot>|<seconds before this mate can be called again>: a mate who is away waits that long; for a
         -- mate who is out (1.13) it is how long before a dismiss and call works straight away
+        -- (2026-12-19, the owner's call/death timer decisions) a New squadmate: the call/death timer, its fall included
         for _, mate in ipairs(squad) do
-            local left = cooldownLeft(player, mate)
+            local left = (xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate)) and
+                xi.callTimer.left(player, { mate = mate.id }) or cooldownLeft(player, mate)
             if left > 0 then
                 say(player, string.format('squadpanel:cd|%d|%d', mate.slot, left))
             end
@@ -13533,7 +13616,11 @@ xi.squad = xi.squad or {}
 xi.squad.activeMates = activeMates
 -- (2026-11-30, Tetsu) for squad_mount.lua: the mates wait while you ride and come back when you get off
 xi.squad.callMate     = callMate
-xi.squad.callTimerLeft = cooldownLeft -- (player, { id = mate id }) -> seconds until this mate can be called again (squad_recruits.lua)
+-- (player, { id = mate id }) -> seconds until this New squadmate can be called again: the call/death timer, its fall
+-- included (2026-12-19, the owner's call/death timer decisions; alliance_form.lua). Classic keeps cooldownLeft.
+xi.squad.callTimerLeft = function(player, mate)
+    return (xi.callTimer.left(player, { mate = mate.id }))
+end
 xi.squad.isSummoned   = isSummoned
 xi.squad.orderedSquad = orderedSquad
 -- (2026-12-11) a squad row was removed elsewhere (squad_recruits.lua): its call order is read again
@@ -13728,13 +13815,8 @@ function SQUAD_CAMPX.pullOrder(player)
         return
     end
 
-    local walk = nil
-    if type(rawget(_G, 'SquadPathLength')) == 'function' then
-        local okP, len = pcall(SquadPathLength, player, at.x, at.y, at.z, pos.x, pos.y, pos.z)
-        walk = okP and type(len) == 'number' and len or nil
-    end
-
-    if math.abs(pos.y - at.y) > CAMP_MAX_DY or (walk ~= nil and (walk == -1 or (walk >= 0 and walk > math.max(d * 2.5, d + 40)))) then
+    -- (2026-12-19, Discord Jaymz) a ledge above the camp too: SQUAD_CAMPX.noWalk
+    if math.abs(pos.y - at.y) > CAMP_MAX_DY or SQUAD_CAMPX.noWalk(player, at, pos, d, player:getZone()) then
         say(player, string.format('There is no way on foot to %s from %s: it cannot be pulled.', mob:getName(), from))
         return
     end

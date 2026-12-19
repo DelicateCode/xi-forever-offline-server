@@ -1113,6 +1113,18 @@ function F.isFriend(botId, name)
     return mutual(botId, name)
 end
 
+-- (2026-12-19, bots_given_ls.lua: whether it takes your linkpearl) how well it knows you: its points with you, whether you
+-- are on each other's friend lists (or in the same bot linkshell), its nature (1 easygoing, 2 most, 3 picky) and the
+-- points that nature wants before it calls you someone it has met
+function F.standing(bot, name)
+    return {
+        points = points(bot, name),
+        friend = mutual(bot:getID(), name) or shareLs(bot, name),
+        nature = nature(bot),
+        need   = need(bot),
+    }
+end
+
 -- the player it plays with when that is another real player (co-op: alliance.lua, or a party led by that player)
 local function playsWith(player, bot)
     local alliance = rawget(xi, 'alliance')
@@ -1489,7 +1501,8 @@ function F.invite(player, word, tell, wake)
             return refuse(player, tell, show, string.format('%s could not log in just now. Try again in a moment.', show))
         end
 
-        tell(player, string.format('%s was resting: it logs in beside you and joins your party.', show))
+        -- (2026-12-19, the owner's call/death timer decisions) beside you in a town; in the field where it was, and it travels
+        tell(player, string.format('%s was resting: it logs in and joins your party.', show))
     elseif bot:getPartySize() > 1 then
         tell(player, string.format('%s leaves its party and comes to you.', show))
     else

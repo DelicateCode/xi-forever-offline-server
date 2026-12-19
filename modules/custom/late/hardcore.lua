@@ -38,7 +38,8 @@ H.IRON, H.STEEL, H.SILVER, H.RANDOM = 1, 2, 3, 4
 -- (2026-12-14, Era mode step P1) Era = 6 (5 is the rates row of a Randomized permadeath character). Not hardcore: normal
 -- deaths and no milestone rewards, but (2026-12-17, the team: "a mode like Iron/Steel/Silver") its own shield (the
 -- hourglass) and title (Keeper of the Bygone Age), lost to the character editor or mods like the others. Its rules:
--- level cap 75, 1x rates in every world, no Trust magic, no auction house, bazaars, trades or delivery box
+-- level cap 75, 1x rates in every world, no Trust magic, no auction house, bazaars or delivery box, trades only
+-- with other Era characters (2026-12-18)
 -- (hardcore.cpp), parties only with Era characters and bot players (hardcoreutils::canGroup), and bot players pay it
 -- nothing.
 -- NOT TESTED IN THE GAME YET: only by modules/custom/tests/hardcore/hardcore_era_test.lua.
@@ -72,6 +73,12 @@ local VAR_RESETS  = '[HC]Resets'   -- Steel: how many times a job went back to 1
 local VAR_GIFTS   = '[HC]GiftsDue' -- cosmetics earned but not sent yet (the delivery box refused)
 local VAR_MS      = '[HC]MS'       -- .. job: the highest milestone paid on that job
 local VAR_PERMA   = '[HC]Perma'    -- (2026-11-25) Randomized with permadeath: falls like Silver (1); 0 = normal deaths
+-- (2026-12-18, the user: Era+ = Era at "2x xp, page xp 2x, gil 2x, crafting and fishing 2x", "suggested is fine" for the
+-- rest; "era and era plus can party and trade together") An Era+ character IS an Era character ([HC]Mode 6) with this
+-- var at 1, as a Randomized permadeath character is a Randomized one with [HC]Perma: every Era rule holds for it
+-- unchanged (level cap, no Trusts, the squad as characters, parties and trades with Era characters only), and it reads
+-- the rates row [7] instead of [6]. NOT TESTED IN THE GAME YET.
+local VAR_PLUS    = '[HC]Plus'
 local VAR_SAFE    = '[HC]Safe'     -- .. job: (2026-12-14) 1 = that job reached 75, so a knock-out on it costs nothing
 H.SAFE_LEVEL = 75
 
@@ -145,8 +152,18 @@ local DEFAULT_RATES =
         ['map.ALL_MOBS_GIL_BONUS'] = 0, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 1, ['map.BLUE_LEARN_MULTIPLIER'] = 1,
         ['map.CRAFT_CHANCE_MULTIPLIER'] = 1, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1,
         ['map.FISHING_SKILL_MULTIPLIER'] = 1, ['main.GIL_RATE'] = 1, ['main.TABS_RATE'] = 1,
+        ['main.EXP_RATE'] = 1, -- (2026-12-18) quest and mission experience too, so an Era character keeps 1x in an Era+ session
+    },
+    [7] = -- (2026-12-18) Era+ (an Era character with [HC]Plus): 2x for what you earn by doing; drops, HQ chance 1x
+    {
+        ['map.EXP_RATE'] = 2, ['map.DROP_RATE_MULTIPLIER'] = 1, ['map.MOB_GIL_MULTIPLIER'] = 2,
+        ['map.ALL_MOBS_GIL_BONUS'] = 0, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 2, ['map.BLUE_LEARN_MULTIPLIER'] = 2,
+        ['map.CRAFT_CHANCE_MULTIPLIER'] = 2, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1,
+        ['map.FISHING_SKILL_MULTIPLIER'] = 2, ['main.GIL_RATE'] = 2, ['main.TABS_RATE'] = 2,
+        ['main.BOOK_EXP_RATE'] = 2, ['main.DIG_SKILL_RATE'] = 2, ['main.EXP_RATE'] = 2,
     },
 }
+H.ERA_PLUS_ROW = 7
 
 -- these always hold, whatever a profile file says (the user's rules, not rates)
 local FIXED =
@@ -154,6 +171,7 @@ local FIXED =
     [2] = { ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0 },
     [3] = { ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0 },
     [6] = DEFAULT_RATES[6], -- Era is 1x, whatever the profile file says
+    [7] = DEFAULT_RATES[7], -- and Era+ its own numbers
 }
 
 local function readLuaFile(path)
@@ -173,7 +191,7 @@ end
 local function loadRates()
     local rates = {}
     local file = readLuaFile(PROFILES) or {}
-    for mode = 1, 6 do
+    for mode = 1, 7 do
         local row = {}
         for key, value in pairs(DEFAULT_RATES[mode]) do
             row[key] = value
@@ -229,7 +247,7 @@ end
 -- row here, hardcoreutils::rate, H.withRates, H.noFastTravel and the squad's exp all fall back to the world's settings.
 -- (2026-12-04, Hurami: hardcore and randomized characters "should be unable to change rates, they're locked in") every
 -- mode now carries its own profile everywhere, at home and visiting; [5] is the row of a Randomized permadeath character.
-H.OWN_RATES = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true }
+H.OWN_RATES = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true }
 for mode in pairs(H.rates) do
     if not H.OWN_RATES[mode] then
         H.rates[mode] = nil
@@ -365,6 +383,10 @@ H.rowOf = function(player)
 
     if mode == 4 and H.rates[5] ~= nil and player ~= nil and player:getCharVar(VAR_PERMA) == 1 then
         return H.rates[5]
+    end
+
+    if mode == H.ERA and H.rates[H.ERA_PLUS_ROW] ~= nil and player ~= nil and player:getCharVar(VAR_PLUS) == 1 then
+        return H.rates[H.ERA_PLUS_ROW]
     end
 
     return H.rates[mode]
@@ -530,6 +552,11 @@ local function pendingFor(player)
     return 0
 end
 
+-- (2026-12-18) an Era+ character: an Era character with [HC]Plus
+H.eraPlus = function(player)
+    return player ~= nil and H.mode(player) == H.ERA and player:getCharVar(VAR_PLUS) == 1
+end
+
 -- (2026-11-25, the user) a character that falls for good: Silver, and a Randomized character made with permadeath
 H.permadeath = function(player)
     local mode = H.mode(player)
@@ -539,8 +566,10 @@ end
 local function becomeHardcore(player, mode, entry)
     entry = type(entry) == 'table' and entry or {}
     local perma = mode == H.RANDOM and (entry.perma == true or entry.perma == 1)
+    local plus  = mode == H.ERA and (entry.plus == true or entry.plus == 1)   -- (2026-12-18) Era+
     player:setCharVar(VAR_MODE, mode)
     player:setCharVar(VAR_PERMA, perma and 1 or 0)
+    player:setCharVar(VAR_PLUS, plus and 1 or 0)
     -- the launcher asks "randomize the squad too?" when it makes a Randomized character ([HC]RSquad, !squad random)
     if mode == H.RANDOM and (entry.rsquad == true or entry.rsquad == 1) then
         player:setCharVar('[HC]RSquad', 1)
@@ -562,9 +591,10 @@ local function becomeHardcore(player, mode, entry)
         [4] = 'Fate picks your looks and your jobs; every drop, chest and casket is a surprise. Your squad can still learn any job. Your auction house is your own: its stock changes every 6 hours and its prices swing up to 20% more.',
     }
     if mode == H.ERA then
-        tell(player, string.format('You are now an Era character. %s: level cap %d, 1x rates, no Trusts, no auction house, bazaars, trades or delivery box, and bot players give you nothing. You party only with other Era characters and bot players.',
-            H.ERA_LABEL, H.ERA_LEVEL_CAP))
-        announce(player, string.format('%s has begun an Era journey (%s).', player:getName(), H.ERA_LABEL))
+        -- (2026-12-18, the user: the auction house "should be open on both era and era plus")
+        tell(player, string.format('You are now an %s character. %s: level cap %d, %s, no Trusts, no bazaars or delivery box, and bot players give you nothing. The auction house is open. You trade and party only with other Era and Era+ characters (and party with bot players).',
+            plus and 'Era+' or 'Era', H.ERA_LABEL, H.ERA_LEVEL_CAP, plus and '2x experience, gil and skills, 1x drops' or '1x rates'))
+        announce(player, string.format('%s has begun an %s journey (%s).', player:getName(), plus and 'Era+' or 'Era', H.ERA_LABEL))
     elseif mode == H.RANDOM then
         tell(player, 'You are now a Randomized character. ' .. rules[mode])
         if perma then
@@ -869,6 +899,13 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                 pcall(H.randomSquadKeepLooks, entity)
             end)
         end
+        -- (2026-12-18, Discord Decimus) the new job a mate's level has earned (18, 33, 65) and has not been given: a New
+        -- squadmate never passed the call that looked for it (H.randomSquadCatchUp, H.fateOnRecruitCalls). At log in
+        -- and at every change of area.
+        pcall(H.fateOnRecruitCalls)
+        player:timer(6000, function(entity)
+            pcall(H.randomSquadCatchUp, entity)
+        end)
 
         if not zoning then
             player:timer(5000, function(entity)
@@ -890,7 +927,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         end
 
         if not zoning then
-            tell(player, string.format('Era for %s. Deaths: %d.', H.survivalText(survived(player)), player:getCharVar(VAR_DEATHS)))
+            tell(player, string.format('%s for %s. Deaths: %d.', H.eraPlus(player) and 'Era+' or 'Era', H.survivalText(survived(player)), player:getCharVar(VAR_DEATHS)))
         end
 
         player:timer(4000, function(entity)
@@ -1628,6 +1665,83 @@ H.randomSquadPrepare = function(player, mate)
         size = look % 10,
     }
 end
+
+-- (2026-12-18, Discord Decimus: "squads are not getting their new jobs ... the New tab was selected instead of Classic.
+-- Classic allowed a new job upon summon, will not get a new job on New") The new job a mate's level has earned (18, 33,
+-- 65) was looked for in two places: when a mate gained a level, and in randomSquadPrepare, which squad.lua's callMate
+-- reaches only for a Classic mate. A New squadmate is called by squad_recruits.lua (xi.recruits.callMate, asked first),
+-- so one whose level was already past 18, 33 or 65 never got the job it was owed, and Decimus's New squadmates that
+-- "turned 36" in play had not been given theirs either. More places now:
+--   at log in and at every change of area, every mate once (randomSquadCatchUp);
+--   at a New squadmate's call, the same randomSquadPrepare a Classic mate passes (fateOnRecruitCalls);
+--   when squad_recruits.lua looks at a squadmate's character against its record (xi.recruits.rebuild, which it does
+--   after exp was paid and at its passes): its owner's mates, at most twice a minute.
+H.randomSquadCatchUp = function(player)
+    if not H.randomSquadOn(player) or type(GetSquad) ~= 'function' then
+        return 0
+    end
+
+    local given = 0
+    for _, mate in ipairs(GetSquad(player:getID()) or {}) do
+        local mask = player:getCharVar(rsVar('Jobs', mate.id))
+        if mask ~= 0 then
+            local highest = 0
+            for job = 1, ERA_JOBS do
+                if hasBit(mask, job) and type(mate.jobs) == 'table' and type(mate.jobs[job]) == 'table' then
+                    highest = math.max(highest, mate.jobs[job].level or 1)
+                end
+            end
+
+            local before = player:getCharVar(rsVar('Grants', mate.id))
+            H.randomSquadLevel(player, mate.id, highest, mate.name)
+            given = given + math.max(0, player:getCharVar(rsVar('Grants', mate.id)) - before)
+        end
+    end
+
+    return given
+end
+
+-- squad_recruits.lua's call of a squad mate passes randomSquadPrepare first. Put in place when this file loads and
+-- looked at again at a Randomized character's log in (squad_recruits.lua may have been loaded again since).
+H.fateOnRecruitCalls = function()
+    local R = rawget(xi, 'recruits')
+    if type(R) ~= 'table' or type(R.callMate) ~= 'function' or R.callMate == H.fatedCallMate then
+        return false
+    end
+
+    local inner = R.callMate
+    H.fatedCallMate = function(player, mate, timed)
+        if type(mate) == 'table' and H.randomSquadOn(player) then
+            pcall(H.randomSquadPrepare, player, mate)
+        end
+
+        return inner(player, mate, timed)
+    end
+
+    R.callMate = H.fatedCallMate
+
+    if type(R.rebuild) == 'function' and R.rebuild ~= H.fatedRebuild and type(R.ownerOf) == 'function' then
+        local innerRebuild = R.rebuild
+        H.fatedRebuild = function(bot, ...)
+            local built = innerRebuild(bot, ...)
+            pcall(function()
+                local owner = GetPlayerByID(R.ownerOf(bot:getID()) or 0)
+                if owner and H.randomSquadOn(owner) and os.time() - owner:getLocalVar('HC_RS_LOOKED') >= 30 then
+                    owner:setLocalVar('HC_RS_LOOKED', os.time())
+                    H.randomSquadCatchUp(owner)
+                end
+            end)
+
+            return built
+        end
+
+        R.rebuild = H.fatedRebuild
+    end
+
+    return true
+end
+
+H.fateOnRecruitCalls()
 
 -- (2026-11-29, the user: "when you choose random ... make all the available squaddies and random roll them") turning
 -- the random squad on fills every free squad slot (squad.lua MAX_SLOTS, 18 since 2026-12-14) with a new level 1 mate under a made-up
@@ -2748,10 +2862,29 @@ end)
 
 -----------------------------------
 -- the hcicons add-on (badges over hardcore characters' heads): it sends !hcicons when it arrives in an area, and gets
--- one hidden line back, "[HC-ICONS] !Name=1,Other=3" (the add-on hides every line with [HC-ICONS] in it). A hardcore
+-- one hidden line back, "[HC-ICONS] !~own~Name=1,Other=3" (the add-on hides every line with [HC-ICONS] in it). A hardcore
 -- character arriving later is told to the players there whose add-on asked: "[HC-ICONS] Name=2".
+-- (2026-12-18) The shields beside names are letters of the game's name font of their own now, and this list is what
+-- shows them: the server no longer lends the game's own marks to the modes (hardcoreutils::modeMarks). "~own~" at the
+-- start of the list tells the add-on (1.9 and later) so; an older add-on reads past it. A Randomized character with
+-- permadeath is listed as 5 (its own shield; it was the away mark before), everyone else by mode.
 -----------------------------------
 local ICON_MARK = '[HC-ICONS]'
+local ICON_OWN  = '~own~'
+
+-- what the add-on shows for this character: its mode, or 5 for a Randomized character with permadeath
+local function iconMode(player)
+    local mode = H.mode(player)
+    if mode == H.RANDOM and H.permadeath(player) then
+        return 5
+    end
+
+    if H.eraPlus(player) then
+        return H.ERA_PLUS_ROW   -- (2026-12-18) 7: the Era+ shield (letter B8 in the name-marks plan)
+    end
+
+    return mode
+end
 
 local function zonePlayers(player)
     local ok, list = pcall(function()
@@ -2766,19 +2899,19 @@ iconsCommand.onTrigger = function(player)
     player:setLocalVar('HC_ICONS', 1)
     local parts = {}
     for _, other in pairs(zonePlayers(player)) do
-        local mode = H.mode(other)
+        local mode = iconMode(other)
         if mode > 0 and other:getCharVar(VAR_DEAD) == 0 and other:getCharVar('[HC]Modded') == 0 then
             parts[#parts + 1] = other:getName() .. '=' .. mode
         end
     end
 
-    player:printToPlayer(ICON_MARK .. ' !' .. table.concat(parts, ','), xi.msg.channel.SYSTEM_3)
+    player:printToPlayer(ICON_MARK .. ' !' .. ICON_OWN .. table.concat(parts, ','), xi.msg.channel.SYSTEM_3)
 end
 
 xi.module.registerCommand('hcicons', iconsCommand)
 
 H.tellIcons = function(player)
-    local mode = H.mode(player)
+    local mode = iconMode(player)
     -- (2026-12-14) played with mods on: no badge either. (2026-12-15) Era has its shield in the add-on (6)
     if mode == 0 or player:getCharVar('[HC]Modded') > 0 then
         return
