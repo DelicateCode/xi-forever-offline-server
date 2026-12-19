@@ -18,9 +18,9 @@
 -- Hunt); one family per zone, on wide scan; squad mates share trade buffs and count for the card hunt; no petrify;
 -- a duplicate card gives no card instead of taking one; mounts in their years; the New Year's Pouch at Chacharoon.
 --
--- Dates: December 31 to January 15 (the retail window, e.g. 2026: Dec 31 - Jan 12, 2025: Dec 31 - Jan 15), the PC's
--- local date, plus the one-off days in EXTRA, unless the launcher's Seasonal events setting is Always on or Off
--- (events_mode.lua), and never while its own New Year switch is off.
+-- Dates: December 31 to January 16 (the owner's pick, 2026-12-19; retail ran e.g. 2026: Dec 31 - Jan 12, 2025:
+-- Dec 31 - Jan 15), the PC's local date, plus the one-off days in EXTRA, unless the launcher's Seasonal events setting
+-- is Always on or Off (events_mode.lua), and never while its own New Year switch is off.
 --
 -- The year's animal: the event is named for the year it runs into (Dec 31, 2026 is already the 2027 event), and the
 -- animal follows the Chinese zodiac by calendar year, as retail did (2027 = Sheep, like the very first event in 2003).
@@ -44,7 +44,7 @@ local N = xi.newYear
 
 -- month * 100 + day, inclusive; the window runs over the turn of the year
 N.START  = 1231
-N.FINISH = 115
+N.FINISH = 116
 
 -- one-off extra days, yyyymmdd inclusive
 N.EXTRA = {}
@@ -167,10 +167,10 @@ N.check = function(t)
     end
 
     if N.inDates(t) then
-        return true, 'it is between December 31 and January 15'
+        return true, 'it is between December 31 and January 16'
     end
 
-    return false, 'it runs December 31 to January 15'
+    return false, 'it runs December 31 to January 16'
 end
 
 N.isActive = function(t)

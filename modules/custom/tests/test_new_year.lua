@@ -76,12 +76,13 @@ for _, t in ipairs({ 'xi.server.onServerStart', 'xi.server.onJSTMidnight', 'xi.s
     ok(type(overrides[t]) == 'function', 'hooks ' .. t)
 end
 
--- dates: Dec 31 to Jan 15 over the turn of the year
+-- dates: Dec 31 to Jan 16 over the turn of the year
 local function at(y, mo, d) return realTime({ year = y, month = mo, day = d, hour = 12 }) end
 ok(N.inDates(at(2026, 12, 31)), 'Dec 31 is in')
 ok(N.inDates(at(2027, 1, 1)), 'Jan 1 is in')
 ok(N.inDates(at(2027, 1, 15)), 'Jan 15 is in')
-ok(not N.inDates(at(2027, 1, 16)), 'Jan 16 is out')
+ok(N.inDates(at(2027, 1, 16)), 'Jan 16 is in')
+ok(not N.inDates(at(2027, 1, 17)), 'Jan 17 is out')
 ok(not N.inDates(at(2026, 12, 30)), 'Dec 30 is out')
 ok(not N.inDates(at(2027, 6, 1)), 'June is out')
 N.EXTRA = { { start = 20270601, finish = 20270602 } }
@@ -137,9 +138,9 @@ setDay(2026, 12, 31)
 call('xi.server.onTimeServerTick')
 ok(N.state.active == true and heard[#heard] == true, 'the PC passes midnight into Dec 31: on')
 ok(string.find(printed[#printed], 'on (2027, the Year of the Sheep)', 1, true) ~= nil, 'the server log says so')
-setDay(2027, 1, 16)
+setDay(2027, 1, 17)
 call('xi.server.onJSTMidnight')
-ok(N.state.active == false, 'Jan 16: off again')
+ok(N.state.active == false, 'Jan 17: off again')
 
 -- login notice: once a day, only while on, never for bots
 local p = newPlayer(1)
@@ -173,7 +174,7 @@ ok(N.state.active == true and string.find(lastSaid(p), 'now on (forced on', 1, t
 cmd(p, 'off')
 ok(N.state.active == false, '!newyear off')
 cmd(p, 'auto')
-ok(N.state.active == false and string.find(lastSaid(p), 'December 31 to January 15', 1, true) ~= nil, '!newyear auto: back to the dates')
+ok(N.state.active == false and string.find(lastSaid(p), 'December 31 to January 16', 1, true) ~= nil, '!newyear auto: back to the dates')
 cmd(p, 'animal', 'Dragon')
 ok(N.animal().key == 'dragon' and string.find(lastSaid(p), 'Dragatama', 1, true) ~= nil, '!newyear animal dragon')
 cmd(p, 'animal', 'unicorn')

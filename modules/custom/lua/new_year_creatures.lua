@@ -1,7 +1,7 @@
 -----------------------------------
 -- New Year, phase 1: the lucky creature families (XI: Forever Offline seasonal event)
 -----------------------------------
--- While the New Year runs (new_year.lua: Dec 31 - Jan 15, or the launcher / !newyear), the year's zodiac family walks
+-- While the New Year runs (new_year.lua: Dec 31 - Jan 16, or the launcher / !newyear), the year's zodiac family walks
 -- a loop in each of the 25 field zones retail used (new_year_routes.lua), and shows on wide scan.
 --
 -- Trade any family member anything (retail's loop):
