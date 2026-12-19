@@ -6,6 +6,8 @@
 -- Squad mates do not go through xi.trust.canCast, so the usual Trust zone/battlefield limits do not apply.
 -----------------------------------
 require('modules/module_utils')
+-- (2026-12-19) the call/death timer of New squadmates and bot players (xi.callTimer; no local here: squad.lua is at Lua's limit)
+require('modules/custom/lua/call_timer')
 
 -- (2026-11-19, from Jon Tanta's Squad Update) the server's Lua print goes through a format string, so a "{" or "}" in a message threw
 -- "Encountered logging exception: argument not found" (hundreds of times a session, hiding real errors). Braces are dropped; the rest
@@ -5463,6 +5465,8 @@ end
 -- a level match or zoning) while you or your squad is still fighting, nor before main.SQUAD_FALLEN_WAIT_MIN minutes
 -- (default 2) have passed since it fell. A Raise still brings it back at once. Kept in a char var, so logging out or
 -- zoning does not clear it. Returns the line to say while the mate must wait, or nil.
+-- (2026-12-19, the owner's call/death timer decisions) Classic squadmates only, with their own settings; New squadmates and
+-- bot players wait by the call/death timer (call_timer.lua, squad_recruits.lua fallWait).
 xi.squad.fallenWaitSeconds = function()
     local minutes = tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)
     if minutes == nil then
@@ -6492,7 +6496,7 @@ local function cooldownLeft(player, mate)
 end
 
 local function callWithCooldown(player, mate)
-    local outAsNew = xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate)
+    local outAsNew = xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate) -- (2026-12-19, the owner's call/death timer decisions: a New one is judged by R.call alone)
     if not outAsNew and not isSummoned(player, mate.id) then
         local left = cooldownLeft(player, mate)
         if left > 0 then
@@ -8576,8 +8580,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
         -- (servermenu 1.12) cd|<slot>|<seconds before this mate can be called again>: a mate who is away waits that long; for a
         -- mate who is out (1.13) it is how long before a dismiss and call works straight away
+        -- (2026-12-19, the owner's call/death timer decisions) a New squadmate: the call/death timer, its fall included
         for _, mate in ipairs(squad) do
-            local left = cooldownLeft(player, mate)
+            local left = (xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate)) and
+                xi.callTimer.left(player, { mate = mate.id }) or cooldownLeft(player, mate)
             if left > 0 then
                 say(player, string.format('squadpanel:cd|%d|%d', mate.slot, left))
             end
@@ -13610,7 +13616,11 @@ xi.squad = xi.squad or {}
 xi.squad.activeMates = activeMates
 -- (2026-11-30, Tetsu) for squad_mount.lua: the mates wait while you ride and come back when you get off
 xi.squad.callMate     = callMate
-xi.squad.callTimerLeft = cooldownLeft -- (player, { id = mate id }) -> seconds until this mate can be called again (squad_recruits.lua)
+-- (player, { id = mate id }) -> seconds until this New squadmate can be called again: the call/death timer, its fall
+-- included (2026-12-19, the owner's call/death timer decisions; alliance_form.lua). Classic keeps cooldownLeft.
+xi.squad.callTimerLeft = function(player, mate)
+    return (xi.callTimer.left(player, { mate = mate.id }))
+end
 xi.squad.isSummoned   = isSummoned
 xi.squad.orderedSquad = orderedSquad
 -- (2026-12-11) a squad row was removed elsewhere (squad_recruits.lua): its call order is read again

@@ -303,12 +303,16 @@ local since = st.deadAt
 local back = {}
 local bot = { getID = function() return 99 end, setCharVar = function(_, k, v) back[k] = v end }
 BotHomepoint = function() end
-xi.bots.backWaitSec = function() return 300 end
-local stB = { releaseNow = true, deadAt = F.clock }
-check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == F.clock + 300,
-    'one party: "release" sends it home, and it comes back to you after the squad call timer (5 minutes here)')
+-- (2026-12-19, the owner's call/death timer decisions) the call/death timer counts from the fall (call_timer.lua)
+package.preload['modules/custom/lua/squad_config'] = function() return { call_cooldown_min = 5 } end
+require('modules/custom/lua/call_timer')
+xi.callTimer.forget()
+local stB = { releaseNow = true, deadAt = F.clock - 100 }
+check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == F.clock - 100 + 300,
+    'one party: "release" sends it home, and it comes back to you after the call/death timer from its fall (5 minutes here)')
 stB = { releaseNow = true, releaseBack = true, deadAt = F.clock }
-check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == 0, 'an alliance\'s "release yes": it comes back at once')
+check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == F.clock + 300,
+    'an alliance\'s "release yes": no longer at once (Q2), after the call/death timer from its fall')
 
 -- "stay" typed is Hold here (bots.lua sends it to M.holdHere with alliances switched on)
 check(src:find("        word == 'stay' and\n        marks ~= nil and\n        type(marks.holdHere) == 'function' and\n        xi.v2.party.alliancesOn()\n", 1, true) ~= nil,

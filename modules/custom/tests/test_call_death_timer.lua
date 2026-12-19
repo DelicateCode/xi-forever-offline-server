@@ -1,0 +1,465 @@
+-- The call/death timer (2026-12-19, the owner's call/death timer decisions): modules/custom/lua/call_timer.lua, the town
+-- clear (late/call_timer_town.lua), its use in squad_recruits.lua (R.call, the fall wait), bots.lua (backReady, the dead
+-- branch's way back, an offline friend's log in), alliance_form.lua (summon) and squad.lua (Classic keeps its own
+-- timer). A fixed clock, stand-ins for the game; no server, no database.
+--   luajit test_call_death_timer.lua <server root>
+local SERVER = assert(arg[1], 'usage: test_call_death_timer.lua <server root>')
+package.path = string.format('%s/?.lua;%s', SERVER, package.path)
+local passed, failed = 0, 0
+local realPrint = print
+local function check(ok, label)
+    if ok then
+        passed = passed + 1
+    else
+        failed = failed + 1
+        realPrint(string.format('FAIL: %s', label))
+    end
+end
+
+print = function() end
+
+local function readAll(path)
+    local f = assert(io.open(path, 'rb'))
+    local text = f:read('*a')
+    f:close()
+    return (text:gsub('\r\n', '\n'))
+end
+
+local function cut(text, from, to, name)
+    local a = assert(text:find(from, 1, true), name .. ': start not found')
+    local _, b = text:find(to, a, true)
+    assert(b, name .. ': end not found')
+    return text:sub(a, b)
+end
+
+local clock = 1000000
+os.time = function()
+    return clock
+end
+
+local STATE = string.format('%s/test_call_death_timer_state.lua', os.getenv('TEMP') or '.')
+local function clean()
+    for _, ending in ipairs({ '', '.bak', '.tmp' }) do
+        os.remove(string.format('%s%s', STATE, ending))
+    end
+end
+
+clean()
+
+-- ---------------------------------------------------------------- the world
+local cfg = { min = 5 }
+package.preload['modules/custom/lua/squad_config'] = function() return { call_cooldown_min = cfg.min } end
+
+local people, offline, cards = {}, {}, {} -- online characters; offline characters' vars; [bot id] = { mate, owner }
+local CITY, FIELD = 230, 100
+
+local function character(id, name, zone)
+    local e = { id = id, name = name, zone = zone, vars = {}, engaged = false, hate = false, hp = 1000, party = {}, alliance = {} }
+    function e:getID() return self.id end
+    function e:getName() return self.name end
+    function e:getObjType() return 1 end
+    function e:getZoneID() return self.zone end
+    function e:getZone()
+        local town = self.zone == CITY
+        return { getTypeMask = function() return town and 1 or 0 end }
+    end
+    function e:getCharVar(k) return self.vars[k] or 0 end
+    function e:setCharVar(k, v) self.vars[k] = v end
+    function e:isEngaged() return self.engaged end
+    function e:hasEnmity() return self.hate end
+    function e:getHP() return self.hp end
+    function e:isDead() return self.hp == 0 end
+    function e:isAlive() return self.hp > 0 end
+    function e:getParty() return self.party end
+    function e:getPartyWithTrusts() return self.party end
+    function e:getAlliance() return #self.alliance > 0 and self.alliance or self.party end
+    function e:getPos() return { x = 0, y = 0, z = 0, rot = 0 } end
+    function e:printToPlayer() end
+    function e:getPreviousZone() return self.prev or 0 end
+    people[id] = e
+    return e
+end
+
+function GetPlayerByID(id) return people[id] end
+function BotIsBot(id) return id >= 16000000 end
+function GetCharVar(id, k) return (offline[id] or {})[k] or 0 end
+function SetCharVar(id, k, v)
+    offline[id] = offline[id] or {}
+    offline[id][k] = v
+end
+
+xi = {
+    objType = { PC = 1, TRUST = 4 },
+    msg = { channel = { SYSTEM_3 = 29 } },
+    zoneType = { CITY = 1 },
+    v2 = {
+        member = {
+            cardOf = function(e)
+                local id = type(e) == 'number' and e or e:getID()
+                local c = cards[id]
+                if c then
+                    return c.mate, c.owner
+                end
+                return nil
+            end,
+            heldBy = function(e)
+                local id = type(e) == 'number' and e or e:getID()
+                return cards[id] and cards[id].owner or nil
+            end,
+        },
+    },
+}
+
+local T = require('modules/custom/lua/call_timer')
+check(xi.callTimer == T, 'call_timer.lua is xi.callTimer')
+local function setTimer(min)
+    cfg.min = min
+    T.forget()
+end
+
+local you = character(21, 'You', FIELD)
+local MATE = { mate = 7 }
+
+-- ---------------------------------------------------------------- 1. the later of the last call and the fall
+check(T.seconds(you) == 300 and T.baseSeconds() == 300, 'the launcher\'s 5 minutes')
+check(T.left(you, MATE) == 0, 'never called, never fell: no wait')
+T.noteCall(you, MATE)
+local left, why = T.left(you, MATE)
+check(left == 300 and why == 'wait' and you.vars.SQUAD_CALLED_7 == clock, 'called: 5 minutes, kept as SQUAD_CALLED_<mate> on you')
+clock = clock + 100
+T.noteFall(you, MATE)
+check(T.left(you, MATE) == 300 and you.vars.SQUAD_FELL_7 == clock, 'called, then it fell 100 s later: 5 minutes from the fall')
+clock = clock + 299
+check(T.left(you, MATE) == 1, '... 1 s before the end')
+clock = clock + 1
+left, why = T.left(you, MATE)
+check(left == 0 and why == nil and you.vars.SQUAD_FELL_7 == 0, 'the wait is over: it may come, and the fall is forgotten')
+you.vars.SQUAD_CALLED_7 = 0
+T.noteFall(you, MATE)
+clock = clock + 200
+T.noteCall(you, MATE)
+check(T.left(you, MATE) == 300, 'fell, then called 200 s later: 5 minutes from the call')
+
+-- ---------------------------------------------------------------- 2. a Raise ends the fall part only
+you.vars.SQUAD_CALLED_7, you.vars.SQUAD_FELL_7 = 0, 0
+T.noteCall(you, MATE)
+clock = clock + 50
+T.noteFall(you, MATE)
+T.raised(you, MATE)
+check(T.left(you, MATE) == 250 and you.vars.SQUAD_FELL_7 == 0, 'raised: the call part runs on (250 s), the fall part ends')
+you.vars.SQUAD_CALLED_7 = 0
+
+-- ---------------------------------------------------------------- 3. the fight rule, at 0 minutes too
+setTimer(0)
+T.noteFall(you, MATE)
+you.engaged = true
+left, why = T.left(you, MATE)
+check(why == 'fight' and left >= 1, 'timer 0, you fight: a fallen one still waits for the end of the fight')
+check(T.line(you, MATE, 'Zelda'):find('until it is over', 1, true) ~= nil, '... and is told so')
+you.engaged = false
+you.hate = true
+check(select(2, T.left(you, MATE)) == 'fight', 'a monster has you on its list: a fight too')
+you.hate = false
+check(T.left(you, MATE) == 0 and you.vars.SQUAD_FELL_7 == 0, 'timer 0, the fight is over: no wait')
+T.noteCall(you, MATE)
+you.engaged = true
+check(T.left(you, MATE) == 0, 'the fight rule is for a fallen one only: a dismissed one comes at timer 0 mid-fight')
+you.engaged = false
+
+-- ---------------------------------------------------------------- 4. whose fight counts
+local body = character(16000020, 'Zelda', FIELD)
+local bot = character(16000030, 'Hollow', FIELD)
+local pt2 = character(16000040, 'Pt2', FIELD)
+local far = character(16000041, 'Far', FIELD + 1)
+cards[body.id] = { mate = 7, owner = you.id }
+you.party = { you, body, bot }
+you.alliance = { you, body, bot, pt2, far }
+T.noteFall(you, MATE)
+for _, who in ipairs({ { body, 'a squadmate\'s body' }, { bot, 'a bot player' }, { pt2, 'a member of party 2 of the alliance' } }) do
+    who[1].engaged = true
+    check(select(2, T.left(you, MATE)) == 'fight', string.format('%s fights in your area: a fight', who[2]))
+    who[1].engaged = false
+end
+
+far.engaged = true
+check(select(2, T.left(you, MATE)) ~= 'fight', 'an alliance member fighting in another area: no fight here')
+far.engaged = false
+you.vars.SQUAD_FELL_7 = 0
+check(T.who(you, body).mate == 7 and T.who(you, bot).bot == bot.id, 'a body\'s times are its squad row\'s, a bot player\'s its own')
+
+-- ---------------------------------------------------------------- 5. Iron, Steel, Silver: 2 minutes after a fall at least
+for mode = 1, 6 do
+    you.vars['[HC]Mode'] = mode
+    you.vars.SQUAD_FELL_7 = 0
+    T.noteFall(you, MATE)
+    local floor = (mode >= 1 and mode <= 3) and 120 or 0
+    check(T.left(you, MATE) == floor, string.format('timer 0, [HC]Mode %d: %d s after a fall', mode, floor))
+end
+
+you.vars['[HC]Mode'] = 2
+you.vars.SQUAD_FELL_7 = 0
+you.zone = CITY
+T.noteFall(you, MATE)
+check(T.left(you, MATE) == 120, 'Steel in a town: the 2 minutes hold')
+you.zone = FIELD
+you.vars['[HC]Mode'], you.vars.SQUAD_FELL_7 = 0, 0
+setTimer(5)
+
+-- ---------------------------------------------------------------- 6. towns: no timer
+T.noteCall(you, MATE)
+you.zone = CITY
+check(T.seconds(you) == 0 and T.left(you, MATE) == 0, 'in a town a call goes at once')
+check(T.baseSeconds() == 300, '... the launcher\'s value is unchanged (a bot\'s job trip)')
+you.zone = FIELD
+check(T.left(you, MATE) == 300, 'back in the field: the timer applies again')
+
+-- ---------------------------------------------------------------- 7. entering a town ends every running timer
+local onGameIn = nil
+Module = { new = function() return { addOverride = function(_, name, fn) if name == 'xi.player.onGameIn' then onGameIn = fn end end } end }
+package.preload['modules/module_utils'] = function() return true end
+super = function() return nil end
+assert(loadfile(string.format('%s/modules/custom/late/call_timer_town.lua', SERVER)))()
+check(type(onGameIn) == 'function', 'call_timer_town.lua wraps xi.player.onGameIn')
+
+local MATE2, RECRUIT = 8, 16000050 -- a squad row out of the party; a recruit that is offline
+local classicOnly = false
+function GetSquad() return { { id = 7, slot = 1, name = 'Zelda' }, { id = MATE2, slot = 2, name = 'Ayame' } } end
+xi.recruits = {
+    loadState = function() return { [body.id] = { owner = you.id, mate = 7 }, [RECRUIT] = { owner = you.id, mate = 0 } } end,
+    comesNew = function() return not classicOnly end,
+}
+local function stampAll(fell)
+    you.vars.SQUAD_CALLED_7, you.vars.SQUAD_FELL_7 = clock, fell
+    you.vars['SQUAD_CALLED_' .. MATE2] = clock
+    bot.vars['[Bot]CalledAt'], bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock, fell, clock + 300
+    offline[RECRUIT] = { ['[Bot]CalledAt'] = clock, ['[Bot]BackAt'] = clock + 300 }
+end
+
+stampAll(clock)
+onGameIn(you, false, true)
+check(you.vars.SQUAD_CALLED_7 == clock, 'zoning in the field: nothing ends')
+you.zone = CITY
+onGameIn(you, false, true)
+check(you.vars.SQUAD_CALLED_7 == 0 and you.vars.SQUAD_FELL_7 == 0 and you.vars['SQUAD_CALLED_' .. MATE2] == 0,
+    'into a town: every squad row\'s call and fall times end')
+check(bot.vars['[Bot]CalledAt'] == 0 and bot.vars['[Bot]FellAt'] == 0 and bot.vars['[Bot]BackAt'] == 0,
+    '... and those of a bot player in your party (its way back too)')
+check(offline[RECRUIT]['[Bot]CalledAt'] == 0 and offline[RECRUIT]['[Bot]BackAt'] == 0, '... and of a recruit that is offline')
+you.zone = FIELD
+you.vars['[HC]Mode'] = 1
+stampAll(clock - 30)
+you.zone = CITY
+onGameIn(you, true, false)
+check(you.vars.SQUAD_CALLED_7 == 0 and you.vars.SQUAD_FELL_7 == clock - 30, 'Iron, logging in in a town: the calls end, the fall wait stays')
+check(bot.vars['[Bot]FellAt'] == clock - 30 and bot.vars['[Bot]BackAt'] == clock - 30 + 120,
+    '... a fallen bot player comes at the end of its 2 minutes')
+you.vars['[HC]Mode'] = 0
+classicOnly = true
+stampAll(clock)
+onGameIn(you, false, true)
+check(you.vars.SQUAD_CALLED_7 == clock and you.vars.SQUAD_FELL_7 == clock, 'Classic squadmates keep their own timers (Q9)')
+classicOnly = false
+you.zone = FIELD
+for k in pairs(you.vars) do you.vars[k] = 0 end
+bot.vars, body.vars = {}, {}
+
+-- ---------------------------------------------------------------- 8. a bot player you invite: travel time (bots.lua backReady)
+local botsSrc = readAll(string.format('%s/modules/custom/lua/bots.lua', SERVER))
+xi.bots = {}
+assert(loadstring(cut(botsSrc, 'xi.bots.backReady = function(bot)', '\nend\n', 'backReady')))()
+check(T.arrive(you, bot.id, FIELD + 5) == 'travel' and bot.vars['[Bot]BackAt'] == clock + 300 and bot.vars['[Bot]CalledAt'] == clock,
+    'invited in the field from another area: it arrives after the timer ([Bot]BackAt), its call noted')
+check(xi.bots.backReady(bot) == false, '... the zone follow waits')
+clock = clock + 20
+check(T.arrive(you, bot.id, FIELD + 5) == 'travel' and bot.vars['[Bot]BackAt'] == clock - 20 + 300, 'the same call tried again: its way is not longer')
+clock = clock + 280
+check(xi.bots.backReady(bot) == true and bot.vars['[Bot]BackAt'] == 0, '... and comes after 5 minutes')
+check(T.arrive(you, bot.id, FIELD) == 'walk' and bot.vars['[Bot]BackAt'] == 0, 'in your area: it walks over, no timer (Q4)')
+you.zone = CITY
+bot.vars['[Bot]BackAt'] = clock + 100
+check(T.arrive(you, bot.id, FIELD + 5) == 'town' and bot.vars['[Bot]BackAt'] == 0, 'you are in a town: at once')
+you.zone = FIELD
+check(T.arrive(you, RECRUIT, FIELD + 5) == 'travel' and offline[RECRUIT]['[Bot]BackAt'] == clock + 300,
+    'an offline one: its way back is written while it is offline')
+
+-- a fallen bot player: the fight rule (Q3). Its player is found through its party (call_timer.lua T.playerOf)
+bot.party = you.party
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 1000, 0
+you.engaged = true
+check(xi.bots.backReady(bot) == false, 'a fallen bot player does not come while you fight, its time over or not')
+you.engaged = false
+check(xi.bots.backReady(bot) == true and bot.vars['[Bot]FellAt'] == 0, 'the fight is over: it comes')
+bot.vars = {}
+
+-- the dead branch: its way back counts from its fall; "release" no longer skips it (Q2)
+local dead = cut(botsSrc, '        if st.releaseNow then\n', '            BotHomepoint(id)\n', 'dead branch')
+local release = assert(loadstring(string.format([[
+local bot, st, leader, id, wait = ...
+local since = st.deadAt
+%s
+            return 'home'
+        end
+        return 'waits'
+]], dead)))
+BotHomepoint = function() end
+check(release(bot, { releaseNow = true, releaseBack = true, deadAt = clock - 100 }, you, bot.id, math.huge) == 'home' and
+    bot.vars['[Bot]BackAt'] == clock - 100 + 300, 'released after a wipe: back 5 minutes after its fall, not at once')
+setTimer(0)
+you.vars['[HC]Mode'] = 3
+release(bot, { releaseNow = true, deadAt = clock - 10 }, you, bot.id, math.huge)
+check(bot.vars['[Bot]BackAt'] == clock - 10 + 120, 'Silver, timer 0: 2 minutes after its fall')
+you.vars['[HC]Mode'] = 0
+setTimer(5)
+bot.vars = {}
+
+-- an offline friend invited in the field logs in where it was (bots.lua wakeBeside without the alliance module)
+local placed, logins = {}, {}
+local wakeBeside = assert(loadstring(string.format('%s\nreturn wakeBeside', cut(botsSrc, 'local function wakeBeside(player, id)', '\nend\n', 'wakeBeside'))))()
+BotList = function() return { [RECRUIT] = { name = 'Rest', online = false, zone = FIELD + 3 } } end
+BotPlace = function(id, zone) placed[#placed + 1] = zone end
+BotLogin = function(id) logins[#logins + 1] = id return true end
+xi.v2.pace = { beside = function() return 1, 2, 3 end }
+check(wakeBeside(you, RECRUIT) == true and #placed == 0 and logins[1] == RECRUIT, 'in the field: it logs in where it was (no place beside you)')
+you.zone = CITY
+wakeBeside(you, RECRUIT)
+check(placed[1] == CITY and #logins == 2, 'in a town: beside you, as before')
+you.zone = FIELD
+check(botsSrc:find('pcall(xi.callTimer.arrive, leader, id, bot:getZoneID())', 1, true) ~= nil, 'bots.lua joinAskedParty: the joined bot travels by the timer')
+local formSrc = readAll(string.format('%s/modules/custom/lua/alliance_form.lua', SERVER))
+check(formSrc:find('xi.callTimer.arrive(controller, id, bot ~= nil and bot:getZoneID() or row.zone)', 1, true) ~= nil,
+    'alliance_form.lua summon: a line-up\'s bot player in the field travels the same way')
+check(formSrc:find('if not who.untimed and not xi.callTimer.inTown(controller) then', 1, true) ~= nil,
+    'alliance_form.lua summon: a member put back at a log in (who.untimed) is neither delayed nor charged')
+check(formSrc:find("controller:setCharVar(string.format('SQUAD_FELL_%d', recruit.mate), 0)", 1, true) == nil,
+    'alliance_form.lua F.releaseFallen no longer ends a squadmate\'s fall wait (Q2)')
+
+-- ---------------------------------------------------------------- 9. squad_recruits.lua: calls, mate-0 recruits, the fall
+local MATE_ROW = { id = 7, slot = 1, name = 'Zelda', race = 6, face = 3, mjob = 5, sjob = 3, jobs = { [5] = { level = 30, exp = 0 } } }
+function GetSquad() return { MATE_ROW } end
+local online = {}
+function BotList()
+    return { [body.id] = { online = online[body.id] == true, name = 'Zelda' }, [RECRUIT] = { online = online[RECRUIT] == true, name = 'Rest' } }
+end
+function BotLogin() return true end
+function BotLogout() return true end
+function BotJoinParty() return true end
+function BotLeaveParty() end
+for _, name in ipairs({ 'modules/custom/v2/member', 'modules/custom/v2/pace', 'modules/custom/v2/party' }) do
+    package.preload[name] = function() return true end
+end
+
+local said = {}
+you.printToPlayer = function(_, text) said[#said + 1] = text end
+local function lastSaid(text)
+    return tostring(said[#said] or ''):find(text, 1, true) ~= nil
+end
+
+people[body.id], people[RECRUIT] = nil, nil
+cards[body.id] = nil
+xi.recruits = { STATE_PATH = STATE }
+xi.squad = { MAX_SLOTS = 18, alliancesOn = function() return false end, plansOn = function() return false end }
+xi.settings = { main = {}, map = {} }
+xi.zoneMisc, xi.zone = {}, {}
+xi.v2.member.perk = function() return true end
+assert(loadfile(string.format('%s/modules/custom/lua/squad_recruits.lua', SERVER)))()
+local R = xi.recruits
+R.newBodies = function() return true end
+local state = R.loadState()
+state[body.id] = { owner = you.id, at = 1, out = 0, name = 'Zelda', mj = 5, ml = 30, sj = 1, sl = 15, ws = {}, mate = 7, built = 1,
+    off = 0, snap = '', rec = 1, mn = 'Zelda', lk = 6 * 256 + 3 }
+state[RECRUIT] = { owner = you.id, at = 1, out = 0, name = 'Rest', mj = 1, ml = 30, sj = 0, sl = 0, ws = {}, mate = 0, built = 1, off = 0 }
+offline[RECRUIT] = {}
+
+you.vars.SQUAD_CALLED_7 = clock - 10
+R.call(you, tostring(body.id), true)
+check(state[body.id].out == 0 and lastSaid('not ready to come out yet: 4 min 50 s left'), 'a squadmate called 10 s ago: it waits')
+you.zone = CITY
+R.call(you, tostring(body.id), true)
+check(state[body.id].out == 1 and you.vars.SQUAD_CALLED_7 == clock, 'in a town: it comes at once, its call noted')
+you.zone = FIELD
+state[body.id].out = 0
+you.vars.SQUAD_CALLED_7 = 0
+R.call(you, tostring(body.id), false)
+check(state[body.id].out == 1 and you.vars.SQUAD_CALLED_7 == 0, 'brought back by the game (a town\'s edge, off a mount): untimed, no stamp')
+state[body.id].out = 0
+
+R.call(you, 'Rest', true)
+check(state[RECRUIT].out == 1 and offline[RECRUIT]['[Bot]CalledAt'] == clock, 'a recruited bot player (mate 0): its call noted on itself (Q7)')
+state[RECRUIT].out = 0
+clock = clock + 60
+R.call(you, 'Rest', true)
+check(state[RECRUIT].out == 0 and lastSaid('Rest is not ready to come out yet: 4 min 00 s left.'), '... and it waits as a squadmate does')
+clock = clock + 240
+offline[RECRUIT]['[Bot]FellAt'] = clock - 10
+you.engaged = true
+R.call(you, 'Rest', true)
+check(state[RECRUIT].out == 0 and lastSaid('fell in this fight'), 'a fallen recruited bot player: not while you fight')
+you.engaged = false
+R.call(you, 'Rest', true)
+check(state[RECRUIT].out == 0 and lastSaid('still recovering from the last fight'), '... then the call/death timer from its fall')
+clock = clock + 300
+R.call(you, 'Rest', true)
+check(state[RECRUIT].out == 1 and offline[RECRUIT]['[Bot]FellAt'] == 0, '... then it comes')
+
+-- the fall of a body, and one that logged out dead (R.noteFall)
+local zelda = character(body.id, 'Zelda', FIELD)
+people[body.id] = nil
+zelda.hp = 0
+local r = {}
+you.vars.SQUAD_FELL_7 = clock - 100
+R.chargeFall = function() end
+R.noteFall(zelda, you, state[body.id], r)
+check(you.vars.SQUAD_FELL_7 == clock - 100, 'logged out dead and in again dead: the same fall, its wait goes on')
+zelda.hp, r = 1000, { fell = { zone = FIELD, x = 0, z = 0 } }
+R.returnFall = function() end
+R.noteFall(zelda, you, state[body.id], r)
+check(you.vars.SQUAD_FELL_7 == 0, 'up where it fell (a Raise): the fall part ends')
+you.vars.SQUAD_FELL_7 = clock - 1000
+zelda.hp, r = 0, {}
+R.noteFall(zelda, you, state[body.id], r)
+check(you.vars.SQUAD_FELL_7 == clock, 'an old fall whose wait is over: a new fall')
+
+-- held at its Home Point while the timer runs from its fall (R.heldAfterFall)
+zelda.hp, zelda.zone = 1000, FIELD + 9
+you.vars.SQUAD_FELL_7 = clock - 100
+check(R.heldAfterFall(zelda, you, state[body.id], clock) == true and zelda.vars['[Bot]BackAt'] == clock + R.HOLD_STEP_S,
+    'at its Home Point 100 s after its fall: held')
+clock = clock + 200
+check(R.heldAfterFall(zelda, you, state[body.id], clock) == false, '... 5 minutes after its fall: it comes')
+you.vars.SQUAD_FELL_7 = 0
+
+-- ---------------------------------------------------------------- 10. Classic keeps its own call timer and fall wait (Q9)
+local squadSrc = readAll(string.format('%s/modules/custom/lua/squad.lua', SERVER))
+local classic = assert(loadstring(string.format([[
+local function say(player, text) player:printToPlayer(text) end
+local function isSummoned() return false end
+local trusts = 0
+local function callMate(player, mate, opts) trusts = trusts + 1 return { trust = true } end
+%s
+%s
+%s
+return callWithCooldown, function() return trusts end]], cut(squadSrc, 'local function callCooldownSec()', '\nend\n', 'callCooldownSec'),
+    cut(squadSrc, 'local function cooldownLeft(', '\nend\n', 'cooldownLeft'), cut(squadSrc, 'local function callWithCooldown(', '\nend\n', 'callWithCooldown'))))
+local callClassic, trustCount = classic()
+xi.recruits = { comesNew = function() return false end }
+you.zone = CITY
+you.vars.SQUAD_CALLED_7 = clock - 10
+callClassic(you, MATE_ROW)
+check(trustCount() == 0 and lastSaid('not ready to come out yet'), 'Classic: its call timer as before, in a town too')
+you.vars.SQUAD_CALLED_7 = 0
+callClassic(you, MATE_ROW)
+check(trustCount() == 1 and you.vars.SQUAD_CALLED_7 == clock, 'Classic: called, its timer starts')
+xi.recruits = { comesNew = function() return true end }
+you.vars.SQUAD_CALLED_7 = clock
+callClassic(you, MATE_ROW)
+check(trustCount() == 2, 'New: squad.lua\'s own check is skipped (R.call alone decides)')
+you.zone = FIELD
+assert(loadstring(cut(squadSrc, 'xi.squad.fallenWaitSeconds = function()', '\nend\n', 'fallenWaitSeconds')))()
+check(squadSrc:find('tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)', 1, true) ~= nil and
+    squadSrc:find('tonumber(xi.settings.main.SQUAD_FALLEN_RECALL)', 1, true) ~= nil, 'Classic: its fall wait still reads its own two settings')
+xi.settings.main.SQUAD_FALLEN_WAIT_MIN = 3
+check(xi.squad.fallenWaitSeconds() == 180, 'Classic: SQUAD_FALLEN_WAIT_MIN, not the call/death timer')
+
+clean()
+realPrint(string.format('test_call_death_timer: %d passed, %d failed', passed, failed))
+os.exit(failed == 0 and 0 or 1)

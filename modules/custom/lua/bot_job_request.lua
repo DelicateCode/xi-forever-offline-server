@@ -350,10 +350,11 @@ local CAPITAL = {
     [2] = { 9, -2, 0, 0, 241 },              -- Windurst Woods #1
 }
 
--- seconds until it is back: the squad call timer (launcher "Squad call timer", as after a death)
+-- seconds until it is back: the call/death timer (launcher "Call/death timer"). (2026-12-19, the owner's call/death timer
+-- decisions) without the town rule: the trip to its capital is travel even when its player stands in a town
 function api.tripSeconds()
     local ok, sec = pcall(function()
-        return xi.bots.backWaitSec()
+        return xi.callTimer.baseSeconds()
     end)
 
     return (ok and tonumber(sec)) or 300

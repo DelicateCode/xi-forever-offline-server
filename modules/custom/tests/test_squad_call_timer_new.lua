@@ -154,6 +154,12 @@ check(state[BODY2].out == 1 and left(MATE2) == 300, '... and starts it')
 local ok, why = R.call(you, tostring(BODY), true)
 check(ok == false and tostring(why):find('its call timer: ', 1, true) ~= nil, 'the plan\'s row gets the reason')
 
+-- ---------------------------------------------------------------- (2026-12-19) the call/death timer: none in a town
+you.getZone = function() return { getTypeMask = function() return 1 end } end
+call(you, rows[1])
+check(state[BODY].out == 1, 'in a town: it comes at once (test_call_death_timer.lua has the rest)')
+you.getZone = nil
+
 clean()
 realPrint(string.format('squad_call_timer_new: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -10,6 +10,7 @@ local src = readAll(ROOT .. '/modules/custom/lua/bots.lua')
 local a = assert(src:find('xi%.bots%.CASTER = {'))
 local b = assert(src:find('\n%-%- %(bots%.cpp registers BotList', a))
 xi = { bots = { planned = function() return false end } } -- (plans: test_bots_plain_places.lua)
+assert(loadfile(ROOT .. '/modules/custom/lua/call_timer.lua'))() -- (2026-12-19) xi.callTimer: the call/death timer
 local clock = 1000
 os.time = function() return clock end
 local foes, moving, casting = 0, false, false
@@ -257,6 +258,15 @@ clock = clock + 1
 check(xi.bots.backReady(dead) and vars['[Bot]BackAt'] == 0, '... follows at 300 s and clears the mark')
 vars['[Bot]BackAt'] = clock + 5000
 check(xi.bots.backReady(dead), 'a mark too far ahead (clock went back): never stuck')
+-- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen one never comes while its player, party or alliance fight
+local fighting = true
+local player = { getID = function() return 21 end, getZoneID = function() return 100 end, isEngaged = function() return fighting end,
+    getCharVar = function() return 0 end, hasEnmity = function() return false end }
+xi.callTimer.playerOf = function() return player end
+vars['[Bot]BackAt'], vars['[Bot]FellAt'] = 0, clock - 1000
+check(not xi.bots.backReady(dead), 'fell, its wait over, but its player fights: it does not come')
+fighting = false
+check(xi.bots.backReady(dead) and vars['[Bot]FellAt'] == 0, 'the fight is over: it comes, and its fall is forgotten')
 
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

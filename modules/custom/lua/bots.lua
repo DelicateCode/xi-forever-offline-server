@@ -38,6 +38,7 @@ require('modules/custom/v2/arena') -- (Squadmates V2, 2026-12-12) xi.v2.arena: i
 require('modules/custom/v2/pace') -- (Squadmates V2, 2026-12-13) xi.v2.pace: keeps up with you
 require('modules/custom/v2/words') -- (Squadmates V2, 2026-12-12) xi.v2.words: one reading of a party chat line
 require('modules/custom/v2/requests') -- (Squadmates V2) xi.v2.requests: what you ask for in party chat
+require('modules/custom/lua/call_timer') -- (2026-12-19) xi.callTimer: the call/death timer, one wait for calling and falling
 pcall(require, 'modules/custom/lua/nav_guard') -- (xi.navguard: keeps units out of walls, nav_guard.lua)
 -----------------------------------
 local m = Module:new('bot_players') -- (module names need 5+ letters)
@@ -826,13 +827,10 @@ end
 -- (2026-11-30, Discord SprinklesAK) a bot that died with you and went to its Home Point waits there for the squad call
 -- timer (the launcher's "Squad call timer", squad_config.lua call_cooldown_min, 0-30 minutes, default 5) before it
 -- follows you again, as a dead squad mate cannot be called again at once. 0 minutes: it comes back as before.
-xi.bots.backWaitSec = function()
-    local ok, c = pcall(function()
-        package.loaded['modules/custom/lua/squad_config'] = nil
-        return require('modules/custom/lua/squad_config')
-    end)
-    local minutes = ok and type(c) == 'table' and tonumber(c.call_cooldown_min) or 5
-    return math.max(0, math.min(30, minutes)) * 60
+-- (2026-12-19, the owner's call/death timer decisions) the call/death timer (call_timer.lua): 0 while the player is in a
+-- town. No player: the launcher's value.
+xi.bots.backWaitSec = function(player)
+    return xi.callTimer.seconds(player)
 end
 
 -- (2026-12-15, the owner: "giving the player a configuration option ... reraise after combat or hold for the player to call")
@@ -953,6 +951,17 @@ xi.bots.reraiseHold = function(bot, st, offered, fellNow, leader)
 end -- (end of the Reraise hold)
 
 xi.bots.backReady = function(bot)
+    -- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen member never comes back while its player, the party
+    -- or the alliance fight (call_timer.lua T.left: 'fight')
+    local T = xi.callTimer
+    local okP, player = pcall(T.playerOf, bot)
+    if okP and player ~= nil then
+        local okL, _, why = pcall(T.left, player, bot)
+        if okL and why == 'fight' then
+            return false
+        end
+    end
+
     local ok, at = pcall(function() return bot:getCharVar('[Bot]BackAt') end)
     if not ok or type(at) ~= 'number' or at <= 0 then
         return true
@@ -3169,6 +3178,11 @@ think = function(bot, token)
         local holding = xi.bots.reraiseHold(bot, st, okR and offered, fellNow, leader)
         if fellNow then
             st.holdSaid = nil
+            -- (2026-12-19, the owner's call/death timer decisions) its fall starts the call/death timer for its player (at 0
+            -- HP only: isDead() is also true while it changes areas)
+            if leader and bot:getHP() == 0 then
+                pcall(xi.callTimer.noteFall, leader, bot, st.deadAt)
+            end
         end
 
         if holding and leader and not st.holdSaid then
@@ -3190,6 +3204,10 @@ think = function(bot, token)
                     -- (2026-12-08) it is up again: the next tick goes on as alive. Falling through reached the Home Point
                     -- timer below with deadAt cleared, the arithmetic failed and the bot's brain stopped for good
                     st.deadAt, st.deadWait = nil, nil
+                    -- (2026-12-19) raised: the fall part of the call/death timer ends
+                    if leader then
+                        pcall(xi.callTimer.raised, leader, bot)
+                    end
                     -- (alliances) raised in an alliance: weak, it rests until you call it in (alliance_form.lua F.turn)
                     if xi.alliance and type(xi.alliance.form) == 'table' then
                         xi.alliance.form.raised(bot, st, leader)
@@ -3226,15 +3244,16 @@ think = function(bot, token)
         end
         st.deadWait = wait
         if os.time() - since >= wait and BotHomepoint then
+            local fellAt = st.deadAt
             st.deadAt, st.deadWait = nil, nil
             -- (2026-11-30, Discord SprinklesAK "dead bots come back at full HP after 30 s") with a leader it waits at its Home
             -- Point for the squad call timer (as a squad mate does) before it comes back to you
-            -- (round 7, alliances) released with its player after a wipe, or by "release all yes": no wait, it comes to you
-            -- (alliance_form.lua F.releaseFallen)
-            if leader and st.releaseBack then
-                pcall(function() bot:setCharVar('[Bot]BackAt', 0) end)
-            elseif leader then
-                pcall(function() bot:setCharVar('[Bot]BackAt', os.time() + xi.bots.backWaitSec()) end)
+            -- (2026-12-19, the owner's call/death timer decisions) the call/death timer counts from its fall, not from its
+            -- Home Point (Iron, Steel, Silver: 2 minutes at least), and a release with its player after a wipe or by "release
+            -- all yes" (st.releaseBack, alliance_form.lua F.releaseFallen) no longer skips it (Q2). A town ends it
+            -- (late/call_timer_town.lua); a fallen one never comes while you fight (backReady)
+            if leader then
+                pcall(function() bot:setCharVar('[Bot]BackAt', fellAt + xi.callTimer.fallSeconds(leader)) end)
             end
 
             st.releaseBack = nil
@@ -4831,6 +4850,17 @@ local function joinAskedParty(bot, from)
                 BotMakeLeader(id, from)
             end
             BotFollow(id, leader, 3)
+            -- (2026-12-19, the owner's call/death timer decisions, Q4) in the field, from another area it travels: it comes
+            -- after the call/death timer (its [Bot]BackAt, the zone follow); in your area it walks over, in a town it comes
+            -- at once
+            local okA, how = pcall(xi.callTimer.arrive, leader, id, bot:getZoneID())
+            if okA and how == 'travel' then
+                local left = math.max(0, bot:getCharVar('[Bot]BackAt') - os.time())
+                if left > 0 then
+                    tell(leader, string.format('%s joins your party and is on the way: about %d min %02d s (the call/death timer).',
+                        bot:getName(), math.floor(left / 60), left % 60))
+                end
+            end
         end
 
         BotTell(id, from, ({ 'ok, joining you - on my way', 'sure! coming to you', 'yes! otw' })[math.random(1, 3)])
@@ -5123,6 +5153,7 @@ xi.bots.onInvite = function(bot, inviterName)
 end
 
 -- (2026-12-16) a bot that is not in the world logs in beside the player, as an alliance's line-up brings one
+-- (2026-12-19: in a town; in the field where it was, then it travels: the call/death timer, call_timer.lua T.arrive)
 -- (alliance_form.lua summon, when it is exported; else the same steps: a free place beside the player, BotLogin).
 -- -> ok, why
 local function wakeBeside(player, id)
@@ -5132,14 +5163,19 @@ local function wakeBeside(player, id)
         return form.summon(player, { id = id, kind = 'bot', show = row.name or tostring(id) })
     end
 
-    local zone, rot = player:getZoneID(), player:getPos().rot or 0
-    local x, y, z = xi.v2.pace.beside(id, player)
-    local entry = type(rawget(xi, 'alliance')) == 'table' and xi.alliance.entry or nil
-    if entry and entry.loginSpot then
-        zone, x, y, z, rot = entry.loginSpot(zone, x, y, z, rot)
+    -- (2026-12-19, the owner's call/death timer decisions) in the field it logs in where it was and travels to you (the
+    -- call/death timer, joinAskedParty); in a town beside you
+    if xi.callTimer.inTown(player) then
+        local zone, rot = player:getZoneID(), player:getPos().rot or 0
+        local x, y, z = xi.v2.pace.beside(id, player)
+        local entry = type(rawget(xi, 'alliance')) == 'table' and xi.alliance.entry or nil
+        if entry and entry.loginSpot then
+            zone, x, y, z, rot = entry.loginSpot(zone, x, y, z, rot)
+        end
+
+        BotPlace(id, zone, x, y, z, rot)
     end
 
-    BotPlace(id, zone, x, y, z, rot)
     local ok, why = BotLogin(id)
     if not ok then
         return false, string.format('%s could not log in: %s.', tostring(row.name), tostring(why))

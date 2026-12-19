@@ -289,10 +289,10 @@ check(told[1] == 'Aldric leaves its party and comes to you.', 'Invite: says it l
 check(#joins == 1 and joins[1].id == 17000001 and joins[1].from == 'Sprinkles', 'Invite: through the ask-to-join path (joinAskedParty)')
 check(states[17000001].hunt == nil and states[17000001].task == nil and states[17000001].mode == 'follow', 'Invite: its own plans end')
 
--- resting: logs in beside you, then joins
+-- resting: logs in (beside you in a town; in the field where it was, then travels: 2026-12-19, the call/death timer), then joins
 told, joins = {}, {}
 check(F.invite(me, 'Hollowmere', tell, wake) == true and woke[1] == 17000050, 'Invite: a resting friend is logged in beside you (wake)')
-check(told[1] == 'Hollowmere was resting: it logs in beside you and joins your party.', 'Invite: resting, said so')
+check(told[1] == 'Hollowmere was resting: it logs in and joins your party.', 'Invite: resting, said so')
 check(#joins == 0, 'Invite: it joins a moment after its log in')
 runTimers()
 check(#joins == 1 and joins[1].id == 17000050, 'Invite: then joins your party')
