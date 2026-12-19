@@ -377,6 +377,30 @@ you.engaged = true
 check(xi.bots.backReady(bot) == true and asked == 0, 'no fall on its timer: the fight is not even asked about')
 you.engaged = false
 T.left = realLeft
+-- (final soak J2) it took its Home Point while its player relogged (no leader: no [Bot]BackAt written): its fall still holds it
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 60, 0
+check(xi.bots.backReady(bot) == false, 'fallen 1 min ago, no [Bot]BackAt (Home Point during a relog): it still waits')
+clock = clock + 241
+check(xi.bots.backReady(bot) == true, '... and comes once its 5 minutes from the fall are over')
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock + 500, 0
+check(xi.bots.backReady(bot) == true, 'a fall stamped in the future (a clock that went back): never stuck')
+you.zone = CITY
+bot.vars['[Bot]FellAt'] = clock - 10
+check(xi.bots.backReady(bot) == true, 'you are in a town: no fall wait')
+-- (final soak J3) a town ends its way back here too: at the zone-in the town clear cannot see the bots of the party yet
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 10, clock + 110
+check(xi.bots.backReady(bot) == true and bot.vars['[Bot]BackAt'] == 0, 'you are in a town, its Home Point wait runs: it comes at once')
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = 0, clock + 200
+check(xi.bots.backReady(bot) == true and bot.vars['[Bot]BackAt'] == 0, 'you are in a town, its travel time runs: it comes at once')
+you.vars['[HC]Mode'] = 1
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 10, clock + 110
+check(xi.bots.backReady(bot) == false and bot.vars['[Bot]BackAt'] == clock + 110, 'Iron, in a town: its 2 minutes from the fall still hold')
+you.vars['[HC]Mode'] = 0
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'], bot.vars[T.BOT_TRIP] = 0, clock + 200, clock + 200
+check(xi.bots.backReady(bot) == false, 'in a town: a job-change trip goes on')
+you.zone = FIELD
+bot.vars['[Bot]BackAt'], bot.vars[T.BOT_TRIP] = clock + 200, 0
+check(xi.bots.backReady(bot) == false, 'in the field: its travel time holds')
 bot.vars = {}
 
 -- the dead branch: its way back counts from its fall; "release" no longer skips it (Q2)

@@ -955,15 +955,41 @@ xi.bots.backReady = function(bot)
     -- or the alliance fight (call_timer.lua T.left: 'fight')
     local T = xi.callTimer
     local okP, player = pcall(T.playerOf, bot)
-    if okP and player ~= nil and T.fell(player, bot) > 0 then -- (no fall: no fight rule to ask about)
+    local okF, fell = false, 0
+    if okP and player ~= nil then
+        okF, fell = pcall(T.fell, player, bot)
+    end
+
+    if okF and type(fell) == 'number' and fell > 0 then -- (no fall: no fight rule to ask about)
         local okL, _, why = pcall(T.left, player, bot)
         if okL and why == 'fight' then
+            return false
+        end
+
+        -- (final soak) its fall wait, from the fall itself: a Home Point taken while it had no leader (its player relogging)
+        -- wrote no [Bot]BackAt, and it came back early
+        local now = os.time()
+        local okS, secs = pcall(T.fallSeconds, player)
+        if okS and type(secs) == 'number' and fell <= now and fell + secs > now then
             return false
         end
     end
 
     local ok, at = pcall(function() return bot:getCharVar('[Bot]BackAt') end)
     if not ok or type(at) ~= 'number' or at <= 0 then
+        return true
+    end
+
+    -- (final soak) its player is in a town: its wait ends there, as T.clearAll does at the zone-in, which cannot see the bots
+    -- of the party yet (the game puts the party back once the area has loaded). Iron, Steel and Silver keep a fall's wait
+    -- (held above), a job-change trip goes on
+    local okT, town = false, false
+    if okP and player ~= nil then
+        okT, town = pcall(T.inTown, player)
+    end
+
+    if okT and town == true and bot:getCharVar(T.BOT_TRIP) ~= at then
+        pcall(function() bot:setCharVar('[Bot]BackAt', 0) end)
         return true
     end
 
