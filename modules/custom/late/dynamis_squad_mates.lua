@@ -66,13 +66,10 @@ end)
 -- raise sickness") the era rule gives 10 minutes of Weakness to a character that comes back into a run it already
 -- entered (dynamis_system.lua onRunEntry, REENTRY_WEAKNESS): it stops a player leaving and coming back. A New squad
 -- mate's body logs out when it is dismissed and logs in again when it is called, so every call after the first was a
--- re-entry. A squad mate's body never leaves on its own: each of its entries counts as its first.
+-- re-entry; a bot player in your party that fell came back from its Home Point the same way. The owner's choice: no bot
+-- body gets it (squad mates and bot players alike). Their way back is limited by the squad call timer instead.
 m:addOverride('xi.dynamis.zoneOnZoneInEra', function(player, prevZone)
-    local members = xi.v2 ~= nil and xi.v2.member or nil
-    local okH, ownerId = pcall(function()
-        return members ~= nil and type(members.heldBy) == 'function' and tonumber(members.heldBy(player)) or 0
-    end)
-    if okH and (ownerId or 0) > 0 and ownerId ~= player:getID() then
+    if type(BotIsBot) == 'function' and BotIsBot(player:getID()) then
         player:setCharVar(string.format('[DYNA]EnteredRun_%s', player:getZoneID()), 0)
     end
 
