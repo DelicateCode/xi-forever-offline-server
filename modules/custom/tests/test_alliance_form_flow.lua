@@ -365,6 +365,12 @@ local function character(id, name, isBot, online)
         return self.zone
     end
 
+    -- (2026-12-19, the call/death timer) the areas here are towns: members called come beside the player at once, as they
+    -- did before the timer. In the field a bot player travels (test_call_death_timer.lua)
+    function e:getZone()
+        return { getTypeMask = function() return 1 end }
+    end
+
     function e:getPos()
         return self.pos
     end

@@ -37,6 +37,7 @@ end
 
 xi.alliance = xi.alliance or {}
 local A = xi.alliance
+require('modules/custom/lua/call_timer') -- (2026-12-19) xi.callTimer: the call/death timer
 
 -- (published as xi.alliance.form at the end of this file: a load that stops half way leaves no table, and the hooks skip it)
 local F = type(A.form) == 'table' and A.form or {}
@@ -793,10 +794,10 @@ F.raised = function(bot, st, leader)
 end
 
 -- (round 7, the owner: a full wipe is likely on alliance content) every fallen member of the player's own line-up goes to its
--- Home Point now and comes back to the player from there, as a plain party's member does after its own wait at the Home Point
--- (bots.lua dead branch, then its area follow), but without that wait or a recruit's fall wait: the player is leading them
--- back. Another player's members are not in the line-up (r.want) and are left alone. -> how many, and how many of them could
--- not come back (in a battlefield or an instance)
+-- Home Point now and comes back to the player from there, as a plain party's member does (bots.lua dead branch, then its area
+-- follow). (2026-12-19, the owner's call/death timer decisions, Q2) no longer without the wait: it comes after the call/death
+-- timer from its fall (a town ends it), as a squadmate after its fall wait. Another player's members are not in the line-up
+-- (r.want) and are left alone. -> how many, and how many of them could not come back (in a battlefield or an instance)
 F.releaseFallen = function(controller)
     local r = F.runs[controller:getID()]
     local count, stuck = 0, 0
@@ -812,11 +813,6 @@ F.releaseFallen = function(controller)
 
             if ok and inside then
                 stuck = stuck + 1
-            end
-
-            local recruit = type(xi.recruits) == 'table' and type(xi.recruits.loadState) == 'function' and xi.recruits.loadState()[id] or nil
-            if recruit ~= nil and (recruit.mate or 0) ~= 0 then
-                controller:setCharVar(string.format('SQUAD_FELL_%d', recruit.mate), 0)
             end
         end
     end
@@ -843,7 +839,7 @@ local function leaderReleased(r, controller, t)
 
     local count = F.releaseFallen(controller)
     if count > 0 then
-        tell(controller, { string.format('%d fallen %s released with you: they come to you from their Home Points.', count,
+        tell(controller, { string.format('%d fallen %s released with you: they come to you from their Home Points after the call/death timer.', count,
             count == 1 and 'member' or 'members') })
     end
 end
@@ -1071,10 +1067,13 @@ local function summon(controller, who)
             return true
         end
 
-        -- (it said why in chat: the call timer, a fall it waits out, a Mog House)
-        local left = xi.squad.callTimerLeft(controller, who.mate)
-        if left > 0 then
-            return false, string.format('%s waits for its call timer: %d min %02d s left.', who.show, math.floor(left / 60), left % 60)
+        -- (it said why in chat: the call/death timer, a fall it waits out, a Mog House)
+        -- (2026-12-19, the owner's call/death timer decisions) the call/death timer, its fall included
+        local left, whyWait = xi.callTimer.left(controller, { mate = who.mate.id })
+        if whyWait == 'fight' then
+            return false, string.format('%s fell in this fight: it comes once the fight is over.', who.show)
+        elseif left > 0 then
+            return false, string.format('%s waits for its call/death timer: %d min %02d s left.', who.show, math.floor(left / 60), left % 60)
         end
 
         return false, string.format('%s cannot come now.', who.show)
@@ -1157,6 +1156,26 @@ local function summon(controller, who)
     end
 
     local pos, zone = controller:getPos(), controller:getZoneID()
+    -- (2026-12-19, the owner's call/death timer decisions, decision 5 and Q4) in the field a bot player is not put beside
+    -- you: one in your area walks over, one elsewhere (or offline: it logs in where it was) travels and arrives after the
+    -- call/death timer ([Bot]BackAt, bots.lua zone follow). In a town it comes at once, as before. who.untimed: a member put
+    -- back at a log in (the party kept over a log out): neither delayed nor charged, it comes as before
+    if not who.untimed and not xi.callTimer.inTown(controller) then
+        xi.callTimer.arrive(controller, id, bot ~= nil and bot:getZoneID() or row.zone)
+        if not row.online then
+            local ok, why = BotLogin(id)
+            if not ok then
+                return false, string.format('%s could not log in: %s.', who.show, tostring(why))
+            end
+        end
+
+        return true
+    end
+
+    if not who.untimed then
+        xi.callTimer.arrive(controller, id, zone) -- (a town: its call noted, no way back to wait for)
+    end
+
     -- (you are in Dynamis: one that is offline logs in at the entrance and walks in; one that would be removed stays
     -- where it is and you are told why, alliance_entry.lua)
     local entry = xi.alliance.entry
