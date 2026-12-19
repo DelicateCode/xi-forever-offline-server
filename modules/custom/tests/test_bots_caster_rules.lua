@@ -216,7 +216,8 @@ do
     local camp = { x = 0, y = 0, z = 0, zone = 1 }
     xi.bots.steppingIn = function() return vars.STEP == 1 end
     xi.bots.stepIn = function() steps = steps + 1 end
-    xi.bots.behindTankTurn = function(_, _, radius) behind = radius return vars.TANK == 1 end
+    xi.bots.behindTurn = function() return false end -- (test_bots_behind_arc.lua)
+xi.bots.behindTankTurn = function(_, _, radius) behind = radius return vars.TANK == 1 end
     BotFollow = function() follows = follows + 1 end
     xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
     check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 20) < 0.01, 'camp, Range far: 20 yalms from the monster')

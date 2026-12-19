@@ -159,7 +159,7 @@ local keep = cut(cpp, 'void reserveCombatPosition(Bot* b, CCharEntity* PChar, CB
 local a = keep:find('occupied = combatOccupants(PChar, false);', 1, true)
 local b = keep:find('if (!found)\n    {\n        occupied = combatOccupants(PChar);', 1, true)
 check(a and b and a < b, 'the spot it has: bots only; players count when it needs a new one')
-check(bots:find('thiefMove(bot, spot, pos == 2)', 1, true) ~= nil, 'the Trick Attack partner spot says it is beside a player')
+check(bots:find('thiefMove(bot, spot, true)', 1, true) ~= nil, 'the Trick Attack partner spot says it is beside a player')
 
 -- ---------------------------------------------------------------- deleted characters (the C++ side by its text)
 print('== a deleted character\'s name')

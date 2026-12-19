@@ -699,7 +699,7 @@ private:
     std::array<uint32, 6>            m_turnWaitFor{};
     std::array<timer::time_point, 6> m_turnWaitSince{};
     void AfterSleepOnAdd(const Gambit_t& gambit, CBattleEntity* PAdd, int64_t now); // a sleep row cast on an add: marks, the report
-    auto SomebodyFights(const CBattleEntity* PMob) const -> bool; // a member of the alliance is on this monster now
+    auto SomebodyFights(const CBattleEntity* PMob, bool othersOnly = false) const -> bool; // a member of the alliance is on this monster now
     bool m_holdPaused{ false }; // (the normal attacks are off for a hold; what they were before)
     bool m_holdPausedWas{ true };
 

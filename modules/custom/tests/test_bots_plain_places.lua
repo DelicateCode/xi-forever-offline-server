@@ -108,7 +108,8 @@ crab.target = thief
 check(turn() == false, 'the monster is on the Thief: there is no behind')
 crab.target = tank
 plans = false
-check(turn() == false, 'without plans: as the release (the Position is not read)')
+moved, spot = turn()
+check(moved and spot ~= nil and spot.x < -1 and math.abs(spot.z) < 0.1, 'without plans: "behind" is a place behind the monster (test_bots_behind_arc.lua)')
 plans = true
 
 -----------------------------------
@@ -146,7 +147,11 @@ do
     local steps, follows, stops, casting = assert(loadstring('local partyPlay = ...\n' .. part('xi.bots.freshMarks = function', '-- (2026-12-06, the user: "are bots dying a lot') ..
         '\nreturn true')), nil, 0, false
     local range = 20
-    steps({ standOff = function() return range end })
+    local back = true
+    steps({ standOff = function() return range end, stayBack = function() return back end })
+    local fighting = true
+    function whm:isEngaged() return fighting end
+    function me:isEngaged() return fighting end
     plans = true
     GetPlayerByID = function(id) return id == tank:getID() and tank or nil end
     GetMobByID = function() return nil end
@@ -168,10 +173,26 @@ do
     casting, clock, moving = false, clock + 6, false
     check(xi.bots.castWalk(whm, st, me) == false, 'the cast is out: back to its Range')
     range = nil
-    check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 0, 'Range auto: its job\'s way, no such steps')
+    check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 2, 'Range auto: it may step in too, not as far')
+    -- (2026-12-19, the owner) without plans as well, at any Range
     range, plans = 20, false
-    whm.vars.GAMBIT_CAST_AT = clock
-    check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 0, 'no plans: as the release')
+    whm.vars.GAMBIT_CAST_AT, whm.x = clock, -24
+    check(xi.bots.castWalk(whm, st, me) == true and whm.vars.GAMBIT_CAST_STEPS == 2, 'no plans: the Cure that does not reach is walked to')
+    whm.vars.GAMBIT_CAST_TO, back = 0, false
+    check(xi.bots.castWalk(whm, st, me) == false and whm.vars.GAMBIT_CAST_STEPS == 3, 'one that fights up close: only to help or to sleep (the engine)')
+    for name, told in pairs({ stay = { mode = 'stay' }, mark = { markCamp = { x = 0, z = 0 } }, hold = { markHold = true } }) do
+        check(xi.bots.castWalk(whm, told, me) == false and whm.vars.GAMBIT_CAST_STEPS == 0, 'told to stay (' .. name .. '): it stays')
+    end
+    fighting, st = false, {}
+    xi.bots.castWalk(whm, st, me)
+    check(whm.vars.GAMBIT_CAST_STEPS == 0, 'no fight, I may be on my way: nobody steps aside')
+    clock = clock + 3
+    xi.bots.castWalk(whm, st, me)
+    check(whm.vars.GAMBIT_CAST_STEPS == 3, 'I stand still: now they do')
+    me.x = 9
+    xi.bots.castWalk(whm, st, me)
+    check(whm.vars.GAMBIT_CAST_STEPS == 0, 'I walk on: no more')
+    fighting, back = true, true
     -- (review) a turn that something else owns (weak and resting, a kite) does not come to castWalk: its engine must not wait for it
     plans = true
     xi.bots.castWalk(whm, st, me)
