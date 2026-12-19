@@ -326,6 +326,14 @@ check(T.arrive(you, bot.id, FIELD) == 'walk' and bot.vars['[Bot]BackAt'] == 0, '
 you.zone = CITY
 bot.vars['[Bot]BackAt'] = clock + 100
 check(T.arrive(you, bot.id, FIELD + 5) == 'town' and bot.vars['[Bot]BackAt'] == 0, 'you are in a town: at once')
+-- (review) Iron: a bot that fell 30 s ago and is invited again from a town still waits its 2 minutes from the fall
+you.vars['[HC]Mode'] = 1
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 30, clock + 270
+check(T.arrive(you, bot.id, FIELD + 5) == 'town' and bot.vars['[Bot]BackAt'] == clock - 30 + 120, 'Iron, invited in a town 30 s after a fall: 2 minutes from the fall')
+bot.vars['[Bot]FellAt'] = clock - 200
+T.arrive(you, bot.id, FIELD + 5)
+check(bot.vars['[Bot]BackAt'] == 0, 'Iron, the 2 minutes are over: at once')
+you.vars['[HC]Mode'], bot.vars['[Bot]FellAt'] = 0, 0
 you.zone = FIELD
 check(T.arrive(you, RECRUIT, FIELD + 5) == 'travel' and offline[RECRUIT]['[Bot]BackAt'] == clock + 300,
     'an offline one: its way back is written while it is offline')

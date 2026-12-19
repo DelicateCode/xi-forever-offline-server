@@ -421,7 +421,14 @@ T.arrive = function(player, id, botZone)
     local before = botVar(id, T.BOT_CALLED)
     T.noteCall(player, { bot = id }, now)
     if T.inTown(player) then
-        setBotVar(id, T.BOT_BACK, 0)
+        -- (review) at once, but Iron, Steel, Silver and permadeath keep their fall wait in towns too (as T.clearAll does)
+        local fell = botVar(id, T.BOT_FELL)
+        local back = botVar(id, T.BOT_BACK)
+        local floor = (T.hardcore(player) and fell > 0 and fell + T.HC_FALL_S > now) and fell + T.HC_FALL_S or 0
+        if back ~= floor then
+            setBotVar(id, T.BOT_BACK, floor)
+        end
+
         return 'town'
     end
 
