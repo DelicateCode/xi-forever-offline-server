@@ -429,10 +429,15 @@ void CTreasurePool::passItem(CCharEntity* PChar, uint8 SlotID)
     }
 
     uint16 PassedLot = 65535; // passed mask is FF FF
-    // Player lots Item for XXX message
-    for (const auto& member : m_Members)
+    // XI: Forever Offline (2026-12-19): a noshare member (a squad mate's body) passes everything, so its passes are not told:
+    // a line for every mate and every drop filled the log. A lot it takes back is told, for it changes who leads.
+    if (!noshare::Has(PChar->id) || hasLottedBefore)
     {
-        member->pushPacket<GP_SERV_COMMAND_TROPHY_SOLUTION>(highestLotter, highestLot, PChar, SlotID, PassedLot);
+        // Player lots Item for XXX message
+        for (const auto& member : m_Members)
+        {
+            member->pushPacket<GP_SERV_COMMAND_TROPHY_SOLUTION>(highestLotter, highestLot, PChar, SlotID, PassedLot);
+        }
     }
 
     // if all lotters have lotted, evaluate immediately.
