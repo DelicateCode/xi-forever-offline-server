@@ -1231,9 +1231,12 @@ R.HOME_VAR = '[V2]Home' -- (on the character: 1 once its row is the one home of 
 -- character -> row once a minute, is gone: design 5.1, one home for each fact). The game takes its fall's exp from the
 -- character (charutils DelExperiencePoints, char var expLost); the same exp is taken from the row's main job when the
 -- fall is noticed (noteFall). With the "keep its level" perk (xi.v2.member, design 3.3; on for every squad mate in
--- step 3) never below the start of its level, as Classic: the character, put down a level by the game, is put back to
--- the row's level once it is up (syncRecord). A Raise gives back part of it (char_entity.cpp: 50% or 90% of expLost):
--- what came back on the character is given back to the row, never more than was taken. Needs jobExp for the Raise part.
+-- step 3) never below the start of its level, as Classic. (2026-12-19, Discord Euthice) The character keeps its level
+-- too: the game asks xi.v2.member.keepsLevel before it puts a body down a level (charutils DelExperiencePoints). It
+-- used to put it down ("falls to level N", gear above it taken off) and this put it back to the row's level only once
+-- it was up and out of the fight (syncRecord); that stays for a map server from before the question. A Raise gives
+-- back part of it (char_entity.cpp: 50% or 90% of expLost): what came back on the character is given back to the row,
+-- never more than was taken. Needs jobExp for the Raise part.
 R.chargeFall = function(bot, e, r)
     local mate, read = mateRow(e.owner, e.mate, nil)
     if not read or not mate or type(SetSquadJob) ~= 'function' then

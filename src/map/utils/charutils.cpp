@@ -5008,6 +5008,17 @@ void DelExperiencePoints(CCharEntity* PChar, float retainPercent, uint16 forcedX
     // Save exp lost.
     PChar->setCharVar("expLost", exploss);
 
+    // XI: Forever Offline (2026-12-19, Discord Euthice: squad mates levelled down at a fall with "Never lose a level" on):
+    // a squad mate's body with that perk loses the exp it has in its level, never the level. The perk was kept only in
+    // the squad record (squad_recruits.lua R.chargeFall), so the body went down a level here ("falls to level N", gear
+    // above it taken off) and was put back only once it was up and out of the fight. expLost above stays the whole loss:
+    // the record is charged from it and a Raise gives back part of it, as before. Only a death (a script's delExp is
+    // exact), and Lua is asked only when the level would go: players, bot players and the perk off are unchanged.
+    if (forcedXpLoss == 0 && PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] < exploss && luautils::KeepsLevelOnFall(PChar))
+    {
+        exploss = static_cast<uint16>(PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())]);
+    }
+
     // Handle deleveling
     if (PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] < exploss)
     {
