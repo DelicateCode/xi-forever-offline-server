@@ -4091,11 +4091,27 @@ local function chatRead(player)
         return
     end
 
+    -- (2026-12-19, Discord Xen Light: with an empty party in a Mog House, one mate was called and another one, not out,
+    -- spoke) the helper still writes for the party it was last told of (for up to 90 s, and a slow model's line comes
+    -- later), and nobody reads this file while no mate is out: the next call then said that line under the old mate's
+    -- name. Only a mate that is out now speaks; a line of any other is dropped.
+    local outNow = nil
+    if #lines > chatOutCount then
+        local okN, names = pcall(chatActiveNames, player)
+        if okN and type(names) == 'string' then
+            outNow = {}
+            for name in string.gmatch(names, '[^,]+') do
+                outNow[name] = true
+            end
+        end
+    end
+
     -- (2026-11-28, Jaymz: a pile of lines on zone / spawn) lines that waited while no mate was out to read them are
     -- not all said at once: only the newest few
     local first, says = chatOutCount + 1, 0
     for index = #lines, chatOutCount + 1, -1 do
-        if string.sub(lines[index], 1, 4) == 'SAY\t' then
+        local speaker = string.match(lines[index], '^SAY\t([^\t]*)\t')
+        if speaker ~= nil and (outNow == nil or outNow[speaker]) then
             says = says + 1
             if says > 3 then
                 first = index + 1
@@ -4111,7 +4127,9 @@ local function chatRead(player)
             -- characters literally, so strip them before the line goes into party chat.
             text = chatClean(text):gsub('^%s+', ''):gsub('%s+$', '')
         end
-        if kind == 'SAY' and mate ~= '' and text ~= '' and not xi.squad.quiet() then
+        if kind == 'SAY' and outNow ~= nil and not outNow[mate] then
+            print(string.format('[squad] chat: a line of %s was dropped (not out now)', tostring(mate)))
+        elseif kind == 'SAY' and mate ~= '' and text ~= '' and not xi.squad.quiet() then
             xi.squad.aiSaidAt = os.time() -- (the pack's fight and idle lines stay quiet while the AI talks)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
             local channel = type(xi.squad.shell) == 'table' and xi.squad.shell.channelForReply(player, mate) or 4
