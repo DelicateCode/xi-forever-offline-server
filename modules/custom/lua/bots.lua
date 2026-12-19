@@ -955,28 +955,63 @@ xi.bots.backReady = function(bot, leader)
     -- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen member never comes back while its player, the party
     -- or the alliance fight (call_timer.lua T.left: 'fight')
     local T = xi.callTimer
-    -- (soak, co-op) the player it follows asks everything here, its fall and fight and town: the first player of its party
-    -- can be in the field while the one it follows is in a town
-    local okP, player = leader ~= nil, leader
-    if not okP then
-        okP, player = pcall(T.playerOf, bot)
+    -- (soak, co-op) the player it follows (`leader`; without one, the first player of its party) answers the town rule and
+    -- holds a fallen member while that player fights (it would arrive in that fight). (review) Its keeper answers its fall,
+    -- its fall wait and the Hardcore floor: a squadmate's or a recruit's owner when online (its fall is kept on its squad row
+    -- there), else the player it follows - in co-op an Iron player's member that follows another player keeps Iron's wait
+    local follows = leader
+    if follows == nil then
+        local okP, first = pcall(T.playerOf, bot)
+        follows = okP and first or nil
     end
 
-    local okF, fell = false, 0
-    if okP and player ~= nil then
-        okF, fell = pcall(T.fell, player, bot)
+    local keeper = follows
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.heldBy) == 'function' then
+        local okH, ownerId = pcall(v2.member.heldBy, bot)
+        local owner = okH and ownerId and GetPlayerByID(ownerId) or nil
+        if owner ~= nil then
+            keeper = owner
+        end
     end
 
-    if okF and type(fell) == 'number' and fell > 0 then -- (no fall: no fight rule to ask about)
-        local okL, _, why = pcall(T.left, player, bot)
+    local fell = 0
+    for _, asked in ipairs({ keeper, follows ~= keeper and follows or nil }) do -- (the body's own stamp, written through its leader)
+        local okF, at = pcall(T.fell, asked, bot)
+        if okF and type(at) == 'number' and at > fell then
+            fell = at
+        end
+    end
+
+    local okT, town = false, false
+    if follows ~= nil then
+        okT, town = pcall(T.inTown, follows)
+    end
+
+    if keeper ~= nil and fell > 0 then -- (no fall: no fight rule to ask about)
+        local okL, _, why = pcall(T.left, keeper, bot)
         if okL and why == 'fight' then
             return false
         end
 
+        local okW, fights = false, false
+        if follows ~= nil and follows ~= keeper then
+            okW, fights = pcall(T.fighting, follows)
+        end
+
+        if okW and fights == true then
+            return false
+        end
+
         -- (final soak) its fall wait, from the fall itself: a Home Point taken while it had no leader (its player relogging)
-        -- wrote no [Bot]BackAt, and it came back early
+        -- wrote no [Bot]BackAt, and it came back early. Following a player in a town: only the keeper's Hardcore floor
         local now = os.time()
-        local okS, secs = pcall(T.fallSeconds, player)
+        local okS, secs = pcall(T.fallSeconds, keeper)
+        if okT and town == true and follows ~= keeper then
+            local okH, hard = pcall(T.hardcore, keeper)
+            okS, secs = true, (okH and hard == true) and T.HC_FALL_S or 0
+        end
+
         if okS and type(secs) == 'number' and fell <= now and fell + secs > now then
             return false
         end
@@ -990,12 +1025,8 @@ xi.bots.backReady = function(bot, leader)
     -- (final soak) its player is in a town: its wait ends there, as T.clearAll does at the zone-in, which cannot see the bots
     -- of the party yet (the game puts the party back once the area has loaded). Iron, Steel and Silver keep a fall's wait
     -- (held above), a job-change trip goes on
-    -- (review) the player it follows: in co-op the first player of its party can be in a town while it goes after another
-    local okT, town = false, false
-    if okP and player ~= nil then
-        okT, town = pcall(T.inTown, player)
-    end
-
+    -- (review) the player it follows (worked out above): in co-op the first player of its party can be in a town while it
+    -- goes after another
     if okT and town == true and bot:getCharVar(T.BOT_TRIP) ~= at then
         pcall(function() bot:setCharVar('[Bot]BackAt', 0) end)
         return true

@@ -423,6 +423,37 @@ check(xi.bots.backReady(bot, other) == true and bot.vars['[Bot]BackAt'] == 0,
 bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 20, clock + 100
 check(xi.bots.backReady(bot, nil) == false, '... without a followed player: its party\'s first player (you, in the field) holds it')
 bot.vars = {}
+-- (review) co-op, alliances off: your own members follow another player (the party leader), but their keeper is you.
+-- Iron: your squadmate fell 20 s ago (its fall on its squad row, on you); the player it follows entered a town, whose
+-- town clear wiped the body's own stamp: Iron's 2 minutes from the fall still hold it
+local prevMin = T.baseSeconds() / 60
+setTimer(0)
+you.zone, other.zone, you.vars['[HC]Mode'] = FIELD, CITY, 1
+you.vars.SQUAD_FELL_7 = clock - 20
+body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = 0, clock + 10
+check(xi.bots.backReady(body, other) == false, 'co-op, Iron: your squadmate follows a player in a town: your 2 minutes from its fall hold it')
+clock = clock + 101
+check(xi.bots.backReady(body, other) == true, '... and it comes once they are over')
+-- your recruited bot (no squad row: its fall is its own) with the timer at 0: Iron's floor is yours, not the other player's
+local recruit = character(16000050, 'Recruit', FIELD)
+cards[recruit.id] = { owner = you.id }
+other.zone = FIELD
+recruit.vars['[Bot]FellAt'], recruit.vars['[Bot]BackAt'] = clock - 20, clock - 20
+check(xi.bots.backReady(recruit, other) == false, 'co-op, Iron, timer 0: your recruit that follows another player waits your 2 minutes')
+you.vars['[HC]Mode'] = 0
+check(xi.bots.backReady(recruit, other) == true, '... not Iron: timer 0, it comes')
+-- the player it follows fights: a fallen member does not come into that fight, whoever its keeper is
+recruit.vars['[Bot]FellAt'], recruit.vars['[Bot]BackAt'] = clock - 20, 0
+other.engaged = true
+check(xi.bots.backReady(recruit, other) == false, 'co-op: the player it follows fights: your fallen recruit waits')
+other.engaged = false
+-- not Iron, your squadmate's fall still runs on you, and the player it follows is in a town: it comes (the town rule)
+you.vars.SQUAD_FELL_7, other.zone = clock - 20, CITY
+setTimer(5)
+check(xi.bots.backReady(body, other) == true, 'co-op: your squadmate follows a player in a town: no fall wait there')
+you.vars.SQUAD_FELL_7, other.zone = 0, FIELD
+cards[recruit.id], recruit.vars, body.vars = nil, {}, {}
+setTimer(prevMin)
 you.zone = FIELD
 bot.vars = {}
 
