@@ -361,6 +361,14 @@ M.BOT_LISTENERS =
                 end
             end
 
+            -- (2026-12-19, Discord blitz and Dation) an enemy out of the item's reach: it walks there first, then back to its place
+            if slot and on ~= bot then
+                local items = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'items') or nil
+                if type(items) == 'table' and type(items.ruleReach) == 'function' and not items.ruleReach(bot, on) then
+                    return
+                end
+            end
+
             if slot and type(BotUseItem) == 'function' then
                 if on ~= bot then
                     used = BotUseItem(bot:getID(), xi.inv.INVENTORY, slot, on:getID(), on:getTargID()) == true

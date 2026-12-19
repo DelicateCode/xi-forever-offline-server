@@ -607,6 +607,10 @@ IT.REQUEST_GAP = 5 -- seconds between two item uses of one bot (as gambits_membe
 IT.REACH       = 10 -- yalms: the item scripts' own limit (an Anima, Mistmelt ...), from middle to middle
 IT.STAND       = 8  -- it walks this near
 IT.WATCH_SECS  = 15 -- how long a use is watched for its end
+-- a "Use item" rule of its own (IT.ruleReach)
+IT.RULE_FAR    = 25 -- yalms: it goes to an enemy this near, not to one further off (a pull on its way to camp)
+IT.RULE_WALK   = 20 -- seconds it tries to get there ...
+IT.RULE_REST   = 30 -- ... and leaves that enemy alone this long when it did not
 
 local function words(text)
     local out = {}
@@ -752,6 +756,62 @@ local function walkIn(b, who, queue)
     end
 
     return 'far'
+end
+
+-- (2026-12-19, the owner) the same for a "Use item" rule on an enemy (gambits_member.lua SQUAD_ITEM_REQUEST), asked on every rules
+-- pass (2-3 s) while the rule holds: each pass keeps the walk going, and a rule that no longer holds ends it within seconds. Its
+-- rules after this one wait while it walks (a cast makes it stand still: it would never get there), those before it go on.
+-- It does not go when it was told to stay or a position call placed it, nor after it failed, for a while.
+-- -> true: use it now; false: not in reach (now)
+function IT.ruleReach(bot, target)
+    if target:getObjType() ~= xi.objType.MOB then
+        return true -- (itself, a party member: as before)
+    end
+
+    local st = type(xi.bots.state) == 'function' and xi.bots.state(bot:getID()) or nil
+    local far = bot:checkDistance(target)
+    local now, id = os.time(), target:getID()
+    if far <= IT.REACH then
+        if st ~= nil and st.itemWalk ~= nil then
+            st.itemWalk = nil
+            walkIn(bot, target, true) -- (ends the walk: it stands for the use)
+            BotStop(bot:getID())
+        end
+
+        return true
+    elseif st == nil or far > IT.RULE_FAR then
+        return false
+    end
+
+    local call = type(xi.alliance) == 'table' and xi.alliance.call or nil
+    for _, key in ipairs(type(call) == 'function' and { 'away', 'spread', 'stack' } or {}) do
+        if call(bot, key) ~= nil then
+            return false
+        end
+    end
+
+    local walk = st.itemWalk
+    if walk ~= nil and walk.id == id and now < (walk.rest or 0) then
+        return false
+    elseif walk == nil or walk.id ~= id or walk.rest ~= nil or now - walk.at > 10 then
+        walk = { id = id, since = now }
+        st.itemWalk = walk
+    elseif now - walk.since >= IT.RULE_WALK then
+        walk.rest = now + IT.RULE_REST
+        return false
+    end
+
+    walk.at = now
+    if walkIn(bot, target, true) == 'far' then
+        st.requestWalk  = now + 5 -- (past the next rules pass)
+        st.requestUntil = math.max(st.requestUntil or 0, st.requestWalk)
+        -- (the spells of the rules after this one, on this pass only: gambit_char_controller.cpp Cast)
+        bot:setLocalVar('GAMBIT_REQUEST_UNTIL', math.max(bot:getLocalVar('GAMBIT_REQUEST_UNTIL') or 0, now + 1))
+    else
+        st.itemWalk = nil
+    end
+
+    return false
 end
 
 -- how many of an item it carries; nil = not known

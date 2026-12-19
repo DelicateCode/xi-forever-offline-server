@@ -540,6 +540,65 @@ do
             check(took == (word == 'nima'), '"' .. word .. '": only the end (4 letters or more) of an item for an enemy')
         end
 
+        -- (2026-12-19, the owner) the same for a "Use item" rule of its own: asked on every rules pass, every 2-3 s
+        print('== a "Use item" rule: it walks there, and does not run back and forth')
+        do
+            local alliance, called = xi.alliance, {}
+            xi.alliance = { call = function(_, key) return called[key] end }
+            local function fresh(at)
+                start('Mira hello', at)
+                st.itemWalk = nil
+                body:setLocalVar('GAMBIT_REQUEST_UNTIL', 0)
+            end
+
+            fresh(9)
+            check(IT.ruleReach(body, mob) and walk == nil and stopped == 0, 'in reach: used where it stands')
+            fresh(18)
+            check(not IT.ruleReach(body, mob) and walk and walk.target == mob and walk.near == 8, '18 yalms: walks to 8')
+            check(st.requestWalk >= clock2 + 5, '... its brain leaves it alone past the next pass')
+            check(body:getLocalVar('GAMBIT_REQUEST_UNTIL') == clock2 + 1, '... the rules after it wait on this pass, and the ones before it run on the next')
+            go(3)
+            check(IT.ruleReach(body, mob) and walk == nil and stopped == 1 and st.requestWalk == nil, '... there: it stands, used now')
+            fresh(18)
+            IT.ruleReach(body, mob)
+            local till = st.requestWalk
+            go(6)
+            check(st.requestWalk == till and till <= clock2, 'the rule holds no more: nothing renews the walk, it goes back')
+
+            pace = 0
+            fresh(18)
+            local asked, walked = 0, 0
+            for _ = 1, 20 do -- (50 s)
+                walk = nil
+                IT.ruleReach(body, mob)
+                asked, walked = asked + 1, walked + (walk and 1 or 0)
+                go(asked % 2 == 0 and 2 or 3)
+            end
+            check(walked == 8, 'no way there: 20 s of tries, then it leaves it (' .. walked .. ')')
+            go(5)
+            walk = nil
+            IT.ruleReach(body, mob)
+            check(walk ~= nil, '... and tries again 30 s later')
+            pace = 5
+
+            fresh(26)
+            check(not IT.ruleReach(body, mob) and walk == nil, 'a monster far off (a pull on its way): it does not go')
+            fresh(18)
+            st.mode = 'stay'
+            check(not IT.ruleReach(body, mob) and walk == nil, 'told to stay: it stays')
+            check(body:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0, '... and its other rules go on')
+            st.mode = 'follow'
+            for _, key in ipairs({ 'away', 'spread', 'stack' }) do
+                fresh(18)
+                called = { [key] = 15 }
+                check(not IT.ruleReach(body, mob) and walk == nil, 'placed by a call (' .. key .. '): it holds its place')
+            end
+            called = {}
+            fresh(18)
+            check(IT.ruleReach(body, belan) and walk == nil, 'a party member: as before')
+            xi.alliance = alliance
+        end
+
         BotFollow, BotStop, BotHeal, xi.bots.state, body.getItemCount, body.at, mob.at = nil, nil, nil, nil, nil, nil, nil
         cursor, body.action, uses, lines, timers = mob, 16, {}, {}, {}
     end
