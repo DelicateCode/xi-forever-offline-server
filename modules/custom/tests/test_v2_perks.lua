@@ -346,7 +346,12 @@ body.vars.expLost = 300
 r = { fell = { zone = 100, x = 0, z = 0 } }
 R.chargeFall(body, e, r)
 check(jobs[7][5].level == 31 and jobs[7][5].exp == 0, 'on: its exp, never a level (as test_v2_body)')
+-- (2026-12-19, Discord Euthice) the game asks before it puts a body down a level (charutils DelExperiencePoints)
+check(M.keepsLevel(body) == true, 'on: the game keeps the body\'s level at a fall')
+check(M.keepsLevel(stranger) == false, 'on: an invited bot loses its level as a player does')
+check(M.keepsLevel(nil) == false, 'no character: the game\'s own rule')
 serverVars[M.PERK_VAR .. 'keepLevel'] = 0
+check(M.keepsLevel(body) == false, 'off: the game puts the body down a level, as the release does')
 body.vars.expLost = 0
 body.jobs[5] = { level = 31, exp = 0 }
 

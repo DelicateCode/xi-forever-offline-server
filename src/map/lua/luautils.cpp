@@ -6137,6 +6137,31 @@ void OnPlayerLevelDown(CCharEntity* PChar)
     callGlobal<void>("xi.player.onPlayerLevelDown", PChar);
 }
 
+// XI: Forever Offline (2026-12-19, Discord Euthice): does this character keep its level at a fall? Asked by
+// charutils::DelExperiencePoints only when the fall would cost a level. Lua answers (modules/custom/v2/member.lua
+// xi.v2.member.keepsLevel: a squad mate's body with the perk "Never lose a level" on). No answer, or an error, is false:
+// the game's own rule.
+auto KeepsLevelOnFall(CCharEntity* PChar) -> bool
+{
+    TracyZoneScoped;
+
+    auto func = detail::findGlobalLuaFunction("xi.v2.member.keepsLevel");
+    if (!func.valid())
+    {
+        return false;
+    }
+
+    const auto result = func(PChar);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowError("luautils::KeepsLevelOnFall: %s", err.what());
+        return false;
+    }
+
+    return result.get_type() == sol::type::boolean && result.get<bool>();
+}
+
 void OnPlayerMount(CCharEntity* PChar)
 {
     TracyZoneScoped;

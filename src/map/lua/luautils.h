@@ -551,6 +551,7 @@ auto GetFurthestValidPosition(CLuaBaseEntity* fromTarget, float distance, float 
 void OnPlayerDeath(CCharEntity* PChar);
 void OnPlayerLevelUp(CCharEntity* PChar);
 void OnPlayerLevelDown(CCharEntity* PChar);
+auto KeepsLevelOnFall(CCharEntity* PChar) -> bool; // XI: Forever Offline (2026-12-19)
 void OnPlayerMount(CCharEntity* PChar);
 void OnPlayerEmote(CCharEntity* PChar, xi::Emote emote);
 void OnPlayerVolunteer(CCharEntity* PChar, const std::string& text);
