@@ -2832,10 +2832,25 @@ end)
 
 -----------------------------------
 -- the hcicons add-on (badges over hardcore characters' heads): it sends !hcicons when it arrives in an area, and gets
--- one hidden line back, "[HC-ICONS] !Name=1,Other=3" (the add-on hides every line with [HC-ICONS] in it). A hardcore
+-- one hidden line back, "[HC-ICONS] !~own~Name=1,Other=3" (the add-on hides every line with [HC-ICONS] in it). A hardcore
 -- character arriving later is told to the players there whose add-on asked: "[HC-ICONS] Name=2".
+-- (2026-12-18) The shields beside names are letters of the game's name font of their own now, and this list is what
+-- shows them: the server no longer lends the game's own marks to the modes (hardcoreutils::modeMarks). "~own~" at the
+-- start of the list tells the add-on (1.9 and later) so; an older add-on reads past it. A Randomized character with
+-- permadeath is listed as 5 (its own shield; it was the away mark before), everyone else by mode.
 -----------------------------------
 local ICON_MARK = '[HC-ICONS]'
+local ICON_OWN  = '~own~'
+
+-- what the add-on shows for this character: its mode, or 5 for a Randomized character with permadeath
+local function iconMode(player)
+    local mode = H.mode(player)
+    if mode == H.RANDOM and H.permadeath(player) then
+        return 5
+    end
+
+    return mode
+end
 
 local function zonePlayers(player)
     local ok, list = pcall(function()
@@ -2850,19 +2865,19 @@ iconsCommand.onTrigger = function(player)
     player:setLocalVar('HC_ICONS', 1)
     local parts = {}
     for _, other in pairs(zonePlayers(player)) do
-        local mode = H.mode(other)
+        local mode = iconMode(other)
         if mode > 0 and other:getCharVar(VAR_DEAD) == 0 and other:getCharVar('[HC]Modded') == 0 then
             parts[#parts + 1] = other:getName() .. '=' .. mode
         end
     end
 
-    player:printToPlayer(ICON_MARK .. ' !' .. table.concat(parts, ','), xi.msg.channel.SYSTEM_3)
+    player:printToPlayer(ICON_MARK .. ' !' .. ICON_OWN .. table.concat(parts, ','), xi.msg.channel.SYSTEM_3)
 end
 
 xi.module.registerCommand('hcicons', iconsCommand)
 
 H.tellIcons = function(player)
-    local mode = H.mode(player)
+    local mode = iconMode(player)
     -- (2026-12-14) played with mods on: no badge either. (2026-12-15) Era has its shield in the add-on (6)
     if mode == 0 or player:getCharVar('[HC]Modded') > 0 then
         return

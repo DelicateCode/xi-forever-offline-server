@@ -62,7 +62,20 @@ check(era.vars['[HC]Deaths'] == 1 and (era.vars['[HC]Dead'] or 0) == 0 and (era.
 local looker = newPlayer(4, 'Looker')
 function looker:getZone() return { getPlayers = function() return { era, looker } end } end
 xi.module.commands.hcicons.onTrigger(looker)
-check(looker.msgs[#looker.msgs] == '[HC-ICONS] !Eraline=6', 'the hcicons add-on is told of the Era shield')
+check(looker.msgs[#looker.msgs] == '[HC-ICONS] !~own~Eraline=6', 'the hcicons add-on is told of the Era shield, and that the shields have letters of their own')
+-- (2026-12-18) a Randomized character with permadeath is listed as 5 (its own shield), without it as 4
+local cursed, lucky = newPlayer(5, 'Cursed'), newPlayer(6, 'Lucky')
+cursed.vars['[HC]Mode'], cursed.vars['[HC]Perma'] = 4, 1
+lucky.vars['[HC]Mode'] = 4
+function looker:getZone() return { getPlayers = function() return { cursed, lucky, looker } end } end
+xi.module.commands.hcicons.onTrigger(looker)
+check(looker.msgs[#looker.msgs] == '[HC-ICONS] !~own~Cursed=5,Lucky=4', 'Randomized with permadeath is listed as 5: ' .. tostring(looker.msgs[#looker.msgs]))
+looker.lv = { HC_ICONS = 1 }
+function looker:getLocalVar(k) return self.lv[k] or 0 end
+function cursed:getZone() return { getPlayers = function() return { cursed, looker } end } end
+looker.msgs = {}
+H.tellIcons(cursed)
+check(looker.msgs[#looker.msgs] == '[HC-ICONS] Cursed=5', 'and told as 5 when it arrives later')
 check(H.TITLES[H.ERA] == 1082 and H.TITLE_NAMES[H.ERA] == 'Keeper of the Bygone Age', 'Era has its own title')
 era.msgs = {}
 xi.module.commands.hardcore.onTrigger(era, '', nil)
