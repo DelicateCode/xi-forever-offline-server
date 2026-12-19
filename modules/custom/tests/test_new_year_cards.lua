@@ -284,6 +284,13 @@ local w = newPlayer(238)
 windMoogle.def.onTrade(w, windMoogle, newTrade({ 1755, 1751, 1754 }))
 ok(w.inv[15299] == 1, 'Windurst Waters: the Mandragora Belt')
 
+-- with phase 4 loaded, talking opens its stall menu first
+local towns = {}
+xi.newYear.towns = { moogleMenu = function(pl, n, cardsTalk) table.insert(towns, cardsTalk) end }
+sandMoogle.def.onTrigger(c, sandMoogle)
+ok(#towns == 1 and towns[1] == K.moogleTrigger, 'with phase 4: the stall menu, with the card talk behind it')
+xi.newYear.towns = nil
+
 -- !newyear soil
 local g = newPlayer(100)
 xi.newYear.extraCommands.soil(g)

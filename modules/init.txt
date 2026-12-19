@@ -194,6 +194,8 @@ custom/lua/new_year_creatures.lua
 custom/lua/new_year_gifts.lua
 # New Year phase 3: the Tenshodo card hunt (Overturned Soil, Goblin Riders, card moogles in the three nations; !newyear soil)
 custom/lua/new_year_cards.lua
+# New Year phase 4: the towns (New Year stall, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah's cowbells)
+custom/lua/new_year_towns.lua
 
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua

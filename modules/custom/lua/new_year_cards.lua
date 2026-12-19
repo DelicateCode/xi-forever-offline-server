@@ -407,6 +407,15 @@ K.moogleTrade = function(player, npc, trade)
     end
 end
 
+-- talking to the card moogle: phase 4 (new_year_towns.lua) adds the New Year stall in front of the card talk
+K.moogleTalk = function(player, npc)
+    if N.towns and N.towns.moogleMenu then
+        return N.towns.moogleMenu(player, npc, K.moogleTrigger)
+    end
+
+    return K.moogleTrigger(player, npc)
+end
+
 local function spawnMoogle(zoneId)
     if state.moogles[zoneId] then
         return GetNPCByID(state.moogles[zoneId])
@@ -428,7 +437,7 @@ local function spawnMoogle(zoneId)
         z         = nation.pos[3],
         rotation  = nation.pos[4],
         widescan  = 1,
-        onTrigger = K.moogleTrigger,
+        onTrigger = K.moogleTalk,
         onTrade   = K.moogleTrade,
     })
     if npc then

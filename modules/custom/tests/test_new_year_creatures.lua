@@ -355,6 +355,22 @@ rolls = { 0.1, 1 }
 C.onTrade(p2, wr.inserted[3], newTrade({ 4096 }))
 ok(next(p2.effects) ~= nil and said(p2, 'Merry Mary'), 'a follower takes trades too')
 
+-- a later phase's hook that gives something ends the roll; one that gives nothing does not
+local hooked = {}
+N.creatureHooks = { function(pl, n, key, itemId) table.insert(hooked, { key, itemId }); return pl.hookGives == true end }
+local ph = newPlayer(100)
+ph.hookGives = true
+given = {}
+rolls = { 0.9, 0.01 }
+C.onTrade(ph, leader, newTrade({ 4096 }))
+ok(hooked[1] and hooked[1][1] == 'sheep' and hooked[1][2] == 4096, 'hooks hear the family and the item')
+ok(#given == 0 and next(ph.effects) == nil, 'a hook that gives something ends the roll')
+ph.hookGives = false
+rolls = { 0.9, 0.01 }
+C.onTrade(ph, leader, newTrade({ 4096 }))
+ok(#given == 1, 'a hook that gives nothing: the usual roll')
+N.creatureHooks = nil
+
 -- talk
 local p3 = newPlayer(100)
 C.onTrigger(p3, leader)

@@ -375,6 +375,14 @@ C.onTrade = function(player, npc, trade)
     trade:confirmSlot(slot, 1)
     player:confirmTrade()
 
+    -- later phases' extra gifts (phase 4: the Ox's cowbells, the Alicorn mount); one that gives something ends the roll
+    for _, hook in ipairs(N.creatureHooks or {}) do
+        local ok, gave = pcall(hook, player, npc, key, itemId)
+        if ok and gave then
+            return
+        end
+    end
+
     local food = isFood(key, itemId)
     if math.random() < (food and C.BUFF_CHANCE_FOOD or C.BUFF_CHANCE) then
         giveBuff(player, npc, key)
