@@ -395,6 +395,21 @@ T.playerOf = function(bot)
         end
     end
 
+    -- (2026-12-19, soak) the moment a bot arrives in a new area its party is not linked again yet: the player it last
+    -- played with, as its brain keeps it (bots.lua state, st.withName)
+    local bots = rawget(xi, 'bots')
+    if type(bots) == 'table' and type(bots.state) == 'function' and type(GetPlayerByName) == 'function' then
+        local okS, st = pcall(function()
+            return bots.state(bot:getID())
+        end)
+
+        local name = okS and type(st) == 'table' and st.withName or nil
+        local player = name ~= nil and GetPlayerByName(name) or nil
+        if player ~= nil then
+            return player
+        end
+    end
+
     return nil
 end
 

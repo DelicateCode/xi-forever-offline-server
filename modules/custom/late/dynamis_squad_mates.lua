@@ -95,14 +95,15 @@ end)
 -- (Q1) a bot body arrives outside a running Dynamis it was in, alive and by a change of area (not a log in, not its Home
 -- Point after a fall: bots.lua and squad_recruits.lua flag that trip, [Bot]HomeTrip), where its player is: it walked out of
 -- the run with its player
-local function markLeftRun(player)
+local markLeftRun
+markLeftRun = function(player, again)
     local timer = rawget(xi, 'callTimer')
     if type(timer) ~= 'table' then
         return
     end
 
     -- (the Home Point flag is used up at every arrival)
-    local homeTrip = player:getCharVar(timer.HOME_TRIP) ~= 0
+    local homeTrip = not again and player:getCharVar(timer.HOME_TRIP) ~= 0
     if homeTrip then
         player:setCharVar(timer.HOME_TRIP, 0)
     end
@@ -118,7 +119,20 @@ local function markLeftRun(player)
         return
     end
 
+    -- (2026-12-19, soak) a bot player in your party: its party may not be linked again yet as it arrives (call_timer.lua
+    -- T.playerOf then asks its brain); not found, it is looked at once more a few seconds later
     local owner = timer.playerOf(player)
+    if owner == nil and not again then
+        player:timer(3000, function(bot)
+            local ok, err = pcall(markLeftRun, bot, true)
+            if not ok then
+                print(string.format('[dynamis_squad_mates] left run: %s', tostring(err)))
+            end
+        end)
+
+        return
+    end
+
     if owner == nil or owner:getZoneID() ~= player:getZoneID() then
         return
     end

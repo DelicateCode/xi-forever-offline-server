@@ -626,6 +626,27 @@ walker.vars[entered] = START
 zoneIn(walker, FIELD)
 check(walker.vars[entered] == 0, 'an unmarked body: spared, as #165 / #166')
 
+-- (soak) an invited bot player arriving outside: its party is not linked again yet; the player it played with is its
+-- brain's (bots.lua st.withName), or it is looked at again a few seconds later
+local guest = character(16000080, 'Guest', FIELD)
+guest.prev = DYNA
+local brains = {}
+xi.bots = { state = function(id) return brains[id] end }
+local later = {}
+guest.timer = function(self, ms, fn) later[#later + 1] = fn end
+brains[guest.id] = { withName = 'You' }
+gameIn(guest, false, true)
+check(guest.vars[leftKey] == START, 'an invited bot player with no party linked yet: its player from its brain, marked')
+guest.vars, brains[guest.id] = {}, nil
+gameIn(guest, false, true)
+check((guest.vars[leftKey] or 0) == 0 and #later == 1, 'no player found at all: looked at again later')
+guest.party = { you, guest }
+later[1](guest)
+check(guest.vars[leftKey] == START, '... and marked then, its party linked again')
+guest.zone, guest.vars[entered] = DYNA, START
+zoneIn(guest, FIELD)
+check(guest.vars[entered] == START and guest.vars[leftKey] == 0, 'an invited bot player back into the run: the re-entry rule, as its player')
+
 clean()
 realPrint(string.format('test_call_death_timer: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)
