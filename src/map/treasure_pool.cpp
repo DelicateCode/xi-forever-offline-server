@@ -338,7 +338,8 @@ void CTreasurePool::lotItem(CCharEntity* PChar, uint8 SlotID, uint16 Lot)
     }
 
     // Cannot lot if player's inventory is full
-    if (PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+    // XI: Forever Offline (2026-12-18): unless the item goes to the player's trove (dropstore)
+    if (PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0 && !dropstore::Wants(PChar, m_PoolItems[SlotID].ID))
     {
         return;
     }
@@ -550,7 +551,8 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
 
     const auto& timeStamp = m_PoolItems[SlotID].TimeStamp;
     if (!timeStamp.has_value() || (tick - *timeStamp) > treasure_livetime ||
-        (memberCount() == 1 && m_Members[0]->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0) ||
+        (memberCount() == 1 && (m_Members[0]->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0 ||
+                                dropstore::Wants(m_Members[0], m_PoolItems[SlotID].ID))) || // XI: Forever Offline (2026-12-18): dropstore
         allDecided(SlotID)) // XI: Forever Offline (2026-12-15, Discord Syfin): was Lotters.size() == memberCount()
     {
         // Find item's highest lotter
@@ -574,7 +576,12 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
         // Check to see if we have any lotters (excluding anyone who passed)
         if (highestInfo.member != nullptr && highestInfo.lot != 0)
         {
-            if (highestInfo.member->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0)
+            // XI: Forever Offline (2026-12-18): to the winner's trove, when the winner asked for that (dropstore)
+            if (dropstore::Take(highestInfo.member, m_PoolItems[SlotID].ID))
+            {
+                treasureWon(highestInfo.member, SlotID);
+            }
+            else if (highestInfo.member->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0)
             {
                 // add item as they have room!
                 auto transaction = ItemClaimTransaction::start(highestInfo.member);
@@ -610,7 +617,8 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
                     continue;
                 }
 
-                if (member->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0 && !hasPassedItem(member, SlotID))
+                if (!hasPassedItem(member, SlotID) &&
+                    (member->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0 || dropstore::Wants(member, m_PoolItems[SlotID].ID)))
                 {
                     candidates.emplace_back(member);
                 }
@@ -624,6 +632,13 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
             {
                 // select random member from this pool to give item to
                 CCharEntity* PChar = candidates.at(xirand::GetRandomNumber(candidates.size()));
+
+                // XI: Forever Offline (2026-12-18): to that member's trove, when the member asked for that (dropstore)
+                if (dropstore::Take(PChar, m_PoolItems[SlotID].ID))
+                {
+                    treasureWon(PChar, SlotID);
+                    return;
+                }
 
                 auto transaction = ItemClaimTransaction::start(PChar);
                 if (transaction && transaction->give(xi::Container::Inventory, m_PoolItems[SlotID].ID, 1, Silence::Yes) && transaction->commit())
@@ -706,6 +721,34 @@ auto Has(const uint32 charId) -> bool
 }
 
 } // namespace noshare
+
+// XI: Forever Offline (2026-12-18): drops that go to the trove (treasure_pool.h, dropstore)
+namespace dropstore
+{
+
+namespace
+{
+Fn wantsFn = nullptr;
+Fn takeFn  = nullptr;
+} // namespace
+
+void Set(const Fn wants, const Fn take)
+{
+    wantsFn = wants;
+    takeFn  = take;
+}
+
+auto Wants(CCharEntity* PChar, const uint16 itemId) -> bool
+{
+    return wantsFn != nullptr && PChar != nullptr && wantsFn(PChar, itemId);
+}
+
+auto Take(CCharEntity* PChar, const uint16 itemId) -> bool
+{
+    return takeFn != nullptr && PChar != nullptr && takeFn(PChar, itemId);
+}
+
+} // namespace dropstore
 
 void CTreasurePool::treasureLost(uint8 SlotID)
 {
