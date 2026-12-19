@@ -448,6 +448,21 @@ do
     b4b.vars.GAMBIT_LEADER = owner:getID()
     use(b4b, 5261, 1, enemy)
     check(b4b.vars.SQUAD_ITEM_USED == 1 and #calls == 2, 'C: world level 3: carried, not unlocked: used (its bag decides)')
+    -- (2026-12-19) out of the item's reach: nothing used, no item gap (asked again on the next pass); in reach: used
+    clock = clock + 10
+    local reach, asks = false, 0
+    xi.v2.items.ruleReach = function(_, on) asks = asks + 1 return on == enemy and reach end
+    local b4c = bot({ job = xi.job.WAR, card = CARD, items = { item(5261) } })
+    b4c.vars.GAMBIT_LEADER = owner:getID()
+    use(b4c, 5261, 1, enemy)
+    check(b4c.vars.SQUAD_ITEM_USED == 0 and #calls == 2 and b4c.vars.GAMBIT_ITEM_AT == nil, 'C: out of reach: it walks, nothing used yet')
+    reach = true
+    use(b4c, 5261, 1, enemy)
+    check(b4c.vars.SQUAD_ITEM_USED == 1 and #calls == 3 and asks == 2, 'C: ... in reach: used')
+    use(b4c, 5261, 1, enemy)
+    check(asks == 2, 'C: ... within the item gap: it does not walk')
+    xi.v2.items.ruleReach = nil
+    table.remove(calls)
     xi.v2.items.levelThree = nil
     table.remove(calls)
     clock = clock + 10
