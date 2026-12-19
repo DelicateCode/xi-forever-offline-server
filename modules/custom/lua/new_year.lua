@@ -6,7 +6,7 @@
 -- and plan"):
 --   phase 0 (this file): the dates, the switches, the year's animal and !newyear
 --   phase 1 (new_year_creatures.lua): the lucky creature families in the 25 field zones and their trades
---   phase 2: New Year's Gift, the children (Bunta, Jeanparmand, Pyru-Copyru) and Dilauriome's Hoary Spire
+--   phase 2 (new_year_gifts.lua): New Year's Gift, the children (Bunta, Jeanparmand, Pyru-Copyru) and Dilauriome's Hoary Spire
 --   phase 3: the Tenshodo card hunt (Overturned Soil and Goblin Riders, already in the zone data)
 --   phase 4: the towns (stall moogles, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah)
 --   phase 5: the world joins in (town crowds, bot players, squad mates, festival_now.txt, a delivery box gift)

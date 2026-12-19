@@ -190,6 +190,8 @@ custom/lua/doll_festival.lua
 custom/lua/new_year.lua
 # New Year phase 1: the year's lucky creature family walks each of the 25 field zones; trade it anything (!newyear where)
 custom/lua/new_year_creatures.lua
+# New Year phase 2: a New Year's Gift to Jeanparmand, Bunta or Pyru-Copyru for a Battledore; Dilauriome's Hoary Spire
+custom/lua/new_year_gifts.lua
 
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua
