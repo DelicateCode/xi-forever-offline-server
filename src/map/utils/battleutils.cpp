@@ -2095,6 +2095,15 @@ auto TryInterruptSpell(CBattleEntity* PAttacker, CBattleEntity* PDefender, CSpel
 
     // Handle aquaveil.
     auto aquaCount = PDefender->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Aquaveil)->GetPower();
+
+    // (XI: Forever Offline, 2026-12-18, Discord Josh; Hurami: "lets make aquaveil era") Power 0 is the era kind
+    // (modules/custom/lua/era_aquaveil.lua): a flat cut in the chance, already counted above through SPELLINTERRUPT.
+    // It stops no interruption by itself and is never used up.
+    if (aquaCount == 0)
+    {
+        return true;
+    }
+
     if (aquaCount - 1 == 0) // removes the status, but still prevents the interrupt
     {
         PDefender->StatusEffectContainer->DelStatusEffect(xi::StatusEffect::Aquaveil);

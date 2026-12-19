@@ -170,6 +170,8 @@ custom/lua/gambit_status.lua
 
 # Era experience tables
 custom/lua/era_exp.lua
+# Era Aquaveil (2026-12-18): a flat 25% cut in spell interruption for the whole duration, not one blocked interruption (needs the rebuilt map server)
+custom/lua/era_aquaveil.lua
 
 # Harvest Festival: re-apply costumes and announce the event
 custom/lua/halloween_festival.lua
