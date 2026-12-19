@@ -314,7 +314,7 @@ bot.vars, body.vars = {}, {}
 -- ---------------------------------------------------------------- 8. a bot player you invite: travel time (bots.lua backReady)
 local botsSrc = readAll(string.format('%s/modules/custom/lua/bots.lua', SERVER))
 xi.bots = {}
-assert(loadstring(cut(botsSrc, 'xi.bots.backReady = function(bot)', '\nend\n', 'backReady')))()
+assert(loadstring(cut(botsSrc, 'xi.bots.backReady = function(bot, leader)', '\nend\n', 'backReady')))()
 check(T.arrive(you, bot.id, FIELD + 5) == 'travel' and bot.vars['[Bot]BackAt'] == clock + 300 and bot.vars['[Bot]CalledAt'] == clock,
     'invited in the field from another area: it arrives after the timer ([Bot]BackAt), its call noted')
 check(xi.bots.backReady(bot) == false, '... the zone follow waits')
@@ -401,6 +401,20 @@ check(xi.bots.backReady(bot) == false, 'in a town: a job-change trip goes on')
 you.zone = FIELD
 bot.vars['[Bot]BackAt'], bot.vars[T.BOT_TRIP] = clock + 200, 0
 check(xi.bots.backReady(bot) == false, 'in the field: its travel time holds')
+-- (review) Iron, in a town, its Home Point taken during a relog (no [Bot]BackAt): its 2 minutes from the fall hold, then end
+you.zone, you.vars['[HC]Mode'] = CITY, 1
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'], bot.vars[T.BOT_TRIP] = clock - 60, 0, 0
+check(xi.bots.backReady(bot) == false, 'Iron, in a town, no [Bot]BackAt: its 2 minutes from the fall still hold')
+clock = clock + 61
+check(xi.bots.backReady(bot) == true, '... and it comes once the 2 minutes are over')
+you.vars['[HC]Mode'] = 0
+-- (review) co-op: the town rule asks the player it follows, not the first player of its party
+local other = character(22, 'Other', FIELD)
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = 0, clock + 200
+check(xi.bots.backReady(bot, other) == false and bot.vars['[Bot]BackAt'] == clock + 200,
+    'co-op: you are in a town, the player it follows is in the field: its travel time holds')
+check(xi.bots.backReady(bot, you) == true, '... and when the one it follows is in the town, it comes at once')
+you.zone = FIELD
 bot.vars = {}
 
 -- the dead branch: its way back counts from its fall; "release" no longer skips it (Q2)

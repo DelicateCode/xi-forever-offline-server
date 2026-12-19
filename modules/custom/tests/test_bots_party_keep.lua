@@ -596,6 +596,29 @@ check(stay1.party == shorty2.party and stay2.party == shorty2.party and stay1.pa
     'a short relog: they leave the party led by nobody and join him: ' .. partyOf(shorty2))
 check(told(shorty2) == '[Party] Back with you from your last session: Stayone, Staytwo.', 'one line names them')
 
+-- (review) a party led by nobody that still has a real player in it (a co-op friend; his own party while he zones) is
+-- not left: the bot stays with that player
+local host = character(12, 'Host', false)
+host.zone = 100
+onGameIn(host, false)
+local stay3 = bot('Staythree')
+BotJoinParty(stay3.id, host.id)
+ticks(K.SETTLE_S + 1, host)
+stay3.zone = 100
+local friend = character(13, 'Friend', false)
+friend.zone = 100
+local shared = host.party
+shared.members[#shared.members + 1] = friend
+friend.party = shared
+world[host.id] = nil
+leaveParty(host)
+shared.leader = nil
+local before = leaves
+local host2 = logIn(host)
+onGameIn(host2, false)
+ticks(K.LOGIN_WAIT + K.LEAVE_WAIT + 4, host2)
+check(stay3.party == shared and leaves == before, 'a party led by nobody with a real player still in it: the bot stays there')
+
 -----------------------------------
 -- the wiring, in the sources
 -----------------------------------

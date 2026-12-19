@@ -950,7 +950,8 @@ xi.bots.reraiseHold = function(bot, st, offered, fellNow, leader)
     return holding
 end -- (end of the Reraise hold)
 
-xi.bots.backReady = function(bot)
+-- `leader`: the player its zone follow goes after (co-op: not always the first player of its party)
+xi.bots.backReady = function(bot, leader)
     -- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen member never comes back while its player, the party
     -- or the alliance fight (call_timer.lua T.left: 'fight')
     local T = xi.callTimer
@@ -983,9 +984,11 @@ xi.bots.backReady = function(bot)
     -- (final soak) its player is in a town: its wait ends there, as T.clearAll does at the zone-in, which cannot see the bots
     -- of the party yet (the game puts the party back once the area has loaded). Iron, Steel and Silver keep a fall's wait
     -- (held above), a job-change trip goes on
+    -- (review) the player it follows: in co-op the first player of its party can be in a town while it goes after another
     local okT, town = false, false
-    if okP and player ~= nil then
-        okT, town = pcall(T.inTown, player)
+    local follows = leader or (okP and player) or nil
+    if follows ~= nil then
+        okT, town = pcall(T.inTown, follows)
     end
 
     if okT and town == true and bot:getCharVar(T.BOT_TRIP) ~= at then
@@ -3933,7 +3936,7 @@ think = function(bot, token)
     -- (2026-12-12) not into a battlefield nobody can enter any more: it comes when you are out
     if leader and leader:getZoneID() ~= bot:getZoneID() and st.mode == 'follow' and not xi.v2.arena.closed(leader) then
         st.awaySince = st.awaySince or os.time()
-        if os.time() - st.awaySince >= ZONE_FOLLOW_S and xi.bots.backReady(bot) then
+        if os.time() - st.awaySince >= ZONE_FOLLOW_S and xi.bots.backReady(bot, leader) then
             st.awaySince = nil
             -- (2026-12-12, Discord blitz) !squad town on: a squad mate waits outside the town, at home (squad_town.lua)
             local townWait = xi.v2.party.townWait
