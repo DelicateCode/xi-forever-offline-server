@@ -251,15 +251,19 @@ void CBattleEntity::UpdateHealth()
     int32 convertMP       = 0;
 
     // positive = convert HP to MP wins out
+    // (XI: Forever Offline, 2026-12-18, Discord Xen Light: a NIN/WAR with a Copper Ring +1 (MP-1) put on a Cassie
+    // Earring (MP to HP 50) and LOST 1 HP) Only what is there can be converted. A job without MP wearing MP- gear has
+    // a pool below zero at this point (it is floored to 0 only further down), and min() took that negative number
+    // as the amount: -1 MP became -1 HP. The pool that is converted is never taken as less than nothing.
     if (HPMPConvertDiff > 0)
     {
-        convertHP = std::min(baseMPBonus, HPMPConvertDiff);
+        convertHP = std::min(std::max(baseMPBonus, 0), HPMPConvertDiff);
         convertMP = -convertHP;
     }
     else if (HPMPConvertDiff < 0) // negative = convert MP to HP wins out
     {
         // -1 so we don't end up with zero HP...
-        convertMP = std::min(baseHPBonus - 1, -HPMPConvertDiff);
+        convertMP = std::min(std::max(baseHPBonus - 1, 0), -HPMPConvertDiff);
         convertHP = -convertMP;
     }
 
