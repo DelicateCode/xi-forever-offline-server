@@ -1,7 +1,8 @@
 -- The call/death timer (2026-12-19, the owner's call/death timer decisions): modules/custom/lua/call_timer.lua, the town
 -- clear (late/call_timer_town.lua), its use in squad_recruits.lua (R.call, the fall wait), bots.lua (backReady, the dead
--- branch's way back, an offline friend's log in), alliance_form.lua (summon) and squad.lua (Classic keeps its own
--- timer). A fixed clock, stand-ins for the game; no server, no database.
+-- branch's way back, an offline friend's log in), alliance_form.lua (summon), squad.lua (Classic keeps its own timer) and
+-- the Dynamis re-entry rule (late/dynamis_squad_mates.lua, Q1). A fixed clock, stand-ins for the game; no server, no
+-- database.
 --   luajit test_call_death_timer.lua <server root>
 local SERVER = assert(arg[1], 'usage: test_call_death_timer.lua <server root>')
 package.path = string.format('%s/?.lua;%s', SERVER, package.path)
@@ -459,6 +460,49 @@ check(squadSrc:find('tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)', 1, true)
     squadSrc:find('tonumber(xi.settings.main.SQUAD_FALLEN_RECALL)', 1, true) ~= nil, 'Classic: its fall wait still reads its own two settings')
 xi.settings.main.SQUAD_FALLEN_WAIT_MIN = 3
 check(xi.squad.fallenWaitSeconds() == 180, 'Classic: SQUAD_FALLEN_WAIT_MIN, not the call/death timer')
+
+-- ---------------------------------------------------------------- 11. Dynamis: a member that walked out with you (Q1)
+local overrides = {}
+Module = { new = function() return { addOverride = function(_, name, fn) overrides[name] = fn end } end }
+local DYNA, START = 186, 777000
+local serverVars = { [string.format('[DYNA]StartTime_%d', DYNA)] = START }
+function GetServerVariable(k) return serverVars[k] or 0 end
+xi.dynamis = { dynaInfoEra = { [DYNA] = {} } }
+super = function() return -1 end
+assert(loadfile(string.format('%s/modules/custom/late/dynamis_squad_mates.lua', SERVER)))()
+local zoneIn, gameIn = overrides['xi.dynamis.zoneOnZoneInEra'], overrides['xi.player.onGameIn']
+check(type(zoneIn) == 'function' and type(gameIn) == 'function', 'dynamis_squad_mates.lua wraps zone in and game in')
+local walker = character(16000060, 'Walker', FIELD)
+walker.prev = DYNA
+local entered = string.format('[DYNA]EnteredRun_%d', DYNA)
+local leftKey = string.format('[DYNA]LeftRun_%d', DYNA)
+you.party = { you, walker }
+you.alliance = {}
+walker.party = you.party
+gameIn(walker, false, true)
+check(walker.vars[leftKey] == START, 'zoned out of the run alive, beside its player: marked')
+walker.zone, walker.vars[entered] = DYNA, START
+zoneIn(walker, FIELD)
+check(walker.vars[entered] == START and walker.vars[leftKey] == 0, 'back into the run, timer 5: the era\'s re-entry rule applies, the mark is used up')
+walker.vars[leftKey] = START
+setTimer(0)
+zoneIn(walker, FIELD)
+check(walker.vars[entered] == 0, 'timer 0: spared (#166)')
+setTimer(5)
+walker.zone, walker.vars = FIELD, {}
+gameIn(walker, true, false)
+check((walker.vars[leftKey] or 0) == 0, 'a log in (it was dismissed inside): not marked')
+walker.vars['[Bot]FellAt'] = clock - 5
+gameIn(walker, false, true)
+check((walker.vars[leftKey] or 0) == 0, 'at its Home Point after a fall: not marked')
+walker.vars = {}
+walker.zone = FIELD + 4
+gameIn(walker, false, true)
+check((walker.vars[leftKey] or 0) == 0, 'its player is elsewhere: not marked')
+walker.zone = DYNA
+walker.vars[entered] = START
+zoneIn(walker, FIELD)
+check(walker.vars[entered] == 0, 'an unmarked body: spared, as #165 / #166')
 
 clean()
 realPrint(string.format('test_call_death_timer: %d passed, %d failed', passed, failed))

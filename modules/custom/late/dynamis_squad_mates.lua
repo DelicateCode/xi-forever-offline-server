@@ -68,12 +68,64 @@ end)
 -- mate's body logs out when it is dismissed and logs in again when it is called, so every call after the first was a
 -- re-entry; a bot player in your party that fell came back from its Home Point the same way. The owner's choice: no bot
 -- body gets it (squad mates and bot players alike). Their way back is limited by the squad call timer instead.
+-- (2026-12-19, the owner's call/death timer decisions, Q1) except one that walked out of the run with its player: most
+-- Dynamis entrances are in or beside a town, where the call/death timer ends, so a member that left alive and came back
+-- in would skip its timer. Such a body is marked when it arrives outside ([DYNA]LeftRun_<zone> = the run's start, below)
+-- and gets the era's re-entry Weakness as its player does, unless the call/death timer is 0. A body dismissed and called
+-- back while its player stayed inside (it logged out), or one that fell and came back from its Home Point, is not marked.
 m:addOverride('xi.dynamis.zoneOnZoneInEra', function(player, prevZone)
     if type(BotIsBot) == 'function' and BotIsBot(player:getID()) then
-        player:setCharVar(string.format('[DYNA]EnteredRun_%s', player:getZoneID()), 0)
+        local zoneId = player:getZoneID()
+        local left = string.format('[DYNA]LeftRun_%s', zoneId)
+        local startTime = GetServerVariable(string.format('[DYNA]StartTime_%s', zoneId))
+        local marked = startTime ~= 0 and player:getCharVar(left) == startTime
+        local timer = rawget(xi, 'callTimer')
+        if marked then
+            player:setCharVar(left, 0)
+        end
+
+        if not (marked and type(timer) == 'table' and timer.baseSeconds() > 0) then
+            player:setCharVar(string.format('[DYNA]EnteredRun_%s', zoneId), 0)
+        end
     end
 
     return super(player, prevZone)
+end)
+
+-- (Q1) a bot body arrives outside a running Dynamis it was in, alive and by a change of area (not a log in, not its Home
+-- Point after a fall: its fall is still on its call/death timer), where its player is: it walked out of the run with its
+-- player
+local function markLeftRun(player)
+    local prev = tonumber(player:getPreviousZone()) or 0
+    local info = xi.dynamis ~= nil and xi.dynamis.dynaInfoEra or nil
+    if type(info) ~= 'table' or info[prev] == nil or prev == player:getZoneID() then
+        return
+    end
+
+    local startTime = GetServerVariable(string.format('[DYNA]StartTime_%s', prev))
+    local timer = rawget(xi, 'callTimer')
+    if startTime == 0 or type(timer) ~= 'table' or player:getHP() == 0 then
+        return
+    end
+
+    local owner = timer.playerOf(player)
+    if owner == nil or owner:getZoneID() ~= player:getZoneID() or timer.fell(owner, player) > 0 then
+        return
+    end
+
+    player:setCharVar(string.format('[DYNA]LeftRun_%s', prev), startTime, startTime + 86400)
+end
+
+m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
+    local result = super(player, firstLogin, zoning)
+    if zoning and type(BotIsBot) == 'function' and BotIsBot(player:getID()) then
+        local ok, err = pcall(markLeftRun, player)
+        if not ok then
+            print(string.format('[dynamis_squad_mates] left run: %s', tostring(err)))
+        end
+    end
+
+    return result
 end)
 
 return m
