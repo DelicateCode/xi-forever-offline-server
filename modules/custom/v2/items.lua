@@ -593,13 +593,20 @@ end
 --   /p Mira echo drops          Mira uses Echo Drops on herself
 --   /p Mira catholicon Belan    Mira uses it on Belan ("me" = you)
 --   /p Mira psychoanima         an item that only goes on an enemy: on the enemy you have targeted (else Mira's own)
+--   /p Mira psychoanima <t>     ... or on the monster you name (the game writes its name for <t>)
+--   /p Mira anima               the end of such an item's name is enough; more than one fits: she asks which one
 --   /p everyone holy water      each bot of your party with one (or "all", "everybody", "party", "us") uses its own on itself
 -- The item: one it carries, or (a squad mate's body with the Supplies perk, levels 1-2) one unlocked for your squad,
 -- issued now (squad_recruit_kit.lua K.supplyFor). Its name as the game writes it, or its end ("echo drops" for Flask of
 -- Echo Drops, "psychoanima"); an exact name wins over a shorter end ("potion" is Potion, not Hi-Potion). The game's own item
--- use decides the rest: who it may go on (its data: Echo Drops only on oneself), distance, zone, recast.
+-- use decides the rest: who it may go on (its data: Echo Drops only on oneself), zone, recast.
+-- (2026-12-19, Discord blitz and Dation) out of its reach it walks there first, as for an ability you asked for; it says so when it
+-- cannot get there, and when the use did not go off (a hit, Paralysis).
 IT.USING_ITEM = 28 -- (getCurrentAction)
 IT.REQUEST_GAP = 5 -- seconds between two item uses of one bot (as gambits_member.lua M.ITEM_GAP)
+IT.REACH       = 10 -- yalms: the item scripts' own limit (an Anima, Mistmelt ...), from middle to middle
+IT.STAND       = 8  -- it walks this near
+IT.WATCH_SECS  = 15 -- how long a use is watched for its end
 
 local function words(text)
     local out = {}
@@ -719,6 +726,65 @@ local function slotFor(b, itemId)
     return at
 end
 
+-- is who out of the item's reach? It walks there, by the same marks in its state as for an ability (bots.lua abilityRequest walkTo):
+-- its brain leaves it alone meanwhile, and takes it back to its own place afterwards. -> nil in reach, 'far', or 'stay' (told to)
+local function walkIn(b, who, queue)
+    local st = type(xi.bots.state) == 'function' and xi.bots.state(b:getID()) or nil
+    if b:checkDistance(who) <= IT.REACH then
+        if st ~= nil and st.requestWalk ~= nil then
+            st.requestWalk, st.requestUntil = nil, math.max(st.requestUntil or 0, os.time() + 2) -- (it stands for it)
+        end
+
+        return nil
+    elseif st ~= nil and st.mode == 'stay' then
+        return 'stay'
+    end
+
+    if queue and st ~= nil and type(BotFollow) == 'function' then
+        if st.resting then
+            st.resting = nil
+            BotHeal(b:getID(), false)
+        end
+
+        st.requestWalk  = os.time() + 3
+        st.requestUntil = math.max(st.requestUntil or 0, st.requestWalk)
+        BotFollow(b:getID(), who, IT.STAND)
+    end
+
+    return 'far'
+end
+
+-- how many of an item it carries; nil = not known
+local function countOf(b, itemId)
+    local ok, n = pcall(function()
+        return b:getItemCount(itemId)
+    end)
+
+    return ok and tonumber(n) or nil
+end
+
+-- the use has started: one that was stopped leaves the item in the bag, and only the bot's own (absent) client was told
+local function watchUse(b, itemId, label, had)
+    local till = os.time() + IT.WATCH_SECS
+    local function look(c)
+        if not c:isAlive() or os.time() >= till then
+            return
+        elseif c:getCurrentAction() == IT.USING_ITEM then
+            c:timer(500, look)
+        elseif (countOf(c, itemId) or 0) >= had then
+            say(c, label .. ' did not go off, ask me again')
+        end
+    end
+
+    b:timer(500, look)
+end
+
+IT.CANNOT =
+{
+    far  = "can't get close enough to use %s",
+    stay = "you told me to stay, i can't reach it with %s",
+}
+
 -- the bot uses the item on target now, or once it is free. -> true when it waits its turn
 local function useWhenFree(player, bot, itemId, target, label)
     local Q = queued()
@@ -731,15 +797,9 @@ local function useWhenFree(player, bot, itemId, target, label)
             return false
         end
 
-        if type(BotStop) == 'function' then
-            BotStop(b:getID()) -- (an item is dropped by a step)
-        end
-
-        local used, why
-        if targetId == b:getID() then
-            used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at)
-        else
-            local who = not queue and target or onEnemy and Q.mob(b, targetId) or nil
+        local who = nil
+        if targetId ~= b:getID() then
+            who = not queue and target or onEnemy and Q.mob(b, targetId) or nil
             if who == nil and not onEnemy then
                 who = xi.bots.partyMember(playerId, targetId)
             end
@@ -748,12 +808,31 @@ local function useWhenFree(player, bot, itemId, target, label)
                 return false, 'the target is gone'
             end
 
+            local away = walkIn(b, who, queue)
+            if away ~= nil then
+                return false, away
+            end
+        end
+
+        if type(BotStop) == 'function' then
+            BotStop(b:getID()) -- (an item is dropped by a step)
+        end
+
+        local had = countOf(b, itemId)
+        local used, why
+        if who == nil then
+            used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at)
+        else
             used, why = BotUseItem(b:getID(), xi.inv.INVENTORY, at, who:getID(), who:getTargID())
         end
 
         -- (true says only that the request was valid: the item state says that it is being used)
         if used == true and (not queue or b:getCurrentAction() == IT.USING_ITEM) then
             b:setLocalVar('GAMBIT_ITEM_AT', os.time())
+            if queue and (had or 0) > 0 then
+                watchUse(b, itemId, label, had)
+            end
+
             return true
         end
 
@@ -761,6 +840,11 @@ local function useWhenFree(player, bot, itemId, target, label)
     end
 
     local function cannot(b, why)
+        if IT.CANNOT[why] ~= nil then
+            say(b, string.format(IT.CANNOT[why], label))
+            return
+        end
+
         say(b, "can't use " .. label .. ' now' .. (why and why ~= '' and (' (' .. tostring(why) .. ')') or ''))
     end
 
@@ -902,6 +986,34 @@ local function groupRequest(player, w, least)
     return true
 end
 
+-- the monster the words after an item name: what you target for a <t> the game left as it was, else one that fights your party
+-- (custom/v2/words.lua W.foe: its name, or a word of it); nil = none
+local TARGET_WORDS = { t = true, bt = true, it = true, target = true }
+local function foeNamed(player, bot, rest)
+    if #rest == 1 and TARGET_WORDS[rest[1]] then
+        return IT.requestEnemy(player, bot)
+    end
+
+    local W = rawget(xi.v2, 'words')
+    if type(W) ~= 'table' or type(W.foe) ~= 'function' then
+        return nil
+    end
+
+    local ok, mob = pcall(W.foe, player, { bot }, table.concat(rest, ' '))
+    return ok and mob or nil
+end
+
+local function enemyOnly(id)
+    return IT.targets(id, 'enemy') and not IT.targets(id, 'self')
+end
+
+-- "anima" for Psychoanima: the end of the last word of an item that only goes on an enemy (no word for a spell or an ability)
+local function tailFits(asked, id)
+    local name = itemWords(id)
+    local last = name[#name] or ''
+    return #asked == 1 and #asked[1] >= 4 and #last > #asked[1] and last:sub(-#asked[1]) == asked[1] and enemyOnly(id) and 1 or nil
+end
+
 -- -> true when the line was an item request (handled or answered); false: not one, the line goes on
 -- least: only an item named with at least that many words (bots.lua asks with 2 before it looks for a spell: "sleep bolt" is
 -- no Sleep, "holy water" no Holy); nil = any
@@ -930,44 +1042,70 @@ function IT.partyRequest(player, text, least)
         return false
     end
 
-    -- the item (the longest fitting words, an exact name first), then an optional target: a party member or "me"
+    -- the item (the longest fitting words, an exact name first), then an optional target: a party member, "me" or a monster
     local owner = bodyOwner(bot:getID()) or player
     local list = candidates(bot, owner)
     local itemId, target, fits = nil, nil, {}
     local all = { (table.unpack or unpack)(w, 2) }
-    for n = #w - 1, least, -1 do
+    local unknown = nil -- an item for an enemy, named with words after it that are nobody here
+    local function search(n, fitting)
         local asked = { (table.unpack or unpack)(w, 2, 1 + n) }
         local rest = { (table.unpack or unpack)(w, 2 + n) }
+        local exact, ends = {}, {}
+        for _, id in ipairs(list) do
+            local f = fitting(asked, id)
+            if f == 2 then
+                exact[#exact + 1] = id
+            elseif f == 1 then
+                ends[#ends + 1] = id
+            end
+        end
+
+        local found = #exact > 0 and exact or ends
+        if #found == 0 then
+            return false
+        end
+
         local who = nil
-        if #rest == 0 then
-            who = false
-        elseif #rest == 1 then
+        if #rest == 1 then
             who = (rest[1] == 'me' or rest[1] == 'myself') and player or people[rest[1]]
         end
 
-        if who ~= nil then
-            local exact, ends = {}, {}
-            for _, id in ipairs(list) do
-                local f = nameFits(asked, id)
-                if f == 2 then
-                    exact[#exact + 1] = id
-                elseif f == 1 then
-                    ends[#ends + 1] = id
+        if #rest > 0 and who == nil then
+            who = foeNamed(player, bot, rest)
+            if who == nil and not (#rest == 1 and TARGET_WORDS[rest[1]] and enemyOnly(found[1])) then
+                if enemyOnly(found[1]) then
+                    unknown = unknown or { id = found[1], said = table.concat(rest, ' ') }
                 end
-            end
 
-            fits = #exact > 0 and exact or ends
-            if #fits > 0 then
-                itemId, target = fits[1], who or nil
-                break
+                return false
             end
+        end
+
+        itemId, target, fits = found[1], who, found
+        return true
+    end
+
+    for n = #w - 1, least, -1 do
+        if search(n, nameFits) then
+            break
         end
     end
 
     if itemId == nil then
         -- (2026-12-12, the owner) ammunition: one shot with it ("/p Mira sleep bolt", custom/v2/ammo.lua)
         local AM = rawget(xi.v2, 'ammo')
-        return type(AM) == 'table' and #all >= least and AM.partyRequest(player, bot, all) == true
+        if type(AM) == 'table' and #all >= least and AM.partyRequest(player, bot, all) == true then
+            return true
+        elseif least > 1 then
+            return false -- (asked again after the spells)
+        elseif not search(1, tailFits) then
+            if unknown ~= nil and bot:isAlive() then
+                say(bot, string.format('no "%s" here to use %s on: target it and ask again', unknown.said, IT.name(unknown.id)))
+            end
+
+            return unknown ~= nil
+        end
     end
 
     if not bot:isAlive() then
@@ -1000,6 +1138,11 @@ function IT.partyRequest(player, text, least)
             return true
         else
             target = bot
+        end
+    elseif target:getObjType() == xi.objType.MOB then
+        if not IT.targets(itemId, 'enemy') then
+            say(bot, label .. ' does not go on an enemy')
+            return true
         end
     elseif not IT.targets(itemId, 'party') then
         say(bot, label .. ' only works on ' .. (IT.targets(itemId, 'enemy') and 'an enemy' or 'myself'))
@@ -1034,6 +1177,11 @@ function IT.partyRequest(player, text, least)
 
     if useWhenFree(player, bot, itemId, target, label) then
         say(bot, label .. ', right after this')
+    elseif (bot:getLocalVar('GAMBIT_REQUEST_UNTIL') or 0) > os.time() and target:getID() ~= bot:getID() and bot:checkDistance(target) > IT.REACH then
+        local st = type(xi.bots.state) == 'function' and xi.bots.state(bot:getID()) or nil
+        if st ~= nil and st.mode ~= 'stay' then
+            say(bot, label .. ', on my way')
+        end
     end
 
     return true
