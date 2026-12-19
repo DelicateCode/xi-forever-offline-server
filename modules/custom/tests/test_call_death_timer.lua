@@ -414,6 +414,15 @@ bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = 0, clock + 200
 check(xi.bots.backReady(bot, other) == false and bot.vars['[Bot]BackAt'] == clock + 200,
     'co-op: you are in a town, the player it follows is in the field: its travel time holds')
 check(xi.bots.backReady(bot, you) == true, '... and when the one it follows is in the town, it comes at once')
+-- (soak, co-op) its fall too is asked of the player it follows: the first player of its party (you, in the field) does not
+-- hold it at its Home Point when the one it follows is in a town
+you.zone, other.zone = FIELD, CITY
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 20, clock + 100
+check(xi.bots.backReady(bot, other) == true and bot.vars['[Bot]BackAt'] == 0,
+    'co-op: fallen 20 s ago, the player it follows is in a town, you are in the field: it comes at once')
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 20, clock + 100
+check(xi.bots.backReady(bot, nil) == false, '... without a followed player: its party\'s first player (you, in the field) holds it')
+bot.vars = {}
 you.zone = FIELD
 bot.vars = {}
 

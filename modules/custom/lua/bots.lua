@@ -955,7 +955,13 @@ xi.bots.backReady = function(bot, leader)
     -- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen member never comes back while its player, the party
     -- or the alliance fight (call_timer.lua T.left: 'fight')
     local T = xi.callTimer
-    local okP, player = pcall(T.playerOf, bot)
+    -- (soak, co-op) the player it follows asks everything here, its fall and fight and town: the first player of its party
+    -- can be in the field while the one it follows is in a town
+    local okP, player = leader ~= nil, leader
+    if not okP then
+        okP, player = pcall(T.playerOf, bot)
+    end
+
     local okF, fell = false, 0
     if okP and player ~= nil then
         okF, fell = pcall(T.fell, player, bot)
@@ -986,9 +992,8 @@ xi.bots.backReady = function(bot, leader)
     -- (held above), a job-change trip goes on
     -- (review) the player it follows: in co-op the first player of its party can be in a town while it goes after another
     local okT, town = false, false
-    local follows = leader or (okP and player) or nil
-    if follows ~= nil then
-        okT, town = pcall(T.inTown, follows)
+    if okP and player ~= nil then
+        okT, town = pcall(T.inTown, player)
     end
 
     if okT and town == true and bot:getCharVar(T.BOT_TRIP) ~= at then
