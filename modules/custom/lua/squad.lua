@@ -4773,7 +4773,7 @@ end
 
 function squadAutoPoolFits(info, race, job)
     local skill = info.skill or 0
-    if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0) then
+    if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0 and not squadAutoIsGrip(info)) then
         return false
     end
 
@@ -4786,6 +4786,12 @@ function squadAutoPoolFits(info, race, job)
 
     local only = type(info.mods) == 'table' and xi.mod and info.mods[xi.mod.EQUIPMENT_ONLY_RACE] or 0
     return not (only > 0 and math.floor(only / 2 ^ (race - 1)) % 2 == 0)
+end
+
+-- (2026-12-19, Discord krazy: "Squad gets all gear" never put a grip on) a grip has damage 1 and no weapon skill in the item
+-- data: it is known by its slot, Sub only (bit 1), and no shield.
+function squadAutoIsGrip(info)
+    return (info.slot or 0) == 2 and (info.skill or 0) == 0 and (info.shield or 0) == 0
 end
 
 function squadGearPool(job)

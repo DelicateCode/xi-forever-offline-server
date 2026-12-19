@@ -169,6 +169,8 @@ assert(loadstring(source:sub(stopAt, assert(source:find('-- (alliances, 2026-12-
 xi.bots.ORDER_LEASH = xi.bots.ORDER_LEASH or 60
 xi.bots.isCasting = function(b) return b.casting ~= nil end
 xi.bots.partyMember = function(_, id) return all[id] end
+local DUE = {} -- (2026-12-19) who was told that a Raise is on its way
+xi.bots.raiseDue = function(fallen, seconds) DUE[fallen.name] = math.max(DUE[fallen.name] or 0, seconds) end
 -- (2026-12-13) a request's answers are said through answer() (QUIET_CHATTER keeps them): the same record as chat()
 local function record(b, _, text)
     said[#said + 1] = b.name .. ': ' .. text
@@ -224,6 +226,7 @@ world() say('raise') run(5)
 check(#casts == 0 and heard('nobody is down'), 'nobody down: says so')
 world() sten.dead = true say('rez') run(5)
 check(#asked() >= 1 and asked()[1].id == 12 and asked()[1].target == 'Sten', '"rez": the one who is down')
+check(DUE.Sten == 20 and DUE.Mira == nil, '"rez": and it is told to wait for it')
 world() say('blink') run(6)
 check(mira.effects[36] and lina.effects[36] and not you.effects[36] and #asked() == 2, '"blink": each on itself')
 world() say('Lina sneak') run(5)

@@ -157,14 +157,15 @@ local function thiefSpot(bot, target, kind, leader)
     return { x = tp.x + (kp.x - tp.x) * 1.2 / apart, y = tp.y, z = tp.z + (kp.z - tp.z) * 1.2 / apart }
 end
 
-local function thiefMove(bot, spot)
+-- partner: the Trick Attack partner spot, which is close to the player on purpose (bots.cpp: players do not push it aside)
+local function thiefMove(bot, spot, partner)
     local id = bot:getID()
     local last = thiefSpots[id]
     local moved = not last or not last.x or (last.x - spot.x) ^ 2 + (last.z - spot.z) ^ 2 > 1
     if moved or not BotIsMoving(id) then
         thiefSpots[id] = { x = spot.x, z = spot.z, ja = last and last.ja }
         if type(BotCombatMoveTo) == 'function' then
-            BotCombatMoveTo(id, spot.x, spot.y, spot.z)
+            BotCombatMoveTo(id, spot.x, spot.y, spot.z, partner == true)
         else
             BotMoveTo(id, spot.x, spot.y, spot.z)
         end
@@ -266,6 +267,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
         -- (2026-12-17, plans) nothing is being prepared: it stands where its Position says: your Trick Attack partner here, a direction
         -- by alliance_stand.lua (below in its turn). A Position was never read with such a rule in the set
         local pos = bot:getLocalVar('SQUAD_POSITION')
+        local partner = false
         if
             spot == nil and
             okF and
@@ -274,7 +276,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             not (tank ~= nil and tank:getID() == id) and
             xi.bots.planned(bot, leader)
         then
-            spot = thiefSpot(bot, target, 3, leader)
+            spot, partner = thiefSpot(bot, target, 3, leader), true
         end
 
         if spot == nil then
@@ -282,7 +284,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             return false
         end
 
-        thiefMove(bot, spot)
+        thiefMove(bot, spot, partner)
         return true
     end
 
@@ -293,7 +295,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
     if pos == 1 or pos == 2 then
         local spot = thiefSpot(bot, target, pos == 1 and 1 or 3, leader)
         if spot and not (tank ~= nil and tank:getID() == id) then
-            thiefMove(bot, spot)
+            thiefMove(bot, spot, pos == 2)
             if lvl < 15 then
                 return true
             end
@@ -1104,7 +1106,9 @@ local REST_STILL_S = 8                 -- you stood still this long, out of a fi
 -- low on MP and never sat) it sits where it follows, within this many yalms of you (was 10)
 xi.bots.REST_NEAR = 20
 
--- someone alive in the bot's party who can cast Raise (WHM 25+, RDM 35+)
+-- someone alive in the bot's party who can cast Raise, by main or support job and level (data/spells.yaml).
+-- (2026-12-19, Discord Jaymz) it was WHM 25+ and RDM 35+ as the main job only: with a PLD, a SCH or a /WHM to raise it, it left after 30 s
+xi.bots.RAISE_JOBS = { [3] = 25, [5] = 38, [7] = 50, [20] = 35 }
 -- (alliances, 2026-12-13) or in another party of its alliance: Raise reaches any alliance member. Outside an alliance
 -- getAlliance is the party.
 -- (2026-12-14) the party only, as before, with alliances switched off (xi.v2.party.alliancesOn)
@@ -1112,8 +1116,8 @@ local function partyCanRaise(bot)
     local around = xi.v2.party.alliancesOn() and bot:getAlliance() or bot:getParty()
     for _, m in pairs(around or {}) do
         if m:getID() ~= bot:getID() and m:isAlive() then
-            local job, lvl = m:getMainJob(), m:getMainLvl()
-            if (job == 3 and lvl >= 25) or (job == 5 and lvl >= 35) then
+            local main, sub = xi.bots.RAISE_JOBS[m:getMainJob()], xi.bots.RAISE_JOBS[m:getSubJob()]
+            if (main and m:getMainLvl() >= main) or (sub and m:getSubLvl() >= sub) then
                 return true
             end
         end
@@ -1953,6 +1957,8 @@ xi.bots.raiseWalk = function(bot, st)
         return false
     end
 
+    xi.bots.raiseDue(fallen, 5) -- (2026-12-19) it waits for the one on its way
+
     if xi.bots.isCasting(bot) then
         return true -- (it stands still until the spell is out)
     end
@@ -2163,14 +2169,38 @@ end
 
 -- (2026-12-17, review) with plans nobody goes to its Home Point while a Raise is offered to it or being cast on it: it came a second too
 -- late (SquadRaiseComing: modules/custom/cpp/squad.cpp, an older map server has none)
-xi.bots.raiseNear = function(bot, leader, offered)
-    if not xi.bots.planned(bot, leader) then
+-- (2026-12-19, Discord Jaymz: "gave a raise command, healer started, target noped out") without plans too: while one is cast, while a
+-- member is on its way to raise it (xi.bots.raiseDue), and for RAISE_TAKE_S after one was offered (it takes it 3-8 s later)
+xi.bots.RAISE_DUE, xi.bots.RAISE_TAKE_S = 'BOT_RAISE_DUE', 20
+xi.bots.raiseDue = function(fallen, seconds)
+    fallen:setLocalVar(xi.bots.RAISE_DUE, math.max(fallen:getLocalVar(xi.bots.RAISE_DUE), os.time() + seconds))
+end
+
+xi.bots.raiseNear = function(bot, leader, offered, st)
+    if leader == nil then
         return false
     end
 
     local coming = rawget(_G, 'SquadRaiseComing')
     local okC, cast = pcall(coming or function() return false end, bot)
-    return offered == true or (okC and cast == true)
+    if okC and cast == true then
+        return true
+    elseif xi.bots.planned(bot, leader) then
+        return offered == true
+    end
+
+    if st ~= nil then
+        if (st.offeredAt or 0) < (st.deadAt or 0) then
+            st.offeredAt = nil -- (an offer from an earlier fall)
+        end
+
+        st.offeredAt = offered == true and (st.offeredAt or os.time()) or nil
+        if st.offeredAt ~= nil and os.time() - st.offeredAt < xi.bots.RAISE_TAKE_S then
+            return true
+        end
+    end
+
+    return os.time() < bot:getLocalVar(xi.bots.RAISE_DUE)
 end
 
 -- a member of the player's party (a character or a squad mate) by id, looked up now; nil when gone
@@ -3175,7 +3205,7 @@ think = function(bot, token)
             wait = math.huge -- (round 7) it holds its Reraise: only the call or the player's release ends that
         end
 
-        if xi.bots.raiseNear(bot, leader, okR and offered) then
+        if xi.bots.raiseNear(bot, leader, okR and offered, st) then
             wait = math.huge
         end
 
@@ -5676,6 +5706,10 @@ local function requestRun(run)
         return
     end
 
+    if wantDead then
+        xi.bots.raiseDue(m, 12) -- (2026-12-19) it does not go to its Home Point under the Raise you asked for
+    end
+
     -- (a bot that sat down to rest stands up for the request; the spell's recast is waited out: Protect's 5 s recast
     -- refused every other cast of "protect all", which reached 3 of 6)
     if st.resting or caster:getAnimation() == xi.animation.HEALING then
@@ -6229,6 +6263,10 @@ local function spellRequest(player, read)
         dead = target:isDead(),
         enemy = enemy,
     }
+    if run.dead then
+        xi.bots.raiseDue(target, 20) -- (the request may wait its turn behind another one)
+    end
+
     requestBegin(run.casterId, function()
         local c = GetPlayerByID(run.casterId)
         if c then
@@ -6580,6 +6618,10 @@ local function bodyRequest(player, text)
             local st = state[run.casterId] or {}
             state[run.casterId] = st
             claimForRequest(caster, run.spellId, { target }, 20)
+            if run.dead then
+                xi.bots.raiseDue(target, 20) -- (2026-12-19) it waits for it, also while the caster finishes something else
+            end
+
             requestLog('%s asks %s on %s, %s (%.0f yalms)', player:getName(), run.spellName, target:getName(), caster:getName(), caster:checkDistance(target))
             requestBegin(run.casterId, function()
                 requestRun(run)

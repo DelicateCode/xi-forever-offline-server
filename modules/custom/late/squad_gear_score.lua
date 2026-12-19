@@ -216,7 +216,7 @@ G.rate = function(info, job, lvl)
 
     -- a weapon: damage per second, by the slot it goes in
     local dmg, delay, skill = info.dmg or 0, info.delay or 0, info.skill or 0
-    if dmg > 0 then
+    if dmg > 0 and not (skill == 0 and info.slot == 2) then -- (2026-12-19) a grip's damage 1 is no weapon's: only what it adds counts
         if has(info.slot, 3) then
             if skill >= 25 and skill <= 27 then -- (arrows, bolts, bullets, things to throw: pet food has a number here too)
                 score = score + dmg * (w.ammo or 0)

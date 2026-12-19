@@ -450,6 +450,15 @@ do
     check(b4b.vars.SQUAD_ITEM_USED == 1 and #calls == 2, 'C: world level 3: carried, not unlocked: used (its bag decides)')
     xi.v2.items.levelThree = nil
     table.remove(calls)
+    -- (2026-12-19, Discord jamiehavok) the Supplies perk off: the same for that mate
+    clock = clock + 10
+    local b4c = bot({ job = xi.job.WAR, card = CARD, items = { item(5261) } })
+    b4c.vars.GAMBIT_LEADER = owner:getID()
+    xi.v2.items.ownBag = function(id) return id == b4c:getID() end
+    use(b4c, 5261, 1, enemy)
+    check(b4c.vars.SQUAD_ITEM_USED == 1 and #calls == 2, 'C: the Supplies perk off: carried, not unlocked: used')
+    xi.v2.items.ownBag = nil
+    table.remove(calls)
     clock = clock + 10
     local b5 = bot({ job = xi.job.WHM, card = CARD, items = { item(4151) } })
     b5.vars.GAMBIT_LEADER = owner:getID()

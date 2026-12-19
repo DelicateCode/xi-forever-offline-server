@@ -561,7 +561,9 @@ auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<positio
     return out;
 }
 
-auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
+// (2026-12-19, Discord Yurial, Hexblood: New tanks ran away from Trick Attack) players: count real players too. A new spot keeps clear of
+// them; a spot it already has is not given up because a player steps up to it (to stand behind it for Trick Attack).
+auto combatOccupants(CCharEntity* PChar, bool players = true) -> std::vector<position_t>
 {
     std::vector<position_t> occupied;
     // The zone/instance already owns this list. Do not scan the global bot
@@ -573,6 +575,10 @@ auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
             return;
         }
         Bot* otherBot = botOf(other->id);
+        if (!otherBot && !players)
+        {
+            return;
+        }
         if (!otherBot || otherBot->path.empty())
         {
             occupied.push_back(other->loc.p);
@@ -610,7 +616,8 @@ auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
 
 // Explicit ability/camp destinations use the same claims as normal following.
 // A nearby alternative must still be walkable, reachable and unoccupied.
-bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& wanted)
+// besidePlayers: the place is meant to be close to a player (the Trick Attack partner spot), so players do not push it aside.
+bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& wanted, bool besidePlayers = false)
 {
     if (!enhancedMovementFor(PChar))
     {
@@ -627,12 +634,12 @@ bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& want
     // Keep the existing route/arrival if its claim is still free.
     if (b->combatReserved && b->combatManual && distance(b->combatGoal, wanted) <= 0.15f &&
         (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f) &&
-        botnav::separated(b->combatGoal, combatOccupants(PChar)))
+        botnav::separated(b->combatGoal, combatOccupants(PChar, false)))
     {
         b->combatExpires = timer::now() + std::chrono::seconds(5);
         return true;
     }
-    const auto occupied = combatOccupants(PChar);
+    const auto occupied = combatOccupants(PChar, !besidePlayers);
     auto* nav = PChar->loc.zone->navMesh();
     const auto accept = [&](position_t& candidate)
     {
@@ -686,7 +693,8 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
         b->pathIdx = 0;
         return;
     }
-    const auto occupied = combatOccupants(PChar);
+    // the spot it has: only other bots can take it; a new one keeps clear of players too (combatOccupants)
+    auto       occupied = combatOccupants(PChar, false);
     position_t held = target->loc.p;
     held.x += b->combatOffset.x;
     held.y += b->combatOffset.y;
@@ -740,6 +748,7 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
     bool found = b->combatReserved && std::abs(b->combatDistance - b->followDist) < 0.1f && accept(candidate);
     if (!found)
     {
+        occupied = combatOccupants(PChar); // (accept reads it)
         const float angle = std::atan2(PChar->loc.p.z - target->loc.p.z, PChar->loc.p.x - target->loc.p.x);
         if (auto chosen = botnav::chooseCombatPosition(target->loc.p, radius, angle, maxRadius, accept))
         {
@@ -2321,7 +2330,7 @@ class BotsModule : public CPPModule
                                return !b->path.empty(); // (false: no way there, or it already stands there)
                            });
 
-        ::lua.set_function("BotCombatMoveTo", [](uint32 charId, float x, float y, float z) -> bool
+        ::lua.set_function("BotCombatMoveTo", [](uint32 charId, float x, float y, float z, sol::optional<bool> besidePlayers) -> bool
                            {
                                Bot* b = botOf(charId);
                                CCharEntity* PChar = charOf(b);
@@ -2330,7 +2339,7 @@ class BotsModule : public CPPModule
                                {
                                    return false;
                                }
-                               return reserveCombatDestination(b, PChar, position_t(x, y, z, 0, 0));
+                               return reserveCombatDestination(b, PChar, position_t(x, y, z, 0, 0), besidePlayers.value_or(false));
                            });
 
         ::lua.set_function("BotFollow", [](uint32 charId, const sol::object& target, sol::optional<float> dist) -> bool
