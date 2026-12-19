@@ -314,6 +314,11 @@ S.bodyLeftPearl = function(botId, ls)
     end
 end
 
+-- a squad mate always takes your pearl (bots_given_ls.lua asks before it weighs one up as a bot player would)
+S.takesPearl = function(botId)
+    return cardOf(botId) ~= nil
+end
+
 -- the squad answers for this bot on your linkshell (it is the body of one of your mates on it)
 S.speaksFor = function(player, botId)
     local mateId, ownerId = cardOf(botId)
@@ -328,7 +333,7 @@ S.pearlLines =
     bye       = { 'I am taking the pearl off. Farewell, all.', 'I must go. Take care, everyone.' },
     byeBack   = { 'Farewell, {name}.', 'Take care, {name}.' },
     tellLeave = { 'As you wish. I will take it off.', 'Understood. The pearl comes off.' },
-    tellAsk   = { 'Gladly. Trade me a pearl and I will wear it.', 'Of course. Hand me a pearl.' },
+    tellAsk_friend = { 'Gladly. Trade me a pearl and I will wear it.', 'Of course. Hand me a pearl.' },
     tellNone  = { 'I am not wearing a pearl of yours.' },
     already   = { 'I already wear that one.' },
 }

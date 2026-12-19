@@ -4569,7 +4569,7 @@ if dialogue then
 end
 
 if given then
-    given.setup({ linkshells = linkshells, dialogue = dialogue, talk = talk })
+    given.setup({ linkshells = linkshells, dialogue = dialogue, talk = talk, friends = friends })
 end
 
 -- (2026-12-14, the owner: leaving ends positions, as it ends the alliance) at a player's log in its members follow it
