@@ -9,7 +9,7 @@
 --   phase 2 (new_year_gifts.lua): New Year's Gift, the children (Bunta, Jeanparmand, Pyru-Copyru) and Dilauriome's Hoary Spire
 --   phase 3 (new_year_cards.lua): the Tenshodo card hunt (Overturned Soil and Goblin Riders, already in the zone data)
 --   phase 4 (new_year_towns.lua): the towns (stall, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah)
---   phase 5: the world joins in (town crowds, bot players, squad mates, festival_now.txt, a delivery box gift)
+--   phase 5 (new_year_world.lua): the world joins in (town talk, bot players, squad mates, festival_now.txt, a package)
 --
 -- The owner's choices (2026-12-18, "use the defaults"): retail dates by the PC's date; the creature follows the
 -- real zodiac year and rotates through all 12 retail families; later years' prizes on (like Starlight and the Egg

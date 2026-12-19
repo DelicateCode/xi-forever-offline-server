@@ -196,6 +196,8 @@ custom/lua/new_year_gifts.lua
 custom/lua/new_year_cards.lua
 # New Year phase 4: the towns (New Year stall, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah's cowbells)
 custom/lua/new_year_towns.lua
+# New Year phase 5: town talk, squad mates, bot players, the chat AIs and a New Year's Day package
+custom/lua/new_year_world.lua
 
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua
