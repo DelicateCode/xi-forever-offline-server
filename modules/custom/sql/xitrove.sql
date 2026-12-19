@@ -140,3 +140,17 @@ CREATE TABLE IF NOT EXISTS `warehouse_squad_item` (
   KEY `bag` (`accid`, `mate_id`, `id`),
   KEY `mate` (`mate_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- Craft storage (2026-12-18): the crafting materials and crystals of an account, as one number per item instead of
+-- stacks, with no limit. Only plain items are kept here (not signed, no data of their own), so nothing but the quantity
+-- is worth a column. Shown as the Craft tab of the Trove window. Every change is written to warehouse_log in the same
+-- transaction (op 'bput', 'btake', 'bmove', 'badd', with "bag=craft" in params). The server also makes this table itself
+-- when a world from before it is used.
+CREATE TABLE IF NOT EXISTS `warehouse_craft` (
+  `accid`     int(10) unsigned     NOT NULL,
+  `owner`     varchar(24)          NOT NULL DEFAULT '',              -- as warehouse_item.owner
+  `itemid`    smallint(5) unsigned NOT NULL,
+  `quantity`  int(10) unsigned     NOT NULL,
+  `stored_at` datetime             NOT NULL DEFAULT CURRENT_TIMESTAMP, -- when this material was first stored
+  PRIMARY KEY (`accid`, `owner`, `itemid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
