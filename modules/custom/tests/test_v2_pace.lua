@@ -276,5 +276,37 @@ check(setAt ~= nil and setAt.anchor ~= nil and math.abs(setAt.x - (you.x - 3)) <
     'off: one that fell far behind is put 3 yalms behind you through the walking map, as before alliances')
 xi.v2.party.alliancesOn = function() return true end
 
+
+-- (2026-12-18, the owner: V2 mates fall behind on worlds with a faster Run speed) the gap watch
+do
+    P.placed, P.lines = {}, {}
+    local me, b, s2 = char(7, 100), char(16000009, 100), {}
+    GROUP = { me, b }
+    local function run(step, gap)               -- you run `step` yalms this turn and it ends `gap` yalms behind
+        me.x = me.x + step
+        b.x, b.z = me.x - gap, me.z
+        P.tick(b, s2, me, true)
+        return b:getMod(OV)
+    end
+    run(0, 5)
+    check(run(10, 5) == 0, 'fast world, 5 yalms behind and holding: no change')
+    check(run(10, 5) == 0, 'fast world, gap steady: still its own pace')
+    local v1 = run(10, 6.5)
+    check(v1 > 100, 'fast world, the gap opens while you run: a little faster (' .. v1 .. ')')
+    local v2 = run(10, 7.5)
+    check(v2 > v1, 'the gap keeps opening: faster again (' .. v2 .. ')')
+    for _ = 1, 20 do run(10, 7.9 + _ * 0.8) end
+    check(b:getMod(OV) <= 255 and (s2.gain or 1) <= P.GAIN.max + 1e-9, 'never past the top gain or the engine top speed')
+    for _ = 1, 30 do run(10, 4) end
+    check(b:getMod(OV) == 0 and (s2.gain or 1) == 1, 'holding its place again: back to its own pace')
+    run(10, 6); run(10, 7.5)
+    check((s2.gain or 1) > 1, 'gain up again')
+    for _ = 1, 30 do run(0, 7.5) end
+    check((s2.gain or 1) == 1, 'you stop: the gain settles back')
+    run(10, 6); run(10, 7.5); P.tick(b, s2, me, false)
+    check(s2.gain == nil and b:getMod(OV) == 0, 'told to stay: gain forgotten, own pace')
+    GROUP = { you, a }
+end
+
 io.write(string.format('test_v2_pace: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

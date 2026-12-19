@@ -32,6 +32,11 @@ P.STUCK_S = 4   -- seconds
 P.STILL   = 1.5 -- yalms: one that moves less than this stands still (at an edge its route starts over again and again)
 P.AGAIN_S = 15  -- seconds before it is put behind you at the same place again
 P.MAX     = 255 -- (the engine's own top speed)
+-- (2026-12-18, the owner: on worlds with a faster Run speed V2 mates fall behind) the steps above are in yalms, and a bot
+-- re-plans its way to you only twice a second, so the faster you run the further behind it trails, and any shortfall in its
+-- pace stayed under the first step. Now it also watches the gap itself: while you run and the gap keeps opening, it runs a
+-- little faster each turn (gain), and the gain settles back once it holds its place. Works at any Run speed, Flee or gear.
+P.GAIN    = { up = 0.1, down = 0.05, max = 1.6, widen = 0.75, moving = 1.5, near = 4 } -- up/down per turn; widen: yalms the gap must open in a turn; moving: yalms you must move in a turn; near: closer than this it never speeds up
 P.LINE    = { first = 2.5, step = 1.9, far = 5, still = 3 } -- the line behind you (bots.cpp followPosition, one behind the other): its first place, each next one, and how far past its end is "far behind" / "stuck" (yalms)
 P.BESIDE  = { back = 3, row = 1.5, side = 1.5, rows = 6, apart = 1.2, recent = 10, tries = 24 } -- the places of P.beside (yalms; recent: seconds a place stays taken for one that is not there yet; tries: free places checked on the walking map at most, per arrival)
 
@@ -44,6 +49,25 @@ local function clear(bot, st)
     end
 
     st.farSince, st.stuckSince, st.stillAt = nil, nil, nil
+    st.gain, st.lastFar, st.lastLeader = nil, nil, nil
+end
+
+-- (2026-12-18) how much faster than its steps say it runs: up while you run and the gap opens, back down otherwise
+local function gain(st, leader, far)
+    local G   = P.GAIN
+    local you = leader:getPos()
+    local g   = st.gain or 1
+    if st.lastFar and st.lastLeader then
+        local moved = math.sqrt((you.x - st.lastLeader.x) ^ 2 + (you.z - st.lastLeader.z) ^ 2)
+        if moved >= G.moving and far > G.near and far > st.lastFar + G.widen then
+            g = math.min(G.max, g + G.up)
+        elseif far <= st.lastFar or moved < G.moving or far <= G.near then
+            g = math.max(1, g - G.down)
+        end
+    end
+
+    st.gain, st.lastFar, st.lastLeader = g, far, { x = you.x, z = you.z }
+    return g
 end
 
 local function factor(far)
@@ -241,6 +265,7 @@ local function place(bot, st, leader)
     end
 
     st.farSince, st.stuckSince = nil, nil
+    st.lastFar = nil -- (it was put beside you: the gap starts over)
 end
 
 -- on another level than that spot, with no straight way to walk between
@@ -335,7 +360,7 @@ function P.tick(bot, st, leader, follows)
 
     local far  = bot:checkDistance(leader)
     local own  = st.ownPace or bot:getBaseSpeed()
-    local want = math.min(P.MAX, math.floor(math.max(own, yours) * factor(far)))
+    local want = math.min(P.MAX, math.floor(math.max(own, yours) * factor(far) * gain(st, leader, far)))
     want       = want > own and want or 0
     if bot:getMod(xi.mod.MOVE_SPEED_OVERRIDE) ~= want then
         bot:setMod(xi.mod.MOVE_SPEED_OVERRIDE, want)
