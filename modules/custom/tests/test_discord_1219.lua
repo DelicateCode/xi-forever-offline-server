@@ -3,6 +3,7 @@
 --  * Jaymz, raise order: a fallen mate waits for a Raise that is on its way, and for every job that can cast one;
 --  * jamiehavok, animas: with the Supplies perk off the Use item list shows what that mate carries;
 --  * Yurial and Hexblood, "v2 tanks run away from TA": a mate keeps the spot it has when a player steps up to it.
+--  * Dexee, "Springfielda": a deleted character does not hold its name against a squad mate.
 --   luajit test_discord_1219.lua <server root>
 local ROOT = assert(arg and arg[1], 'usage: test_discord_1219.lua <server root>')
 local passed, failed = 0, 0
@@ -159,6 +160,26 @@ local a = keep:find('occupied = combatOccupants(PChar, false);', 1, true)
 local b = keep:find('if (!found)\n    {\n        occupied = combatOccupants(PChar);', 1, true)
 check(a and b and a < b, 'the spot it has: bots only; players count when it needs a new one')
 check(bots:find('thiefMove(bot, spot, pos == 2)', 1, true) ~= nil, 'the Trick Attack partner spot says it is beside a player')
+
+-- ---------------------------------------------------------------- deleted characters (the C++ side by its text)
+print('== a deleted character\'s name')
+for _, fn in ipairs({ 'BotCreate', 'BotRename' }) do
+    local part = cut(cpp, 'set_function("' .. fn .. '",', 'auto taken = ')
+    check(part:find('validName(name)', 1, true) and part:find('freeDeletedName(name);', 1, true), fn .. ': a valid name is freed before it is looked up')
+end
+check(cut(cpp, 'set_function("BotNameTaken",', '});'):find('accid <> 0', 1, true) ~= nil, 'BotNameTaken: a deleted character does not count')
+
+-- ---------------------------------------------------------------- squad chat's mission list
+print('== missions')
+do
+    xi.mission = { log_id = { ZILART = 3, COP = 6, TOAU = 4 }, area = { [0] = 'sandoria' }, id = { sandoria = { SMASH = 0, BAT = 1, NONE = 65535 } } }
+    local askedFor = {}
+    local who = { getNation = function() return 0 end, getCurrentMission = function() return 65535 end,
+        hasCompletedMission = function(_, _, id) askedFor[id] = true return id == 0 end }
+    local story = assert(loadstring(cut(squad, 'local function chatStoryField(player)', '\n-- (2026-12-11) the same list') .. '\nreturn chatStoryField'))()
+    check(story(who) == 'sandoria:65535:0', 'the list is as before: ' .. story(who))
+    check(askedFor[0] and askedFor[1] and not askedFor[65535], 'and "no mission" is not asked for')
+end
 
 print(string.format('test_discord_1219: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

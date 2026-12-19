@@ -519,6 +519,13 @@ auto legacyPlanPath(CCharEntity* PChar, const position_t& goal) -> std::vector<p
     return out;
 }
 
+// (2026-12-19, Discord Dexee: a squad mate stayed "Springfielda") a deleted character (accid 0) keeps its row and its name, and does not
+// hold that name: it is renamed to _<charid>, as at the character creation (login_helpers.cpp characterCreationError).
+void freeDeletedName(const std::string& name)
+{
+    db::preparedStmt("UPDATE chars SET charname = CONCAT('_', charid) WHERE charname = ? AND accid = 0", name);
+}
+
 auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<position_t>
 {
     if (!enhancedMovementFor(PChar))
@@ -1995,6 +2002,7 @@ class BotsModule : public CPPModule
                                    return { 0, "name must be 3-15 letters, starting with a capital" };
                                }
 
+                               freeDeletedName(name);
                                auto taken = db::preparedStmt("SELECT charid, accid FROM chars WHERE charname = ? LIMIT 1", name);
                                if (taken && taken->rowsCount() > 0 && taken->next())
                                {
@@ -2130,6 +2138,7 @@ class BotsModule : public CPPModule
                                    return { false, "name must be 3-15 letters, starting with a capital" };
                                }
 
+                               freeDeletedName(name);
                                auto taken = db::preparedStmt("SELECT charid FROM chars WHERE charname = ? AND charid <> ? LIMIT 1", name, charId);
                                if (taken && taken->rowsCount() > 0)
                                {
@@ -2162,10 +2171,11 @@ class BotsModule : public CPPModule
 
         // (2026-12-16) is this name taken by any character (a player's too)? The same test as BotRename's, asked before a
         // bot player is logged out to give its name away (squad_recruits.lua), so it is never logged out for nothing.
+        // (2026-12-19) a deleted character does not count: BotRename frees its name (freeDeletedName).
         ::lua.set_function("BotNameTaken",
                            [](const std::string& name) -> bool
                            {
-                               auto taken = db::preparedStmt("SELECT charid FROM chars WHERE charname = ? LIMIT 1", name);
+                               auto taken = db::preparedStmt("SELECT charid FROM chars WHERE charname = ? AND accid <> 0 LIMIT 1", name);
                                return !taken || taken->rowsCount() > 0;
                            });
 
