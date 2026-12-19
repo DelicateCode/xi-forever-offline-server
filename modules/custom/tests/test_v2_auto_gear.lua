@@ -249,6 +249,18 @@ check(K.now(body) == false and wears(120, 220, nil), 'armed: the rest waits')
 body.engaged = false
 check(K.now(body) == true and wears(130, 230, nil), 'and is done after it')
 
+print('== a level up in a fight, with a gear swap in it (2026-12-19, Discord Yurial)')
+world(20, true, { [0] = 100, [5] = 200 })
+look('apply')
+mate.jobs[WAR].level, body.own, body.engaged = 30, 30, true
+body:play(30)
+picks, mate.saved = PICKS, {}
+local during = K.wearing(body, mate, owner)
+check(during[0] == 120 and during[5] == 220 and PICKS == picks and next(mate.saved) == nil, 'the swap gets the outfit it has: nothing new is chosen that nobody hands out')
+check(K.now(body) == false and wears(120, 220, 310), 'still in the fight: as it was')
+body.engaged = false
+check(K.now(body) == true and wears(130, 230, 310) and mate.saved[0] == 130, 'after it: chosen, handed out and put on')
+
 print('== who is left alone')
 world(30, true, { [0] = 100 })
 local stray = character(STRAY, 30)

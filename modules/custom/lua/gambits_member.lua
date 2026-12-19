@@ -338,7 +338,9 @@ M.BOT_LISTENERS =
                 local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
                 local owner = type(IT) == 'table' and (IT.bodyOwner(bot:getID()) or M.leaderOf(bot)) or nil
                 -- (2026-12-12, the owner) world level 3: what its bag holds is enough (nothing is unlocked there)
-                local bagOnly = type(IT) == 'table' and type(IT.levelThree) == 'function' and IT.levelThree()
+                -- (2026-12-19, Discord jamiehavok) the same for a mate whose Supplies perk is off: nothing given to it is unlocked
+                local bagOnly = type(IT) == 'table' and ((type(IT.levelThree) == 'function' and IT.levelThree()) or
+                    (type(IT.ownBag) == 'function' and IT.ownBag(bot:getID())))
                 if owner == nil or IT.why(itemId) ~= nil or not (bagOnly or IT.unlocked(owner, itemId)) then
                     return
                 end

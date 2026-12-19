@@ -290,12 +290,15 @@ end
 
 -- the Gambits editor's Use item list (gambits_squad.lua itl): what is unlocked; at world level 3 the usable items your
 -- own inventory and your mate-bodies in the party carry instead (their bags decide)
+-- (2026-12-19, Discord jamiehavok: animas given with Free supplies off were in no list) levels 1-2: also what a mate-body whose
+-- Supplies perk is off carries. A gift to it stays in its bag and unlocks nothing (IT.onBodyGift), so its bag decides.
 function IT.editorList(player)
-    if not IT.levelThree() then
-        return IT.list(player)
+    local level3 = IT.levelThree()
+    local out, seen = {}, {}
+    for _, id in ipairs(level3 and {} or IT.list(player)) do
+        seen[id], out[#out + 1] = true, id
     end
 
-    local out, seen = {}, {}
     local function scan(who)
         local ok, items = pcall(function()
             return who:getItems(xi.inv.INVENTORY)
@@ -308,12 +311,17 @@ function IT.editorList(player)
         end
     end
 
-    scan(player)
+    if level3 then
+        scan(player)
+    end
+
     local okM, GM = pcall(require, 'modules/custom/lua/gambits_member')
     if okM and type(GM) == 'table' and type(GM.mateBodies) == 'function' then
         local okB, bodies = pcall(GM.mateBodies, player)
         for _, b in ipairs((okB and bodies) or {}) do
-            scan(b.entity)
+            if level3 or IT.ownBag(b.entity:getID()) then
+                scan(b.entity)
+            end
         end
     end
 
@@ -392,6 +400,12 @@ end
 local function suppliesOn(botId)
     local member = rawget(xi.v2, 'member')
     return type(member) ~= 'table' or type(member.perk) ~= 'function' or member.perk(botId, 'supplies') == true
+end
+
+-- a squad mate's body that uses what it carries and nothing else: its Supplies perk is off (an invited bot: false, as before)
+function IT.ownBag(botId)
+    local member = rawget(xi.v2, 'member')
+    return type(member) == 'table' and type(member.cardOf) == 'function' and member.cardOf(botId) ~= nil and not suppliesOn(botId)
 end
 
 -- (C++, bots.cpp) may this Ex item be given to this bot? Only to a squad mate's body, only an item that can be unlocked

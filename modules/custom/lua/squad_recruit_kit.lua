@@ -272,7 +272,10 @@ K.PICKED = '[Recruit]KitPicked' -- local var: the job and level Auto-equip last 
 K.SWAP_KEEP_S = 600             -- the swapped outfit is chosen again at most this often while nothing changed
 local swaps = {}                -- [bot id] = { key, outfit, at }
 
-K.wearing = function(bot, mate, owner)
+-- (2026-12-19, Discord Yurial: "does not carry magic slacks of a gear set" at a level up) choose: Auto-equip may pick now. Only
+-- K.dress says so, as it hands the pieces out right after; gear swaps (gearswap.lua S.apply) ask in a fight too and get the outfit
+-- as it is until then.
+K.wearing = function(bot, mate, owner, choose)
     local want = K.wanted(mate)
     local squad = rawget(xi, 'squad')
     if owner == nil or type(squad) ~= 'table' or type(squad.bodyGear) ~= 'function' then
@@ -290,6 +293,15 @@ K.wearing = function(bot, mate, owner)
     local mark = live.job * 1000 + live.own
     live.pick = bot:getLocalVar(K.PICKED) ~= mark
     live.synced = live.level < live.own
+    if live.pick and choose ~= true then
+        if not live.synced then
+            return want
+        end
+
+        live.pick = false
+    end
+
+    local picks = live.pick
     if not live.pick and not live.synced then
         swaps[bot:getID()] = nil
         return want
@@ -310,7 +322,10 @@ K.wearing = function(bot, mate, owner)
     end
 
     local okG, outfit = pcall(squad.bodyGear, owner, mate, live)
-    bot:setLocalVar(K.PICKED, mark)
+    if picks then
+        bot:setLocalVar(K.PICKED, mark)
+    end
+
     if not okG or type(outfit) ~= 'table' then
         print('[recruits] kit gear: ' .. tostring(outfit))
         return K.wanted(mate)
@@ -1134,7 +1149,7 @@ K.dress = function(bot, owner, e, mate, why)
             return false
         end
 
-        local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner)) -- (its mode's gear set over its outfit)
+        local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner, true)) -- (its mode's gear set over its outfit)
         dressed[id] = dressed[id] or next(want) ~= nil
         if K.fighting(bot, want) then
             return false
@@ -1165,7 +1180,7 @@ K.dress = function(bot, owner, e, mate, why)
         return false
     end
 
-    local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner)) -- (its mode's gear set over its outfit)
+    local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner, true)) -- (its mode's gear set over its outfit)
     dressed[id] = dressed[id] or next(want) ~= nil
     if K.fighting(bot, want) then
         return false
