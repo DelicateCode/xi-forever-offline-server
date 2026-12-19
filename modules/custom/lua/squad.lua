@@ -2032,6 +2032,44 @@ function SQUAD_CAMPX.neighbours(pool, mob, pos, yalms)
     return n
 end
 
+-- (2026-11-28, Discord "Squad Members pulling from below ground", Beadeaux) is there no walkable way from `from` (the camp
+-- spot) to a monster at pos, d yalms away on the flat? True: no way at all, or one far longer than the straight line (a room
+-- under the floor). The pull pick and "Pull my target" ask it. SquadPathLength missing or failing: false, as before.
+-- (2026-12-19, Discord Jaymz "pullers are vertically blind": a THF puller kept going for a Yagudo on a rock ledge above the camp,
+-- close on the flat, and stood under it until it gave up) the navmesh's answer for a monster on a ledge nobody can climb to is
+-- a path that stops short of it (SquadPathLength -2), which counted as "cannot tell" and so as a way. Within PATH_SURE yalms
+-- the search never runs out before the monster, so a path that stops short there means there is no way up (or down). And a
+-- monster standing high above the walkable ground (its nearest walkable point more than OFF_MESH yalms below it, a ledge too
+-- small to be walked) is not reached on foot either: the path is then measured to the ground below it. Only the height counts
+-- (in FFXI y grows downward): a monster out over water or hovering a little beside the ground is still pulled from there.
+SQUAD_CAMPX.PATH_SURE = 100
+SQUAD_CAMPX.OFF_MESH = 5
+function SQUAD_CAMPX.noWalk(player, from, pos, d, zone)
+    if type(rawget(_G, 'SquadPathLength')) ~= 'function' then
+        return false
+    end
+
+    local okP, walk = pcall(SquadPathLength, player, from.x, from.y, from.z, pos.x, pos.y, pos.z)
+    if not okP or type(walk) ~= 'number' then
+        return false
+    elseif walk == -1 or (walk == -2 and d <= SQUAD_CAMPX.PATH_SURE) then
+        return true
+    elseif walk < 0 then
+        return false
+    elseif walk > math.max(d * 2.5, d + 40) then
+        return true
+    end
+
+    local okN, ground = pcall(function()
+        return zone ~= nil and zone:findClosestNavPoint(pos) or nil
+    end)
+    if okN and type(ground) == 'table' and ground.y ~= nil then
+        return ground.y - pos.y > SQUAD_CAMPX.OFF_MESH
+    end
+
+    return false
+end
+
 -- (2026-12-01, Discord Josh / FalconX51; the owner's choice: per puller) how a mate puller opens on its monster. Char var
 -- SQUAD_PULLOPEN_<mate id>: 0 Auto (a pull spell, else a shot), 1 Ranged, 2 Spell, 3 Provoke. What the mate cannot do falls
 -- back to Auto (trust_controller.cpp). squadpanel:pullopen|<the current puller's choice, 0 when you or a bot pull>
@@ -2551,7 +2589,7 @@ local function campPick(player, c)
     local avoid = SQUAD_CAMPX.linkAvoid(player)
     local linkPool = (SQUAD_LINK.on or avoid > 0) and squadLinkPool(zone) or {}
     local skippedLinks = 0
-    c.avoidedLinks = 0
+    c.avoidedLinks, c.noWay = 0, 0
     local dg = { alive = 0, kind = 0, range = 0, others = 0 }
     -- (2026-12-16, Discord blitz, Takabe) pull priority and the Valor page: a bonus in yalms off the score, both off by
     -- default (then nil, and the pick is as before). squad_camp_prio.lua
@@ -2645,13 +2683,11 @@ local function campPick(player, c)
 
                 -- (2026-11-28, Discord "Squad Members pulling from below ground", Beadeaux) a monster the camp has no walkable
                 -- way to, or only a way far longer than the straight line (a room under the floor), is not picked. Only asked of
-                -- the one that would be picked (a few path searches per pick); SquadPathLength missing or unsure: as before.
-                if free and score < bestD and type(rawget(_G, 'SquadPathLength')) == 'function' then
-                    local okP, walk = pcall(SquadPathLength, player, c.x, c.y, c.z, pos.x, pos.y, pos.z)
-                    if okP and type(walk) == 'number' and (walk == -1 or (walk >= 0 and walk > math.max(d * 2.5, d + 40))) then
-                        free = false
-                        dg.unreachable = (dg.unreachable or 0) + 1
-                    end
+                -- the one that would be picked (a few path searches per pick). (2026-12-19, Discord Jaymz) a ledge above the camp
+                -- too: SQUAD_CAMPX.noWalk
+                if free and score < bestD and SQUAD_CAMPX.noWalk(player, c, pos, d, zone) then
+                    free = false
+                    c.noWay = c.noWay + 1
                 end
 
                 if free and score < bestD then
@@ -2666,8 +2702,9 @@ local function campPick(player, c)
         local nowT = os.time()
         if nowT - (SQUAD_PICKDIAG or 0) >= 15 then
             SQUAD_PICKDIAG = nowT
-            print(string.format('[squad] pull: nothing to pull: %d match the kind or level window (party level %d, window %s), %d of them within %d yalms of camp, %d skipped as links',
-                dg.kind, lvl, (#wants > 0) and ('kinds ' .. table.concat(wants, ',') .. ' up to +' .. CAMP_WANT_ABOVE) or table.concat({ squadCampLevels(player) }, '..', 1, 2), dg.range, range, skippedLinks))
+            print(string.format('[squad] pull: nothing to pull: %d match the kind or level window (party level %d, window %s), %d of them within %d yalms of camp, %d skipped as links, %d with no way on foot',
+                dg.kind, lvl, (#wants > 0) and ('kinds ' .. table.concat(wants, ',') .. ' up to +' .. CAMP_WANT_ABOVE) or table.concat({ squadCampLevels(player) }, '..', 1, 2), dg.range, range, skippedLinks,
+                c.noWay))
         end
     end
 
@@ -3041,6 +3078,11 @@ function SQUAD_CAMPX.pick(player, c, now)
         local okText, window = pcall(squadCampWindowText, player)
         local linksNote = (c.avoidedLinks or 0) > 0
             and string.format(' (%d skipped: another monster within %d yalms, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
+        -- (2026-12-19, Discord Jaymz) and the ones in range that cannot be walked to from camp (a ledge above it)
+        if (c.noWay or 0) > 0 then
+            linksNote = linksNote .. string.format(' (%d skipped: no way on foot from camp)', c.noWay)
+        end
+
         local text
         if wantLabel then
             -- (2026-12-05, Discord notsensible) the level is counted from the lowest in the party: say from whom
@@ -13734,13 +13776,8 @@ function SQUAD_CAMPX.pullOrder(player)
         return
     end
 
-    local walk = nil
-    if type(rawget(_G, 'SquadPathLength')) == 'function' then
-        local okP, len = pcall(SquadPathLength, player, at.x, at.y, at.z, pos.x, pos.y, pos.z)
-        walk = okP and type(len) == 'number' and len or nil
-    end
-
-    if math.abs(pos.y - at.y) > CAMP_MAX_DY or (walk ~= nil and (walk == -1 or (walk >= 0 and walk > math.max(d * 2.5, d + 40)))) then
+    -- (2026-12-19, Discord Jaymz) a ledge above the camp too: SQUAD_CAMPX.noWalk
+    if math.abs(pos.y - at.y) > CAMP_MAX_DY or SQUAD_CAMPX.noWalk(player, at, pos, d, player:getZone()) then
         say(player, string.format('There is no way on foot to %s from %s: it cannot be pulled.', mob:getName(), from))
         return
     end
