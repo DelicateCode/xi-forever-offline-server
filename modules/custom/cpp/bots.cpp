@@ -142,11 +142,16 @@ namespace
 constexpr uint32 BotAccBase     = 21000000;
 constexpr uint32 BotCharBase    = 16000000;
 constexpr uint32 BotCharEnd     = 0x01000000;
-float            g_runYalmsPerSec = 4.0f;  // a player running at normal speed (BotSetRunSpeed; measured against yours by bots.lua)
+float            g_runYalmsPerSec = 5.0f;  // a player running at normal speed (BotSetRunSpeed; measured against yours by bots.lua)
 constexpr auto   StepInterval   = std::chrono::milliseconds(200);
 // How often a walking bot sends its position. The zone's own logic tick is 400 ms, far too coarse for a player
 // character (a real client sends about ten position packets a second): at that rate a bot jumps 1.6 yalms at a time.
 constexpr auto   MoveInterval   = std::chrono::milliseconds(100);
+// A late movement tick walks the whole time it missed, up to this cap (the scheduler never replays missed ticks:
+// with a 0.2 s cap every longer gap lost distance, and bots ran at 3.1 to 3.8 yalms/s instead of 4).
+constexpr float MaxStepSeconds = 1.0f;
+// One ground-checked step at most this long, so a long late step still follows walls and slopes.
+constexpr float MaxSubStepYalms = 0.5f;
 
 struct Bot
 {
@@ -1407,22 +1412,36 @@ void stepMovement(Bot* b, float dt)
 
         return static_cast<float>(PChar->GetSpeed());
     }();
-    float      budget = g_runYalmsPerSec * (paceUnits / 50.0f) * std::min(dt, 0.2f);
+    float      budget = g_runYalmsPerSec * (paceUnits / 50.0f) * std::min(dt, MaxStepSeconds);
     position_t pos    = PChar->loc.p;
     uint8      rot    = pos.rotation;
     while (budget > 0 && b->pathIdx < b->path.size())
     {
         const position_t& next = b->path[b->pathIdx];
-        const float       d    = distance(pos, next);
-        rot                    = rotationTowards(pos, next);
+        // measured flat: the ground check sets the height, so a waypoint a little above or below the ground counts as
+        // reached (in 3D a short step never got closer than that height, and the bot stood still with its path left)
+        const float       d    = distance(pos, next, true);
+        if (d > 0.05f)
+        {
+            // (straight above or below, the direction is undefined: keep the facing it had)
+            rot = rotationTowards(pos, next);
+        }
+
         position_t wanted = pos;
-        const float step = std::min(d, budget);
+        const float step = std::min({ d, budget, MaxSubStepYalms });
         if (d > 0.001f)
         {
             const float f = step / d;
             wanted.x += (next.x - pos.x) * f;
             wanted.y += (next.y - pos.y) * f;
             wanted.z += (next.z - pos.z) * f;
+        }
+        else
+        {
+            // straight above or below it: step onto it, the ground check sets the height
+            wanted.x = next.x;
+            wanted.y = next.y;
+            wanted.z = next.z;
         }
         position_t checked = pos;
         auto* nav = PChar->loc.zone->navMesh();
@@ -1472,7 +1491,7 @@ void stepMovement(Bot* b, float dt)
 
     if (distance(PChar->loc.p, pos) > 0.001f)
     {
-        sendPosition(b, pos, rot, true, std::min(dt, 0.2f));
+        sendPosition(b, pos, rot, true, std::min(dt, MaxStepSeconds));
     }
     if (b->pathIdx >= b->path.size())
     {
@@ -1486,7 +1505,7 @@ void stepWalkingBots()
 {
     static timer::time_point last = timer::now();
     const auto               now  = timer::now();
-    const float              dt   = std::min(0.5f, std::chrono::duration<float>(now - last).count());
+    const float              dt   = std::min(MaxStepSeconds, std::chrono::duration<float>(now - last).count());
     last                          = now;
 
     {
