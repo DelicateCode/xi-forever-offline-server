@@ -889,6 +889,11 @@ auto RuleTurn(const Gambit_t& gambit) -> squad::alliance::Turn
 
 } // namespace
 
+auto PutsToSleep(CSpell* PSpell) -> bool
+{
+    return PSpell != nullptr && IsSleepSpell(PSpell);
+}
+
 // Return a new unique identifier for a gambit
 auto CGambitsContainer::NewGambitIdentifier(const Gambit_t& gambit) const -> std::string
 {
@@ -1518,7 +1523,22 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // the stock server's trusts are always covered, so such a rule always converges there.
         const bool areaRule = areaRetail && ruleSpell.has_value() && ruleSpell->selfOnly && ruleSpell->radius > 0.0f;
 
-        auto isValidMember = [this, squadMate, areaRule, nowMs, &ruleSpell, &gambit](CBattleEntity* PSettableTarget, CBattleEntity* PPartyTarget)
+        // (2026-12-19) the rule is one ability for one member: how far it reaches (0: it is not)
+        const float memberAbilityReach = [&]
+        {
+            if (!squadMate || gambit.actions.empty() || gambit.actions.front().reaction != G_REACTION::JA || gambit.actions.front().select != G_SELECT::SPECIFIC)
+            {
+                return 0.0f;
+            }
+
+            const auto* PRuleAbility = ability::GetAbility(static_cast<xi::JobAbility>(gambit.actions.front().select_arg));
+            const bool  forMember    = PRuleAbility != nullptr && !PRuleAbility->isPetAbility() &&
+                                   (PRuleAbility->getValidTarget() & xi::TargetType::Enemy) == xi::TargetType::None &&
+                                   (PRuleAbility->getValidTarget() & (xi::TargetType::PlayerParty | xi::TargetType::PlayerAlliance | xi::TargetType::Player)) != xi::TargetType::None;
+            return forMember ? PRuleAbility->getRange() : 0.0f;
+        }();
+
+        auto isValidMember = [this, squadMate, areaRule, nowMs, memberAbilityReach, &ruleSpell, &gambit](CBattleEntity* PSettableTarget, CBattleEntity* PPartyTarget)
         {
             if (PSettableTarget || !PPartyTarget->isAlive() || POwner->loc.zone != PPartyTarget->loc.zone)
             {
@@ -1551,9 +1571,19 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
                 return 0.0f;
             }();
-            // (2026-12-17) and one that holds a chosen Range walks in for a cast on one member (CastWalkReach)
-            const float walk = ruleSpell.has_value() && !ruleSpell->selfOnly ? m_Host->CastWalkReach() : 0.0f;
-            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, std::max(stepIn, walk + reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize)));
+            // (2026-12-17) and one that holds a chosen Range walks in for a cast on one member (CastWalkReach); (2026-12-19) every
+            // character the engine runs, and for an ability used on one member too (Cover, Devotion ...: its own reach and the walk)
+            const float hitboxes  = POwner->modelHitboxSize + PPartyTarget->modelHitboxSize;
+            float       partyWalk = reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize);
+            if (ruleSpell.has_value() ? !ruleSpell->selfOnly : memberAbilityReach > 0.0f)
+            {
+                if (const float walk = m_Host->CastWalkReach(true, PPartyTarget); walk > 0.0f)
+                {
+                    partyWalk = ruleSpell.has_value() ? partyWalk + walk : std::max(partyWalk, memberAbilityReach + hitboxes + walk);
+                }
+            }
+
+            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, std::max(stepIn, partyWalk));
         };
 
         G_TARGET targetType = gambit.target_selector;
@@ -1849,6 +1879,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                 }
             }
+            // (2026-12-19, Discord tealeah: a Bard did not walk the few yalms to an add) and as far as this mate steps in for it: one that
+            // fights up close only to put it to sleep
+            if ((ruleSpell.has_value() && !ruleSpell->selfOnly) || abilityRule)
+            {
+                reachYalms += m_Host->CastWalkReach(!gambit.actions.empty() && PutsToSleep(RuleSpellSample(gambit.actions.front())));
+            }
+
             // (alliances, 2026-12-14) "keep asleep <t>": a sleep rule's only add is that monster (KeepAsleepAdd)
             if (al::KeepAsleepId(ally.sleep) != 0 && RuleTurn(gambit) == al::Turn::Sleep)
             {
@@ -5794,9 +5831,11 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
         at::Candidate c;
         c.asleep        = asleep(PFoe);
         // (2026-12-18, Discord Jaymz) the monster the camp's puller brought (SQUAD_CAMP_FOCUS, as bots.lua campTarget reads it)
-        // is the fight too, never an add
+        // is the fight too. (2026-12-19, Discord tealeah) not while the party fights another one and nobody but this mate is on
+        // it: that is a link, to be slept (FocusIsFight)
         const uint32 campFocus = PMaster->GetLocalVar("SQUAD_CAMP_FOCUS");
-        c.isMainTarget         = PFoe == PMain || (campFocus != 0 && PFoe->objtype == TYPE_MOB && PFoe->targid == campFocus);
+        const bool   isFocus   = campFocus != 0 && PFoe->objtype == TYPE_MOB && PFoe->targid == campFocus;
+        c.isMainTarget         = PFoe == PMain || (isFocus && at::FocusIsFight(isFocus, PMain != nullptr, SomebodyFights(PFoe, true)));
         c.inReach       = distance(POwner->loc.p, PFoe->loc.p) <= reach + PFoe->modelHitboxSize;
         c.reservedOther = at::ReservedByOther(PFoe->GetLocalVar(at::VarBy), PFoe->GetLocalVar(at::VarUntil), POwner->id, now);
         c.backedOff     = at::BackedOff(tries, now);
@@ -6786,12 +6825,14 @@ auto CGambitsContainer::KillTarget(const AllyState& ally) const -> CBattleEntity
 // on it or a weapon skill used on it; the players count as the members do. Such a monster is never an add for the sleep
 // duty (owner, 2026-12-14: the duty is on by default in a formed alliance): with the parties on different monsters one
 // party's sleeper put the monster another party fought to sleep, that party woke it, and so on.
-auto CGambitsContainer::SomebodyFights(const CBattleEntity* PMob) const -> bool
+// othersOnly: somebody other than the owner (and its pet)
+auto CGambitsContainer::SomebodyFights(const CBattleEntity* PMob, const bool othersOnly) const -> bool
 {
     bool found = false;
     ForOwnAlliance([&](CBattleEntity* PMember)
                    {
-                       if (found || PMember == nullptr || PMember->isDead() || PMember->PAI == nullptr || PMember->loc.zone != POwner->loc.zone)
+                       if (found || PMember == nullptr || PMember->isDead() || PMember->PAI == nullptr || PMember->loc.zone != POwner->loc.zone ||
+                           (othersOnly && PMember == POwner))
                        {
                            return;
                        }

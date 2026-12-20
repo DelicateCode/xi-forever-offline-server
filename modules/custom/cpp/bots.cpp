@@ -656,9 +656,11 @@ auto combatOccupants(CCharEntity* PChar, bool players = true) -> std::vector<pos
 }
 
 // Explicit ability/camp destinations use the same claims as normal following.
-// A nearby alternative must still be walkable, reachable and unoccupied.
+// A nearby alternative must still be walkable and reachable; the room to others is a wish (botnav::Gaps).
 // besidePlayers: the place is meant to be close to a player (the Trick Attack partner spot), so players do not push it aside.
-bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& wanted, bool besidePlayers = false)
+// exactGap: (2026-12-19) this very point with this room to others, or nothing: refused, what it was doing goes on (the caller has another
+// point: the arc behind the monster, bots.lua behindTurn).
+bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& wanted, bool besidePlayers = false, std::optional<float> exactGap = std::nullopt)
 {
     if (!enhancedMovementFor(PChar))
     {
@@ -672,22 +674,27 @@ bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& want
         return !b->path.empty();
     }
     // Camp/ability callers often repeat an unchanged destination every second.
-    // Keep the existing route/arrival if its claim is still free.
+    // Keep the existing route/arrival, also when somebody stepped close to it since (2026-12-19).
     if (b->combatReserved && b->combatManual && distance(b->combatGoal, wanted) <= 0.15f &&
-        (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f) &&
-        botnav::separated(b->combatGoal, combatOccupants(PChar, false)))
+        (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f))
     {
         b->combatExpires = timer::now() + std::chrono::seconds(5);
         return true;
     }
     const auto occupied = combatOccupants(PChar, !besidePlayers);
     auto* nav = PChar->loc.zone->navMesh();
-    const auto accept = [&](position_t& candidate)
+    std::vector<position_t> noWay; // (no route there: not planned again with less room)
+    const auto accept = [&](position_t& candidate, const float gap, bool& crowded)
     {
         auto ground = nav ? nav->findClosestValidPoint(candidate) : std::nullopt;
         if (!ground || botnav::horizontalDistanceSquared(candidate, *ground) > 0.35f * 0.35f ||
-            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, occupied))
+            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, noWay, 0.01f))
         {
+            return false;
+        }
+        if (!botnav::separated(*ground, occupied, gap))
+        {
+            crowded = true;
             return false;
         }
         candidate = *ground;
@@ -699,14 +706,29 @@ bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& want
         auto path = planPath(PChar, candidate);
         if (path.empty() || distance(path.back(), candidate) > 0.1f)
         {
+            noWay.push_back(candidate);
             return false;
         }
         b->path = std::move(path);
         b->pathIdx = 0;
         return true;
     };
-    const float angle = std::atan2(PChar->loc.p.z - wanted.z, PChar->loc.p.x - wanted.x);
-    auto selected = botnav::chooseCombatPosition(wanted, 0.0f, angle, 0.8f, accept);
+    std::optional<position_t> selected;
+    if (exactGap)
+    {
+        position_t exact   = wanted;
+        bool       crowded = false;
+        if (!accept(exact, *exactGap, crowded))
+        {
+            return false;
+        }
+        selected = exact;
+    }
+    else
+    {
+        const float angle = std::atan2(PChar->loc.p.z - wanted.z, PChar->loc.p.x - wanted.x);
+        selected          = botnav::chooseSpacedPosition(wanted, 0.0f, angle, 0.8f, accept);
+    }
     b->followId = 0;
     b->followReserved = false;
     b->followSlot = -1;
@@ -734,14 +756,15 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
         b->pathIdx = 0;
         return;
     }
-    // the spot it has: only other bots can take it; a new one keeps clear of players too (combatOccupants)
+    // the spot it has: it keeps it while the monster stands, whoever steps close (2026-12-19); when the monster moves, it goes along
+    // unless another bot is in the way. A new one keeps clear of players too (combatOccupants)
     auto       occupied = combatOccupants(PChar, false);
     position_t held = target->loc.p;
     held.x += b->combatOffset.x;
     held.y += b->combatOffset.y;
     held.z += b->combatOffset.z;
     if (b->combatReserved && !b->combatManual && std::abs(b->combatDistance - b->followDist) < 0.1f &&
-        distance(held, b->combatGoal) <= 0.15f && botnav::separated(b->combatGoal, occupied) &&
+        distance(held, b->combatGoal) <= 0.15f &&
         (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f))
     {
         return; // stationary target and a valid route/arrival: no navmesh search
@@ -752,7 +775,8 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
     const bool melee = b->followDist < 5.0f;
     const float maxRadius = melee ? std::max(1.8f, PChar->GetMeleeRange(target) - 0.4f) : b->followDist + 0.8f;
     const float radius = melee ? std::clamp(std::max(b->followDist, target->modelHitboxSize + 0.8f), 1.8f, maxRadius) : b->followDist;
-    const auto accept = [&](position_t& candidate)
+    std::vector<position_t> noWay; // (no route there: not planned again with less room)
+    const auto accept = [&](position_t& candidate, const float gap, bool& crowded)
     {
         if (!nav)
         {
@@ -760,9 +784,14 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
         }
         auto ground = nav->findClosestValidPoint(candidate);
         if (!ground || botnav::horizontalDistanceSquared(candidate, *ground) > 0.35f * 0.35f ||
-            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, occupied) ||
+            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, noWay, 0.01f) ||
             (melee && distance(*ground, target->loc.p) > maxRadius))
         {
+            return false;
+        }
+        if (!botnav::separated(*ground, occupied, gap))
+        {
+            crowded = true;
             return false;
         }
         candidate = *ground;
@@ -774,6 +803,7 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
         auto path = planPath(PChar, candidate);
         if (path.empty() || distance(path.back(), candidate) > 0.1f)
         {
+            noWay.push_back(candidate);
             return false; // a partial path is not a reachable combat slot
         }
         b->path = std::move(path);
@@ -786,12 +816,13 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
     candidate.y += b->combatOffset.y;
     candidate.z += b->combatOffset.z;
     // Keep a valid reservation rather than choosing a fresh side every turn.
-    bool found = b->combatReserved && std::abs(b->combatDistance - b->followDist) < 0.1f && accept(candidate);
+    bool crowded = false;
+    bool found = b->combatReserved && std::abs(b->combatDistance - b->followDist) < 0.1f && accept(candidate, botnav::KeepGap, crowded);
     if (!found)
     {
         occupied = combatOccupants(PChar); // (accept reads it)
         const float angle = std::atan2(PChar->loc.p.z - target->loc.p.z, PChar->loc.p.x - target->loc.p.x);
-        if (auto chosen = botnav::chooseCombatPosition(target->loc.p, radius, angle, maxRadius, accept))
+        if (auto chosen = botnav::chooseSpacedPosition(target->loc.p, radius, angle, maxRadius, accept))
         {
             candidate = *chosen;
             found = true;
@@ -808,7 +839,7 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
     }
     else
     {
-        b->path.clear(); // crowded corridor: wait, never fall back to an occupied slot
+        b->path.clear(); // nowhere to stand or no way there: wait
 
         // (2026-12-13, Discord Jaymz: a puller stood still on its way to a monster) still far from it, the exact spot does not
         // matter yet: towards the walkable ground nearest to it, by the same strict route. Closer than this, or already at the
@@ -2389,7 +2420,8 @@ class BotsModule : public CPPModule
                                return !b->path.empty(); // (false: no way there, or it already stands there)
                            });
 
-        ::lua.set_function("BotCombatMoveTo", [](uint32 charId, float x, float y, float z, sol::optional<bool> besidePlayers) -> bool
+        // exactGap: this very point with this room to others, or false (reserveCombatDestination)
+        ::lua.set_function("BotCombatMoveTo", [](uint32 charId, float x, float y, float z, sol::optional<bool> besidePlayers, sol::optional<float> exactGap) -> bool
                            {
                                Bot* b = botOf(charId);
                                CCharEntity* PChar = charOf(b);
@@ -2398,7 +2430,8 @@ class BotsModule : public CPPModule
                                {
                                    return false;
                                }
-                               return reserveCombatDestination(b, PChar, position_t(x, y, z, 0, 0), besidePlayers.value_or(false));
+                               return reserveCombatDestination(b, PChar, position_t(x, y, z, 0, 0), besidePlayers.value_or(false),
+                                                               exactGap ? std::optional<float>(*exactGap) : std::nullopt);
                            });
 
         ::lua.set_function("BotFollow", [](uint32 charId, const sol::object& target, sol::optional<float> dist) -> bool

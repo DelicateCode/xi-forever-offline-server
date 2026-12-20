@@ -77,6 +77,9 @@ constexpr float StepInReach = 20.0f;
 // it walks for, how far inside the reach it stops, and how many seconds that may take
 constexpr float  CastSteps    = 20.0f;
 constexpr float  CastInside   = 2.0f;
+// (2026-12-19) one that stands where its job or its monster puts it walks less far; an ability goes at once, so it stops just inside
+constexpr float  ShortSteps    = 15.0f;
+constexpr float  AbilityInside = 0.5f;
 constexpr uint32 CastWalkMost = 12;
 
 // The host of a character: the player's own action rules, its learned spells and weapon skills, its party.
@@ -183,6 +186,7 @@ public:
 
     auto Ability(const EntityId target, const uint16 abilityid) -> bool override
     {
+        m_WalkingToCast    = false;
         CAbility*   PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityid));
         const char* why      = [&]() -> const char*
         {
@@ -230,6 +234,12 @@ public:
         if (luautils::OnAbilityCheck(m_PChar, PTarget, &checked, &PMsgTarget) != 0)
         {
             gambits::TraceRefusal(m_PChar, "ja", abilityid, target, "the ability's own check (weapon, pet, ...)");
+            return false;
+        }
+
+        if (WalkToUse(PAbility, dynamic_cast<CBattleEntity*>(PTarget)))
+        {
+            gambits::TraceRefusal(m_PChar, "ja", abilityid, target, "stepping in to reach it");
             return false;
         }
 
@@ -541,9 +551,17 @@ public:
 
     // (2026-12-17) a bot whose Range the player chose stands there (bots.lua xi.bots.castSteps sets GAMBIT_CAST_STEPS): for a cast that
     // would not reach it steps in, and goes back to its range after it
-    auto CastWalkReach() const -> float override
+    // (2026-12-19, the owner) and every other bot of the player's: 2 = it stands back, 3 = it fights up close (it leaves its monster only
+    // for what helps: a cast on a member, a sleep). At a camp neither goes out of the camp's reach
+    auto CastWalkReach(const bool helps, const CBattleEntity* PTarget = nullptr) const -> float override
     {
-        return IsBot() && m_PChar->GetLocalVar("GAMBIT_CAST_STEPS") != 0 ? CastSteps : 0.0f;
+        const uint32 steps = IsBot() ? m_PChar->GetLocalVar("GAMBIT_CAST_STEPS") : 0;
+        if (steps <= 1)
+        {
+            return steps == 1 ? CastSteps : 0.0f;
+        }
+
+        return (steps == 2 || helps) && (PTarget == nullptr || InCamp(PTarget)) ? ShortSteps : 0.0f;
     }
 
     auto WalkingToCast() -> bool override
@@ -591,24 +609,72 @@ public:
     }
 
 private:
+    // no camp, or inside its reach (CGambitsContainer::InCampOrRoaming, for the adds)
+    auto InCamp(const CBattleEntity* PTarget) const -> bool
+    {
+        if (m_PChar->GetLocalVar("SQUAD_CAMP") == 0)
+        {
+            return true;
+        }
+
+        const auto decode = [](const uint32 v) { return (static_cast<float>(v) - 10000000.0f) / 100.0f; };
+        position_t camp   = m_PChar->loc.p;
+        camp.x            = decode(m_PChar->GetLocalVar("SQUAD_CAMP_X"));
+        camp.z            = decode(m_PChar->GetLocalVar("SQUAD_CAMP_Z"));
+        const uint32 own  = m_PChar->GetLocalVar("SQUAD_CAMP_FIGHT");
+        return distance(camp, PTarget->loc.p, true) <= ((own >= 5 && own <= 60) ? static_cast<float>(own) : 20.0f) + PTarget->modelHitboxSize;
+    }
+
+    // (2026-12-19) an ability on one target that is out of its reach (ability_state.cpp: its range and both hitboxes): as WalkToCast
+    auto WalkToUse(CAbility* PAbility, const CBattleEntity* PTarget) -> bool
+    {
+        if (PTarget == nullptr || PTarget == m_PChar || PTarget->isDead() || PAbility->isPetAbility() || PAbility->getRange() <= 0.0f ||
+            m_PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > static_cast<uint32>(std::time(nullptr)))
+        {
+            return false;
+        }
+
+        const float walk = CastWalkReach(PTarget->objtype != TYPE_MOB, PTarget);
+        if (walk <= 0.0f)
+        {
+            return false;
+        }
+
+        const float reach  = PAbility->getRange() + PTarget->modelHitboxSize + m_PChar->modelHitboxSize;
+        const bool  tooFar = distance(m_PChar->loc.p, PTarget->loc.p) > reach;
+        return WalkTo(PTarget, tooFar, reach, std::max(1.0f, reach - AbilityInside), walk);
+    }
+
     // is this cast one to walk to, now or still? It walks to CastInside yalms within the spell's reach (bots.lua xi.bots.castWalk moves
     // it while GAMBIT_CAST_AT is fresh), so the cast is not broken off by its own last steps. Not for a cast something else
     // forbids, nor further than CastSteps; a way that takes longer than CastWalkMost seconds is given up for a while
     auto WalkToCast(CSpell* PSpell, const CBattleEntity* PTarget) -> bool
     {
-        if (CastWalkReach() <= 0.0f || PTarget == nullptr || PTarget == m_PChar)
+        const float walk = PTarget == nullptr || PTarget == m_PChar ? 0.0f : CastWalkReach(PTarget->objtype != TYPE_MOB || gambits::PutsToSleep(PSpell), PTarget);
+        if (walk <= 0.0f)
         {
             return false;
         }
 
+        const char* cannot = SpellCannotStart(PSpell, PTarget);
+        const bool  tooFar = cannot != nullptr && std::string_view(cannot) == "out of reach";
+        if (cannot != nullptr && !tooFar)
+        {
+            m_PChar->SetLocalVar("GAMBIT_CAST_TO", 0);
+            return false;
+        }
+
+        const float reach = gambits::reach::SquadSpellRange(PSpell->getRange()) + PTarget->modelHitboxSize + m_PChar->modelHitboxSize;
+        return WalkTo(PTarget, tooFar, reach, std::max(1.0f, reach - CastInside), walk);
+    }
+
+    // the walk itself: to stopAt yalms from the target, when it is at most `walk` yalms out of reach
+    auto WalkTo(const CBattleEntity* PTarget, const bool tooFar, const float reach, const float stopAt, const float walk) -> bool
+    {
         const auto  now     = static_cast<uint32>(std::time(nullptr));
-        const char* cannot  = SpellCannotStart(PSpell, PTarget);
-        const bool  tooFar     = cannot != nullptr && std::string_view(cannot) == "out of reach";
         const bool  onWay   = m_PChar->GetLocalVar("GAMBIT_CAST_TO") == PTarget->id && now - m_PChar->GetLocalVar("GAMBIT_CAST_AT") <= 5;
-        const float reach   = gambits::reach::SquadSpellRange(PSpell->getRange()) + PTarget->modelHitboxSize + m_PChar->modelHitboxSize;
-        const float stopAt    = std::max(1.0f, reach - CastInside);
         const float between = distance(m_PChar->loc.p, PTarget->loc.p);
-        if ((cannot != nullptr && !tooFar) || (!tooFar && !(onWay && between > stopAt + 0.5f)) || between > reach + CastSteps ||
+        if ((!tooFar && !(onWay && between > stopAt + 0.5f)) || between > reach + walk ||
             (m_PChar->GetLocalVar("GAMBIT_CAST_SKIP") == PTarget->id && now < m_PChar->GetLocalVar("GAMBIT_CAST_SKIP_UNTIL")))
         {
             m_PChar->SetLocalVar("GAMBIT_CAST_TO", 0);

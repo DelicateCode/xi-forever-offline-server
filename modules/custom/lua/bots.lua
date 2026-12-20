@@ -211,6 +211,137 @@ xi.bots.behindTankTurn = function(bot, target, radius, melee)
     return true
 end
 
+-- (2026-12-19, Discord idontwannaknow "NIN and COR stand outside the fight") !squad position <bot> behind, as a Classic mate
+-- (squad_position.h ArcOffset, BehindSpot): an arc behind the monster, each member at a place of its own in it: straight behind,
+-- 30 degrees to either side, 60, 75; those that fight up close about 2 yalms out, those that stay back at their own distance in
+-- an arc of theirs. Before, there was one single place 1.2 yalms behind it: the first member took it and the others stood
+-- where they were, and for one that stays back "behind" did nothing. No way to its place: the next one in the arc that is
+-- free, then the next one at all, and with none its usual place round the monster (again after `rest` s).
+-- radius: the yalms one that stays back keeps (nil: up close). -> true when this places it
+xi.bots.BEHIND = { offsets = { 0, 30, -30, 60, -60, 75, -75 }, clear = 25, melee = 2, least = 1.2, margin = 0.6, slack = 1, slackBack = 2,
+                   every = 2, rest = 5, tank = 18, gaps = { 0.5, 0 } }
+local behindSpots = {}
+
+local function farApart(a, b)
+    return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2)
+end
+
+-- its place in the arc among the leader's members that stand behind this monster, up close or back, in the party's order: 1, 2 ...;
+-- and the Trick Attack partner's line to the player, if one fights there (only the partner stands in it)
+local function behindIndex(bot, foe, leader, melee)
+    local index, line, found = 1, false, false
+    local members = leader ~= nil and type(leader.getParty) == 'function' and leader:getParty() or {}
+    for _, member in ipairs(members) do
+        local pos = member:getLocalVar('SQUAD_POSITION')
+        if member:getID() == bot:getID() then
+            found = true
+        elseif (pos == 1 or pos == 2) and member:isAlive() then
+            local its = member:getTarget()
+            local up = not (xi.bots.staysBack and xi.bots.staysBack(member))
+            if its ~= nil and its:getID() == foe and up == melee then
+                if pos == 2 then
+                    line = line or melee
+                elseif not found then
+                    index = index + 1
+                end
+            end
+        end
+    end
+
+    return index, line
+end
+
+xi.bots.behindTurn = function(bot, target, leader, radius)
+    if bot:getLocalVar('SQUAD_POSITION') ~= 1 or type(BotCombatMoveTo) ~= 'function' then
+        return false
+    end
+
+    local B, id, melee = xi.bots.BEHIND, bot:getID(), radius == nil
+    local tank = target:getTarget()
+    if
+        (tank ~= nil and tank:getID() == id) or -- (it faces us: no getting behind it)
+        (not melee and type(BotFoesOn) == 'function' and BotFoesOn(id) > 0) -- (one that stays back stands still then: casterTurn)
+    then
+        behindSpots[id] = nil
+        return false
+    elseif xi.bots.isCasting(bot) then
+        return true
+    end
+
+    local now, foe, tp, me = os.time(), target:getID(), target:getPos(), bot:getPos()
+    local index, line = behindIndex(bot, foe, leader, melee)
+    local s = behindSpots[id]
+    if s == nil or s.foe ~= foe or s.index ~= index or s.line ~= line then
+        s = { foe = foe, index = index, line = line, at = 0, fails = 0 }
+        behindSpots[id] = s
+    end
+
+    if now < (s.restUntil or 0) then
+        return false
+    end
+
+    if melee then
+        -- (inside its swing's reach, and not inside a large monster)
+        local ok, reach = pcall(function() return bot:getMeleeRange(target) end)
+        local okSize, size = pcall(function() return target:getHitboxSize() end)
+        radius = math.max(B.melee, (okSize and type(size) == 'number' and size or 0) + 0.8)
+        radius = math.max(B.least, math.min(radius, (ok and type(reach) == 'number' and reach or 3) - B.margin))
+    end
+
+    local back = (tp.rot / 256) * 2 * math.pi + math.pi
+    local arc = B.offsets
+    if line then
+        local lp = leader:getPos()
+        local off = math.deg(-math.atan2(lp.z - tp.z, lp.x - tp.x) - back)
+        arc = {}
+        for _, o in ipairs(B.offsets) do
+            if math.abs((o - off + 180) % 360 - 180) >= B.clear then
+                arc[#arc + 1] = o
+            end
+        end
+    end
+
+    local function spot(k)
+        local a = -(back + math.rad(arc[k]))
+        return { x = tp.x + math.cos(a) * radius, z = tp.z + math.sin(a) * radius }
+    end
+
+    local k = math.min(s.k or index, #arc)
+    local mine, moving = spot(k), BotIsMoving(id)
+    if farApart(me, mine) <= (melee and B.slack or B.slackBack) then
+        s.fails = 0
+        return true
+    elseif now - s.at < B.every then
+        return true
+    end
+
+    local same = s.goal ~= nil and farApart(s.goal, mine) <= 1
+    if same and moving then
+        return true
+    elseif same then
+        s.fails = s.fails + 1 -- (it walked there and did not get there)
+        if s.fails >= 2 then
+            s.fails, k = 0, k % #arc + 1
+        end
+    end
+
+    for _, gap in ipairs(B.gaps) do
+        for n = 0, #arc - 1 do
+            local at = (k - 1 + n) % #arc + 1
+            local p = spot(at)
+            -- (one that stays back keeps whoever the monster attacks in reach of a cure)
+            local far = not melee and tank ~= nil and farApart(p, tank:getPos()) > B.tank
+            if not far and BotCombatMoveTo(id, p.x, tp.y, p.z, false, gap) ~= false then
+                s.k, s.goal, s.at = at, p, now
+                return true
+            end
+        end
+    end
+
+    s.restUntil, s.goal, s.k = now + B.rest, nil, nil
+    return false
+end
+
 xi.bots.thiefTurn = function(bot, target, leader)
     if type(BotMoveTo) ~= 'function' or type(BotAbility) ~= 'function' or target == nil or not target:isAlive() then
         return false
@@ -282,29 +413,34 @@ xi.bots.thiefTurn = function(bot, target, leader)
 
         if spot == nil then
             thiefSpots[id] = nil
-            return false
+            -- (2026-12-19) without plans: its Position "behind", as everybody's
+            return pos == 1 and not (leader ~= nil and xi.bots.planned(bot, leader)) and xi.bots.behindTurn(bot, target, leader)
         end
 
         thiefMove(bot, spot, partner)
         return true
     end
 
-    -- (2026-12-06, parity audit gap 4) !squad position <bot> behind | ta, as for a squad mate: always behind the target, or
+    -- (2026-12-06, parity audit gap 4) !squad position <bot> behind | ta, as for a squad mate: behind the target (behindTurn), or
     -- your Trick Attack partner spot (with plans "behind" is a direction like the others: alliance_stand.lua)
     local pos = bot:getLocalVar('SQUAD_POSITION')
     pos = (pos == 1 and leader ~= nil and xi.bots.planned(bot, leader)) and 0 or pos
-    if pos == 1 or pos == 2 then
-        local spot = thiefSpot(bot, target, pos == 1 and 1 or 3, leader)
+    local partnerPlaced = false
+    if pos == 2 then
+        local spot = thiefSpot(bot, target, 3, leader)
         if spot and not (tank ~= nil and tank:getID() == id) then
-            thiefMove(bot, spot, pos == 2)
-            if lvl < 15 then
-                return true
-            end
+            thiefMove(bot, spot, true)
+            partnerPlaced = true
         end
     end
 
+    -- nothing to prepare: where its Position puts it
+    local function placed()
+        return partnerPlaced or (pos == 1 and xi.bots.behindTurn(bot, target, leader))
+    end
+
     if lvl < 15 then
-        return false
+        return placed()
     end
 
     local tanking = tank ~= nil and tank:getID() == id -- (it faces us: no getting behind it)
@@ -326,7 +462,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
         local want = (not free) and thiefSpot(bot, target, 2, leader) or nil
         local bp   = bot:getPos()
         if want == nil and not free then
-            return false -- (the tank is not next to it: just fight)
+            return placed() -- (the tank is not next to it: just fight)
         end
 
         if want and (bp.x - want.x) ^ 2 + (bp.z - want.z) ^ 2 > 0.6 * 0.6 then
@@ -338,7 +474,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
         end
     else
         thiefSpots[id] = nil
-        return pos == 1 or pos == 2
+        return placed()
     end
 
     if use then
@@ -356,7 +492,94 @@ xi.bots.thiefTurn = function(bot, target, leader)
         return true
     end
 
-    return not free -- (behind it with Sneak Attack up, or holding the Trick Attack spot; position-free: just fight)
+    return not free or placed() -- (behind it with Sneak Attack up, or holding the Trick Attack spot; position-free: just fight)
+end
+
+-- (2026-12-20, the owner; Discord notsensible "Melee range not working right") the safety net of one that fights up close: it fights a
+-- monster its swings do not reach and has stood still. Standing still where it reaches the monster is standing right, however long,
+-- and one that moves is on its way: neither is counted. After `again` s it drops its place and its Position and takes any place
+-- round the monster (BotFollow); after `straight` s it walks at the monster without a place of its own, as far as there is a way;
+-- after `giveUp` s a line in the log (once per fight) says where and how it stood, its usual way gets a turn, and it begins again.
+-- Once it got there it keeps such a place for `keep` s. With plans all of it begins `plans` s later: a big group waits its turn for a
+-- place there, and alliance_stand.lua gives up a place by itself. Not while it casts, shoots, uses an item or cannot move.
+-- -> true when this moves it
+xi.bots.STUCK = { move = 1, again = 3, straight = 6, giveUp = 12, keep = 10, seen = 3, plans = 5 }
+xi.bots.stuckTurn = function(bot, st, target, stop, plans)
+    local S, id, now, foe = xi.bots.STUCK, bot:getID(), os.time(), target:getID()
+    local s, me, tp = st.stuck, bot:getPos(), target:getPos()
+    if s == nil or s.foe ~= foe or now - s.seen > S.seen then
+        s = { foe = foe, x = me.x, z = me.z, at = now }
+        st.stuck = s
+    end
+
+    s.seen = now
+    local okReach, reach = pcall(function() return bot:getMeleeRange(target) end)
+    reach = okReach and type(reach) == 'number' and reach > 0 and reach or 3
+    local far = bot:checkDistance(target)
+    if far <= reach then
+        s.x, s.z, s.at = me.x, me.z, now
+        if s.mode == nil or now >= s.keepTo then
+            s.mode = nil
+            return false
+        end
+
+        s.mode = 'any'
+        BotFollow(id, target, stop)
+        return true
+    end
+
+    local on = bot:isEngaged() and bot:getTarget() or nil
+    local okAct, act = pcall(function() return bot:getCurrentAction() end)
+    local shoots = (xi.action and xi.action.category and xi.action.category.RANGED_START) or 12
+    if
+        on == nil or on:getID() ~= foe or
+        xi.bots.isCasting(bot) or
+        (okAct and act == shoots) or
+        xi.bots.usingItem(bot) or
+        bot:hasPreventActionEffect() or
+        bot:hasStatusEffect(xi.effect.BIND) or
+        bot:getSpeed() == 0 or
+        (me.x - s.x) ^ 2 + (me.z - s.z) ^ 2 > S.move * S.move
+    then
+        s.x, s.z, s.at = me.x, me.z, now
+    end
+
+    local still = now - s.at - (plans and S.plans or 0)
+    if still >= S.giveUp then
+        if not s.told then
+            s.told = true
+            print(string.format('[bots] stuck: %s does not get to %s in zone %d: at %.1f, %.1f, %.1f, the monster at %.1f, %.1f, %.1f, %.0f yalms (reaches %.1f), position %d, %s',
+                bot:getName(), target:getName(), bot:getZoneID(), me.x, me.y, me.z, tp.x, tp.y, tp.z, far, reach, bot:getLocalVar('SQUAD_POSITION'),
+                BotIsMoving(id) and 'has a way but does not move' or 'has no way'))
+        end
+
+        s.at, s.mode = now, nil
+        BotStop(id)
+        return false
+    elseif still >= S.straight and s.mode ~= 'straight' then
+        s.mode = 'straight'
+        BotStop(id)
+    elseif still >= S.again and s.mode == nil then
+        s.mode = 'any'
+        BotStop(id)
+    end
+
+    if s.mode == nil then
+        return false
+    end
+
+    s.keepTo = now + S.keep
+    if s.mode == 'any' then
+        BotFollow(id, target, stop)
+    elseif not BotIsMoving(id) then
+        -- (beside it, on the side it comes from; with no ground there, at the monster itself)
+        local near = math.min(far, math.max(1, math.min(2, reach - 0.6)))
+        if not BotMoveTo(id, tp.x + (me.x - tp.x) / far * near, tp.y, tp.z + (me.z - tp.z) / far * near) then
+            BotMoveTo(id, tp.x, tp.y, tp.z)
+        end
+    end
+
+    return true
 end
 
 local FLANK_ANGLES = { 110, -110, 150, -150, 180, 80, -80 } -- degrees from the monster's front, per party slot
@@ -817,6 +1040,15 @@ xi.bots.backTurn = function(bot, st, leader, target, camp, play)
         BotFollow(bot:getID(), leader, 2.5) -- (unified gambits: !squad position <bot> withyou)
     elseif xi.bots.behindTankTurn(bot, target, keep or (xi.bots.CASTER.rows[bot:getMainJob()] or xi.bots.CASTER.default)[1], false) then
         -- (2026-12-10) !squad position <bot> tank: behind the tank, on the line from the monster
+    elseif
+        stand == nil and
+        bot:getGambitsEnabled() and
+        xi.bots.behindTurn(bot, target, leader, keep or (xi.bots.CASTER.rows[bot:getMainJob()] or xi.bots.CASTER.default)[1])
+    then
+        -- (2026-12-19) !squad position <bot> behind: its place in the arc behind the monster, at its distance
+        if not BotIsMoving(bot:getID()) then
+            bot:lookAt(target:getPos())
+        end
     else
         xi.bots.casterTurn(bot, st, target, keep, keep ~= nil and xi.bots.planned(bot, leader), stand ~= nil and function(yalms)
             return stand.back(bot, st, leader, target, yalms, camp)
@@ -1085,6 +1317,11 @@ local partyOk, partyPlay = pcall(require, 'modules/custom/lua/bots_party')
 if not partyOk or type(partyPlay) ~= 'table' then
     print('[bots] party roles are off: bots_party.lua could not be loaded: ' .. tostring(partyPlay))
     partyPlay = nil
+end
+
+-- (behindTurn) does this member keep a distance from its monster?
+xi.bots.staysBack = function(bot)
+    return partyPlay ~= nil and partyPlay.stayBack(bot) == true
 end
 
 local jobsOk, jobs = pcall(require, 'modules/custom/lua/bots_jobs')
@@ -2085,15 +2322,42 @@ end
 -- in: its engine says where to (gambit_char_controller.cpp WalkToCast: GAMBIT_CAST_TO / _AT every pass, _NEAR = how close, in
 -- tenths of a yalm), casts, and it goes back to its Range as after any step (xi.bots.casterTurn). castSteps marks it for the
 -- engine; castWalk: true = this turn was the walk. The same for one that stands back on a mark of its own (st.markCamp), at any Range
-xi.bots.castSteps = function(bot, leader, st)
-    local chosen = partyPlay ~= nil and type(partyPlay.standOff) == 'function' and xi.bots.planned(bot, leader) and
-        (partyPlay.standOff(bot) ~= nil or (st ~= nil and st.markCamp ~= nil and partyPlay.stayBack(bot)))
-    chosen = chosen == true
-    if (bot:getLocalVar('GAMBIT_CAST_STEPS') ~= 0) ~= chosen then
-        bot:setLocalVar('GAMBIT_CAST_STEPS', chosen and 1 or 0)
+-- (2026-12-19, the owner: "mates should be able to step in when they do not reach with a spell or an ability, not only in this case") and
+-- every other member, with plans or without, at any Range and for abilities too (xi.bots.mayStepIn): GAMBIT_CAST_STEPS 1 = the chosen
+-- Range with plans, as above; 2 = it stands back; 3 = it fights up close: it leaves its monster only to help a member or to put an
+-- add to sleep (CastWalkReach). Not further than 15 yalms, and at a camp not out of it
+xi.bots.STEP_STILL = 2 -- seconds you stand still between fights before anybody steps aside for a cast
+xi.bots.mayStepIn = function(bot, leader, st)
+    if st == nil or leader == nil or st.mode == 'stay' or st.markCamp ~= nil or st.markHold then
+        return false -- (told to stay: it stays)
     end
 
-    return chosen
+    -- between fights only while you stand still: nobody runs back to the last one of a party that travels
+    local now, lp, seen = os.time(), leader:getPos(), st.stepLead
+    if seen == nil or (lp.x - seen.x) ^ 2 + (lp.z - seen.z) ^ 2 > 1 then
+        seen = { x = lp.x, z = lp.z, at = now }
+        st.stepLead = seen
+    end
+
+    return bot:isEngaged() or leader:isEngaged() or now - seen.at >= xi.bots.STEP_STILL
+end
+
+xi.bots.castSteps = function(bot, leader, st)
+    local back = partyPlay ~= nil and type(partyPlay.stayBack) == 'function' and partyPlay.stayBack(bot) == true
+    local chosen = partyPlay ~= nil and type(partyPlay.standOff) == 'function' and xi.bots.planned(bot, leader) and
+        (partyPlay.standOff(bot) ~= nil or (st ~= nil and st.markCamp ~= nil and back))
+    local steps = 0
+    if chosen then
+        steps = 1
+    elseif xi.bots.mayStepIn(bot, leader, st) then
+        steps = back and 2 or 3
+    end
+
+    if bot:getLocalVar('GAMBIT_CAST_STEPS') ~= steps then
+        bot:setLocalVar('GAMBIT_CAST_STEPS', steps)
+    end
+
+    return steps ~= 0
 end
 
 xi.bots.castWalk = function(bot, st, leader)
@@ -3689,6 +3953,11 @@ think = function(bot, token)
                 then
                     -- (not one sent to a mark, st.markCamp: it fights what comes into reach there, it does not leave for you)
                     BotFollow(id, leader, 2.5)
+                elseif
+                    not (stand ~= nil and stand.away(bot, leader) ~= nil) and -- (a plan that keeps it away from the monster)
+                    xi.bots.stuckTurn(bot, st, target, MELEE_STOP, stand ~= nil)
+                then
+                    -- (2026-12-20) it did not get to the monster: another place, or straight at it
                 elseif xi.bots.behindTankTurn(bot, target, MELEE_STOP, true) then
                     -- (2026-12-10) !squad position <bot> tank: at the tank's side, so the monster does not turn for it
                 elseif

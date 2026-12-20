@@ -106,7 +106,7 @@ end
 -- ---------------------------------------------------------------- the bots' code
 bit = bit or require('bit')
 local nothing = function() return false end
-xi = { bots = { isCasting = function(bot) return bot.casting == true end, steppingIn = nothing, behindTankTurn = nothing, thiefTurn = nothing,
+xi = { bots = { isCasting = function(bot) return bot.casting == true end, steppingIn = nothing, behindTankTurn = nothing, behindTurn = nothing, thiefTurn = nothing, stuckTurn = nothing,
                 flankTurn = nothing, campTankTurn = nothing, standBy = function() return nil end, planned = nothing },
        v2 = { party = { alliancesOn = nothing } } }
 if src:find('xi.bots.ENGAGE_REACH = ', 1, true) then

@@ -72,11 +72,13 @@ local function member(name, job, back, range)
     e.getGambitsEnabled = function() return true end
     e.playsBySquadRules = function() return true end
     e.isBehind = function() return false end
+    e.getCurrentAction, e.getSpeed = function() return 1 end, function() return 50 end -- (xi.bots.stuckTurn)
     states[e.id] = { mode = 'follow' }
     names[name], all[#all + 1] = e, e
     return e
 end
 
+xi.bots.usingItem = function() return false end
 local koten, oriel = member('Koten', 7, false), member('Oriel', 7, false)
 local sten, wabu = member('Sten', 1, false), member('Wabu', 1, false)
 local mira, paku = member('Mira', 3, true, 15), member('Paku', 4, true, 15)

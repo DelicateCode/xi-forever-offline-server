@@ -1,6 +1,7 @@
 // World-bot positioning helpers. No client or database state is changed here.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 #include <deque>
@@ -56,6 +57,33 @@ std::optional<Position> chooseCombatPosition(const Position& center, float radiu
             {
                 return candidate;
             }
+        }
+    }
+    return std::nullopt;
+}
+
+// (2026-12-19, the owner: "they should not be so sensitive about standing too close that it ruins their positioning") the room
+// between two members is a wish: first the usual 1.25 yalms, then half a yalm, then the place is taken anyway. Walkable and
+// reachable stay demands. KeepGap: the room a place it already has needs when its monster moves.
+inline constexpr std::array<float, 3> Gaps{ 1.25f, 0.5f, 0.0f };
+inline constexpr float KeepGap = 0.5f;
+
+// chooseCombatPosition with those three steps. accept(candidate, gap, crowded) sets crowded when only the room was missing;
+// a step that missed nothing but ground or a way ends the search, as less room would not help.
+template <typename Position, typename Accept>
+std::optional<Position> chooseSpacedPosition(const Position& center, float radius, float angle, float maxRadius, Accept&& accept)
+{
+    for (const float gap : Gaps)
+    {
+        bool crowded = false;
+        if (auto chosen = chooseCombatPosition(center, radius, angle, maxRadius, [&](Position& candidate)
+                                               { return accept(candidate, gap, crowded); }))
+        {
+            return chosen;
+        }
+        if (!crowded)
+        {
+            break;
         }
     }
     return std::nullopt;
