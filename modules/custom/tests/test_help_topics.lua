@@ -57,4 +57,6 @@ assert(output('me'):find('!newyear', 1, true), 'New Year status missing from cha
 assert(output('bots'):find('leave the ls', 1, true), 'linkpearl command missing from bot help')
 assert(output():find('!help new', 1, true), 'new topic is undiscoverable')
 assert(not output('gm'):find('!additem', 1, true), 'GM commands shown to a regular player')
-print('help topics: 8 checks passed')
+assert(recent:find('/l2', 1, true) and recent:find('Discord', 1, true), 'Stinkshell public audience missing')
+assert(output('addons'):find('/stink pearl', 1, true), 'Stinkshell recovery missing')
+print('help topics: 10 checks passed')

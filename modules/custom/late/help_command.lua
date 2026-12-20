@@ -95,6 +95,8 @@ local TOPICS =
         '!skip <nation | rank | fame | zilart | promy | cop | toau | all> [yes]  skip story steps (not Hardcore)',
     } },
     { 'addons', 'add-on commands (no "!")', {
+        '/stink pearl  replace a lost Stinkshell pearl  |  Equip in LS1 or LS2 for public chat with Discord, the app and the web',
+        '/l (LS1) or /l2 (LS2)  |  /sl <text> or Alt+L  |  /stink  members and chat  |  Unequip to leave',
         '/trove  open XITrove  |  /trove bag <slot>  a squad mate\'s bag  |  /craftzilla  the crafting window',
         '/menu  the Squads menu  |  /sq  the Squad tab  |  /sq sheet <slot>  |  /menu scale <0.75-3>',
         '/gambits (or /gv2)  the Gambits window  |  /gambits on | off  |  /autobox  |  /fm',
@@ -106,7 +108,8 @@ local TOPICS =
     { 'new', 'recent commands', {
         '!newyear  New Year event status  |  /tell <Name> leave the ls  ask a bot to leave your linkshell',
         '/trove  use the Craft tab for materials and crystals when crafting from storage',
-        '/sl <text>  Stinkshell, the chat between worlds (Alt+L)  |  /stink ignore <Name>  |  /stink unignore <Name>',
+        'Stinkshell add-on  Equip the green pearl from login in LS1 (/l) or LS2 (/l2). Public across worlds, Discord, app and web.',
+        '/sl <text> (Alt+L) requires the pearl  |  /stink pearl  replace it  |  /stink ignore <Name>  |  /stink unignore <Name>',
         '/craftzilla  the crafting window (add-on)  |  /gambits  your own gambits too: !gambits on | off',
         '!pitbots  |  !pitwatch  |  !pitshop  the Pit ladders and Zandjarl\'s wares for jettons',
         '!merits up <name> [n]  |  !merits down <name>  with Expanded merit caps (Mog House)',
