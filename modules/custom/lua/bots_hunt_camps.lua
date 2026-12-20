@@ -924,26 +924,26 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
     local others = otherCamps or campsIn(zoneId)
     local space = partyLvl and PARTY_SPACE or SOLO_SPACE
 
+    local function nearPlayer(pos)
+        for _, p in ipairs(players) do
+            if d2(p:getPos(), pos) <= (CAMP_SPACE + 20) ^ 2 then
+                return true
+            end
+        end
+
+        return false
+    end
+
     local candidates = {}
     for _, mob in ipairs(mobsOf(zone)) do
         local ml = mob:getMainLvl()
         if
             (not only or only[mob:getID()]) and
             ml >= lo and ml <= hi and isEnemy(mob) and mob:isAlive() and not mob:isNM() and
-            not (xi.growNm ~= nil and xi.growNm.leave ~= nil and xi.growNm.leave[mob:getID()] == true) -- (see freeMob)
+            not (xi.growNm ~= nil and xi.growNm.leave ~= nil and xi.growNm.leave[mob:getID()] == true) and -- (see freeMob)
+            not nearPlayer(mob:getPos())
         then
-            local mp = mob:getPos()
-            local far = true
-            for _, p in ipairs(players) do
-                if d2(p:getPos(), mp) <= (CAMP_SPACE + 20) ^ 2 then
-                    far = false
-                    break
-                end
-            end
-
-            if far then
-                candidates[#candidates + 1] = mob
-            end
+            candidates[#candidates + 1] = mob
         end
     end
 
@@ -1064,9 +1064,10 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         for _ = 1, 6 do
             local a = math.random() * 2 * math.pi
             local r = 12 + math.random() * 10
-            local camp = { x = mp.x + r * math.cos(a), y = mp.y, z = mp.z + r * math.sin(a) }
-            if zone:isNavigablePoint(camp) and not nearStrong(camp) then
-                camp = grounded(zone, camp) -- (2026-12-05: at the ground's own height, not the monster's)
+            local spot = { x = mp.x + r * math.cos(a), y = mp.y, z = mp.z + r * math.sin(a) }
+            local camp = zone:isNavigablePoint(spot) and not nearStrong(spot) and grounded(zone, spot)
+            -- The monster may have roamed away from its spawn. Even a fallback camp must leave players room.
+            if camp and not nearPlayer(camp) then
                 local gap = room(camp)
                 local risk = senses and #senses.campRisk(camp, mobs, probe or lvl) or 0
                 if risk == 0 and gap >= space then
