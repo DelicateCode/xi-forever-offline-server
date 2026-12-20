@@ -1626,6 +1626,11 @@ void loadCraftItems()
     }
     craftMaterials.erase(0);
     craftCrystals.erase(0);
+
+    // The recipes make these arrowheads but omit the arrows that use them.
+    // Keep them with the other arrowheads in Craft (also in make_xitrove_craftlist.py).
+    constexpr uint16 GargouilleArrowheads = 3505;
+    craftMaterials.insert(GargouilleArrowheads);
 }
 
 auto plainBytes(const uint8* bytes) -> bool

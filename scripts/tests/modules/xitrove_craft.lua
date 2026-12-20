@@ -298,6 +298,17 @@ describe('Module: xitrove craft storage', function()
         assert(XiTroveCraftFill(p, scopeOf(p), newReqId()).code == 'nothing', 'nothing is left to move')
     end)
 
+    it('Move materials accepts plain Gargouille Arrowheads and leaves signed ones alone', function()
+        local p, accid = spawn()
+        local arrowheads = 3505
+        XiTroveTest.insertTroveRow(accid, arrowheads, 6, '', 0)
+        XiTroveTest.insertTroveRow(accid, arrowheads, 3, 'Tester', 0)
+        local r = XiTroveCraftFill(p, scopeOf(p), newReqId())
+        assert(r.ok and r.freed == 1 and r.left == 1, tostring(r.code))
+        assert(craft(accid) == '3505=6' and trove(accid) == '3505=3', state(p, accid))
+        assert(take(p, arrowheads, 6).ok and p:getItemCount(arrowheads) == 6, 'withdraw arrowheads')
+    end)
+
     it('a hardcore character keeps its own', function()
         local iron, accid = spawn(1)
         iron:addItem(item.GRASS_THREAD, 6)
