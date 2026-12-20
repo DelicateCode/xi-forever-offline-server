@@ -1095,7 +1095,7 @@ end
 
 -- one that stands back: r its yalms from the middle of the monster (its Range, or what its job keeps now: bots.lua casterTurn). camp: it
 -- holds a camp, whose place wins over a direction. -> true: placed; false: as usual (the monster is on it, or it casts)
-S.back = function(bot, st, leader, target, r, camp)
+S.back = function(bot, st, leader, target, r, camp, center)
     if onIt(bot, target) or xi.bots.isCasting(bot) then
         return false
     end
@@ -1156,6 +1156,22 @@ S.back = function(bot, st, leader, target, r, camp)
     local s = st.stand
     local crowded = direction == 'any' and s ~= nil and s.direction == 'any' and crowdedNow(bot, leader, target, m, gap, s)
     local aim, onWay = S.aim(bot, st, leader, m, target:getID(), 'back', direction, rows, low, high, gap, crowded)
+
+    -- During Terroanima, keep safe Plan steps. Let casterSpot find another angle
+    -- for an unsafe step or a straight-line fallback down the Holla approach.
+    if center then
+        local stayInside = aim == 'stay' and apart(me, center) <= 20
+        local walkInside = type(aim) == 'table' and apart(aim, center) <= 18.8
+        if not stayInside and not walkInside then
+            if st.standWalk and apart(st.standWalk, center) > 18.8 and BotIsMoving(id) then
+                BotStop(id)
+            end
+
+            st.stand, st.standWalk, m.places[id] = nil, nil, nil
+            return false
+        end
+    end
+
     if aim ~= nil then
         return act(bot, st, m, target, aim, onWay)
     elseif d >= low and d <= high then

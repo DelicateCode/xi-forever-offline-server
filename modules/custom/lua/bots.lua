@@ -924,16 +924,16 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
     end
 
     sp.walking = false
-    if place ~= nil and place(sp.want + edge) then
-        return
-    end
-
     -- Wreaker can run to the edge of its 20-yalm Terroanima area. Following its
     -- outward line at Far range can send a caster down the entrance passage.
     local center
     if xi.mobPool and target.getPool and target:getPool() == xi.mobPool.WREAKER and target:getLocalVar('EmptyTerror') ~= 0 then
         local terror = target:getData().terroanima
         center = terror and terror.center
+    end
+
+    if place ~= nil and place(sp.want + edge, center) then
+        return
     end
 
     local outside = center and (me.x - center.x) ^ 2 + (me.z - center.z) ^ 2 > 400
@@ -1068,8 +1068,8 @@ xi.bots.backTurn = function(bot, st, leader, target, camp, play)
             bot:lookAt(target:getPos())
         end
     else
-        xi.bots.casterTurn(bot, st, target, keep, keep ~= nil and xi.bots.planned(bot, leader), stand ~= nil and function(yalms)
-            return stand.back(bot, st, leader, target, yalms, camp)
+        xi.bots.casterTurn(bot, st, target, keep, keep ~= nil and xi.bots.planned(bot, leader), stand ~= nil and function(yalms, center)
+            return stand.back(bot, st, leader, target, yalms, camp, center)
         end or nil)
     end
 end

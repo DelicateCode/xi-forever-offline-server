@@ -25,6 +25,10 @@ describe('Squad casters and Wreaker', function()
             return true
         end
 
+        function target:getHitboxSize()
+            return 1
+        end
+
         function target:getPool()
             return self.pool
         end
@@ -92,6 +96,16 @@ describe('Squad casters and Wreaker', function()
         caster.z = -35
         xi.bots.casterTurn(caster, {}, target, 15)
         assert(goal and goal.x ^ 2 + goal.z ^ 2 < 400)
+
+        -- A Plan placing a Long caster has to see the same arena boundary.
+        local checked = false
+        caster.z = -38
+        goal = nil
+        xi.bots.casterTurn(caster, {}, target, 18, true, function(range, origin)
+            checked = range == 18 and origin == center
+            return false
+        end)
+        assert(checked and goal and goal.x ^ 2 + goal.z ^ 2 <= 18.8 ^ 2)
     end)
 
     it('does not send a caster down the approach when surface queries fail', function()
