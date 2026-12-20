@@ -1900,7 +1900,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 {
                     if (auto* PSong = RuleSpellSample(gambit.actions.front()); PSong != nullptr && PSong->getSpellFamily() == xi::SpellFamily::FoeLullaby)
                     {
-                        reachYalms = reach::SquadAddSpellReach(PSong->getRange(), POwner->modelHitboxSize, m_Host->CastWalkReach());
+                        reachYalms = reach::SquadAddSpellReach(PSong->getRange(), POwner->modelHitboxSize, m_Host->CastWalkReach(true)); // a sleep: helps (#172)
                     }
                 }
 
