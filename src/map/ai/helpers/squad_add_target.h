@@ -51,9 +51,9 @@ constexpr auto Eligible(const Candidate& c) -> bool
 // ran on the pull. (2026-12-19, Discord tealeah) But a camp that still fights another monster has a link in it: it is an add
 // then, to be slept, unless somebody besides the caster already fights it (the caster itself is sent at it to sleep it).
 // partyFightsOther: the party's combat target is another monster
-constexpr auto FocusIsFight(const bool isFocus, const bool partyFightsOther, const bool othersFightIt) -> bool
+constexpr auto FocusIsFight(const bool isFocus, const bool partyFightsOther, const bool othersFightIt, const bool sleepOnly) -> bool
 {
-    return isFocus && (!partyFightsOther || othersFightIt);
+    return isFocus && (!sleepOnly || !partyFightsOther || othersFightIt);
 }
 
 // a reservation on a monster: by (0 = none) until (seconds)

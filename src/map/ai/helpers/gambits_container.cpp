@@ -1894,17 +1894,21 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else
             {
-                // Foe Lullaby targets an enemy, so the party spell lookup above gives it the default 20 yalms.
-                // Match the bot's cast range and let WalkToCast handle a step only when the bot already permits one.
-                if (POwner->objtype == TYPE_PC && gambit.actions.size() == 1 && battleutils::PlaysBySquadRules(POwner))
+                // Enemy sleeps have no party reach. Use the bot's actual cast and step range once.
+                // Only a sleep on its own may treat the camp pull as a link.
+                CSpell* PSleep = nullptr;
+                if (gambit.actions.size() == 1)
                 {
-                    if (auto* PSong = RuleSpellSample(gambit.actions.front()); PSong != nullptr && PSong->getSpellFamily() == xi::SpellFamily::FoeLullaby)
-                    {
-                        reachYalms = reach::SquadAddSpellReach(PSong->getRange(), POwner->modelHitboxSize, m_Host->CastWalkReach(true)); // a sleep: helps (#172)
-                    }
+                    PSleep = RuleSpellSample(gambit.actions.front());
                 }
 
-                potentialTargets = PickAdds(reachYalms, sleepingOkay, abilityRule);
+                const bool sleepOnly = PutsToSleep(PSleep);
+                if (sleepOnly && POwner->objtype == TYPE_PC && battleutils::PlaysBySquadRules(POwner))
+                {
+                    reachYalms = reach::SquadAddSpellReach(PSleep->getRange(), POwner->modelHitboxSize, m_Host->CastWalkReach(true));
+                }
+
+                potentialTargets = PickAdds(reachYalms, sleepingOkay, abilityRule, sleepOnly);
             }
 
             // (2026-12-17, the owner) a sleep row leaves only a monster its kind of sleep never lands on (SleepNeverLands); after a resist
@@ -5741,7 +5745,7 @@ auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> b
     return distance(camp, PEntity->loc.p, true) <= reach + PEntity->modelHitboxSize;
 }
 
-auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds) -> std::vector<CBattleEntity*>
+auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds, const bool sleepOnly) -> std::vector<CBattleEntity*>
 {
     namespace at = squad::addtarget;
     std::vector<CBattleEntity*> out;
@@ -5835,7 +5839,8 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
         // it: that is a link, to be slept (FocusIsFight)
         const uint32 campFocus = PMaster->GetLocalVar("SQUAD_CAMP_FOCUS");
         const bool   isFocus   = campFocus != 0 && PFoe->objtype == TYPE_MOB && PFoe->targid == campFocus;
-        c.isMainTarget         = PFoe == PMain || (isFocus && at::FocusIsFight(isFocus, PMain != nullptr, SomebodyFights(PFoe, true)));
+        const bool   held      = isFocus && sleepOnly && SomebodyFights(PFoe, true);
+        c.isMainTarget         = PFoe == PMain || at::FocusIsFight(isFocus, PMain != nullptr, held, sleepOnly);
         c.inReach       = distance(POwner->loc.p, PFoe->loc.p) <= reach + PFoe->modelHitboxSize;
         c.reservedOther = at::ReservedByOther(PFoe->GetLocalVar(at::VarBy), PFoe->GetLocalVar(at::VarUntil), POwner->id, now);
         c.backedOff     = at::BackedOff(tries, now);
