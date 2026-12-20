@@ -34,6 +34,9 @@ xi = { objType = { MOB = 2 }, bots = { isCasting = function(b) return b.casting 
 assert(loadstring(cut('xi.bots.ENGAGE_REACH = ', '\n-- Thief bots ')))()
 assert(loadstring(cut('xi.bots.fightsNow = function', '\n-- (2026-12-')))()
 xi.bots.FIGHT_ON_RADIUS = 25
+xi.bots.ORDER_LEASH = 60
+xi.effect = { SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193 }
+assert(loadstring(cut('xi.bots.awakeFoe = function', '\n-- (2026-12-06, parity audit gap 6)')))()
 assert(loadstring(cut('xi.bots.fightOnTarget = function', '\n-- (2026-12-06, parity audit gap 5) its gambit engine holds')))()
 assert(loadstring(cut('xi.bots.ITEM_BUSY = ', '\nxi.bots.fightPause = function')))()
 local campStuck = assert(loadstring(cut('local function campStuck(', '\n-- (2026-12-16, the owner, Discord Jaymz') .. '\nreturn campStuck'))()
@@ -49,6 +52,9 @@ local function unit(id, x)
     function u:getPos() return { x = self.x, y = 0, z = 0 } end
     function u:checkDistance(o) return math.abs(self.x - o.x) end
     function u:getLocalVar(k) return self.vars[k] or 0 end
+    function u:hasStatusEffect(effect)
+        return self.effect == effect
+    end
     function u:getGambitsEnabled() return true end
     function u:hasPreventActionEffect() return false end
     function u:getZoneID() return 0 end
@@ -74,6 +80,25 @@ FOES = { next1 }
 xi.bots.defends = function() return false end
 check(not xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true), '"Defend the party" off: no')
 xi.bots.defends = function() return true end
+
+-- A quick retarget after a kill must respect the same sleep protection as a normal turn.
+local ally, awake = unit(20), unit(21, 7)
+function leader:getAlliance()
+    return { bot, ally }
+end
+ally.target = awake
+next1.vars.ALLY_SLEPT, next1.effect = ally:getID(), xi.effect.LULLABY
+FOES = { next1, awake }
+check(not xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and #SENT == 0,
+    'after a kill, leave the lulled add for the awake enemy a party member fights')
+next1.effect = nil
+check(xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and SENT[#SENT] == next1:getID(),
+    'a stale mark does not block a quick switch once the sleep wears off')
+next1.effect = xi.effect.LULLABY
+ally.target = nil
+FOES = { next1 }
+check(xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and SENT[#SENT] == next1:getID(),
+    'the last sleeping enemy can still be fought')
 
 -- ---------------------------------------------------------------- attackTurn after a fight
 local b2, foe = unit(3), unit(12, 4)

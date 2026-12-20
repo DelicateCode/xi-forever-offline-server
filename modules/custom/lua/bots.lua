@@ -1916,6 +1916,11 @@ xi.bots.switchFoe = function(bot, st, leader, camp, target, held, assist)
         return false
     end
 
+    -- Leave a slept add alone while the party fights an awake foe. Let the normal turn choose its replacement.
+    if xi.bots.awakeFoe(bot, leader, foe):getID() ~= foe:getID() then
+        return false
+    end
+
     xi.bots.attackTurn(bot, st, foe)
     return true
 end
