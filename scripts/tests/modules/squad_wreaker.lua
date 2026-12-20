@@ -8,6 +8,12 @@ describe('Squad casters and Wreaker', function()
     local goal
     local missing
     local busy
+    local realFurthest
+
+    after_each(function()
+        rawset(_G, 'GetFurthestValidPosition', realFurthest)
+        realFurthest = nil
+    end)
 
     before_each(function()
         center  = { x = 0, y = 0, z = 0 }
@@ -63,7 +69,10 @@ describe('Squad casters and Wreaker', function()
         stub('xi.bots.isCasting', function()
             return busy
         end)
-        stub('GetFurthestValidPosition', function(mob, range, theta)
+        -- bots.lua only queries a GetFurthestValidPosition that is a function, and a stub() is a userdata here.
+        -- Use a plain function and put the engine's back after each test.
+        realFurthest = rawget(_G, 'GetFurthestValidPosition')
+        rawset(_G, 'GetFurthestValidPosition', function(mob, range, theta)
             if missing then
                 return nil
             end
