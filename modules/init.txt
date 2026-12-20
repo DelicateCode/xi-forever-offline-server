@@ -47,6 +47,8 @@ era/data/wotg
 era/data/rov
 era/data/soa
 era/data/abyssea
+# Load the quest component itself so Altedour spawns beside the Tavnazia Bell trade point.
+era/data/abyssea/pieujes_decision
 
 # Sql
 phoenix/sql
