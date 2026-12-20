@@ -1405,6 +1405,28 @@ end
 
 if type(rawget(xi, 'bots')) == 'table' and not IT._giftWrapped then
     IT._giftWrapped = true
+    -- Exclusive pieces are greyed out before the trade reaches onTradeOffer.
+    -- Show the owner the alternate path once per zone. Opening a trade gives nothing.
+    local request = xi.bots.onTradeRequest
+    xi.bots.onTradeRequest = function(bot, info, ...)
+        pcall(function()
+            local owner = bodyOwner(bot:getID())
+            if owner and info and info.id == owner:getID() and owner:getLocalVar('SquadAFHint') == 0 then
+                if IT.levelThree() then
+                    tell(owner, 'For greyed-out artifact gear use the Bag window, or Rewards for eligible quest copies.')
+                else
+                    tell(owner, 'Greyed-out artifact gear? Cancel trade. In Squads, open Gear, pick a slot and press Give AF. Or use !squad give <item name>.')
+                end
+
+                owner:setLocalVar('SquadAFHint', 1)
+            end
+        end)
+
+        if type(request) == 'function' then
+            return request(bot, info, ...)
+        end
+    end
+
     xi.bots.onTradeOffer = function(bot, info)
         local ok, slots = pcall(IT.onTradeOffer, bot, info)
         if not ok then

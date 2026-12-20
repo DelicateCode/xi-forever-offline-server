@@ -114,6 +114,10 @@ xi.v2 = { member = { cardOf = function(e)
     end
 end } }
 
+local requests = 0
+xi.bots.onTradeRequest = function()
+    requests = requests + 1
+end
 assert(loadfile(string.format('%s/modules/custom/v2/items.lua', ROOT)))()
 local IT = xi.v2.items
 
@@ -720,6 +724,31 @@ do
     dofile(ROOT .. '/modules/custom/v2/party.lua')
     package.preload['modules/custom/lua/squad_bags'] = function() return { worldOn = function() return LEVEL3 end } end
     package.loaded['modules/custom/lua/squad_bags'] = nil
+
+    local hint = 0
+    function owner:getLocalVar(k)
+        assert(k == 'SquadAFHint')
+        return hint
+    end
+
+    function owner:setLocalVar(k, v)
+        assert(k == 'SquadAFHint')
+        hint = v
+    end
+
+    owner.said = {}
+    xi.bots.onTradeRequest(body, { id = FRIEND })
+    xi.bots.onTradeRequest(stray, { id = OWNER })
+    check(#owner.said == 0, 'no hint on another player or a free bot')
+    xi.bots.onTradeRequest(body, { id = OWNER })
+    xi.bots.onTradeRequest(body, { id = OWNER })
+    check(#owner.said == 1 and owner.said[1]:find('Give AF', 1, true) and owner.said[1]:find('!squad give', 1, true),
+        'owner sees the Gear shortcut and the plain command once')
+    LEVEL3, hint = true, 0
+    xi.bots.onTradeRequest(body, { id = OWNER })
+    check(#owner.said == 2 and owner.said[2]:find('Bag window', 1, true), 'level three points to individual bags')
+    check(requests == 5 and next(unlocks) == nil, 'all requests reach the original handler and unlock nothing')
+    LEVEL3 = false
 
     local function offer(id, qty, from)
         lines = {}

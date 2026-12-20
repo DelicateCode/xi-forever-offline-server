@@ -7668,6 +7668,54 @@ isRareItem = function(itemId)
     return squadCopyItems[itemId] ~= nil
 end
 
+-- A New mate uses the player trade window, where the client greys out Exclusive gear.
+-- Give AF asks for owned pieces in this slot. A second, explicit request copies one to the
+-- same collection as !squad give. Check the item again in case it moved while the list was open.
+xi.squad.giveAF = function(player, mate, arg2, arg3)
+    local charId = player:getID()
+    local eq = tonumber(arg2)
+    if not eq or eq < 0 or eq > xi.slot.BACK or eq % 1 ~= 0 then
+        say(player, 'Choose an equipment slot first.')
+        return
+    end
+
+    local result = -1
+    if (xi.squad.bags and xi.squad.bags.worldOn()) or (xi.squad.bagGear and xi.squad.bagGear.on(player)) then
+        say(player, 'Use the Bag window for that mate, or Rewards for an eligible quest copy.')
+    elseif mate.mjob >= jobIds.WAR and mate.mjob <= jobIds.PUP then
+        local list = arg3 == nil or arg3 == ''
+        local selected = tonumber(arg3)
+        local unlocked = GetSquadUnlocks(charId)
+        local slip = require('scripts/globals/porter_slip_items')[xi.item.MOOGLE_STORAGE_SLIP_04]
+        for _, id in ipairs(slip) do
+            if (list or selected == id) and isRareItem(id) and not unlocked[id] and player:hasItem(id) then
+                local info = GetSquadItemInfo(id)
+                if info and info.valid and hasBit(info.slot, eq) and hasBit(info.jobs, mate.mjob - 1) and squadRaceFits(info, mate.race) then
+                    if list then
+                        say(player, string.format('squadpanel:af|%d|%d|%d|%d|%s', mate.slot, eq, id, info.level, info.name))
+                    else
+                        UnlockSquadItem(charId, id)
+                        if GetSquadUnlocks(charId)[id] then
+                            result = id
+                            say(player, string.format('Your squad can now use %s. You keep yours.', prettyItem(info.name)))
+                        end
+
+                        break
+                    end
+                end
+            end
+        end
+
+        if list then
+            result = 0
+        elseif result < 0 then
+            say(player, 'Check your gear and the selected mate. This piece may already be in the squad collection.')
+        end
+    end
+
+    say(player, string.format('squadpanel:afend|%d|%d|%d', mate.slot, eq, result))
+end
+
 -- (2026-11-20) the launcher's "Squad gear: you keep the item" switch (squad_config.lua keep_gear, off by default):
 -- giving gear to the squad unlocks it for every mate and you keep the piece, the way one-of-a-kind gear always works.
 -- (2026-11-21, Yache) the launcher's "Squad gets all gear" switch (squad_config.lua all_gear, off by default): every
@@ -8743,7 +8791,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-12-13) panelpage = !squad panel <slots> and the page| line; presets1 = !squad preset and the preset| lines
             -- (servermenu 1.75) paneldiff = !squad panel <slots | all> k<id> (servermenu 1.78; with every word this line is 108
             -- bytes of at most 150)
-            .. ',panelpage,presets1' .. (xi.squad.panelDiff ~= nil and ',paneldiff' or '')
+            -- af1 enables Give AF in Gear. The menu hides it for individual bags.
+            .. ',panelpage,presets1,af1' .. (xi.squad.panelDiff ~= nil and ',paneldiff' or '')
             -- (2026-12-14) gearsave1 = !squad gearsave and the gsv| / gsr| / gso| lines (servermenu 1.80: the Gear view's
             -- Save; 118 bytes with every word)
             .. (xi.squad.gearSave ~= nil and ',gearsave1' or '')
@@ -10515,6 +10564,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action == 'sw' or action == 'switch' or action == 'switches' then
         -- (Gambits-only plan, N4) gone: say where it went, change nothing
         say(player, 'The action switches are gone: the Rule Set decides what a mate does (switch a rule off in Gambits, SQUAD tab), and !squad position / !squad range where it stands.')
+        return
+    end
+
+    if action == 'giveaf' then
+        xi.squad.giveAF(player, mate, arg2, arg3)
         return
     end
 
