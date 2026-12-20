@@ -5,6 +5,17 @@ describe('Module: squad artifact hands', function()
     local jeuno = xi.quest.id.jeuno
     local sandy = xi.quest.id.sandoria
 
+    -- A stub() is a userdata here, and af_party.lua only follows a heldBy that is a function.
+    -- Use a plain function and put the real one back after each test.
+    local realHeldBy
+
+    after_each(function()
+        if realHeldBy ~= nil then
+            xi.v2.member.heldBy = realHeldBy
+            realHeldBy = nil
+        end
+    end)
+
     local function redMageWithDragoon()
         local player = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.RDM, level = 75 })
         local mate   = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.DRG, level = 75 })
@@ -12,11 +23,14 @@ describe('Module: squad artifact hands', function()
         mate.actions:acceptPartyInvite()
         xi.test.world:tick()
         assert(player:getPartySize() == 2)
-        stub('xi.v2.member.heldBy', function(member)
+        realHeldBy = xi.v2.member.heldBy
+        xi.v2.member.heldBy = function(member)
             if member:getID() == mate:getID() then
                 return player:getID()
             end
-        end)
+
+            return realHeldBy(member)
+        end
 
         return player
     end

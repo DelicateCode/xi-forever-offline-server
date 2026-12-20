@@ -463,8 +463,10 @@ function xi.jeuno.helpers.BorghertzQuests:new(params)
                             return
                         end
 
-                        player:setLocalVar('[Guslam]HandsQuest', 0)
+                        -- A quest can be registered more than once, and only one copy asks for a squad mate's job
+                        -- (af_party.lua). Leave the choice for that copy unless this one starts the quest.
                         if canStartQuest(player) then
+                            player:setLocalVar('[Guslam]HandsQuest', 0)
                             quest:begin(player)
                         end
                     end,
