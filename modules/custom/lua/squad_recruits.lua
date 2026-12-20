@@ -1084,6 +1084,12 @@ local function applyJobs(bot, mate, all)
         return false
     end
 
+    -- This body stays in the party. Release the old job's pet before putJob can change its main job.
+    -- A support job change or a level refresh alone must keep the pet.
+    if bot:getMainJob() ~= main and bot:getPet() ~= nil then
+        bot:despawnPet()
+    end
+
     local todo, mainTodo = {}, false
     for job in pairs(mate.jobs or {}) do
         local level = rowLevel(mate, job)

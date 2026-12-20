@@ -100,6 +100,15 @@ local function newBody(id, name)
             b.jobs[j] = 1
         end
     end
+    function b:getPet()
+        return self.pet
+    end
+
+    function b:despawnPet()
+        self.releasedBy = self.main
+        self.pet = nil
+    end
+
     b.changeJob = function(_, job)
         b.main = job
         if (b.jobs[job] or 0) > 0 then
@@ -177,6 +186,8 @@ load('modules/custom/lua/squad_recruit_kit.lua')
 package.path = SERVER .. '/?.lua;' .. package.path
 load('modules/custom/v2/body.lua')
 local R = xi.recruits
+-- (2026-12-19) a job change waits for a town (jobsWait); the checks below stand in one
+R.inTown = function() return true end
 check(type(R.applyJobs) == 'function' and type(R.rebuild) == 'function', 'squad_recruits.lua gives R.applyJobs and R.rebuild')
 
 -- a squad mate PLD75 / WAR (WAR 40 of its own), and the bot body it gets: a fresh WAR1 with no support job
@@ -221,6 +232,33 @@ mates[7].sjob = RDM
 R.rebuild(body)
 check(body.sub == RDM and body.mlvl == 30 and body.slvl == 15 and body.restrict == 30,
     string.format('!squad sub RDM while synced to 30: PLD30/RDM15 (%d/%d)', body.mlvl, body.slvl))
+
+-- A live Dragoon keeps its pet until the new main job actually takes effect.
+local DRG, NIN = 14, 13
+mates[7].mjob = DRG
+jobs[7][DRG] = { level = 60, exp = 0 }
+R.rebuild(body)
+local wyvern = {}
+body.pet = wyvern
+mates[7].sjob = WAR
+R.rebuild(body)
+check(body.main == DRG and body.sub == WAR and body:getPet() == wyvern, 'support change keeps the wyvern')
+jobs[7][DRG].level = 61
+R.rebuild(body)
+check(body.jobs[DRG] == 61 and body:getPet() == wyvern, 'level refresh keeps the wyvern')
+mates[7].mjob = NIN
+jobs[7][NIN] = { level = 50, exp = 0 }
+local engaged = true
+body.isEngaged = function()
+    return engaged
+end
+check(not R.rebuild(body) and body.main == DRG and body:getPet() == wyvern, 'pending change in combat keeps the wyvern')
+engaged = false
+R.rebuild(body)
+check(body.main == NIN and body:getPet() == nil and body.releasedBy == DRG, 'release before building Ninja')
+mates[7].mjob, mates[7].sjob = WAR, NIN
+R.rebuild(body)
+check(body.main == WAR and body:getPet() == nil and body.releasedBy == DRG, 'Warrior does not inherit the wyvern')
 
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end
 io.write(string.format('test_v2_body_subjob: %d passed, %d failed\n', passed, failed))

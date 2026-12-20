@@ -106,6 +106,15 @@ local function newBody(id, name, main, sub, levels)
     b.getSubLvl = function() return b.sub ~= 0 and math.floor(((b.jobs[b.sub] or { level = 1 }).level) / 2) or 0 end
     b.getJobLevel = function(_, job) return (b.jobs[job] or { level = 0 }).level end
     b.unlockJob = function(_, job) if job ~= 0 then b.jobs[job] = b.jobs[job] or { level = 1, exp = 0 } end end
+    function b:getPet()
+        return self.pet
+    end
+
+    function b:despawnPet()
+        self.releasedBy = self.main
+        self.pet = nil
+    end
+
     b.changeJob = function(_, job) b.main = job end
     b.changesJob = function(_, job) b.sub = job end
     b.setLevel = function(_, level) b.jobs[b.main].level = level; b.played = nil; b.jobs[b.main].exp = NEEDED - 1 end
@@ -504,6 +513,21 @@ serverVars[M.PERK_VAR .. 'jobAnywhere'] = 1
 R.rebuild(body)
 check(body.main == 5, 'on: anywhere')
 serverVars[M.PERK_VAR .. 'jobAnywhere'] = 0
+
+-- A town-only change does not take away the current job's pet in the field.
+local DRG, RDM = 14, 5
+mates[7].mjob, town = DRG, true
+jobs[7][DRG] = { level = 34, exp = 0 }
+R.rebuild(body)
+local wyvern = {}
+body.pet = wyvern
+mates[7].mjob, town = RDM, false
+R.rebuild(body)
+check(body.main == DRG and body:getPet() == wyvern, 'pending town change keeps the wyvern')
+town = true
+R.rebuild(body)
+check(body.main == RDM and body:getPet() == nil and body.releasedBy == DRG, 'town change releases the wyvern')
+town = false
 
 -- ------------------------------------------------------------ 8. "Gear" and "Supplies" off
 check(K.sharedGear(body) == true and K.sharedGear(stranger) == false, 'Normal rules: the squad\'s outfit is issued (Yenkei), not to an invited bot')
