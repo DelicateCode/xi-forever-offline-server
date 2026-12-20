@@ -1857,6 +1857,16 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else
             {
+                // Foe Lullaby targets an enemy, so the party spell lookup above gives it the default 20 yalms.
+                // Match the bot's cast range and let WalkToCast handle a step only when the bot already permits one.
+                if (POwner->objtype == TYPE_PC && gambit.actions.size() == 1 && battleutils::PlaysBySquadRules(POwner))
+                {
+                    if (auto* PSong = RuleSpellSample(gambit.actions.front()); PSong != nullptr && PSong->getSpellFamily() == xi::SpellFamily::FoeLullaby)
+                    {
+                        reachYalms = reach::SquadAddSpellReach(PSong->getRange(), POwner->modelHitboxSize, m_Host->CastWalkReach());
+                    }
+                }
+
                 potentialTargets = PickAdds(reachYalms, sleepingOkay, abilityRule);
             }
 
