@@ -198,6 +198,52 @@ do
     check('a level up says whose it is', said[1] == 'Whm reaches level 41!', said[1])
 end
 
+section('a released mate in the party needs a break in combat to get back')
+do
+    local war, whm, brd = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM), character(BRDB, 'Brd', BRD)
+    local p, c = world({ war, whm, brd }, WARP)
+    local now = os.time()
+    local timer = xi.callTimer
+    function whm:getZoneID() return 230 end
+    timer.noteFall(p, WHMB, now)
+    p.vars.SQUAD_PULL_AT_HP = 40
+    local foe = monster(60, 'Orcish Fighter', 5, brd)
+    foe.hpp, war.target, brd.target, FOES = 20, foe, foe, { foe }
+    c.state = 'fighting'
+    check(not turn(p, war, {}), 'no early pull with a released mate still in the party')
+    war.target, brd.target, FOES = nil, nil, {}
+    c.state, c.nextPull = 'idle', 0
+    check(not turn(p, war, {}) and has(c.waitText, 'Whm'), 'out of combat, wait and name the returning mate')
+    check(timer.fell(p, WHMB) == now, 'camp checks do not consume the death timer')
+    local seconds = timer.baseSeconds
+    timer.baseSeconds = function() return 0 end
+    check(SQUAD_CAMPX.returning(p, whm, now + 5), 'zero timer leaves time for the zone follow')
+    check(not SQUAD_CAMPX.returning(p, whm, now + 20), 'a stalled return does not block a peaceful camp beyond the grace period')
+    p.vars['[HC]Mode'] = 1
+    check(SQUAD_CAMPX.returning(p, whm, now + 100), 'the Hardcore wait still applies')
+    p.vars['[HC]Mode'] = 0
+    timer.baseSeconds = seconds
+    p.vars.SQUAD_FELL_8 = now - timer.fallSeconds(p)
+    c.nextPull = 0
+    check(not turn(p, war, {}), 'leave time for the trip back even at zero seconds')
+    function whm:getZoneID() return 116 end
+    whm.hpp, c.nextPull = 15, 0
+    check(not turn(p, war, {}) and c.waitIds[WHMB], 'back and hurt: wait for HP as usual')
+    whm.hpp, c.nextPull = 100, 0
+    check(turn(p, war, {}), 'back and ready: resume')
+end
+
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    function whm:getZoneID() return 230 end
+    local p = world({ war, whm }, WARP)
+    p.vars.SQUAD_FELL_8 = os.time() - xi.callTimer.FIGHT_HOLD_S - 60
+    check(turn(p, war, {}), 'a stale fall never holds the camp')
+    p = world({ war }, WARP)
+    p.vars.SQUAD_FELL_8 = os.time()
+    check(turn(p, war, {}), 'a dismissed mate never holds the camp')
+end
+
 section('U1: no pull while the party is low (Altair: Ready HP 60, Healer MP 60, Others MP 40)')
 for _, case in ipairs({
     { 'the White Mage at 59% MP', { whm = 59 }, false, 'Whm' },
@@ -609,6 +655,17 @@ do
     xi.squad.campKeep(p)
     check(camps[p:getID()] == nil and has(p.printed[#p.printed], 'Camp lifted'), 'you left the area: the camp is lifted')
     xi.squad.campKeep(p)
+end
+
+section('the panel after a zone change without a mate tick')
+do
+    local p, c = world({}, nil)
+    p.lv.SQUAD_CAMP_FOCUS = 99
+    p.zone = 117
+    local answer = run(p, 'panel')
+    check(has(answer, 'squadpanel:camp|0|0|0|0') and has(answer, 'squadpanel:campst|0|0|off|0|'), 'the camp bar gets no camp')
+    p.zone = c.zone
+    check(xi.squad.campInfo(p) == nil and p.lv.SQUAD_CAMP_FOCUS == 0, 'the old camp stays lifted when going back')
 end
 
 section('2026-12-16: a mate keeps the monster it fights at camp (Discord Syfin / Jaymz / Kupo Nut "Squad Attacking Adds")')

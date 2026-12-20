@@ -1713,7 +1713,7 @@ function SQUAD_CAMPX.mates(player, trusts)
     end
 
     for _, member in pairs(player:getPartyWithTrusts() or {}) do
-        -- (one that waits at its Home Point or is still on its way is not waited for)
+        -- Check HP and MP here only. A released mate has a separate wait in returning().
         if member:getID() ~= own and member:getZoneID() == player:getZoneID() and SQUAD_CAMPX.isBody(member) then
             out[#out + 1] = member
         end
@@ -1829,9 +1829,36 @@ function SQUAD_CAMPX.healerSet(player, trusts)
     return set
 end
 
+-- A released mate cannot return during combat. Leave time for the zone follow
+-- after the timer, without holding a camp indefinitely on a stale fall.
+SQUAD_CAMPX.RETURN_GRACE = 15 -- seconds, including the five-second zone follow
+function SQUAD_CAMPX.returning(player, member, now)
+    if member:getObjType() ~= xi.objType.PC or member:getZoneID() == player:getZoneID() then
+        return false
+    end
+
+    local timer = xi.callTimer
+    local key = timer.who(player, member:getID())
+    if not key or not key.mate then
+        return false
+    end
+
+    local fell = timer.fell(player, key)
+    if fell <= 0 or fell > now then
+        return false
+    end
+
+    local age = now - fell
+    return age < timer.fallSeconds(player) + SQUAD_CAMPX.RETURN_GRACE or (age < timer.FIGHT_HOLD_S and timer.fighting(player))
+end
+
 -- everyone ready for a pull? nil when ready, else a reason (no side effects; the usual pull path says its own lines)
 function SQUAD_CAMPX.notReady(player, trusts)
     for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        if SQUAD_CAMPX.returning(player, member, os.time()) then
+            return string.format('%s is returning after a fall', member:getName())
+        end
+
         if member:getObjType() == xi.objType.PC and not SQUAD_CAMPX.isBody(member) and squadCampWaitsFor(player, member) then
             return member:getName() .. ' needs HP'
         end
@@ -2872,18 +2899,28 @@ function SQUAD_CAMPX.samePuller(player, c)
     SQUAD_CAMPX.push(player, true)
 end
 
--- once a second: tell the menu, lift the camp when you leave the area, move it with you to another floor. False: lifted.
-function SQUAD_CAMPX.keep(player, c, now)
-    SQUAD_CAMPX.samePuller(player, c)
-    SQUAD_CAMPX.push(player) -- (F7) the menu's compact controls: what changed since the last tick
-    if player:getZoneID() ~= c.zone then
+-- A panel may arrive before a mate's first tick, or with no mates out.
+function SQUAD_CAMPX.liftAway(player, c)
+    if c and player:getZoneID() ~= c.zone then
         camps[player:getID()] = nil
         player:setLocalVar('SQUAD_CAMP_FOCUS', 0)
         campApplyAll(player)
         say(player, 'Camp lifted: you left the area. Your squad follows you again.')
+        return true
+    end
+
+    return false
+end
+
+-- once a second: tell the menu, lift the camp when you leave the area, move it with you to another floor. False: lifted.
+function SQUAD_CAMPX.keep(player, c, now)
+    if SQUAD_CAMPX.liftAway(player, c) then
         SQUAD_CAMPX.push(player, true)
         return false
     end
+
+    SQUAD_CAMPX.samePuller(player, c)
+    SQUAD_CAMPX.push(player) -- (F7) the menu's compact controls: what changed since the last tick
 
     -- 2026-11-19: a zone with floors (Crawlers' Nest): when you stand on another floor than the camp for a few seconds (not mid pull or fight),
     -- the camp moves to where you are, and the menu's monster list and the pulls follow that floor. Same settings, same Start / Pause state.
@@ -3015,6 +3052,13 @@ function SQUAD_CAMPX.ready(player, c, puller, trusts, now)
     end
 
     for _, member in ipairs(everyone) do
+        if SQUAD_CAMPX.returning(player, member, now) then
+            SQUAD_CAMPX.wait(player, c, puller, string.format('return%d', member:getID()),
+                string.format('waiting for %s to return after a fall', member:getName()))
+            c.nextPull = now + 5
+            return false
+        end
+
         if member:getObjType() == xi.objType.PC and not SQUAD_CAMPX.isBody(member) and squadCampWaitsFor(player, member) then
             local who = member:getID() == player:getID() and 'you' or member:getName()
             local needHp = SQUAD_CAMPX.readyHp(player)
@@ -8485,6 +8529,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         -- the menu's Camp row (servermenu 1.6): camp|<on>|<puller slot, 0 = you>|<paused>|<pulls>
+        SQUAD_CAMPX.liftAway(player, camps[charId])
         local c = camps[charId]
         local pullerSlot = 0
         if c and c.puller ~= 0 then
@@ -9831,7 +9876,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         chatSend('CTX', player:getZoneName(), player:getMainLvl(), 0, '', player:getName(), player:getRace())
-        say(player, 'Your trusts and squad mates have been dismissed.')
+        say(player, 'Dismissal requested. Squad mates still fighting will leave after combat.')
         return
     end
 
@@ -11451,7 +11496,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-12-18, Discord tealeah "Apply Not Working for Squad Mate") a New squadmate that is out takes its new jobs now, not
     -- up to a minute later (squad_recruits.lua R.lookNow). Until it had, its rules stayed those of the old job and the Gambits
     -- window said "Apply needed" whatever Apply did.
-    if (action == 'job' or action == 'sub') and type(rawget(xi, 'recruits')) == 'table' and type(xi.recruits.lookNow) == 'function' then
+    -- Preset calls and alliance fills schedule their refresh after both jobs have been saved.
+    if
+        (action == 'job' or action == 'sub') and
+        not xi.squad.quietSave and
+        type(rawget(xi, 'recruits')) == 'table' and
+        type(xi.recruits.lookNow) == 'function'
+    then
         pcall(xi.recruits.lookNow, player, mate)
     end
 

@@ -246,7 +246,13 @@ for _, on in ipairs({ true, false }) do
     mounted = false
     R3.call(me3, 'Quill')
     check(e3.out == 1 and e3.away == nil, 'called again: no longer waiting')
+    local leaves, engaged = 0, true
+    function quill:getPartyLeader() return me3 end
+    function quill:isEngaged() return engaged end
+    BotLeaveParty = function() leaves = leaves + 1 end
     R3.dismissMate(me3, mate)
+    check(leaves == 0 and W3.told[#W3.told] == '[Recruit] Quill will leave the party after combat.',
+        'dismiss while fighting: explain the wait without sending a leave')
     check(e3.out == 0 and e3.away == nil and heard[1] == 'Quill', 'the player\'s own Dismiss: the line-up is told')
     -- (2026-12-16, review) called back while it is still in the party (leaving after a fight): the line-up takes it back
     local back = {}
@@ -256,7 +262,9 @@ for _, on in ipairs({ true, false }) do
         'called back while leaving: it stays and the line-up is told (plans only)')
     xi.alliance.form.calledBack = nil
     heard = {}
+    engaged = false
     R3.dismiss(me3, 'Quill', nil, 'venture')
+    check(leaves == 1 and W3.told[#W3.told] == '[Recruit] Quill goes home.', 'dismiss out of combat: send one leave and keep the usual message')
     check((not on or e3.away == 'venture') and #heard == 0, 'a venture: waiting, not out of the plan')
     R3.call(me3, 'Quill')
     R3.release(me3, 'Quill')

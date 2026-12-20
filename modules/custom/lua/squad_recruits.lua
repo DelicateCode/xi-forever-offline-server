@@ -3297,14 +3297,16 @@ R.dismiss = function(player, word, quiet, why)
 
         run[id] = run[id] or {}
         local bot = row and row.online and GetPlayerByID(id) or nil
-        if bot and bot:getPartyLeader() ~= nil and not bot:isEngaged() then
+        local inParty = bot and bot:getPartyLeader() ~= nil
+        local waiting = inParty and bot:isEngaged()
+        if inParty and not waiting then
             run[id].leftAt = os.time()
             pcall(syncRecord, bot, player, e, nil, 'leave')
             BotLeaveParty(id)
         end
 
         if wasOut and not quiet then
-            tell(player, string.format('%s goes home.', e.name))
+            tell(player, string.format(waiting and '%s will leave the party after combat.' or '%s goes home.', e.name))
         end
 
         return wasOut and true or false
