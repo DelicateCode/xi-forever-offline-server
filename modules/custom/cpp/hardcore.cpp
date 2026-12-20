@@ -34,6 +34,7 @@
 //
 
 #include "bot_pearl_trade.h"
+#include "bot_search_invite.h"
 #include "map/utils/moduleutils.h"
 
 #include "common/database.h"
@@ -704,7 +705,12 @@ class HardcoreModule : public CPPModule
         // party invite: the inviter's party (or the inviter) and the one invited
         if (type == 0x06E)
         {
-            const auto* inv    = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
+            auto* inv = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
+            if (botinvite::resolve && !botinvite::resolve(session, PChar, *inv))
+            {
+                return true;
+            }
+
             const int32 theirs = modeById(inv->UniqueNo);
             // (2026-12-10) a bot player on either side parties with anyone
             const bool withBot = hardcoreutils::isBotPlayerId(inv->UniqueNo) || hardcoreutils::isBotPlayer(PChar);

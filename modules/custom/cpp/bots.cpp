@@ -39,6 +39,7 @@
 
 #include "bot_navigation.h"
 #include "bot_pearl_trade.h"
+#include "bot_search_invite.h"
 
 #include "common/database.h"
 #include "common/lua.h"
@@ -253,6 +254,39 @@ auto botOf(uint32 charId) -> Bot*
 auto charOf(Bot* b) -> CCharEntity*
 {
     return (b && b->session) ? b->session->PChar.get() : nullptr;
+}
+
+// /sea carries only the low 20 bits. Resolve an online bot before the party
+// mode check, even if Hardcore runs first. Never redirect a live player.
+auto resolveSearchInvite(MapSession* session, CCharEntity* PChar, GP_CLI_COMMAND_GROUP_SOLICIT_REQ& invite) -> bool
+{
+    if (invite.UniqueNo >= 0x100000 || botOf(invite.UniqueNo) || zoneutils::GetChar(invite.UniqueNo))
+    {
+        return true;
+    }
+
+    // All current bot IDs share the same high four bits. Only a registered,
+    // online bot in that range can be the expanded target.
+    constexpr uint32 searchMask = 0xFFFFF;
+    static_assert((BotCharBase & ~searchMask) == ((BotCharEnd - 1) & ~searchMask));
+    const uint32 fullId = (BotCharBase & ~searchMask) | invite.UniqueNo;
+    const auto*  target = botOf(fullId);
+    if (fullId < BotCharBase || !target || !target->online)
+    {
+        return true;
+    }
+
+    auto resolved     = invite;
+    resolved.UniqueNo = fullId;
+    resolved.ActIndex = 0;
+    if (!resolved.validate(session, PChar).valid())
+    {
+        return false;
+    }
+
+    invite = resolved;
+    ShowInfoFmt("[bots] {}'s invite from the search list goes to {}", PChar->getName(), target->name);
+    return true;
 }
 
 // Any real player's scheduler (some packet handlers need PSession->scheduler)
@@ -3675,6 +3709,7 @@ class BotsModule : public CPPModule
         ::lua.set_function("BotMakeLinkshell", [](const std::string& name, uint16 color) -> uint32
                            { return linkshell::RegisterNewLinkshell(name, color); });
 
+        botinvite::resolve       = &resolveSearchInvite;
         botpearl::handleResponse = &handlePearlResponse;
         ::lua.set_function("BotTradePearl", &tradePearl);
 
@@ -4733,25 +4768,14 @@ class BotsModule : public CPPModule
 
         if (packet.getType() == 0x06E)
         {
-            const auto* inv = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
-            ShowInfoFmt("[bots] player {} sent 0x06E for char {} (index {}, kind {})", PChar->getName(), inv->UniqueNo, inv->ActIndex, static_cast<int>(inv->Kind));
-            // The /sea list only carries the low 20 bits of a character id, and bot ids (16000000+) do not fit:
-            // an invite picked from the search list arrives with a cut-off id that names nobody, and was lost.
-            uint32 botId    = inv->UniqueNo;
-            bool   remapped = false;
-            if (!botOf(botId) && botId < 0x100000 && zoneutils::GetChar(botId) == nullptr)
+            auto* inv = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
+            if (!resolveSearchInvite(session, PChar, *inv))
             {
-                for (auto& [id, b] : g_bots)
-                {
-                    if ((id & 0xFFFFF) == botId && b->online)
-                    {
-                        botId    = id;
-                        remapped = true;
-                        break;
-                    }
-                }
+                return true;
             }
 
+            ShowInfoFmt("[bots] player {} sent 0x06E for char {} (index {}, kind {})", PChar->getName(), inv->UniqueNo, inv->ActIndex, static_cast<int>(inv->Kind));
+            const uint32 botId = inv->UniqueNo;
             if (Bot* target = botOf(botId))
             {
                 CCharEntity* PBot       = charOf(target);
@@ -4789,18 +4813,6 @@ class BotsModule : public CPPModule
                         ShowInfoFmt("[bots] {} leaves its bot party to take {}'s invite", PBot->getName(), PChar->getName());
                         return true; // consumed here: the standard handler would answer "cannot invite"
                     }
-                }
-
-                // an invite from the search list: handed to the standard handler with the bot's real id
-                if (remapped)
-                {
-                    GP_CLI_COMMAND_GROUP_SOLICIT_REQ req{};
-                    req.UniqueNo = botId;
-                    req.ActIndex = 0;
-                    req.Kind     = inv->Kind;
-                    req.process(session, PChar);
-                    ShowInfoFmt("[bots] {}'s invite from the search list goes to {}", PChar->getName(), target->name);
-                    return true;
                 }
             }
 
