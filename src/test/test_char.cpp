@@ -42,6 +42,8 @@ namespace
 
 constexpr uint32 MinTestCharId = 20000000;
 constexpr uint32 MinTestAccId  = 20000000;
+// Bot accounts start at 21000000 (bots.cpp). Keep test players and cleanup below them.
+constexpr uint32 MaxTestAccId = 20999999;
 
 void cleanCharacters(const std::pair<uint32, uint32> accountIds, const std::pair<uint32, uint32> ids)
 {
@@ -136,7 +138,7 @@ void cleanCharacters(const std::pair<uint32, uint32> accountIds, const std::pair
 
 void TestChar::clean()
 {
-    cleanCharacters({ MinTestAccId, std::numeric_limits<uint32>::max() },
+    cleanCharacters({ MinTestAccId, MaxTestAccId },
                     { MinTestCharId, std::numeric_limits<uint32>::max() });
 }
 
@@ -151,10 +153,16 @@ auto TestChar::create(const xi::ZoneId zoneId, const CharRace race) -> std::uniq
     const auto created = db::transaction(
         [&]
         {
-            auto rset = db::preparedStmt("SELECT max(id) FROM accounts");
+            auto rset = db::preparedStmt("SELECT COALESCE(MAX(id), 0) AS max_id FROM accounts WHERE id BETWEEN ? AND ?", MinTestAccId, MaxTestAccId);
             FOR_DB_SINGLE_RESULT(rset)
             {
-                accId = std::max(MinTestAccId, rset->get<uint32>("max(id)") + 1);
+                const auto lastId = rset->get<uint32>("max_id");
+                if (lastId >= MaxTestAccId)
+                {
+                    throw std::runtime_error("Test account ID range exhausted");
+                }
+
+                accId = std::max(MinTestAccId, lastId + 1);
             }
             else
             {
