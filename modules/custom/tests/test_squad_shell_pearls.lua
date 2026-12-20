@@ -75,6 +75,46 @@ check(S.speaksFor(hurami, 104) and not S.speaksFor(hurami, 101), 'the squad answ
 check(S.pearlLine(104, 'welcome', { name = 'Brina' }):find('Brina', 1, true) ~= nil, 'Mira\'s pearl lines are in the squad\'s voice')
 check(S.pearlLine(101, 'welcome', {}) == nil, 'other bots keep their own lines')
 
+-- New squadmates are PCs. The Classic Trust list is empty and the body may use a different name.
+xi.squad.outIds = function()
+    return {}
+end
+mira.name = 'Miraa'
+local active = { 'Mira' }
+xi.recruits = {
+    matesOut = function(player)
+        assert(player == hurami)
+        return active, { Miraa = true }
+    end,
+}
+local requests = {}
+xi.squad.shellToAI = function(player, text)
+    if player:getCharVar('SQUAD_CHAT_OFF') == 1 then
+        return false
+    end
+    table.insert(requests, text)
+    return true
+end
+local idle = hurami.timers[1]
+hurami.timers = {}
+S.onPlayerChat(hurami, 'Mira, where next?')
+check(#requests == 1 and requests[1] == 'Mira, where next?', 'a V2-only party sends the line to squad chat')
+check(#hurami.timers == 0 and S.channelForReply(hurami, 'Mira') == 27, 'one squad answer on LS2 with no extra written reply')
+clock = clock + S.QUIET_AFTER_YOU + 1
+idle(hurami)
+check(#hurami.heard == 0, 'a present V2 mate does not send an away line')
+hurami.timers = {}
+local before = #requests
+hurami:setCharVar('SQUAD_CHAT_OFF', 1)
+S.onPlayerChat(hurami, 'Mira, hi!')
+check(#requests == before and #hurami.timers == 1, 'the AI can still decline and use the existing written reply')
+hurami:setCharVar('SQUAD_CHAT_OFF', 0)
+hurami.timers = {}
+active = { 'Kyo' }
+S.onPlayerChat(hurami, 'Anyone there?')
+check(#requests == before and #hurami.timers == 1, 'an active nonmember does not send an away member to squad chat')
+active = { 'Mira' }
+
 -- an AI answer of Mira (out) on the linkshell: said by her body
 worn[104] = { 501, 0 }
 check(S.sayReal(hurami, 'Mira', 'Valkurm sounds good.') == true, 'Mira\'s AI answer is said by her body')

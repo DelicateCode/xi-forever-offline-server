@@ -136,17 +136,36 @@ S.members = function(player)
     return out
 end
 
--- { [mate id] = true } for the mates out with you now (squad.lua fills this in: xi.squad.outIds)
-local function outNow(player)
+-- The Classic list contains Trust IDs. New squadmates use their card names in squad chat,
+-- even when the character wearing a pearl had to take a different name.
+local function outNow(player, members)
+    local out = {}
     local f = xi and xi.squad and xi.squad.outIds
     if type(f) == 'function' then
         local ok, t = pcall(f, player)
         if ok and type(t) == 'table' then
-            return t
+            out = t
         end
     end
 
-    return {}
+    local recruits = xi and rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local ok, names = pcall(recruits.matesOut, player)
+        if ok and type(names) == 'table' then
+            local present = {}
+            for _, name in ipairs(names) do
+                present[name] = true
+            end
+
+            for _, mate in ipairs(members) do
+                if present[mate.name] then
+                    out[mate.id] = true
+                end
+            end
+        end
+    end
+
+    return out
 end
 
 local function fill(text, player, mate)
@@ -233,7 +252,7 @@ S.onPlayerChat = function(player, text)
     end
 
     player:setLocalVar('SQUAD_SHELL_LAST', os.time())
-    local out = outNow(player)
+    local out = outNow(player, members)
     local outMembers, awayMembers = {}, {}
     for _, mate in ipairs(members) do
         if out[mate.id] then
@@ -414,8 +433,9 @@ local function idleLook(player, stamp)
     local wait = rnd(S.IDLE_MIN, S.IDLE_MAX)
     local away = {}
     if S.channel(player) ~= nil and os.time() - player:getLocalVar('SQUAD_SHELL_LAST') >= S.QUIET_AFTER_YOU then
-        local out = outNow(player)
-        for _, mate in ipairs(S.members(player)) do
+        local members = S.members(player)
+        local out = outNow(player, members)
+        for _, mate in ipairs(members) do
             if not out[mate.id] then
                 away[#away + 1] = mate
             end
