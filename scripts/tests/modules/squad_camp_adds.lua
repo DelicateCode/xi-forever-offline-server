@@ -24,8 +24,9 @@ describe('Squad add rules on a camp pull', function()
         end
 
         xi.test.world:skipTime(5)
-        player:setPos(main:getXPos() + 1, main:getYPos(), main:getZPos())
         link:setPos(main:getXPos() + 4, main:getYPos(), main:getZPos())
+        -- Refresh the player's spawn list after placing the rabbit. PartyFoes reads that list.
+        player.actions:move(main:getXPos() + 1, main:getYPos(), main:getZPos())
         slot = slot + 1
         local id = SaveSquadMate(player:getID(), slot, { name = string.format('Focus%d', slot), race = xi.race.HUME_M, face = 0, nation = 0, mjob = xi.job.BLM, sjob = 0, template = 0 })
         assert(id and id > 0, 'missing test squad record')
@@ -58,6 +59,9 @@ describe('Squad add rules on a camp pull', function()
     end)
 
     local function runRules()
+        local _, _, nearest = SquadPartyFoes(player, link:getXPos(), link:getYPos(), link:getZPos(), 1)
+        assert(nearest == link:getTargID(), 'the rabbit must be visible and fighting the party')
+
         for _ = 1, 12 do
             xi.test.world:skipTime(1)
             xi.test.world:tick()
@@ -72,7 +76,8 @@ describe('Squad add rules on a camp pull', function()
         assert(casts == 0, 'Stone targeted the pull during a switch')
         player:setLocalVar('SQUAD_CAMP_FOCUS', 0)
         runRules()
-        assert(casts > 0, 'the same foe should now be an ordinary add')
+        local report = mate:getGambitReports()[1] or {}
+        assert(casts > 0, string.format('the same foe should now be an ordinary add (reason %s, detail %s)', tostring(report.reason), tostring(report.detail)))
     end)
 
     it('allows a sleep rule on the unengaged link while the party fights the main target', function()
