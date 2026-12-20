@@ -249,7 +249,7 @@ xi.settings.main =
 
     -- (XI: Forever Offline, as Phoenix) Level Sync: less experience when your own level is more than 10 above the sync target.
     -- Tenths of a percent per level of the difference, once past 10 levels (15 = 1.5%: 11 levels = 16%, 20 levels = 30%), at most 50%. 0 = none.
-    -- Phoenix scales it with its population (0 below 500 players online); a world of your own uses Phoenix's first step. custom/late/level_sync_penalty_offline.lua
+    -- Applied by modules/custom/late/level_sync_penalty_offline.lua regardless of the population.
     LEVEL_SYNC_EXP_PENALTY      = 15,
 
     -- QUEST/MISSION SPECIFIC SETTINGS
