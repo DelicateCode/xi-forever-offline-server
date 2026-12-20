@@ -928,8 +928,17 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         return
     end
 
+    -- Wreaker can run to the edge of its 20-yalm Terroanima area. Following its
+    -- outward line at Far range can send a caster down the entrance passage.
+    local center
+    if xi.mobPool and target.getPool and target:getPool() == xi.mobPool.WREAKER and target:getLocalVar('EmptyTerror') ~= 0 then
+        local terror = target:getData().terroanima
+        center = terror and terror.center
+    end
+
+    local outside = center and (me.x - center.x) ^ 2 + (me.z - center.z) ^ 2 > 400
     local aim = sp.got or sp.want
-    if (dist < aim - C.tolerance or dist > aim + C.tolerance) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
+    if (outside or dist < aim - C.tolerance or dist > aim + C.tolerance) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
         st.casterMoveAt = now + C.every
         -- the spot it walked to last time: got nowhere, though it is still out of place -> skipped from now on
         local last = sp.order
@@ -939,7 +948,7 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         end
 
         sp.order = nil
-        if xi.bots.casterSpot(bot, sp, target, fp, me) then
+        if xi.bots.casterSpot(bot, sp, target, fp, me, center) then
             sp.walking = true
         elseif dist < aim - C.tolerance or dist > aim + C.tolerance then
             sp.got = nil
@@ -952,7 +961,7 @@ end
 
 -- (casterTurn) walks to the free spot nearest to its distance (CASTER, above). No answer from the navmesh (an area without
 -- one, a monster off it): its own line, as before. -> true when it walks (or stands there)
-xi.bots.casterSpot = function(bot, sp, target, fp, me)
+xi.bots.casterSpot = function(bot, sp, target, fp, me, center)
     local C, id = xi.bots.CASTER, bot:getID()
     local move = BotCombatMoveTo or BotMoveTo
     local dx, dz = me.x - fp.x, me.z - fp.z
@@ -962,18 +971,23 @@ xi.bots.casterSpot = function(bot, sp, target, fp, me)
 
     local own = math.atan2(dz, dx)
     local spots = {}
+    -- BotCombatMoveTo can offset a destination by 0.8 and snap to ground
+    -- another 0.35 away. Leave that room and a little for rounding.
+    local radius = center and math.min(sp.want, 18.75) or sp.want
     local furthest = rawget(_G, 'GetFurthestValidPosition')
     if type(furthest) == 'function' then
         -- (nearPosition, utils.cpp: the world angle is 2 pi - (the monster's facing + theta))
         local facing = (fp.rot or 0) / 256 * 2 * math.pi
         for i = 0, C.dirs - 1 do
             local dir = own + i * 2 * math.pi / C.dirs
-            local ok, p = pcall(furthest, target, sp.want, -dir - facing)
+            local ok, p = pcall(furthest, target, radius, -dir - facing)
             if ok and type(p) == 'table' and p.x ~= nil then
                 local px, pz = p.x - fp.x, p.z - fp.z
                 local reach = math.min(sp.want, math.sqrt(px * px + pz * pz))
                 local key = string.format('%d', (math.floor(math.deg(math.atan2(pz, px)) / 30 + 0.5) * 30) % 360)
-                if not sp.skip[key] then
+                -- A blocked ray may stop at Wreaker's feet. Keep the caster back.
+                local safe = not center or (reach >= sp.low and (p.x - center.x) ^ 2 + (p.z - center.z) ^ 2 <= 18.8 ^ 2)
+                if safe and not sp.skip[key] then
                     local off = math.abs((math.atan2(pz, px) - (sp.dir or own) + math.pi) % (2 * math.pi) - math.pi)
                     spots[#spots + 1] = { x = p.x, y = p.y or me.y, z = p.z, reach = reach, off = off, key = key }
                 end
@@ -983,6 +997,10 @@ xi.bots.casterSpot = function(bot, sp, target, fp, me)
 
     -- (no navmesh in this area, or the monster stands off it: the query has no answer)
     if #spots == 0 then
+        if center then
+            return false -- The straight-line fallback can leave Wreaker's area too.
+        end
+
         spots[1] = { x = fp.x + math.cos(own) * sp.want, y = me.y, z = fp.z + math.sin(own) * sp.want, reach = sp.want, off = 0,
                      key = 'own' }
     end

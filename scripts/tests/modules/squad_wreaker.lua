@@ -1,0 +1,126 @@
+-----------------------------------
+-- A walkable point down Holla's approach can be too far from the battlefield.
+-----------------------------------
+describe('Squad casters and Wreaker', function()
+    local caster
+    local target
+    local center
+    local goal
+    local missing
+    local busy
+
+    before_each(function()
+        center  = { x = 0, y = 0, z = 0 }
+        goal    = nil
+        missing = false
+        busy    = false
+        target  = { pool = xi.mobPool.WREAKER, terror = 1, z = -20 }
+        caster  = { z = -21 }
+
+        function target:getID()
+            return 1
+        end
+
+        function target:isAlive()
+            return true
+        end
+
+        function target:getPool()
+            return self.pool
+        end
+
+        function target:getLocalVar(key)
+            assert(key == 'EmptyTerror')
+            return self.terror
+        end
+
+        function target:getData()
+            return { terroanima = { center = center } }
+        end
+
+        function target:getPos()
+            return { x = center.x, y = center.y, z = self.z, rot = 0 }
+        end
+
+        function caster:getID()
+            return 2
+        end
+
+        function caster:getMainJob()
+            return xi.job.BLM
+        end
+
+        function caster:getPos()
+            return { x = center.x, y = center.y, z = self.z }
+        end
+
+        stub('BotFoesOn', 0)
+        stub('BotIsMoving', false)
+        stub('xi.bots.isCasting', function()
+            return busy
+        end)
+        stub('GetFurthestValidPosition', function(mob, range, theta)
+            if missing then
+                return nil
+            end
+
+            local p = mob:getPos()
+            if mob.blocked then
+                return p
+            end
+
+            return { x = p.x + range * math.cos(theta), y = p.y, z = p.z - range * math.sin(theta) }
+        end)
+        stub('BotCombatMoveTo', function(_, x, y, z)
+            goal = { x = x, y = y, z = z }
+            return true
+        end)
+    end)
+
+    it('selects a safe destination in each Holla room with room for combat spacing', function()
+        for room = -1, 1 do
+            center.x = room * 240
+            center.y = room * 60
+            goal = nil
+            xi.bots.casterTurn(caster, {}, target, 20)
+            assert(goal and goal.y == center.y)
+            assert(math.sqrt((goal.x - center.x) ^ 2 + (goal.z - center.z) ^ 2) + 1.15 < 20)
+        end
+    end)
+
+    it('returns when outside even at the desired distance from Wreaker', function()
+        caster.z = -35
+        xi.bots.casterTurn(caster, {}, target, 15)
+        assert(goal and goal.x ^ 2 + goal.z ^ 2 < 400)
+    end)
+
+    it('does not send a caster down the approach when surface queries fail', function()
+        missing = true
+        xi.bots.casterTurn(caster, {}, target, 15)
+        assert(not goal)
+    end)
+
+    it('rejects a blocked ray that would put a mage at the boss', function()
+        target.z = -17
+        target.blocked = true
+        xi.bots.casterTurn(caster, {}, target, 15)
+        assert(not goal)
+    end)
+
+    it('does not interrupt a spell', function()
+        busy = true
+        xi.bots.casterTurn(caster, {}, target, 15)
+        assert(not goal)
+    end)
+
+    it('keeps normal placement after terror or against a different enemy', function()
+        target.terror = 0
+        xi.bots.casterTurn(caster, {}, target, 15)
+        assert(goal and math.abs(goal.z + 35) < 0.01)
+        goal = nil
+        target.pool = 0
+        target.terror = 1
+        xi.bots.casterTurn(caster, {}, target, 15)
+        assert(goal and math.abs(goal.z + 35) < 0.01)
+    end)
+end)
