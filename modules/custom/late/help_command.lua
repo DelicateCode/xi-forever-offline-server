@@ -17,7 +17,6 @@ local m = Module:new('xifo_help')
 local CH = xi.msg.channel.SYSTEM_3
 local HINT_OFF = '[Help]HintOff'
 local GUIDE = 'xiforever.com/guides/commands.html'
-local NEW_IN = 'v0.5.0'      -- (2026-12-18, Discord Quaiton: !help still listed v0.4.0's) the newest commands, see 'new' below
 
 local TOPICS =
 {
@@ -76,6 +75,7 @@ local TOPICS =
         return page == 'more' and calls.HELP_MORE or calls.HELP
     end },
     { 'bots', 'bot players and the living world', {
+        '/tell <Name> leave the ls  ask a bot wearing your linkpearl to leave your linkshell',
         '!bots list  |  !bots online <n>  |  !bots on | off  |  !bots invites on | off  |  !bots story <Name>',
         '!bots party  |  !bots gambit <Name> <Rule Set | off>  |  !bots set <Name> role ... | range ...',
         '!crowd  |  !crowd on | off | count  |  !crowd mark fish  |  !crowd unmark',
@@ -83,6 +83,7 @@ local TOPICS =
         '!rse <race | own>  |  !rse day  |  shout "need tele holla" and a bot White Mage may answer',
     } },
     { 'me', 'your character', {
+        '!newyear  check the New Year event and this year\'s animal',
         '!hardcore  your run: mode, rates and milestones  |  /hcicons  the mode shields beside names',
         '!mounts  the mounts you have and how to earn the rest  |  /mount  ride one',
         '!choco  call your raised chocobo or send it home  |  !choco ride | stable | home',
@@ -94,6 +95,7 @@ local TOPICS =
         '!skip <nation | rank | fame | zilart | promy | cop | toau | all> [yes]  skip story steps (not Hardcore)',
     } },
     { 'addons', 'add-on commands (no "!")', {
+        '/trove  open XITrove  |  /trove bag <slot>  a squad mate\'s bag  |  /craftzilla  the crafting window',
         '/menu  the Squads menu  |  /sq  the Squad tab  |  /sq sheet <slot>  |  /menu scale <0.75-3>',
         '/gambits (or /gv2)  the Gambits window  |  /gambits on | off  |  /autobox  |  /fm',
         '/venture  the Ventures window  |  /venture size 1.5-4  |  /venture sound | music | volume 0-100',
@@ -101,7 +103,9 @@ local TOPICS =
         '/cb  Crystal Boy  |  /vanasync open  |  /port  the FFXIPort window (if installed)',
         '/weather (or /wx)  Biscuit\'s weather window  |  /sqtrade  give gear and scrolls to your squad  |  /sqexp  squad exp bars',
     } },
-    { 'new', 'newest commands (up to ' .. NEW_IN .. ')', {
+    { 'new', 'recent commands', {
+        '!newyear  New Year event status  |  /tell <Name> leave the ls  ask a bot to leave your linkshell',
+        '/trove  use the Craft tab for materials and crystals when crafting from storage',
         '/sl <text>  Stinkshell, the chat between worlds (Alt+L)  |  /stink ignore <Name>  |  /stink unignore <Name>',
         '/craftzilla  the crafting window (add-on)  |  /gambits  your own gambits too: !gambits on | off',
         '!pitbots  |  !pitwatch  |  !pitshop  the Pit ladders and Zandjarl\'s wares for jettons',
