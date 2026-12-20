@@ -28,8 +28,8 @@ check(said:find('Era rules', 1, true) and not said:lower():find('verified', 1, t
     said:find('Keeper of the Bygone Age', 1, true),
     'it is told "Era rules", never "verified", and its title (2026-12-15)')
 check(era:getTitle() == 1082 and #sent == 0, 'the Era title on and nothing in the delivery box')
-check(H.rateFor(era, 'map.EXP_RATE') == 1 and H.rateFor(era, 'main.HOMEPOINT_TELEPORT') == nil and not H.noFastTravel(era),
-    'its own 1x rates; Home Points follow the world')
+check(H.rateFor(era, 'map.EXP_RATE') == 1 and H.rateFor(era, 'main.HOMEPOINT_TELEPORT') == 0 and H.noFastTravel(era),
+    'its own 1x rates; no Home Point or Survival Guide teleports (2026-12-19), also in an Era+ session')
 xi.settings.main.GIL_RATE = 5
 check(npcUtil.giveReward(era) == 1 and xi.settings.main.GIL_RATE == 5, 'quest gil at 1x in a 5x world, and the world keeps its own')
 xi.settings.main.GIL_RATE = 1
@@ -101,6 +101,8 @@ check(H.mode(plus) == 6 and H.eraPlus(plus) and not H.eraPlus(era) and not kicke
     'a waiting Era+ character becomes an Era character with the plus mark, in the same Era session')
 check(H.rateFor(plus, 'map.EXP_RATE') == 2 and H.rateFor(plus, 'main.BOOK_EXP_RATE') == 2 and H.rateFor(era, 'map.EXP_RATE') == 1,
     'it plays at 2x; a plain Era character still at 1x')
+check(H.rateFor(plus, 'main.HOMEPOINT_TELEPORT') == 1 and H.rateFor(plus, 'main.ENABLE_SURVIVAL_GUIDE') == 1 and not H.noFastTravel(plus),
+    '(2026-12-19) Era+ has Home Point and Survival Guide teleports')
 local plusSaid = table.concat(plus.msgs, '\n')
 check(plusSaid:find('an Era+ character', 1, true) ~= nil and plusSaid:find('auction house is open', 1, true) ~= nil and
     said:find('auction house is open', 1, true) ~= nil and said:find('an Era character', 1, true) ~= nil,

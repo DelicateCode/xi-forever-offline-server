@@ -146,13 +146,14 @@ local DEFAULT_RATES =
         ['main.GIL_RATE'] = 4, ['main.TABS_RATE'] = 3, ['main.BOOK_EXP_RATE'] = 2, ['main.CASKET_DROP_RATE'] = 0.35,
         ['main.HOMEPOINT_TELEPORT'] = 1, ['main.ENABLE_SURVIVAL_GUIDE'] = 1,
     },
-    [6] = -- Era: every rate 1x (Home Points and Survival Guides are left to the world's own setting)
+    [6] = -- Era: every rate 1x; (2026-12-19, the user) no Home Point or Survival Guide teleports, also in an Era+ session
     {
         ['map.EXP_RATE'] = 1, ['map.DROP_RATE_MULTIPLIER'] = 1, ['map.MOB_GIL_MULTIPLIER'] = 1,
         ['map.ALL_MOBS_GIL_BONUS'] = 0, ['map.SKILLUP_CHANCE_MULTIPLIER'] = 1, ['map.BLUE_LEARN_MULTIPLIER'] = 1,
         ['map.CRAFT_CHANCE_MULTIPLIER'] = 1, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1,
         ['map.FISHING_SKILL_MULTIPLIER'] = 1, ['main.GIL_RATE'] = 1, ['main.TABS_RATE'] = 1,
         ['main.EXP_RATE'] = 1, -- (2026-12-18) quest and mission experience too, so an Era character keeps 1x in an Era+ session
+        ['main.HOMEPOINT_TELEPORT'] = 0, ['main.ENABLE_SURVIVAL_GUIDE'] = 0,
     },
     [7] = -- (2026-12-18) Era+ (an Era character with [HC]Plus): 2x for what you earn by doing; drops, HQ chance 1x
     {
@@ -161,6 +162,8 @@ local DEFAULT_RATES =
         ['map.CRAFT_CHANCE_MULTIPLIER'] = 2, ['map.CRAFT_HQ_CHANCE_MULTIPLIER'] = 1,
         ['map.FISHING_SKILL_MULTIPLIER'] = 2, ['main.GIL_RATE'] = 2, ['main.TABS_RATE'] = 2,
         ['main.BOOK_EXP_RATE'] = 2, ['main.DIG_SKILL_RATE'] = 2, ['main.EXP_RATE'] = 2,
+        -- (2026-12-19, the user: "lets add fast travel to our new era + mode") Home Point and Survival Guide teleports on
+        ['main.HOMEPOINT_TELEPORT'] = 1, ['main.ENABLE_SURVIVAL_GUIDE'] = 1,
     },
 }
 H.ERA_PLUS_ROW = 7
