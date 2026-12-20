@@ -104,6 +104,12 @@ check(H.rateFor(plus, 'map.EXP_RATE') == 2 and H.rateFor(plus, 'main.BOOK_EXP_RA
 check(H.rateFor(plus, 'main.HOMEPOINT_TELEPORT') == 1 and H.rateFor(plus, 'main.ENABLE_SURVIVAL_GUIDE') == 1 and not H.noFastTravel(plus),
     '(2026-12-19) Era+ has Home Point and Survival Guide teleports')
 local plusSaid = table.concat(plus.msgs, '\n')
+for _, text in ipairs({ said, plusSaid }) do
+    check(text:find('Party with Era, Era+ and bot players only.', 1, true) and
+        text:find('Trade with Era, Era+, Randomized and bot players.', 1, true),
+        'Era and Era+ show party and trade permissions separately')
+end
+
 check(plusSaid:find('an Era+ character', 1, true) ~= nil and plusSaid:find('auction house is open', 1, true) ~= nil and
     said:find('auction house is open', 1, true) ~= nil and said:find('an Era character', 1, true) ~= nil,
     'both are told the auction house is open; each by its own name')

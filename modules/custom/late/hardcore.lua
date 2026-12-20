@@ -4,8 +4,8 @@
 -- A character becomes hardcore from the launcher's HARDCORE menu, before it gains its first level. The mode is the
 -- character variable [HC]Mode (1 = Iron, 2 = Steel, 3 = Silver) and goes wherever the character goes (co-op, the hub).
 --
---   Iron    its own rates (the Iron profile); no auction house, no bazaars, no trades or delivery box with other
---           characters; parties with anyone.
+--   Iron    its own rates (the Iron profile); no auction house, bazaars or player deliveries. Parties with anyone.
+--           Trades only for gifts to your squad and free bot linkpearls.
 --   Steel   the Steel profile; the same blocks, no Home Point / Survival Guide teleports; when it is knocked out, the
 --           job it was on goes back to level 1 (everything completed stays; squad mates keep their levels);
 --           only parties with hardcore characters and with bot players (bot players and recruits since 2026-12-10).
@@ -38,10 +38,8 @@ H.IRON, H.STEEL, H.SILVER, H.RANDOM = 1, 2, 3, 4
 -- (2026-12-14, Era mode step P1) Era = 6 (5 is the rates row of a Randomized permadeath character). Not hardcore: normal
 -- deaths and no milestone rewards, but (2026-12-17, the team: "a mode like Iron/Steel/Silver") its own shield (the
 -- hourglass) and title (Keeper of the Bygone Age), lost to the character editor or mods like the others. Its rules:
--- level cap 75, 1x rates in every world, no Trust magic, no auction house, bazaars or delivery box, trades only
--- with other Era characters (2026-12-18)
--- (hardcore.cpp), parties only with Era characters and bot players (hardcoreutils::canGroup), and bot players pay it
--- nothing.
+-- level cap 75, no Trust magic, open auction house, no bazaars or delivery box. Direct trades with Era,
+-- Era+, Randomized and bot players (hardcore.cpp). Parties with Era, Era+ and bots (hardcoreutils::canGroup).
 -- NOT TESTED IN THE GAME YET: only by modules/custom/tests/hardcore/hardcore_era_test.lua.
 H.ERA = 6
 H.ERA_LABEL = 'Era rules' -- (2026-12-17, the team) a mode like Iron, Steel and Silver: no more "(self-reported)"
@@ -76,7 +74,7 @@ local VAR_PERMA   = '[HC]Perma'    -- (2026-11-25) Randomized with permadeath: f
 -- (2026-12-18, the user: Era+ = Era at "2x xp, page xp 2x, gil 2x, crafting and fishing 2x", "suggested is fine" for the
 -- rest; "era and era plus can party and trade together") An Era+ character IS an Era character ([HC]Mode 6) with this
 -- var at 1, as a Randomized permadeath character is a Randomized one with [HC]Perma: every Era rule holds for it
--- unchanged (level cap, no Trusts, the squad as characters, parties and trades with Era characters only), and it reads
+-- unchanged (level cap, no Trusts, the squad as characters, same party and trade partners), and it reads
 -- the rates row [7] instead of [6]. NOT TESTED IN THE GAME YET.
 local VAR_PLUS    = '[HC]Plus'
 local VAR_SAFE    = '[HC]Safe'     -- .. job: (2026-12-14) 1 = that job reached 75, so a knock-out on it costs nothing
@@ -588,15 +586,16 @@ local function becomeHardcore(player, mode, entry)
 
     local rules =
     {
-        [1] = 'No auction house, bazaars, trades or deliveries from other characters. Everything you have, you earn.',
-        [2] = 'No auction house, trades or teleports. When you are knocked out, the job you are on goes back to level 1.',
-        [3] = 'No auction house, trades or teleports. When you are knocked out, this character is gone. For good.',
+        [1] = 'No auction house, bazaars or player deliveries.',
+        [2] = 'No auction house, bazaars, player deliveries or teleports. When you are knocked out, the job you are on goes back to level 1.',
+        [3] = 'No auction house, bazaars, player deliveries or teleports. When you are knocked out, this character is gone. For good.',
         [4] = 'Fate picks your looks and your jobs; every drop, chest and casket is a surprise. Your squad can still learn any job. Your auction house is your own: its stock changes every 6 hours and its prices swing up to 20% more.',
     }
     if mode == H.ERA then
         -- (2026-12-18, the user: the auction house "should be open on both era and era plus")
-        tell(player, string.format('You are now an %s character. %s: level cap %d, %s, no Trusts, no bazaars or delivery box, and bot players give you nothing. The auction house is open. You trade and party only with other Era and Era+ characters (and party with bot players).',
+        tell(player, string.format('You are now an %s character. %s: level cap %d, %s, no Trusts, no bazaars or delivery box. The auction house is open.',
             plus and 'Era+' or 'Era', H.ERA_LABEL, H.ERA_LEVEL_CAP, plus and '2x experience, gil and skills, 1x drops' or '1x rates'))
+        tell(player, 'Party with Era, Era+ and bot players only. Trade with Era, Era+, Randomized and bot players.')
         announce(player, string.format('%s has begun an %s journey (%s).', player:getName(), plus and 'Era+' or 'Era', H.ERA_LABEL))
     elseif mode == H.RANDOM then
         tell(player, 'You are now a Randomized character. ' .. rules[mode])
@@ -609,6 +608,7 @@ local function becomeHardcore(player, mode, entry)
         announce(player, string.format('%s has begun a Randomized journey%s.', player:getName(), perma and ' with permadeath' or ''))
     else
         tell(player, string.format('You are now a %s hardcore character. %s', H.modeName(mode), rules[mode]))
+        tell(player, 'Trades are limited to receiving a free linkpearl from a bot and giving items to your own squad mates.')
         announce(player, string.format('%s has begun a %s hardcore journey.', player:getName(), H.modeName(mode)))
     end
     if mode ~= H.RANDOM then                     -- (a Randomized start is told once its job is rolled)

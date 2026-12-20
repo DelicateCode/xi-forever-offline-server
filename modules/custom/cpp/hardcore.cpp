@@ -4,9 +4,9 @@
 //   A hardcore character carries the char var "[HC]Mode": 1 = Iron, 2 = Steel, 3 = Silver
 //   (src/map/utils/hardcoreutils.h; the rules and the rates are in modules/custom/late/hardcore.lua).
 //
-//   Here, for every mode:
+//   Here, for Iron, Steel and Silver:
 //     * no auction house (packet 0x04E), no buying from bazaars (0x106)
-//     * no trades with other characters (0x032 request, 0x033 accepting), either way round
+//     * only gifts to your own squad and receiving a requested free bot linkpearl (0x032 request, 0x033 accepting)
 //     * no delivery box sending (0x04D), neither from a hardcore character nor to one. Items the server sends (the
 //       milestone rewards) still arrive: they do not come through this packet.
 //   And the party rule, with a message: Iron parties with anyone; Steel and Silver only with hardcore characters; Era
@@ -22,17 +22,18 @@
 //     HardcoreLootTable(zoneId)         Randomized (round 4): the area's drops with their weight and level
 //     HardcoreNMTable()                 Randomized (round 4): every NM's drops with weight, level and the NM's level
 //
-//   Randomized characters (mode 4) are not hardcore: none of the blocks below apply to them, and they party with anyone.
+//   Randomized characters (mode 4) are not hardcore: they can trade with Era, but cannot join an Era party.
 //
 //   Era characters (mode 6, 2026-12-14, "Era rules"; Era+ is an Era character with [HC]Plus) are not hardcore either,
 //   but the bazaar and delivery box blocks apply to them (hardcoreutils::noTrading; 2026-12-18: the auction house is
-//   open to them and they trade with each other, eraTrade below), and (2026-12-17) they party only
+//   open to them and they trade with Era, Era+, Randomized and world bots, eraTrade below), and (2026-12-17) they party only
 //   with other Era characters and bot players (hardcoreutils::canGroup).
 //   NOT TESTED IN THE GAME YET.
 //
 //   GMs are held to the same rules (step the character down to test without them).
 //
 
+#include "bot_pearl_trade.h"
 #include "map/utils/moduleutils.h"
 
 #include "common/database.h"
@@ -159,20 +160,17 @@ namespace
         return PChar == nullptr;
     }
 
-    // (2026-12-18, the user: "era and era plus should only be allowed to trade with each other") The Era family: Era
-    // and Era+ characters. An Era+ character is an Era character ([HC]Mode 6) with [HC]Plus at 1, so this one number
-    // covers both, and so does canGroup: they party together. They trade with each other and with nobody else, a bot
-    // player included; the auction house is open to them; bazaars and the delivery box stay closed
-    // (hardcoreutils::noTrading). Iron, Steel and Silver trade with nobody, as before.
-    auto eraFamily(int32 mode) -> bool
+    // Both Era variants use mode 6. Direct trades have a wider partner list than parties.
+    // Randomized uses mode 4 even with permadeath. A squad body follows its own gift rules.
+    auto eraTrade(int32 mine, int32 theirs, bool worldBot) -> bool
     {
-        return hardcoreutils::isEra(mode);
-    }
+        if (hardcoreutils::isHardcore(mine) || hardcoreutils::isHardcore(theirs))
+        {
+            return false;
+        }
 
-    // may these two trade? Both of the Era family, and neither a bot player
-    auto eraTrade(int32 mine, int32 theirs) -> bool
-    {
-        return eraFamily(mine) && eraFamily(theirs);
+        return (hardcoreutils::isEra(mine) && (hardcoreutils::isEra(theirs) || theirs == 4 || worldBot)) ||
+               (hardcoreutils::isEra(theirs) && (mine == 4 || worldBot));
     }
 
     // a mode whose characters party only with some others (Steel, Silver, Era)
@@ -592,11 +590,12 @@ class HardcoreModule : public CPPModule
         // trading with another character
         if (type == 0x032)
         {
-            const auto* req     = packet.as<GP_CLI_COMMAND_TRADE_REQ>();
-            const int32 theirs  = modeById(req->UniqueNo);
+            const auto*  req     = packet.as<GP_CLI_COMMAND_TRADE_REQ>();
+            const int32  theirs  = modeById(req->UniqueNo);
+            const uint32 ownerId = squadOwnerOf(req->UniqueNo);
             // (2026-12-14) your own squad mates can be given things in every mode; a hardcore character's squad mates take
             // nothing from anybody else (what they are given unlocks for that character's whole squad)
-            if (const uint32 ownerId = squadOwnerOf(req->UniqueNo); ownerId != 0)
+            if (ownerId != 0)
             {
                 if (ownerId == PChar->id)
                 {
@@ -610,23 +609,15 @@ class HardcoreModule : public CPPModule
                 }
             }
 
-            // (2026-12-18) the Era family trades among itself (a bot player has no mode, so it is never one of them)
-            if (eraFamily(mine) || eraFamily(theirs))
+            if (hardcoreutils::isEra(mine) || hardcoreutils::isEra(theirs))
             {
-                if (eraTrade(mine, theirs) && !hardcoreutils::isBotPlayerId(req->UniqueNo) && !hardcoreutils::isBotPlayer(PChar))
+                const bool withBot = hardcoreutils::isBotPlayerId(req->UniqueNo) || hardcoreutils::isBotPlayer(PChar);
+                if (ownerId == 0 && (!withBot || squadOwnerOf(PChar->id) == 0) && eraTrade(mine, theirs, withBot))
                 {
                     return false;
                 }
 
-                if (eraFamily(mine))
-                {
-                    tell(PChar, fmt::format("{} characters trade only with other Era characters.", modeName(mine)));
-                }
-                else
-                {
-                    tell(PChar, fmt::format("That character is {} and trades only with other Era characters.", modeLabel(theirs)));
-                }
-
+                tell(PChar, "Era and Era+ characters can trade with Era, Era+, Randomized and bot players.");
                 return true;
             }
 
@@ -647,13 +638,21 @@ class HardcoreModule : public CPPModule
 
         if (type == 0x033 && hardcoreutils::noTrading(mine))
         {
+            if (botpearl::handleResponse && botpearl::handleResponse(session, PChar, packet))
+            {
+                return true;
+            }
+
             const auto* res  = packet.as<GP_CLI_COMMAND_TRADE_RES>();
             const auto  kind = static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(res->Kind);
-            // (2026-12-18) with another character of the Era family: as any trade
-            if (const CCharEntity* PPartner = PChar->tradePartner();
-                PPartner != nullptr && !hardcoreutils::isBotPlayer(PPartner) && eraTrade(mine, hardcoreutils::mode(PPartner)))
+            // Recheck the actual partner at acceptance and confirmation. Keep squad gifts one-way.
+            if (const CCharEntity* PPartner = PChar->tradePartner(); PPartner != nullptr && hardcoreutils::isEra(mine))
             {
-                return false;
+                const bool withBot = hardcoreutils::isBotPlayer(PPartner);
+                if ((!withBot || squadOwnerOf(PPartner->id) == 0) && eraTrade(mine, hardcoreutils::mode(PPartner), withBot))
+                {
+                    return false;
+                }
             }
 
             // (2026-12-14) OK on a trade to your own squad mate, as long as it gives nothing back

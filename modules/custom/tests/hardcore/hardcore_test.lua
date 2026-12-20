@@ -90,7 +90,9 @@ check(text:find('|death|Silvia|Silver|WAR|30|') ~= nil, 'death line written')
 BotJoinParty = function(bot, playerId) return true end
 squadAllGear = function() return true end
 xi.server.onServerStart()
-check(BotJoinParty(99, 2) == false, 'bots refused for Steel')
+check(BotJoinParty(99, 2) == true, 'Steel can party with bots')
+check(table.concat(iron.msgs, '\n'):find('receiving a free linkpearl from a bot', 1, true),
+    'Iron receives the linkpearl exception in its introduction')
 check(BotJoinParty(99, 1) == true, 'bots fine for Iron')
 check(squadAllGear() == false, 'all gear off while hardcore online')
 
