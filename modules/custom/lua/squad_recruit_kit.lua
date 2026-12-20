@@ -2025,7 +2025,8 @@ end
 -- (jobSupply). Food, medicines and scrolls (usable items) are not handed to you either; forRoom: when its bag is short of
 -- room they may be sold or put away like loot.
 local function loose(r, keep, ownGear, forRoom)
-    if r.busy or keep[r.id] then
+    -- Alliance entry issues a glass for this member. Never put it aside as loot to give the owner later.
+    if r.busy or keep[r.id] or r.id == xi.item.PERPETUAL_HOURGLASS then
         return false
     end
 
@@ -2081,7 +2082,8 @@ local function caseRows(bot)
 
     local left, out = marks(bot, K.CASE_PREFIX), {}
     for _, r in ipairs(bagRows(bot, case)) do
-        if (left[r.id] or 0) >= r.qty and not r.busy then
+        -- An older kit may have marked a run glass. Handing it back by ID would lose the run's data.
+        if (left[r.id] or 0) >= r.qty and not r.busy and r.id ~= xi.item.PERPETUAL_HOURGLASS then
             left[r.id] = left[r.id] - r.qty
             out[#out + 1] = r
         end

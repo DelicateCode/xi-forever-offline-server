@@ -38,6 +38,7 @@ local ITEMS = {
     [887]   = { 'Bottle of Psychoanima', RARE + EX + NOSALE, false, 0, 0 },
     [1179]  = { 'Shihei', 0, false, 5, 5 },
     [1161]  = { 'Uchitake', 0, false, 5, 5 },
+    [4237]  = { 'Perpetual Hourglass', NOSALE, false, 0, 0, true },
     [4609]  = { 'Scroll of Dia', 0, false, 20, 20, true },
     [12631] = { 'Hume Tunic', 0, true, 10, 10 },
     [16535] = { 'Bronze Sword', 0, true, 100, 100 },
@@ -60,7 +61,7 @@ xi = {
     inv = { INVENTORY = INV, MOG_SAFE = 1, MOG_CASE = CASE, WARDROBE = W1, WARDROBE_2 = W2 },
     itemFlag = { RARE = RARE, EXCLUSIVE = EX, NO_SALE = NOSALE, LINKSHELL = 0x0100 },
     itemType = { USABLE = 0x02, ARMOR = 0x08, WEAPON = 0x10 },
-    item = { SHIHEI = 1179 }, bots = {},
+    item = { SHIHEI = 1179, PERPETUAL_HOURGLASS = 4237 }, bots = {},
     shop = { onSellPriceCheck = function(_, id) return ITEMS[id] and ITEMS[id][4] or 0 end },
 }
 GetReadOnlyItem = function(id)
@@ -664,6 +665,34 @@ mira:put(CASE, PSYCHO, 1); mira:setCharVar('[RC]' .. PSYCHO, 1)
 for s2 = 1, 5 do boss2.bags[INV][s2] = nil end
 K.caseBack(mira, boss2)
 check(boss2:countIn(INV, PSYCHO) == 0 and mira:countIn(CASE, PSYCHO) == 1, 'an Ex item in its Mog Case is not handed over either')
+
+-- A Dynamis member's run glass is never loot, even under bag pressure or on dismissal.
+do
+    local glass = xi.item.PERPETUAL_HOURGLASS
+    local markGlass = string.format('%s%d', K.CASE_PREFIX, glass)
+    local mate = character(21000013, 'Member', { [INV] = 30, [W1] = 80, [W2] = 80, [CASE] = 10 })
+    mates[mate:getID()] = 713
+    local player = character(9, 'Player', { [INV] = 30 })
+    player:put(INV, glass)
+    mate:put(INV, glass)
+    fillTo(mate, K.RESERVE)
+    clock = clock + K.DEEP_S
+    local pass = K.bagKeep(mate, player)
+    check(#pass.cased == 0 and mate:countIn(INV, glass) == 1, 'room for supplies must not displace the run glass')
+    check(mate:getCharVar(markGlass) == 0, 'the run glass is not marked as loot')
+    clock = clock + K.DEEP_S
+    K.bagKeep(mate, player)
+    check(player:getItemCount(glass) == 1 and mate:getItemCount(glass) == 1, 'next pass retains both original glasses')
+
+    -- Emulate an old save with a glass already marked in the Mog Case, alongside actual loot.
+    mate:put(CASE, glass)
+    mate:setCharVar(markGlass, 1)
+    mate:put(CASE, JUNK, 3)
+    mate:setCharVar(string.format('%s%d', K.CASE_PREFIX, JUNK), 3)
+    K.bagOut(mate, player)
+    check(player:getItemCount(glass) == 1 and mate:countIn(CASE, glass) == 1, 'dismissal keeps a legacy glass on the member')
+    check(player:getItemCount(JUNK) == 3 and mate:getItemCount(JUNK) == 0, 'dismissal still hands over ordinary loot')
+end
 
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)
