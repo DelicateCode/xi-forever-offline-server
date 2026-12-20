@@ -140,6 +140,11 @@ local function newBody(id, name, main, sub, levels)
 end
 BotJobExp = nil -- set per case
 
+-- Use the fixture's default comforts even if PLAY wrote a local notice setting.
+package.preload['modules/custom/lua/perks_config'] = function()
+    return { preset = 'comforts', notice = false }
+end
+
 package.preload['modules/module_utils'] = function()
     local overrides = {}
     Module = { new = function(_, name)
@@ -221,7 +226,7 @@ check(passBody ~= '' and not passBody:find('syncVars', 1, true), 'the kit\'s pas
 local grants = {}
 xi.squad.grantExp = function(master, mate, squadId, gain)
     grants[#grants + 1] = gain
-    AddSquadExp(squadId, mate:getMainJob(), gain, 75)
+    AddSquadExp(squadId, mate:getMainJob(), gain, math.min(75, master:getLevelCap()))
 end
 local calc = bodyModule.overrides['xi.experiencePoints.calculate']
 check(type(calc) == 'function', 'v2/body.lua overrides xi.experiencePoints.calculate')
@@ -324,6 +329,32 @@ do -- (2026-12-13, Discord blitz) the chain: the game's own script, and the game
 end
 local atTop = calc(body, mob, {})
 check(atTop.exp == 300 and #grants == 3, 'at the top (the cap): the game\'s rules, for its own limit points')
+-- A limit break stops levels below 75, but the squad row still fills to 1 TNL on kills and pages.
+do
+    local ownCap, level, row, n = owner.getLevelCap, body.jobs[5].level, jobs[7][5], #grants
+    local bodyPaid = 0
+    local addExp = body.addExp
+    body.addExp = function(_, gain) bodyPaid = bodyPaid + gain end
+    for _, cap in ipairs({ 50, 55, 60, 65, 70 }) do
+        owner.getLevelCap = function() return cap end
+        body.jobs[5].level, jobs[7][5] = cap, { level = cap, exp = 0 }
+        local paid = calc(body, mob, {})
+        check(paid.exp == 0 and jobs[7][5].exp == 300, string.format('kill fills the squad row at level %d', cap))
+        B.page(owner, body, 7, 400)
+        check(jobs[7][5].exp == 700 and bodyPaid == 0, string.format('page also fills the row only at %d', cap))
+        calc(body, mob, {})
+        local full = calc(body, mob, {})
+        check(full.exp == 0 and jobs[7][5].level == cap and jobs[7][5].exp == NEEDED - 1,
+            string.format('kills stop at 1 TNL without levelling or paying the body at %d', cap))
+    end
+
+    owner.getLevelCap = function() return 75 end
+    calc(body, mob, {})
+    check(jobs[7][5].level == 71 and jobs[7][5].exp == 299, 'after G5 the next kill uses the banked exp once')
+    while #grants > n do table.remove(grants) end
+    owner.getLevelCap, body.jobs[5].level, jobs[7][5], body.addExp = ownCap, level, row, addExp
+end
+
 -- (2026-12-18, Discord Albe, tealeah) a mate of 75 with an owner of 49: "Level: never above yours" has it play at 49,
 -- under the owner's level cap (50). Its own job is at the top, so the kill is the game's: its limit points
 do
