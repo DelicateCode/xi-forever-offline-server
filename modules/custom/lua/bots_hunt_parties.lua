@@ -53,7 +53,16 @@ local nextPartyCheck = 0
 -----------------------------------
 -- bot parties (level 10+), formed once in a while from bots that are free (xi.bots.onTick)
 -----------------------------------
+local function bringingPearl(id)
+    local delivering = xi and xi.bots and rawget(xi.bots, 'deliveringPearl')
+    return delivering and delivering(id)
+end
+
 local function freeForParty(id)
+    if bringingPearl(id) then
+        return nil
+    end
+
     local bot = GetPlayerByID(id)
     if not bot or not bot:isAlive() or bot:getMainLvl() < PARTY_MIN_LVL or bot:getPartySize() > 1 then
         return nil
@@ -544,6 +553,10 @@ end
 local MISSION_HELP_UNDER = 3
 
 local function lonely(id)
+    if bringingPearl(id) then
+        return nil
+    end
+
     local b = GetPlayerByID(id)
     local st = state[id]
     if not b or not st or not b:isAlive() or b:getPartySize() > 1 or b:isEngaged() then
@@ -659,7 +672,7 @@ function H.questHelpers(leader, n)
     end
 
     for bid, st in pairs(state) do
-        if bid ~= id then
+        if bid ~= id and not bringingPearl(bid) then
             local b = GetPlayerByID(bid)
             local ok = b and st and b:isAlive() and b:getPartySize() <= 1 and not b:isEngaged() and not (st.hunt or st.task or
                 st.quest or st.bf or st.errand or st.trip) and weaponOn(b) and math.abs(b:getMainLvl() - lvl) <= H.QUEST_HELP_LEVELS

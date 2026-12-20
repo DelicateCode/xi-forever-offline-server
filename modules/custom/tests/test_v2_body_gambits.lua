@@ -23,6 +23,8 @@ xi = {
     magic = { spell = { CARBUNCLE = 296, IFRIT = 297, TITAN = 298, LEVIATHAN = 299, GARUDA = 300, SHIVA = 301, RAMUH = 302, FENRIR = 297 } },
     jobAbility = { REWARD = 78, PUNCH = 520, CLAW = 568, AERIAL_ARMOR = 571, HEALING_RUBY = 513 },
     recast = { ABILITY = 1 },
+    animation = { HEALING = 33 },
+    zoneMisc = { PET = 1 },
     inv = { INVENTORY = 0 },
     slot = { AMMO = 3 },
     effect = { SILENCE = 6, REFRESH = 43 },
@@ -81,6 +83,8 @@ local function bot(opts)
     function b:getLocalVar(k) return self.vars[k] or 0 end
     function b:setLocalVar(k, v) self.vars[k] = v end
     function b:getMP() return self.mp end
+    function b:getAnimation() return self.animation or 0 end
+    function b:canUseMisc(flag) return flag == xi.zoneMisc.PET and not self.noPets end
     function b:getMaxMP() return self.maxMp end
     function b:getMPP() return math.floor(self.mp * 100 / math.max(1, self.maxMp)) end
     function b:delMP(n) self.mp = self.mp - n end
@@ -227,6 +231,44 @@ do
     alone.vars.GAMBIT_LEADER = 16000097
     check(Pets.smnPrefs(alone) == nil, 'A: ... nor one led by another bot')
     check(Pets.smnPrefs(bot({ job = xi.job.WAR, card = CARD })) == nil, 'A: not a Summoner: nothing to read')
+end
+
+-- A manual command owns the choice briefly. The card and the spell's MP cost stay intact.
+do
+    local b = bot({ card = CARD })
+    b.vars.GAMBIT_LEADER = owner:getID()
+    local old, better = owner.cv[S.choiceVar(CARD)], S.betterAvatar
+    owner.cv[S.choiceVar(CARD)] = 0
+    S.betterAvatar = function() return 'IFRIT' end
+    b:spawnPet(xi.petId.IFRIT)
+    if type(Pets.orderAvatar) ~= 'function' then
+        check(false, 'a V2 Summoner can take a temporary avatar order')
+    else
+        local initial = b.mp
+        b.noPets = true
+        check(not Pets.orderAvatar(b, 1) and b.pet.name == 'IFRIT' and b.mp == initial, 'no swap in a zone that blocks pets')
+        b.noPets = false
+        b.animation = xi.animation.HEALING
+        check(not Pets.orderAvatar(b, 1) and b.pet.name == 'IFRIT' and b.mp == initial, 'no swap while resting')
+        b.animation = 0
+        check(Pets.orderAvatar(b, S.indexOf('CARBUNCLE')) and b.pet.name == 'CARBUNCLE', 'the ordered avatar replaces Ifrit')
+        local mp = b.mp
+        check(mp == initial - S.summonCost('CARBUNCLE') and Pets.orderAvatar(b, 1) and b.mp == mp, 'one charge, no resummon')
+        local st = {}
+        for _ = 1, 4 do
+            clock = clock + S.SWAP_SECONDS
+            Pets.smnSettle(b, st, Pets.smnPrefs(b), target())
+        end
+        check(b.pet.name == 'CARBUNCLE' and b.mp == mp and owner.cv[S.choiceVar(CARD)] == 0, 'Auto does not fight a temporary order')
+        check(not Pets.usePact(b, b, 'AERIAL_ARMOR', 1) and b.pet.name == 'CARBUNCLE' and b.mp == mp, 'a different avatar pact also waits')
+        b.vars.GAMBIT_LEADER = player(257):getID()
+        check(Pets.smnPrefs(b).choice == 0, 'an existing order does not follow a bot into a new party')
+        b.vars.GAMBIT_LEADER = owner:getID()
+        clock = clock + S.MANUAL_SECONDS
+        Pets.smnSettle(b, st, Pets.smnPrefs(b), target())
+        check(b.pet.name == 'IFRIT', 'Auto resumes after the order expires')
+    end
+    owner.cv[S.choiceVar(CARD)], S.betterAvatar = old, better
 end
 
 -- ---------------------------------------------------------------- D: Blood Pact rules

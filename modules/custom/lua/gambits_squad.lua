@@ -1464,7 +1464,8 @@ local function mateOut(player, mateId)
         end
     end
 
-    -- (unified gambits) an engine-run bot of the party, or the player with !gambits on: the character itself
+    -- Card IDs and real character IDs are independent counters. Another player can share the
+    -- ID of a card, even when that player has Gambits on. Only match the editor itself or a bot.
     if
         type(xi.squad) == 'table' and
         type(xi.squad.memberId) == 'function' and
@@ -1473,6 +1474,7 @@ local function mateOut(player, mateId)
         for _, member in pairs(partyWalk(player)) do
             if
                 xi.squad.memberId(member, player) == mateId and
+                (member:getID() == player:getID() or (BotIsBot and BotIsBot(member:getID()))) and
                 member.getGambitsEnabled ~= nil and
                 member:getGambitsEnabled()
             then
@@ -1491,6 +1493,8 @@ local function mateOut(player, mateId)
                 member:getID() ~= player:getID() and
                 member:getObjType() ~= xi.objType.TRUST and
                 member:getZoneID() == player:getZoneID() and
+                BotIsBot and
+                BotIsBot(member:getID()) and
                 v2.member.settingsId(member, player) == mateId
             then
                 return member

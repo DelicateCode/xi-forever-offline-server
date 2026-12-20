@@ -336,6 +336,12 @@ end
 
 -- force: the roster was turned down or off (then only your own party keeps a bot on)
 local function canLeave(id, force)
+    -- Both normal turnover and a reduced cap wait for the trade. Disabling bots still works.
+    local delivering = xi and xi.bots and rawget(xi.bots, 'deliveringPearl')
+    if cfg.enabled and delivering and delivering(id) then
+        return false
+    end
+
     -- (2026-11-21) a bot on a real player's friend list stays online while bots are on (only "bots off" sends it home)
     if cfg.enabled and L.keep and L.keep(id) then
         return false

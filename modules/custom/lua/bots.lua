@@ -1626,6 +1626,16 @@ local function realLeader(bot)
         return nil
     end
 
+    -- Co-op visitors keep their own New squadmates even with Alliances switched off.
+    -- Joining the party through its leader does not give that player the visitor's card.
+    local settings = xi.v2 and xi.v2.member
+    if settings and settings.visitorController then
+        local claimed, owner = settings.visitorController(bot)
+        if claimed then
+            return owner
+        end
+    end
+
     if leader and leader:getID() ~= bot:getID() and leader:getObjType() == xi.objType.PC and not BotIsBot(leader:getID()) then
         return leader
     end
@@ -3278,6 +3288,12 @@ think = function(bot, token)
     end
 
     st.thoughtAt = os.time() -- (xi.bots.wakeStopped)
+
+    -- Hold an idle bot's route while its linkpearl trade is pending.
+    if linkshells and linkshells.delivering and linkshells.delivering(id) and not bot:isEngaged() and not bot:isDead() then
+        schedule(bot, token)
+        return
+    end
 
     pcall(noticeChanges, bot, st)
     if stacking and not st.stackErr then
@@ -4961,7 +4977,8 @@ if talk then
 end
 
 if linkshells then
-    linkshells.setup(talk)
+    linkshells.setup(talk, tele)
+    xi.bots.deliveringPearl = linkshells.delivering
 end
 
 if dialogue then
@@ -5384,7 +5401,7 @@ xi.bots.onTell = function(bot, t)
     end
 
     if linkshells and type(t) == 'table' and linkshells.askedPearl(bot, t.from, t.text) then
-        return -- (it sent you a pearl, and said so)
+        return -- The linkshell handled the request.
     end
 
     if friends and type(t) == 'table' then
@@ -6587,6 +6604,58 @@ local function spellRequest(player, read)
         return true
     end
 
+    -- An avatar is one order per Summoner. A group spell would repeat the call for every party member.
+    local okSmn, smn = pcall(require, 'modules/custom/lua/squad_summoner')
+    local avatar = okSmn and type(smn) == 'table' and smn.indexOf and smn.indexOf(read.key)
+    if avatar and petsMod and petsMod.orderAvatar and read.who == nil and read.foe == nil then
+        local took = false
+        local leaderId = player:getID()
+        for _, member in ipairs(asked and { asked } or bots) do
+            if
+                member:getMainJob() == xi.job.SMN and
+                member:getLocalVar('GAMBIT_LEADER') == leaderId and
+                member:checkDistance(player) <= xi.v2.requests.REACH and
+                requestCanCast(member, spellId)
+            then
+                xi.v2.requests.whenFree(member, function(b)
+                    local leader = GetPlayerByID(leaderId)
+                    if
+                        not leader or b:getZoneID() ~= leader:getZoneID() or
+                        b:getLocalVar('GAMBIT_LEADER') ~= leaderId or
+                        not xi.bots.partyMember(leaderId, b:getID()) or
+                        b:checkDistance(leader) > xi.v2.requests.REACH
+                    then
+                        return 'stop'
+                    end
+
+                    if xi.v2.requests.busy(b) then
+                        return false
+                    end
+
+                    if
+                        requestCanCast(b, spellId) and not b:hasRecast(xi.recast.MAGIC, spellId) and
+                        petsMod.orderAvatar(b, avatar)
+                    then
+                        answer(b, 4, string.format('ok, %s', spellName))
+                        return true
+                    end
+
+                    return false
+                end, function(b)
+                    answer(b, 4, string.format("can't call %s right now", spellName))
+                end, xi.v2.requests.busy)
+                took = true
+                if not group then
+                    break
+                end
+            end
+        end
+
+        if took then
+            return true
+        end
+    end
+
     -- (v0.3.3, G9) a Raise goes on someone who is knocked out. "raise" with nobody named means the first fallen member of your party; a standing
     -- target is no Raise. Before the bot said "sure, raise coming" and cast it at you standing there.
     local kind = type(SquadSpellKind) == 'function' and SquadSpellKind(spellId) or ''
@@ -6926,8 +6995,7 @@ local function abilityRequest(player, read)
     -- reach (ability_state.cpp: its range and both hitboxes) it walks there first; then back to its own place, as after a
     -- spell you asked for. One you told to stay does not. -> true while it walks, 'stay' when it may not
     local function walkTo(b, target, id)
-        local ability = GetAbility(id)
-        local range = ability ~= nil and ability.getRange and ability:getRange() or 0
+        local range = xi.v2.requests.abilityRange(GetAbility(id))
         local bst = state[b:getID()]
         if range <= 0 or bst == nil then
             return false

@@ -612,6 +612,23 @@ function Q.ability(bot, id, recastId, E, failed)
     end, failed, E.busy, started)
 end
 
+-- PetSkillDistanceCheck in ability_state.cpp checks the Summoner at 20 yalms.
+-- The shorter range on a Blood Pact belongs to the avatar.
+function Q.abilityRange(ability)
+    if ability == nil then
+        return 0
+    end
+
+    if xi.recastID then
+        local recast = ability:getRecastID()
+        if recast == xi.recastID.BLOOD_PACT_RAGE or recast == xi.recastID.BLOOD_PACT_WARD then
+            return 20
+        end
+    end
+
+    return ability.getRange and ability:getRange() or 0
+end
+
 -- (2026-12-15, Discord "WS commands in party chat"; the owner: "Ja, bygg det") a weapon skill you asked for. It waits for 1000
 -- TP, at most Q.WS_WAIT seconds, and its own weapon skills wait with it (SQUAD_WS_ASKED_UNTIL: gambit_char_controller.cpp
 -- ScriptHolds); its other rules go on. With 1000 TP and free it is tried until the TP is spent, at most Q.TRY_SECS.

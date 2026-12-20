@@ -277,6 +277,48 @@ M.heldBy = function(entity)
     return (ownerId and ownerId ~= 0) and ownerId or nil
 end
 
+-- A visiting card is marked at enlistment, including after a passport is renumbered.
+-- Keep its claim while the visitor is between zones. A local second window has no such mark.
+M.visitorOwner = function(id)
+    local R = recruits()
+    local entry = R and type(R.loadState) == 'function' and R.loadState()[id] or nil
+    if
+        entry and entry.g == 1 and entry.off ~= 1 and
+        (entry.owner or 0) > 0 and (entry.mate or 0) > 0
+    then
+        return entry.owner, entry.on
+    end
+
+    return nil
+end
+
+-- In an ordinary party a visitor's own member follows the visitor and uses that card's Gambits.
+-- A claimed member with no matching player present waits instead of following the host.
+M.visitorController = function(bot)
+    local id, name = M.visitorOwner(bot:getID())
+    if not id then
+        return false, nil
+    end
+
+    local owner = GetPlayerByID(id)
+    local coop = rawget(xi, 'coop')
+    if
+        owner == nil or BotIsBot(id) or
+        not (coop and coop.isGuest and coop.isGuest(owner)) or
+        (name and name ~= '' and name ~= string.gsub(owner:getName(), '[^%a]', ''))
+    then
+        return true, nil
+    end
+
+    for _, member in pairs(bot:getParty() or {}) do
+        if member:getID() == id then
+            return true, owner
+        end
+    end
+
+    return true, nil
+end
+
 M.settingsId = function(entity, leader)
     local mateId, ownerId = M.cardOf(entity)
     if mateId and (leader == nil or leader:getID() == ownerId) then

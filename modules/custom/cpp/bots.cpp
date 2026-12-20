@@ -38,6 +38,7 @@
 */
 
 #include "bot_navigation.h"
+#include "bot_pearl_trade.h"
 
 #include "common/database.h"
 #include "common/lua.h"
@@ -67,6 +68,10 @@
 #include "map/packets/c2s/0x01a_action.h"
 #include "map/packets/c2s/0x032_trade_req.h"
 #include "map/packets/c2s/0x033_trade_res.h"
+#include "map/packets/c2s/0x034_trade_list.h"
+#include "map/packets/s2c/0x023_item_trade_list.h"
+#include "map/utils/jailutils.h"
+#include "map/utils/hardcoreutils.h"
 #include "map/packets/c2s/0x036_item_transfer.h"
 #include "map/packets/s2c/0x022_item_trade_res.h"
 #include "map/items/transactions/player_trade.h"
@@ -183,6 +188,8 @@ struct Bot
     bool                        standWaitLogged = false;
     float                       moveCounter = 0.0f;
     timer::time_point           retryAt = {};
+    uint32                      pearlRecipient = 0;
+    timer::time_point           pearlInvite    = {};
 };
 
 // Never freed on purpose: at server exit the zones are gone before static objects are destroyed, and a bot
@@ -209,7 +216,7 @@ Scheduler::Token* g_moveTimer = nullptr;
 
 // (2026-11-21) gifts: a real player can trade items to a bot player. The bot has no game client to open the trade
 // window or press OK, so the module does both: it opens the trade a moment after the request, and accepts when the
-// player presses OK. A bot never puts anything in, so it only ever receives.
+// player presses OK. Bot-initiated pearl trades use answerPearlTrade separately.
 struct GiftTrade
 {
     uint32            bot;
@@ -293,6 +300,293 @@ auto inject(Bot* b, T& pkt) -> bool
     }
 
     pkt.process(b->session.get(), PChar);
+    return true;
+}
+
+// A bot invites a player for its own shell. Never treat a return offer as a gift.
+auto pearlFor(CCharEntity* character, uint32 shellId) -> CItemLinkshell*
+{
+    auto* inventory = character->getStorage(xi::Container::Inventory);
+    for (uint8 slot = 1; slot <= inventory->GetSize(); ++slot)
+    {
+        auto* pearl = dynamic_cast<CItemLinkshell*>(inventory->GetItem(slot));
+        if (pearl && pearl->GetLSID() == shellId && pearl->GetLSType() != LSTYPE_BROKEN)
+        {
+            return pearl;
+        }
+    }
+
+    return nullptr;
+}
+
+auto readyForPearl(CCharEntity* character) -> bool
+{
+    return character->loc.zone && character->status != xi::Status::Disappear && !character->requestedZoneChange &&
+           !character->isDead() && !character->isInEvent() && !character->m_PMonstrosity && !character->m_moghouseID &&
+           !character->PInstance && !character->PBattlefield && !character->isInDynamis() && !jailutils::InPrison(character) &&
+           character->PAI && !character->PAI->IsEngaged();
+}
+
+auto canBringPearl(CCharEntity* bot, CCharEntity* player, uint32 shellId) -> bool
+{
+    if (!bot || !player || !shellId || botOf(player->id) || bot->PParty || !readyForPearl(bot) || !readyForPearl(player) ||
+        hardcoreutils::isBotPlayer(player) || !hardcoreutils::isBotPlayer(bot) || hardcoreutils::squadMateOwnerId(bot) != 0 ||
+        charutils::IsAidBlocked(bot, player) || bot->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0 ||
+        player->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+    {
+        return false;
+    }
+
+    auto* pearl = bot->getLinkshell(SLOT_LINK2);
+    return pearl && pearl->getID() == ITEMID::LINKPEARL && pearl->GetLSType() == LSTYPE_LINKPEARL &&
+           pearl->GetLSID() == shellId && !pearlFor(player, shellId);
+}
+
+// Only a matching bot-initiated request can be polled or cancelled. A later player gift is independent.
+auto tradePearl(uint32 botId, uint32 playerId, uint32 shellId, const std::string& action) -> std::string
+{
+    auto* entry  = botOf(botId);
+    auto* bot    = charOf(entry);
+    auto* player = zoneutils::GetChar(playerId);
+    if (!bot || !entry || !entry->online || entry->zoning)
+    {
+        return "away";
+    }
+
+    const bool ours = bot->TradePending.initiator && bot->TradePending.entity.UniqueNo == playerId &&
+                      entry->pearlRecipient == playerId && entry->pearlInvite == bot->TradePending.invitedAt;
+    if (action == "cancel")
+    {
+        if (ours)
+        {
+            PlayerTradeTransaction::cancel(bot);
+            // Before Start the departing player may have cleared its half already. The stock
+            // cancel cannot find that partner. Release only this exact orphaned invitation.
+            if (bot->TradePending.initiator && bot->TradePending.entity.UniqueNo == playerId &&
+                bot->TradePending.invitedAt == entry->pearlInvite && entry->pearlRecipient == playerId &&
+                !bot->activePlayerTradeTransaction() && !bot->tradePartner())
+            {
+                bot->TradePending.clean();
+            }
+        }
+
+        return "closed";
+    }
+
+    if (action == "return")
+    {
+        if (readyForPearl(bot) && !bot->PParty && !bot->tradePartner() && !bot->activePlayerTradeTransaction())
+        {
+            return "ready";
+        }
+
+        return "busy";
+    }
+
+    if (!player || !shellId)
+    {
+        return "away";
+    }
+
+    if (pearlFor(player, shellId))
+    {
+        return "owned";
+    }
+
+    if (player->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+    {
+        return "full";
+    }
+
+    if (!canBringPearl(bot, player, shellId))
+    {
+        return "busy";
+    }
+
+    if (action == "wait")
+    {
+        if (ours && bot->tradePartner() == player && bot->loc.zone == player->loc.zone && distance(bot->loc.p, player->loc.p) <= 6.0f)
+        {
+            return "open";
+        }
+
+        return "closed";
+    }
+
+    if (bot->tradePartner() || player->tradePartner() || bot->activePlayerTradeTransaction() || player->activePlayerTradeTransaction())
+    {
+        return "busy";
+    }
+
+    if (action == "check")
+    {
+        return "ready";
+    }
+
+    if (action != "invite" || bot->loc.zone != player->loc.zone || distance(bot->loc.p, player->loc.p) > 6.0f)
+    {
+        return "away";
+    }
+
+    GP_CLI_COMMAND_TRADE_REQ request{};
+    request.UniqueNo = player->id;
+    request.ActIndex = player->targid;
+    if (inject(entry, request) && bot->tradePartner() == player && bot->TradePending.initiator)
+    {
+        entry->pearlRecipient = playerId;
+        entry->pearlInvite    = bot->TradePending.invitedAt;
+        return "open";
+    }
+
+    return "busy";
+}
+
+// The ordinary request and trade responses run through the same handlers as a player's. Preview the
+// bot's own pearl on Start. Create the loose copy only within Make, so a timeout, disconnect or refused
+// invitation never leaves a spare item in either bag. The worn pearl never leaves its equipment slot.
+void answerPearlTrade(MapSession* session, CCharEntity* player, CCharEntity* bot, const GP_CLI_COMMAND_TRADE_RES* response)
+{
+    const auto kind = static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(response->Kind);
+    if (kind != GP_CLI_COMMAND_TRADE_RES_KIND::Start && kind != GP_CLI_COMMAND_TRADE_RES_KIND::Make)
+    {
+        response->process(session, player);
+        return;
+    }
+
+    const auto requested = ::lua["BotRequestedPearl"].get<sol::optional<sol::protected_function>>();
+    if (!requested || !requested->valid())
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    auto result = (*requested)(CLuaBaseEntity(bot), CLuaBaseEntity(player), false);
+    if (!result.valid() || result.get_type() != sol::type::number)
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    const auto shellId = result.get<uint32>();
+    if (!canBringPearl(bot, player, shellId) || bot->loc.zone != player->loc.zone || distance(bot->loc.p, player->loc.p) > 6.0f)
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    auto* source = bot->getLinkshell(SLOT_LINK2);
+    if (kind == GP_CLI_COMMAND_TRADE_RES_KIND::Start)
+    {
+        if (!player->activePlayerTradeTransaction())
+        {
+            response->process(session, player);
+            if (player->activePlayerTradeTransaction())
+            {
+                player->pushPacket<GP_SERV_COMMAND_ITEM_TRADE_LIST>(source, 1, 1);
+            }
+        }
+
+        return;
+    }
+
+    auto* transaction = player->activePlayerTradeTransaction();
+    if (!transaction || !transaction->offered(player).empty() || !transaction->offered(bot).empty())
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    auto       copy = ItemClaimTransaction::start(bot);
+    const auto slot = copy->give(xi::Container::Inventory, xi::items::clone(*source), Silence::Yes);
+    if (!slot)
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    GP_CLI_COMMAND_TRADE_LIST offer{};
+    offer.ItemNum    = 1;
+    offer.ItemNo     = ITEMID::LINKPEARL;
+    offer.ItemIndex  = *slot;
+    offer.TradeIndex = 1;
+    if (!inject(botOf(bot->id), offer))
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    const auto listed = transaction->offered(bot);
+    if (listed.size() != 1 || listed.front().transactionSlot != 1 || listed.front().itemId != ITEMID::LINKPEARL ||
+        listed.front().qty != 1 || !transaction->offered(player).empty())
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    transaction->accept(bot);
+    response->process(session, player);
+    if (!pearlFor(player, shellId))
+    {
+        return; // The stock trade refused the transfer. The loose copy rolls back with its claim.
+    }
+
+    if (copy->commit())
+    {
+        auto confirmed = (*requested)(CLuaBaseEntity(bot), CLuaBaseEntity(player), true);
+        if (!confirmed.valid())
+        {
+            sol::error err = confirmed;
+            ShowErrorFmt("[bots] Linkpearl delivered, membership update failed: {}", err.what());
+        }
+        else if (confirmed.get_type() != sol::type::number || confirmed.get<uint32>() != shellId)
+        {
+            ShowErrorFmt("[bots] Linkpearl {} delivered to {}, missing confirmation", shellId, player->id);
+        }
+    }
+}
+
+// Identify the specific invitation, including its time. Neither a subsequent trade between the
+// same characters nor a player-initiated gift qualifies for this exception.
+auto handlePearlResponse(MapSession* session, CCharEntity* player, CBasicPacket& packet) -> bool
+{
+    const auto type = packet.getType();
+    if ((type != 0x033 && type != 0x034) || player->TradePending.initiator || hardcoreutils::isBotPlayer(player))
+    {
+        return false;
+    }
+
+    auto* bot = player->tradePartner();
+    if (!bot)
+    {
+        return false;
+    }
+
+    auto* entry = botOf(bot->id);
+    if (!entry || !bot->TradePending.initiator || entry->pearlRecipient != player->id ||
+        entry->pearlInvite != bot->TradePending.invitedAt || entry->pearlInvite != player->TradePending.invitedAt)
+    {
+        return false;
+    }
+
+    if (!entry->online || entry->zoning || charOf(entry) != bot)
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return true;
+    }
+
+    if (type == 0x034)
+    {
+        // A positive quantity includes gil in slot zero. Cancel before the stock handler can
+        // stage the first offer. Clearing a slot cannot turn the cancelled exchange back on.
+        if (packet.as<GP_CLI_COMMAND_TRADE_LIST>()->ItemNum > 0)
+        {
+            PlayerTradeTransaction::cancel(bot);
+        }
+
+        return true;
+    }
+
+    answerPearlTrade(session, player, bot, packet.as<GP_CLI_COMMAND_TRADE_RES>());
     return true;
 }
 
@@ -3381,17 +3675,15 @@ class BotsModule : public CPPModule
         ::lua.set_function("BotMakeLinkshell", [](const std::string& name, uint16 color) -> uint32
                            { return linkshell::RegisterNewLinkshell(name, color); });
 
+        botpearl::handleResponse = &handlePearlResponse;
+        ::lua.set_function("BotTradePearl", &tradePearl);
+
         // its linkpearl of this linkshell, in its bag: the slot, or -1
         auto pearlSlot = [](CCharEntity* PChar, uint32 lsId) -> int
         {
-            CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
-            for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
+            if (auto* pearl = pearlFor(PChar, lsId))
             {
-                auto* PItem = dynamic_cast<CItemLinkshell*>(inv->GetItem(slot));
-                if (PItem && PItem->GetLSID() == lsId && PItem->GetLSType() != LSTYPE_BROKEN)
-                {
-                    return slot;
-                }
+                return pearl->getSlotID();
             }
 
             return -1;
@@ -4378,6 +4670,11 @@ class BotsModule : public CPPModule
             return false;
         }
 
+        if (handlePearlResponse(session, PChar, packet))
+        {
+            return true;
+        }
+
         // (2026-11-21) a real player offers a bot a trade: the stock handler sends the request as usual and the bot
         // "accepts" it shortly after (OnZoneTick); when the player presses OK, the bot presses OK too
         if (packet.getType() == 0x032)
@@ -4394,7 +4691,7 @@ class BotsModule : public CPPModule
             if (static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(res->Kind) == GP_CLI_COMMAND_TRADE_RES_KIND::Make)
             {
                 CCharEntity* PBot = PChar->tradePartner();
-                if (PBot != nullptr && botOf(PBot->id) != nullptr)
+                if (PBot != nullptr && !PBot->TradePending.initiator && botOf(PBot->id) != nullptr)
                 {
                     if (auto* transaction = PChar->activePlayerTradeTransaction())
                     {

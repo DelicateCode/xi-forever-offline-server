@@ -14,17 +14,21 @@ os.time = function() return math.floor(now) end
 math.random = function(a) return a or 0 end
 
 local IDS = { CURE = 1, CURE_II = 2, CURE_III = 3, SNEAK = 137, INVISIBLE = 136, HASTE = 57, BLINK = 53, RAISE = 12, STONE = 159, REPOSE = 98,
-    PROTECTRA = 125, DISPEL = 260, SLEEP = 253, SLEEP_II = 259, SLOW = 56, STONESKIN = 54, PRISHE = 900 }
+    PROTECTRA = 125, DISPEL = 260, SLEEP = 253, SLEEP_II = 259, SLOW = 56, STONESKIN = 54, PRISHE = 900, CARBUNCLE = 296 }
 local EFF = { SNEAK = 71, INVISIBLE = 69, HASTE = 33, BLINK = 36, PROTECT = 40, SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193 }
 local LEAVES = { [137] = 71, [136] = 69, [57] = 33, [53] = 36, [125] = 40 }
 -- (2026-12-14) squad.alliancesOn: alliances switched on (squad.lua's switch)
 xi = { objType = { PC = 1, TRUST = 2, MOB = 3 }, squad = { alliancesOn = function() return true end }, effect = EFF, magic = { spell = IDS }, recast = { MAGIC = 1, ABILITY = 2 },
     animation = { HEALING = 33 }, action = { category = { MAGIC_CASTING = 30 } }, bots = {}, v2 = {},
-    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46, STEAL = 41 }, effectFlag = { ERASABLE = 1 } }
+    job = { SMN = 15 }, recastID = { BLOOD_PACT_RAGE = 173, BLOOD_PACT_WARD = 174 },
+    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46, STEAL = 41, POISON_NAILS = 513 }, effectFlag = { ERASABLE = 1 } }
+package.preload['modules/custom/lua/squad_summoner'] = function()
+    return dofile(string.format('%s/modules/custom/lua/squad_summoner.lua', ROOT))
+end
 package.preload['modules/module_utils'] = function() return true end
 package.preload['modules/custom/lua/squad_requests_data'] = function() return dofile(ROOT .. '/modules/custom/lua/squad_requests_data.lua') end
 package.preload['modules/custom/lua/squad_ja_jobs_data'] = function()
-    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 }, [41] = { 6, 5 } } }
+    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 }, [41] = { 6, 5 }, [513] = { 15, 5 } } }
 end
 
 local COST = { [1] = 8, [2] = 24, [3] = 46 }
@@ -33,7 +37,7 @@ GetSpell = function(id)
         getRadius = function() return 10 end, getAoE = function() return 1 end,
         getSpellFamily = function() return id == 57 and 13 or id end }
 end
-GetAbility = function(id) return { getRecastID = function() return id end, getRange = function() return id == 41 and 3 or id == 35 and 16 or 0 end } end
+GetAbility = function(id) return { getRecastID = function() return id == 513 and 173 or id end, getRange = function() return (id == 513 or id == 41) and 3 or id == 35 and 16 or 0 end } end
 SquadSpellIdByName = function(name) return IDS[name:upper()] end
 SquadSpellKind = function(id) return id == 12 and 'dead' or (id == 159 or id == 98 or id == 260 or id == 253 or id == 259 or id == 56) and 'enemy' or id == 53 and 'self' or 'party' end
 SquadSpellOnCaster = function(id) return id == 125 end
@@ -99,7 +103,7 @@ BotCast = function(id, spellId, target)
 
     return true -- (the packet was valid: that is all the real one says)
 end
-BotAbilityNeedsEnemy = function(id) return id == 35 or id == 41 end
+BotAbilityNeedsEnemy = function(id) return id == 35 or id == 41 or id == 513 end
 BotAbility = function(id, ability, target)
     local e = all[id]
     if e.amnesia and not e.casting and now >= e.pause then
@@ -541,7 +545,36 @@ thief(2) lina.recast['2:41'] = now + 100 say('steal') run(3)
 check(#lina.used == 0 and #said == 1 and heard("steal isn't ready yet"), 'on recast: says so')
 thief(2) you.target = nil say('steal') run(3)
 check(#lina.used == 0 and #said == 1 and heard('no enemy targeted'), 'nothing to steal from: says so')
+-- The master orders Poison Nails from 20 yalms. Its short hit range belongs to Carbuncle.
+thief(17) lina.job = 15 say('Lina poison nails') run(3)
+check(#lina.used == 1 and lina.used[1].on == 'Ouryu' and lina.follows == nil, 'the Summoner orders a pact from casting distance')
+thief(26) lina.job = 15 say('Lina poison nails') run(1)
+check(#lina.used == 0 and lina.follows and lina.follows[2] == 20, 'outside command range the Summoner walks just into range')
+walk(5)
+check(#lina.used == 1 and lina.used[1].on == 'Ouryu' and lina.dist == 21, 'issues the command at the edge including both hitboxes')
+thief(26) lina.job = 15 state[3].mode = 'stay' say('Lina poison nails') run(10)
+check(#lina.used == 0 and lina.follows == nil and heard('you told me to stay'), 'the command still respects Stay')
 BotFollow, BotStop = plainFollow, plainStop
+
+do
+    local saved = petsMod
+    petsMod = { orderAvatar = function(b, index) b.orders, b.which = (b.orders or 0) + 1, index return true end }
+    world()
+    for _, b in ipairs({ mira, lina }) do
+        b.job = 15
+        b:setLocalVar('GAMBIT_LEADER', you:getID())
+    end
+    say('all carbuncle') run(10)
+    check(mira.orders == 1 and lina.orders == 1 and lina.which == 1 and #casts == 0, 'all Carbuncle orders each Summoner once')
+    say('Lina carbuncle') run(10)
+    check(mira.orders == 1 and lina.orders == 2, 'a named avatar order only reaches the named Summoner')
+    startCast(lina, 1, lina, 3, true)
+    say('Lina carbuncle') run(1)
+    lina:setLocalVar('GAMBIT_LEADER', 55)
+    run(8)
+    check(lina.orders == 2, 'a deferred order is cancelled on change of leader')
+    petsMod = saved
+end
 
 -- (2026-12-15, Discord tealeah) "food": as with a Classic squad mate, they eat now, in or out of a fight, once they are free
 EFF.FOOD = 251

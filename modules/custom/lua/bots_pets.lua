@@ -269,6 +269,19 @@ local function avatarHas(bot)
 end
 Pets.avatarHas = avatarHas -- (gambits_member.lua: the avatars a Blood Pact rule may take)
 
+local function avatarOrder(bot, S)
+    local index = bot:getLocalVar('SMN_ORDER')
+    if
+        S.AVATARS[index] and
+        now() < bot:getLocalVar('SMN_MANUAL_UNTIL') and
+        bot:getLocalVar('SMN_ORDER_LEADER') == bot:getLocalVar('GAMBIT_LEADER')
+    then
+        return index
+    end
+
+    return nil
+end
+
 -- (Squadmates V2, 2026-12-11, "Gambits on bot bodies" A) the Summoner section of Gambits for a Summoner bot: what its player
 -- chose for it in that section (squad_summoner.lua, char vars on the player under the bot's settings id, which is the card's
 -- id for a squad mate's body: SQUAD_AVATAR_<id>, SQUAD_SMN_<id>). Read here, so a body plays its card's Summoner section:
@@ -304,7 +317,8 @@ function Pets.smnPrefs(bot)
         id = v2.member.settingsId(bot, leader)
     end
 
-    return { S = S, choice = tonumber(leader:getCharVar(S.choiceVar(id))) or 0, settings = S.getSettings(leader, id) }
+    local choice = avatarOrder(bot, S) or tonumber(leader:getCharVar(S.choiceVar(id))) or 0
+    return { S = S, choice = choice, settings = S.getSettings(leader, id) }
 end
 
 -- the avatar out now (its name: 'GARUDA'), or nil
@@ -362,6 +376,29 @@ function Pets.swapTo(bot, name, force)
     return false
 end
 
+-- Use the same temporary party order as a Classic mate. Leave the saved card intact.
+function Pets.orderAvatar(bot, index)
+    local prefs = Pets.smnPrefs(bot)
+    if
+        not prefs or
+        bot:getAnimation() == xi.animation.HEALING or
+        not bot:canUseMisc(xi.zoneMisc.PET) or
+        Pets.pactWaiting(bot, prefs.S) or
+        now() < bot:getLocalVar('BOT_PACT_SENT_AT') + prefs.S.PENDING_SECONDS
+    then
+        return false
+    end
+
+    if not Pets.swapTo(bot, prefs.S.AVATARS[index], true) then
+        return false
+    end
+
+    bot:setLocalVar('SMN_ORDER', index)
+    bot:setLocalVar('SMN_ORDER_LEADER', bot:getLocalVar('GAMBIT_LEADER'))
+    bot:setLocalVar('SMN_MANUAL_UNTIL', now() + prefs.S.MANUAL_SECONDS)
+    return true
+end
+
 -- a pact is on its way: its avatar was called and the rule still asks for it (Pets.usePact). Nothing else switches then.
 function Pets.pactWaiting(bot, S)
     local t = now()
@@ -378,6 +415,11 @@ end
 function Pets.usePact(bot, aim, name, ruleIndex)
     local S = require('modules/custom/lua/squad_summoner')
     local id, avatar, t = xi.jobAbility[name], S.PACTS[name][1], now()
+    local order = S.AVATARS[avatarOrder(bot, S)]
+    if order and order ~= avatar then
+        return false
+    end
+
     -- (2026-12-13) not ready yet: no avatar is called for it either (two rules for two avatars sent them back and forth)
     if
         bot:hasRecast(xi.recast.ABILITY, GetAbility(id):getRecastID()) or

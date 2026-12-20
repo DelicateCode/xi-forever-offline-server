@@ -70,7 +70,12 @@ xi.squad.extraMembers = function(player)
             ownerId = select(2, v2.member.cardOf(m))
         end
 
-        if m:getID() ~= player:getID() and BotIsBot and BotIsBot(m:getID()) and ownerId ~= player:getID() then
+        -- A visitor's squad card is never an invited bot for another player to edit.
+        if
+            m:getID() ~= player:getID() and BotIsBot and BotIsBot(m:getID()) and
+            ownerId ~= player:getID() and
+            not (ownerId and v2.member.visitorOwner and v2.member.visitorOwner(m:getID()))
+        then
             bots[#bots + 1] = m
         end
     end

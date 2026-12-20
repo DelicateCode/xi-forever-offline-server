@@ -91,14 +91,23 @@ local function botEntity(id)
 end
 
 -- free for a teleport errand: online, alive, not fighting, no party, not out hunting / crafting / questing
+function T.busy(id)
+    return offers[id] ~= nil or deals[id] ~= nil or botJobs[id] ~= nil
+end
+
 local function idle(bot)
     if not bot or bot:isDead() or bot:isEngaged() or bot:getPartySize() > 1 then
         return false
     end
 
-    local st = state[bot:getID()]
     local id = bot:getID()
-    return not (st and (st.hunt or st.task or st.quest or st.bf)) and not offers[id] and not deals[id] and not botJobs[id]
+    local delivering = xi and xi.bots and rawget(xi.bots, 'deliveringPearl')
+    if delivering and delivering(id) then
+        return false
+    end
+
+    local st = state[id]
+    return not (st and (st.hunt or st.task or st.quest or st.bf)) and not T.busy(id)
 end
 
 -- the destination named in a line of chat ("tele holla", "teleport-mea", "LF tele dem"...)

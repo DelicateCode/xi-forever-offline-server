@@ -187,6 +187,27 @@ if type(M.reapplyBodies) == 'function' then
     check(xi.squad.botAway(player, '1') == false, 'P2: the hook without the reapply action changes nothing (other commands)')
 end
 
+-- A card ID can match a real party member's character ID. Only the player's own card is a match.
+do
+    local visitor = entity(CARD_SMN, xi.objType.PC, xi.job.WAR)
+    table.insert(party, 1, visitor)
+    Pw.applied = {}
+    ask('wps 12 1 21')
+    check(Pw.applied[#Pw.applied] == body, 'active Gambits on a second player do not intercept a card setting')
+    function visitor:getGambitsEnabled()
+        return false
+    end
+
+    Pw.applied = {}
+    ask('wps 13 1 21')
+    check(Pw.applied[#Pw.applied] == body, 'a second player with Gambits off is not a mate either')
+    body.zone = 200
+    ask('wpg 14 1')
+    check(first('wp') and first('wp')[6] == 0, 'a different player does not make an absent mate look present')
+    body.zone = player.zone
+    table.remove(party, 1)
+end
+
 -- ---------------------------------------------------------------- botsec1: an invited bot has the same sections
 -- (owner 12-11: invited bots have the same Gambits functions as a mate-body; gambits_member.lua lists the party's bots)
 if type(xi.squad.extraMembers) == 'function' then

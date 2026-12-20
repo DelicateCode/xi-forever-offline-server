@@ -240,6 +240,12 @@ end
 -- (alliances, 2026-12-13) or in the owner's alliance: the settings and Rule Set a player gave a bot hold in party 2 and 3
 -- too (outside an alliance getAlliance is the party)
 inPartyOf = function(bot, ownerId)
+    -- Do not let an old temporary bot setting override a visiting squadmate's Gambits.
+    local visitor = xi.v2.member.visitorOwner and xi.v2.member.visitorOwner(bot:getID())
+    if visitor and visitor ~= ownerId then
+        return false
+    end
+
     local ok, party = pcall(function()
         return xi.v2.party.alliancesOn() and bot:getAlliance() or bot:getParty() -- (the party alone with alliances switched off)
     end)
