@@ -39,7 +39,7 @@ local ME       = set('me myself')
 local GROUP    = set('all us everyone everybody every1 party group team squad')
 W.GROUP        = GROUP -- (custom/v2/items.lua: "everyone echo drops")
 local IT       = set('it that this him her them target mob monster enemy boss')
-local ORDERS   = { follow = set('me'), stay = set('here there put'), attack = {}, stop = set('attacking fighting'), release = {} }
+local ORDERS   = { follow = set('me'), stay = set('here there put'), attack = {}, stop = set('attacking fighting'), release = set('avatar') }
 local ROMAN    = { ['2'] = 'II', ['3'] = 'III', ['4'] = 'IV', ['5'] = 'V', ['6'] = 'VI' }
 local NINJUTSU = { ['1'] = 'ICHI', ['2'] = 'NI', ['3'] = 'SAN' }
 local TWO_HOUR = set('2hr 1hr 2hour sp twohour 2_hr 1_hr 2_hour two_hour two_hr one_hour sp_ability')

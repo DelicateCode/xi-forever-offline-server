@@ -9746,6 +9746,22 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             player:setCharVar('SQUAD_IDLEREST_OFF', 1)
         elseif word == 'on' then
             player:setCharVar('SQUAD_IDLEREST_OFF', 0)
+        elseif word ~= '' then
+            -- (2026-12-21, the owner: no hidden lines) !squad idlerest <10-100>: below that % of HP or MP a New squadmate sits down
+            local pct = tonumber((string.gsub(word, '%%$', '')))
+            if pct == nil or pct < 10 or pct > 100 then
+                say(player, 'Usage: !squad idlerest on | off | <10-100> (New squadmates sit down below that % of HP or MP)')
+                return
+            end
+
+            player:setCharVar('SQUAD_IDLEREST_OFF', 0)
+            player:setCharVar('SQUAD_IDLEREST_PCT', math.floor(pct))
+        end
+
+        if player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and xi.bots ~= nil and xi.bots.REST_LINE ~= nil then
+            local own = player:getCharVar('SQUAD_IDLEREST_PCT')
+            say(player, string.format('New squadmates sit down below %d%% HP or MP, a Summoner without its avatar (!squad idlerest <10-100>). With plans in use, the row Rest between fights decides.',
+                own >= 10 and own or xi.bots.REST_LINE))
         end
 
         say(player, player:getCharVar('SQUAD_IDLEREST_OFF') == 0
