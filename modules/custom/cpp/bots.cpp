@@ -15,6 +15,7 @@
 
   Lua API (global functions, used by modules/custom/lua/bots.lua):
     BotCreate(name, race, face, job, nation, zone, x, y, z) -> charId or 0, message
+    BotCreateSquad(name, race, face, job, nation, zone, x, y, z, row) -> charId or 0, message, recovery ("", "reload" or "uncertain")
     BotLogin(charId) -> true/false, message          BotLogout(charId)
     BotRename(charId, name) -> true/false, message    (only while logged out)
     BotNameTaken(name) -> true when any character has it (a failed query counts as taken)
@@ -40,6 +41,7 @@
 #include "bot_navigation.h"
 #include "bot_pearl_trade.h"
 #include "bot_search_invite.h"
+#include "squad_body_row.h"
 
 #include "common/database.h"
 #include "common/lua.h"
@@ -134,6 +136,7 @@
 #include <ctime>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -2416,18 +2419,212 @@ enum class IdSpace
 
 // The database layer only accepts queries written out at compile time now, so the id space is chosen here
 // instead of building the query from a table name.
-auto nextId(const IdSpace space, uint32 base, uint32 end) -> uint32
+auto nextId(const IdSpace space, uint32 base, uint32 end, bool strict = false) -> uint32
 {
-    uint32 id   = base;
-    auto   rset = space == IdSpace::Account
-                    ? db::preparedStmt("SELECT MAX(id) AS m FROM accounts WHERE id >= ? AND id < ?", base, end)
-                    : db::preparedStmt("SELECT MAX(charid) AS m FROM chars WHERE charid >= ? AND charid < ?", base, end);
-    if (rset && rset->rowsCount() > 0 && rset->next() && !rset->isNull("m"))
+    uint32     id   = base;
+    const auto rset = [&]()
+    {
+        if (space == IdSpace::Account)
+        {
+            return db::preparedStmt("SELECT MAX(id) AS m FROM accounts WHERE id >= ? AND id < ?", base, end);
+        }
+        return db::preparedStmt("SELECT MAX(charid) AS m FROM chars WHERE charid >= ? AND charid < ?", base, end);
+    }();
+    if (!rset || rset->rowsCount() == 0 || !rset->next())
+    {
+        if (strict)
+        {
+            throw std::runtime_error("bots: could not choose a new id");
+        }
+        return base;
+    }
+
+    if (!rset->isNull("m"))
     {
         id = std::max(base, rset->get<uint32>("m") + 1);
+        if (strict && id >= end)
+        {
+            throw std::runtime_error("bots: no more ids");
+        }
     }
 
     return id;
+}
+
+auto insertBotCharacter(uint32 accId, uint32 charId, const std::string& name, uint8 race, uint8 face, uint8 job, uint8 nation, uint16 zone, float x, float y, float z) -> bool
+{
+    // the same rows the login server writes for a new character (login_helpers.cpp saveCharacter)
+    bool ok = db::preparedStmt("INSERT INTO chars(charid,accid,charname,pos_zone,nation,pos_x,pos_y,pos_z,playtime) VALUES(?,?,?,?,?,?,?,?,60)",
+                               charId,
+                               accId,
+                               name,
+                               zone,
+                               nation,
+                               x,
+                               y,
+                               z) != nullptr;
+    ok      = ok && db::preparedStmt("INSERT INTO char_look(charid,face,race,size) VALUES(?,?,?,?)", charId, face, race, 0) != nullptr;
+    ok      = ok && db::preparedStmt("INSERT INTO char_stats(charid,mjob) VALUES(?,?)", charId, job) != nullptr;
+    // (database triggers may already have made some of these rows: same "ON DUPLICATE KEY" as the login server)
+    ok = ok && db::preparedStmt("INSERT INTO char_exp(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_jobs(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_points(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_unlocks(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_profile(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_storage(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+
+    ok = ok && db::preparedStmt("INSERT INTO char_flags(charid) VALUES(?) ON DUPLICATE KEY UPDATE disconnecting = disconnecting", charId) != nullptr;
+    ok = ok && db::preparedStmt("DELETE FROM char_inventory WHERE charid = ?", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_inventory(charid) VALUES(?)", charId) != nullptr;
+
+    // NEW_ADVENTURER title: not a "first login", so no opening cutscene (as the test framework does)
+    uint8 titles[sizeof(CCharEntity::m_TitleList)]{};
+    addBit(206, titles, sizeof(titles));
+    ok = ok && db::preparedStmt("UPDATE chars SET titles = ? WHERE charid = ?", titles, charId) != nullptr;
+    return ok;
+}
+
+void registerCreatedBot(uint32 accId, uint32 charId, const std::string& name, uint16 zone)
+{
+    auto b         = std::make_unique<Bot>();
+    b->charId      = charId;
+    b->accId       = accId;
+    b->name        = name;
+    b->lastZone    = zone;
+    g_bots[charId] = std::move(b);
+}
+
+// Check every table changed by character creation, including the char_insert trigger.
+// A legacy nontransactional table would leave a partial character after rollback.
+auto squadStorageReady() -> bool
+{
+    const auto tables = db::preparedStmt("SELECT COUNT(*) AS n FROM information_schema.tables "
+                                         "WHERE table_schema = DATABASE() AND engine = 'InnoDB' AND table_name IN "
+                                         "('accounts', 'chars', 'char_look', 'char_stats', 'char_exp', 'char_jobs', 'char_points', "
+                                         "'char_unlocks', 'char_profile', 'char_storage', 'char_flags', 'char_inventory', "
+                                         "'char_equip', 'char_history', 'char_pet', 'squad_mate', 'squad_body')");
+    return tables && tables->next() && tables->get<uint32>("n") == 17;
+}
+
+// A first call creates one character and its ownership link in the same transaction.
+// A refusal never recycles a bot, even one that looks incomplete. Lua can try another
+// name on a collision. Only a committed character is visible to the bot scheduler.
+auto createSquadBot(const std::string& name, uint8 race, uint8 face, uint8 job, uint8 nation, uint16 zone, float x, float y, float z, const sol::table& row) -> std::tuple<uint32, std::string, std::string>
+{
+    const auto owner = squadbody::number(row, "owner");
+    const auto mate  = squadbody::number(row, "mate");
+    if (!validName(name) || owner == 0 || mate == 0 || name != squadbody::text(row, "name"))
+    {
+        return { 0, "invalid squad character or owner", "" };
+    }
+
+    if (db::getDatabase().isInTransaction() || ::lua["SquadBodyEngine"].get_type() != sol::type::function ||
+        ::lua["GetSquadBodies"].get_type() != sol::type::function || ::lua["SaveSquadBodies"].get_type() != sol::type::function ||
+        !squadStorageReady())
+    {
+        return { 0, "squad ownership storage is unavailable", "" };
+    }
+
+    uint32      accId    = 0;
+    uint32      charId   = 0;
+    bool        inserted = false;
+    std::string refused;
+    std::string recovery;
+    const auto  create = [&]()
+    {
+        // Every first caller must hold this card's lock before checking for a body.
+        // A second attempt after a restart or a stale read cannot mint another one.
+        const auto card = db::preparedStmt("SELECT m.id FROM squad_mate m JOIN chars c ON c.charid = m.charid "
+                                           "WHERE m.id = ? AND m.charid = ? AND m.name = ? AND c.charname = ? "
+                                           "AND c.accid > 0 AND c.accid < ? FOR UPDATE",
+                                           mate,
+                                           owner,
+                                           squadbody::text(row, "mn"),
+                                           squadbody::text(row, "on"),
+                                           BotAccBase);
+        if (!card || !card->next())
+        {
+            refused = "the squadmate or its owner could not be confirmed";
+            return;
+        }
+
+        const auto linked = db::preparedStmt("SELECT body_charid FROM squad_body WHERE owner_charid = ? AND mate_id = ? FOR UPDATE", owner, mate);
+        if (!linked)
+        {
+            refused = "the ownership link could not be checked";
+            return;
+        }
+        if (linked->rowsCount() != 0)
+        {
+            refused  = "this squadmate already has a character. Try again";
+            recovery = "reload";
+            return;
+        }
+
+        const auto taken = db::preparedStmt("SELECT accid FROM chars WHERE charname = ? AND accid <> 0 LIMIT 1 FOR UPDATE", name);
+        if (!taken)
+        {
+            refused = "the character name could not be checked";
+            return;
+        }
+        if (taken->rowsCount() != 0)
+        {
+            refused = "that name is taken";
+            return;
+        }
+
+        accId  = nextId(IdSpace::Account, BotAccBase, 0xFFFFFFFF, true);
+        charId = nextId(IdSpace::Character, BotCharBase, BotCharEnd, true);
+        if (!db::preparedStmt("UPDATE chars SET charname = CONCAT('_', charid) WHERE charname = ? AND accid = 0", name) ||
+            !db::preparedStmt("INSERT INTO accounts (id, login, password) VALUES (?, ?, ?)", accId, fmt::format("bot_{}", accId), "!bot-account-no-login!") ||
+            !insertBotCharacter(accId, charId, name, race, face, job, nation, zone, x, y, z))
+        {
+            throw std::runtime_error("bots: could not create the squad character");
+        }
+
+        squadbody::insert(charId, row);
+        inserted = true;
+    };
+    const auto committed = db::transaction(create);
+
+    if (!committed && !db::preparedStmt("ROLLBACK"))
+    {
+        // A witness from an open transaction could be our own uncommitted write.
+        return { 0, "ownership could not be verified. Restart the map server", "uncertain" };
+    }
+
+    if (!inserted)
+    {
+        if (!refused.empty())
+        {
+            return { 0, refused, recovery };
+        }
+        return { 0, "could not save the character and its ownership", "" };
+    }
+
+    if (!committed)
+    {
+        // COMMIT may have succeeded even if its reply was lost. Only a fresh
+        // read of the exact pair can distinguish this from a rollback.
+        const auto witness = db::preparedStmt("SELECT c.charid FROM chars c JOIN squad_body b ON b.body_charid = c.charid "
+                                              "WHERE c.charid = ? AND c.accid = ? AND c.charname = ? AND b.owner_charid = ? AND b.mate_id = ?",
+                                              charId,
+                                              accId,
+                                              name,
+                                              owner,
+                                              mate);
+        if (!witness)
+        {
+            return { 0, "ownership could not be verified. Restart the map server", "uncertain" };
+        }
+        if (!witness->next())
+        {
+            return { 0, "could not save the character and its ownership", "" };
+        }
+    }
+
+    registerCreatedBot(accId, charId, name, zone);
+    return { charId, "created", "" };
 }
 
 } // namespace
@@ -2544,28 +2741,7 @@ class BotsModule : public CPPModule
                                    return { 0, "could not create the account" };
                                }
 
-                               // the same rows the login server writes for a new character (login_helpers.cpp saveCharacter)
-                               bool ok = db::preparedStmt("INSERT INTO chars(charid,accid,charname,pos_zone,nation,pos_x,pos_y,pos_z,playtime) VALUES(?,?,?,?,?,?,?,?,60)",
-                                                          charId, accId, name, zone, nation, x, y, z) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_look(charid,face,race,size) VALUES(?,?,?,?)", charId, face, race, 0) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_stats(charid,mjob) VALUES(?,?)", charId, job) != nullptr;
-                               // (database triggers may already have made some of these rows: same "ON DUPLICATE KEY" as the login server)
-                               ok = ok && db::preparedStmt("INSERT INTO char_exp(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_jobs(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_points(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_unlocks(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_profile(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_storage(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-
-                               ok = ok && db::preparedStmt("INSERT INTO char_flags(charid) VALUES(?) ON DUPLICATE KEY UPDATE disconnecting = disconnecting", charId) != nullptr;
-                               ok = ok && db::preparedStmt("DELETE FROM char_inventory WHERE charid = ?", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_inventory(charid) VALUES(?)", charId) != nullptr;
-
-                               // NEW_ADVENTURER title: not a "first login", so no opening cutscene (as the test framework does)
-                               uint8 titles[sizeof(CCharEntity::m_TitleList)]{};
-                               addBit(206, titles, sizeof(titles));
-                               ok = ok && db::preparedStmt("UPDATE chars SET titles = ? WHERE charid = ?", titles, charId) != nullptr;
-                               if (!ok)
+                               if (!insertBotCharacter(accId, charId, name, race, face, job, nation, zone, x, y, z))
                                {
                                    // take the half-made bot away again (the triggers remove its rows)
                                    db::preparedStmt("DELETE FROM accounts WHERE id = ?", accId);
@@ -2573,14 +2749,11 @@ class BotsModule : public CPPModule
                                    return { 0, "could not create the character (see the map server log)" };
                                }
 
-                               auto b      = std::make_unique<Bot>();
-                               b->charId   = charId;
-                               b->accId    = accId;
-                               b->name     = name;
-                               b->lastZone = zone;
-                               g_bots[charId] = std::move(b);
+                               registerCreatedBot(accId, charId, name, zone);
                                return { charId, "created" };
                            });
+
+        ::lua.set_function("BotCreateSquad", createSquadBot);
 
         ::lua.set_function("BotLogin",
                            [](uint32 charId) -> std::tuple<bool, std::string>

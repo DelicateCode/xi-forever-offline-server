@@ -7743,7 +7743,7 @@ plans.classicNote = function(player)
     end
 
     player:timer(8000, function(p)
-        tell(p, string.format('Alliances are on, but plans need New squadmates: %s.', xi.squad.howNew()))
+        tell(p, xi.squad.plansClassic())
     end)
 end
 
