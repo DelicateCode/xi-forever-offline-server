@@ -7281,14 +7281,16 @@ xi.v2.requests.busy = function(bot)
 end
 
 -- (Squadmates V2, 2026-12-12) the request runner above, for custom/v2/requests.lua. -> true (done), false, or the spell to ask for
-local function bodyRequest(player, text)
+-- may(bot), or nil: only the bots it says true for (2026-12-21: the camp's top-up)
+local function bodyRequest(player, text, may)
     local bots = {}
     for _, member in pairs(xi.bots.lineParty(player, 'act') or player:getPartyWithTrusts() or {}) do
         if
             member:getObjType() == xi.objType.PC and
             BotIsBot(member:getID()) and
             member:isAlive() and
-            member:getZoneID() == player:getZoneID()
+            member:getZoneID() == player:getZoneID() and
+            (may == nil or may(member))
         then
             bots[#bots + 1] = member
         end
@@ -7373,8 +7375,8 @@ end
 
 -- (2026-12-16, Discord blitz) the camp's top-up asks the bodies' healers for a cure through this (squad.lua SQUAD_CAMPX.topUp): only
 -- the spell request, none of partyOrder's other readings or party talk
-xi.bots.bodyRequest = function(player, text)
-    return bodyRequest(player, text)
+xi.bots.bodyRequest = function(player, text, may)
+    return bodyRequest(player, text, may)
 end
 
 xi.bots.partyOrder = function(player, text)
