@@ -56,6 +56,7 @@ local function entity(id, name, objType, job)
     function e:getMainLvl() return 75 end
     function e:getSubLvl() return 37 end
     function e:getMP() return self.mp end
+    function e:getMaxMP() return 500 end
     function e:getHPP() return self.hpp end
     function e:getZoneID() return self.zone or 1 end
     function e:getPos() return { x = 0, y = 0, z = 0 } end -- (2026-12-14: "stay" keeps the spot, bots.lua stayOrFollow)
@@ -684,7 +685,14 @@ do
     local a = assert(squad:find('SQUAD_CAMPX.READY_HP = CAMP_READY_HP', 1, true))
     local b = assert(squad:find('-- B1: the monsters fighting the party', a, true))
     SQUAD_CAMPX, CAMP_READY_HP, CAMP_READY_MP = {}, 60, 30
+    squadTrusts = function() return {} end
+    percentOf = function(e, now_, max) return math.floor(e[now_](e) * 100 / e[max](e)) end
+    -- (who is a healer is squad.lua's own business: here Mira is)
+    local need = assert(squad:match('\n(function SQUAD_CAMPX%.mpNeed.-\nend)\n'))
+    assert(loadstring(need, '=squad.lua mpNeed'))()
     assert(loadstring(squad:sub(a, b - 1), '=squad.lua topUp'))()
+    SQUAD_CAMPX.mates = function() return { mira } end
+    SQUAD_CAMPX.healerSet = function(p) return p:getCharVar('SQUAD_PULL_HEALER_MP') > 0 and { [mira:getID()] = true } or nil end
     local function resting(e) e.getAnimation = function() return 33 end end
     local c = {}
 
@@ -707,6 +715,33 @@ do
     mira.spells, lina.spells = {}, {}
     SQUAD_CAMPX.topUp(you, c, sten) run(5)
     check(#casts == 0 and #said == 0, 'nobody can, or nothing to do: no word at all')
+
+    -- (2026-12-21, Discord Goozmania) a healer below the MP the camp waits for rests to that first: Others MP (30 %) ...
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp = 145
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(#casts == 0 and #said == 0, 'the only healer at 29% MP: no cure and no word')
+    check(SQUAD_REQ.campTopUp == nil, '... and the camp\'s HP line is gone again')
+    say('cure Sten') run(5)
+    check(#asked() == 1 and asked()[1].who == 'Mira', '... but a cure you ask for in chat it casts')
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp = 150
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Mira', 'at 30% MP: it cures')
+    world() c = {} sten.hpp, mira.mp = 50, 20
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Lina', 'another one that has the MP cures instead')
+    -- ... or Healer MP, for a healer
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp, you.vars.SQUAD_PULL_HEALER_MP = 300, 70
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(#casts == 0, 'Healer MP 70, it has 60%: no cure')
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp, you.vars.SQUAD_PULL_HEALER_MP = 350, 70
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Mira', 'Healer MP 70, it has 70%: it cures')
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp, you.vars.SQUAD_CAMP_OTHERS_MP = 20, 1
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Mira', 'the camp waits for nobody\'s MP: it cures at any MP')
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp, you.vars.SQUAD_CAMP_NOREST = 20, 1
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Mira', 'camp rest off (it does not sit down for its MP): it cures at any MP')
 
     world() c = {} resting(you) you.hpp = 40
     check(SQUAD_CAMPX.topUp(you, c, you) == false and #casts == 0, 'you, a real player, resting: left alone, as before')

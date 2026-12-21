@@ -1628,6 +1628,20 @@ end
 -- for a real player or a Classic mate who rests (see below). True when the request was taken.
 SQUAD_CAMPX.TOP_UP_EVERY = 12
 
+-- (2026-12-21, Discord Goozmania: the healer got up at 10 MP, cured, sat down and did it again, and the pulls waited for its MP)
+-- only a healer that has the MP the camp waits for anyway (Healer MP, else Others MP); one below it rests to that first.
+-- Camp rest off: any healer, as before (it does not sit down for its MP). -> may(bot)
+function SQUAD_CAMPX.topUpHealer(player)
+    if player:getCharVar('SQUAD_CAMP_NOREST') ~= 0 then
+        return nil
+    end
+
+    local healerSet = SQUAD_CAMPX.healerSet(player, SQUAD_CAMPX.mates(player, squadTrusts(player)))
+    return function(bot)
+        return bot:getMaxMP() <= 0 or percentOf(bot, 'getMP', 'getMaxMP') >= SQUAD_CAMPX.mpNeed(player, bot, healerSet)
+    end
+end
+
 -- (2026-12-16, Discord blitz: the camp sits a mate down and then never heals it) a bot or a mate's body that rests is cured too
 -- (a cure does not break /heal; a real player or a Classic mate that rests is still left alone), and when no Classic mate takes
 -- the request the bodies' healers get it (bots.lua xi.bots.bodyRequest), quietly and up to the camp's Ready HP.
@@ -1661,8 +1675,9 @@ function SQUAD_CAMPX.topUp(player, c, member)
         return false
     end
 
+    local okM, may = pcall(SQUAD_CAMPX.topUpHealer, player)
     req.campTopUp = SQUAD_CAMPX.readyHp(player)
-    local okB, done = pcall(bots.bodyRequest, player, text)
+    local okB, done = pcall(bots.bodyRequest, player, text, okM and may or nil)
     req.campTopUp = nil
     return okB and done == true
 end
