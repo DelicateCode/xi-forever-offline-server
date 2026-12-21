@@ -175,7 +175,7 @@ xi.settings.main =
     ENABLE_SMN_MAGIC_CAST_TIME_MERIT = true,  -- true/false. If false, the Summoning Magic Casting Time merit has no effect on cast time (pre-2012 behavior).
 
     -- TRUSTS
-    ENABLE_TRUST_CASTING           = 1,
+    ENABLE_TRUST_CASTING           = 0, -- (XI: Forever Offline, 2026-12-21) off: regular Trusts are unavailable; squad mates are V2 characters, not Trusts
     ENABLE_TRUST_QUESTS            = 1,
     ENABLE_TRUST_CUSTOM_ENGAGEMENT = 0,
 

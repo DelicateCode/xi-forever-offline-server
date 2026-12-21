@@ -292,6 +292,8 @@ describe('Squad look refresh', function()
 
     it('an ordinary trust is not refreshed and its updates are unchanged', function()
         local player = spawnPlayer(xi.job.SMN)
+        -- (2026-12-21) regular Trusts are off in XI: Forever Offline; this test needs one, so it turns casting on for itself
+        xi.test.world:setSetting('main.ENABLE_TRUST_CASTING', 1)
         player:addSpell(xi.magic.spell.NAJI)
         player.actions:useSpell(player, xi.magic.spell.NAJI)
         xi.test.world:tickEntity(player)
