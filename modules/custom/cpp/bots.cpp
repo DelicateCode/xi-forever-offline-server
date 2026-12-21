@@ -2364,6 +2364,13 @@ auto action(uint32 charId, GP_CLI_COMMAND_ACTION_ACTIONID id, CBaseEntity* PTarg
         return false;
     }
 
+    // (2026-12-21, Discord mark devlin) between two zones it has none, and the handler looks its target up there: "attack"
+    // while a fallen mate was on its way to its Home Point crashed the map server
+    if (PChar->loc.zone == nullptr)
+    {
+        return false;
+    }
+
     // a resting bot stands up first: the server refuses every action from someone who is /healing
     // ("Invalid state: Healing"), which left bots sitting next to a monster they believed they were fighting
     if (PChar->animation == xi::Animation::Healing && id != GP_CLI_COMMAND_ACTION_ACTIONID::HomepointMenu)

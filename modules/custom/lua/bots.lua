@@ -7656,8 +7656,13 @@ xi.bots.partyOrder = function(player, text)
                         st.lift = t:getID()
                     end
 
-                    BotAttack(id, t)
-                    BotFollow(id, t, MELEE_STOP)
+                    -- (2026-12-21, Discord mark devlin) not one that is down, in another zone or on its way between two: the
+                    -- order is kept, and it takes it when it is back (as !squad attack: xi.bots.squadOrder)
+                    if member:isAlive() and member:getZoneID() == player:getZoneID() then
+                        BotAttack(id, t)
+                        BotFollow(id, t, MELEE_STOP)
+                    end
+
                     attackers[#attackers + 1] = member
                     -- (alliances, 2026-12-14) a member resting after a Raise is called in by "attack"
                     local form = xi.alliance and xi.alliance.form
