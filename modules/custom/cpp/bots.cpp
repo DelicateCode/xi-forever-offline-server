@@ -73,6 +73,9 @@
 #include "map/packets/s2c/0x023_item_trade_list.h"
 #include "map/utils/jailutils.h"
 #include "map/utils/hardcoreutils.h"
+#include "common/settings.h" // (2026-12-21) mateLotsRare: the squad bags level
+#include <functional>
+#include <set>
 #include "map/packets/c2s/0x036_item_transfer.h"
 #include "map/packets/s2c/0x022_item_trade_res.h"
 #include "map/items/transactions/player_trade.h"
@@ -254,6 +257,100 @@ auto botOf(uint32 charId) -> Bot*
 auto charOf(Bot* b) -> CCharEntity*
 {
     return (b && b->session) ? b->session->PChar.get() : nullptr;
+}
+
+// XI: Forever Offline (2026-12-21, the owner: "I wear an Emperor Hairpin and want another for a mate; it drops, but as I
+// have one it is lost"; "only with squad bags on") The loop below makes every bot player of a pool with a real player
+// pass at once ("Bots pass all loot"). A Rare a player already holds cannot go to that player, so when every player of
+// the pool holds one and the bots had passed, nobody could take it and the pool threw it away. With squad bags (world
+// level 3: XITROVE_SQUAD_BAGS and XITROVE_ENABLED), a squad mate's body that has room and none of its own lots on it
+// instead, and wins it into its own bags (the Bag window moves it from there). The players who hold one pass, since they
+// cannot lot on it, so it is handed out at once. Without squad bags, nothing changes. -> true when the body lotted
+//
+// rareLotFor: the lot itself, for a body whose squad bags and owner were checked. isPlayer tells the pool's players from its
+// bot players (botOf; a test passes its own). -> true when PBot lotted (or the pool passed for it)
+auto rareLotFor(CCharEntity* PBot, CTreasurePool* pool, uint16 itemId, uint8 slot, const std::function<bool(const CCharEntity*)>& isPlayer) -> bool
+{
+    const CItem* PDef = xi::items::lookup(itemId);
+    if (PDef == nullptr || !PDef->hasFlag(xi::ItemFlag::Rare) || slot >= TREASUREPOOL_SIZE || pool->getItems()[slot].ID != itemId)
+    {
+        return false;
+    }
+
+    if (pool->hasLottedItem(PBot, slot) || charutils::HasItem(PBot, itemId) || PBot->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+    {
+        return false;
+    }
+
+    // every player of the pool holds one (else a player can take it, as before)
+    std::vector<CCharEntity*> holders;
+    for (CCharEntity* member : pool->getMembers())
+    {
+        if (member == nullptr || member == PBot || !isPlayer(member))
+        {
+            continue;
+        }
+
+        if (!charutils::HasItem(member, itemId))
+        {
+            return false;
+        }
+
+        holders.push_back(member);
+    }
+
+    if (holders.empty())
+    {
+        return false;
+    }
+
+    pool->lotItem(PBot, slot, xirand::GetRandomNumber(1, 1000));
+    if (pool->getItems()[slot].ID != itemId)
+    {
+        ShowInfoFmt("[bots-loot] {} lots on Rare item {} (pool slot {}): every player holds one", PBot->getName(), itemId, slot);
+        return true; // (its lot decided it at once)
+    }
+
+    if (!pool->hasLottedItem(PBot, slot) || pool->hasPassedItem(PBot, slot))
+    {
+        return pool->hasPassedItem(PBot, slot); // (the pool refused the lot: it passed for it, or nothing happened)
+    }
+
+    ShowInfoFmt("[bots-loot] {} lots on Rare item {} (pool slot {}): every player holds one", PBot->getName(), itemId, slot);
+    for (CCharEntity* holder : holders)
+    {
+        if (pool->getItems()[slot].ID == itemId && !pool->hasLottedItem(holder, slot))
+        {
+            pool->passItem(holder, slot);
+        }
+    }
+
+    return true;
+}
+
+auto mateLotsRare(CCharEntity* PBot, CTreasurePool* pool, uint16 itemId, uint8 slot) -> bool
+{
+    const CItem* PDef = xi::items::lookup(itemId);
+    if (PDef == nullptr || !PDef->hasFlag(xi::ItemFlag::Rare))
+    {
+        return false; // (the usual case first: nothing else is asked)
+    }
+
+    if (!settings::get<bool>("main.XITROVE_SQUAD_BAGS") || !settings::get<bool>("main.XITROVE_ENABLED"))
+    {
+        return false;
+    }
+
+    if (hardcoreutils::squadMateOwnerId(PBot) == 0)
+    {
+        return false; // (a bot player of the world, not a squad mate's body)
+    }
+
+    return rareLotFor(PBot, pool, itemId, slot,
+                      [](const CCharEntity* member)
+                      {
+                          return botOf(member->id) == nullptr;
+                      });
 }
 
 // /sea carries only the low 20 bits. Resolve an online bot before the party
@@ -4644,6 +4741,31 @@ class BotsModule : public CPPModule
                                return true;
                            });
 
+#ifdef XITROVE_TEST_HOOKS
+        // (2026-12-21, xi_test only) rareLotFor on a test character, the ids in `players` counting as the pool's players and
+        // every other member as a bot player. -> true when mateId lotted
+        ::lua.set_function("BotsTestRareLot", [](uint32 mateId, uint8 slot, sol::table players) -> bool
+                           {
+                               CCharEntity* PMate = zoneutils::GetChar(mateId);
+                               if (PMate == nullptr || PMate->PTreasurePool == nullptr || slot >= TREASUREPOOL_SIZE)
+                               {
+                                   return false;
+                               }
+
+                               std::set<uint32> ids;
+                               for (const auto& [_, v] : players)
+                               {
+                                   ids.insert(v.as<uint32>());
+                               }
+
+                               return rareLotFor(PMate, PMate->PTreasurePool, PMate->PTreasurePool->getItems()[slot].ID, slot,
+                                                 [&ids](const CCharEntity* member)
+                                                 {
+                                                     return ids.contains(member->id);
+                                                 });
+                           });
+#endif
+
         // (2026-12-10, recruits) the exp a bot character has on a job, or -1. squad_recruits.lua writes an enlisted squad
         // mate's exp back to its squad row with it (Lua has no other way to read a character's exp).
         ::lua.set_function("BotJobExp", [](uint32 charId, uint8 job) -> int32
@@ -5031,6 +5153,12 @@ class BotsModule : public CPPModule
                 {
                     if (item.ID != 0 && !pool->hasPassedItem(PBot, item.SlotID) && !pool->hasLottedItem(PBot, item.SlotID))
                     {
+                        // XI: Forever Offline (2026-12-21, the owner: an Emperor Hairpin for a mate was lost) with squad
+                        // bags, a squad mate's body lots on a Rare that no player of the pool can take (they hold one)
+                        if (mateLotsRare(PBot, pool, item.ID, item.SlotID))
+                        {
+                            continue;
+                        }
                         pool->passItem(PBot, item.SlotID);
                     }
                 }
