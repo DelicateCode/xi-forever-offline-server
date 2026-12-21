@@ -128,7 +128,7 @@ zones[xi.zone.PASHHOW_MARSHLANDS] =
 
     npc =
     {
-        BALLISTA_ANNOUNCER = 17224303,
+        BALLISTA_ANNOUNCER = 17224304,
         BEASTMENS_BANNER   = GetFirstID('Beastmens_Banner'),
         OVERSEER_BASE      = GetFirstID('Mesachedeau_RK'),
     },

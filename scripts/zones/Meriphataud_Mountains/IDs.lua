@@ -116,7 +116,7 @@ zones[xi.zone.MERIPHATAUD_MOUNTAINS] =
 
     npc =
     {
-        BALLISTA_ANNOUNCER = 17265248,
+        BALLISTA_ANNOUNCER = 17265249,
         BEASTMENS_BANNER   = GetFirstID('Beastmens_Banner'),
         OVERSEER_BASE      = GetFirstID('Chegourt_RK'),
     },

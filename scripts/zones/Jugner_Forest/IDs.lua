@@ -126,7 +126,7 @@ zones[xi.zone.JUGNER_FOREST] =
 
     npc =
     {
-        BALLISTA_ANNOUNCER = 17203825,
+        BALLISTA_ANNOUNCER = 17203826,
         BEASTMENS_BANNER   = GetFirstID('Beastmens_Banner'),
         LOGGING            = GetTableOfIDs('Logging_Point'),
         OVERSEER_BASE      = GetFirstID('Chaplion_RK'),
