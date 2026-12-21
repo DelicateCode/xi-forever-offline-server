@@ -57,7 +57,7 @@ local function entity(id, name, objType, job)
     function e:getSubLvl() return 37 end
     function e:getMP() return self.mp end
     function e:getHPP() return self.hpp end
-    function e:getZoneID() return 1 end
+    function e:getZoneID() return self.zone or 1 end
     function e:getPos() return { x = 0, y = 0, z = 0 } end -- (2026-12-14: "stay" keeps the spot, bots.lua stayOrFollow)
     function e:isAlive() return not self.dead end
     function e:isDead() return self.dead == true end
@@ -473,6 +473,10 @@ fight() say('attack') run(3)
 check(#attacks == 3 and attacks[1] == 'Mira>Ouryu', '"attack": all, on your target')
 fight() say('Sten attack crab') run(3)
 check(#attacks == 1 and attacks[1] == 'Sten>Tiny_Crab', '"Sten attack crab": only that one, on that monster')
+-- (2026-12-21, Discord mark devlin: the map server crashed) not one that is down or on its way to another zone
+fight() lina.dead, sten.zone = true, 2 say('attack') run(3)
+check(#attacks == 1 and attacks[1] == 'Mira>Ouryu', '"attack": not to a fallen member or one in another zone')
+check(state[sten.id].order ~= nil and state[lina.id].order ~= nil, '... which keep the order for when they are back')
 fight() say('Mira stay here') run(3)
 check(state[2].mode == 'stay' and state[3].mode == nil, '"Mira stay here": only that one')
 fight() say('follow me please') run(3)
