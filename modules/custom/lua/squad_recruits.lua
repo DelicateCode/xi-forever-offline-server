@@ -1526,10 +1526,33 @@ local function syncRecord(bot, owner, e, cache, why)
     end
 
     if not mate then
-        -- its squad mate was deleted: there is no record any more, so it is a plain recruit from here on
-        e.mate, e.snap = 0, ''
-        if owner and (e.rec or 0) ~= 1 then -- (a recruited bot player is freed at the next pass: step)
-            tell(owner, string.format('%s has no squad mate any more (it was deleted): it stays your recruit.', e.name))
+        if (e.rec or 0) == 1 then
+            -- a recruited bot player whose card was deleted: freed at the next pass (step)
+            e.mate, e.snap = 0, ''
+            return true
+        end
+
+        -- (2026-12-21, Discord redhairss "Squadmates deleted in the launcher come back in game"; Hurami: fix it) its squad
+        -- mate was deleted (the launcher's Delete, !squad delete): the character is set aside as !recruit release does,
+        -- never called again and given no new card. Before, it stayed a recruit and the next pass gave it a card again,
+        -- so the deleted mate came back. e.mate stays: R.leftOver sees the missing row and frees the name (#185).
+        e.off, e.out = 1, 0
+        if bot and why ~= 'leave' then
+            pcall(unborrow, bot, e)
+            local okL, leader = pcall(function() return bot:getPartyLeader() end)
+            local okE, engaged = pcall(function() return bot:isEngaged() end)
+            if okL and leader ~= nil and not (okE and engaged) and type(BotLeaveParty) == 'function' then
+                run[bot:getID()] = { leftAt = os.time() }
+                pcall(BotLeaveParty, bot:getID())
+            end
+        end
+
+        if bot and R.kit and R.kit.leave then
+            pcall(R.kit.leave, bot:getID(), bot, nil, e) -- (issued gear and supplies back; no owner: there is no card for its settings)
+        end
+
+        if owner then
+            tell(owner, string.format('%s\'s card was deleted, so it has left your squad for good.', e.name))
         end
 
         return true

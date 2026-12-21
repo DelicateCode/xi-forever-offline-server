@@ -358,6 +358,7 @@ xi.settings.main =
 
     -- XI: FOREVER OFFLINE COMFORTS (2026-11-22; off = the era; modules/custom/late/comforts.lua)
     CASKET_SHOW_CODE             = 0,     -- 1 = on, 0 = off (the era). A locked treasure casket tells you its combination when you examine it.
+    BLUE_CASKET_ITEMS            = 0,     -- (2026-12-21) 1 = on, 0 = off (the era). On: blue caskets hold everyday items (casket_tweaks.lua). Off: the area's temporary items, as retail.
     LEVEL_CAPS_OFF               = 0,     -- 1 = on, 0 = off (the era). Level caps on fights and areas do not lower your level (not for Hardcore, Randomized or Era characters).
     SIGNET_NEVER_EXPIRES         = 0,     -- 1 = on, 0 = off (the era). Signet, Sanction and Sigil stay until another one replaces them (not for Hardcore, Randomized or Era characters).
     LINK_CONCIERGE_AGE_REQ       = 0,     -- days a character must be old before it can list its linkshell with a Linkshell Concierge (Phoenix: 45). 0 = at once (2026-12-17, the owner). The concierge's own text still says 45.

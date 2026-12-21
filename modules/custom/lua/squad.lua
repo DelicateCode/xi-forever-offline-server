@@ -8539,6 +8539,24 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end)
         end
 
+        -- (2026-12-21, Yurial's suggestion; Hurami: yes) vn|<slot>,<slot>... or vn|-: the squadmates away on a venture, so the
+        -- menu can say "On a Venture" in place of Away (servermenu 1.92). One line for the squad; an older menu ignores it.
+        pcall(function()
+            if type(xi.squad.ventures) ~= 'table' or type(xi.squad.ventures.away) ~= 'function' then
+                return
+            end
+
+            local slots = {}
+            for _, mate in ipairs(squad) do
+                local okA, away = pcall(xi.squad.ventures.away, player, mate)
+                if okA and away then
+                    slots[#slots + 1] = tostring(mate.slot)
+                end
+            end
+
+            say(player, 'squadpanel:vn|' .. (#slots > 0 and table.concat(slots, ',') or '-'))
+        end)
+
         -- the menu's Camp row (servermenu 1.6): camp|<on>|<puller slot, 0 = you>|<paused>|<pulls>
         SQUAD_CAMPX.liftAway(player, camps[charId])
         local c = camps[charId]
