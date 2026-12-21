@@ -421,6 +421,15 @@ local function ready()
         type(BotLogin) == 'function' and type(BotLogout) == 'function'
 end
 
+-- (2026-12-21, owner: "if everything works as it should, the messages are not needed") what happens every time a
+-- squad mate is called (enlisted, its bag unpacked, on the way, ready, in the party) goes to the map server's log only.
+-- The player is told what needs them: a refusal, something left behind, a name that had to change.
+local function routine(player, text)
+    print(string.format('[recruits] %s: %s', player and tostring(player:getName()) or '-', text))
+end
+
+R.routine = routine
+
 local function tell(player, text)
     local record = rawget(xi, 'record')
     if record ~= nil and next(record.sessions) ~= nil then
@@ -726,7 +735,7 @@ R.fillBag = function(owner, id, e)
 
     local moved, left = tonumber(r.moved) or 0, tonumber(r.left) or 0
     if moved > 0 then
-        tell(owner, string.format('%s put %d %s from its squad bag into its own bags.', e.name, moved, plural(moved, 'stack', 'stacks')))
+        routine(owner, string.format('%s put %d %s from its squad bag into its own bags.', e.name, moved, plural(moved, 'stack', 'stacks')))
     end
 
     if left > 0 then
@@ -771,7 +780,12 @@ local function giveBack(owner, id, e, r)
             where[#where + 1] = string.format('%d into your trove', trove)
         end
 
-        tell(owner, string.format('%s gave its things back: %s.', e.name, table.concat(where, ', ')))
+        -- (only what went to the trove is told: its squad bag is where its things belong anyway)
+        if trove > 0 then
+            tell(owner, string.format('%s gave its things back: %s.', e.name, table.concat(where, ', ')))
+        else
+            routine(owner, string.format('%s gave its things back: %s.', e.name, table.concat(where, ', ')))
+        end
     end
 
     if left > 0 then
@@ -1375,7 +1389,7 @@ local function applyRecord(bot, owner, e, mate)
             e.built = 1
             pcall(bot.setCharVar, bot, R.HOME_VAR, 1) -- (built from its row: the row is its one home from the start)
             remember(bot, e)
-            tell(owner, string.format('%s is ready: %s%d.', e.name, jobName(mate.mjob), wantLevel))
+            routine(owner, string.format('%s is ready: %s%d.', e.name, jobName(mate.mjob), wantLevel))
         else
             print(string.format('[recruits] %s could not be built from squad mate %d: it is %s%d, the row says %s%d',
                 tostring(e.name), mate.id, jobName(bot:getMainJob()), bot:getMainLvl(), jobName(mate.mjob), wantLevel))
@@ -2736,7 +2750,7 @@ local function step(id, e, list, t, cache)
     if BotJoinParty(id, head:getID()) then
         r.tries = 0
         r.syncAt = t + R.SYNC_EVERY
-        tell(owner, string.format('%s joined your party.', e.name))
+        routine(owner, string.format('%s joined your party.', e.name))
         R.sync(bot, owner, e)
         R.callDone(e.name, r, t)
         return true
@@ -3173,7 +3187,8 @@ end
 -- -> true when one is on its way; else false and why, in a few words for the plan's row (2026-12-16, plans: "in a Mog House")
 -- timed: the player called it (the squad's Call, a preset, the plan's form or add, !recruit call). A squadmate then waits for
 -- the squad's call timer and starts it, as a Classic one. Not timed: the game brings it back (a town's edge, off a mount).
-R.call = function(player, word, timed)
+-- quiet (2026-12-21): the squad's own Call (R.callMate): "on the way" goes to the log only
+R.call = function(player, word, timed, quiet)
     if not canArrive(player) then
         tell(player, plansOn(player) and 'A squadmate cannot be called inside a Mog House.' or 'A recruit cannot be called inside a Mog House.')
         return false, 'in a Mog House'
@@ -3264,7 +3279,9 @@ R.call = function(player, word, timed)
         -- (alliances, fix 6) a form or a breakup calls many at once: one line for them (alliance.lua A.notice); one alone
         -- reads as before
         local alliance = rawget(xi, 'alliance')
-        if
+        if quiet then
+            routine(player, string.format('%s is on the way.', e.name))
+        elseif
             type(alliance) == 'table' and
             type(alliance.notice) == 'function'
         then
@@ -3551,7 +3568,7 @@ R.callMate = function(player, mate, timed)
     if not id and not onVenture(player, mate) then
         -- New: a mate that is not a recruit yet becomes one now. When that is refused (it says why: a full
         -- list, no name left, a Mog House), it still comes as the squad mate it is.
-        if R.enlist(player, tostring(mate.slot)) then
+        if R.enlist(player, tostring(mate.slot), true) then
             id, e = linked(player:getID(), mate, false)
         end
     end
@@ -3592,7 +3609,7 @@ R.callMate = function(player, mate, timed)
         end
     end
 
-    R.call(player, tostring(id), timed)
+    R.call(player, tostring(id), timed, true)
     return true
 end
 
@@ -4353,7 +4370,9 @@ R.nameBack = function(id, e, owner, r, cache)
     return true
 end
 
-R.enlist = function(player, word)
+-- quiet (2026-12-21): the squad's own Call enlists (R.callMate): "enlisted and on the way" goes to the log only, unless
+-- its character had to take another name (that the player must know)
+R.enlist = function(player, word, quiet)
     -- (2026-12-11, Squadmates V2) a player whose squad is New enlists its squad mates by calling them
     if not (R.enlistmentOn() or isGM(player) or R.newBodies(player)) then
         tell(player, 'Enlisting squad mates is switched off in this world (a trial: !recruit enlistment on, GM).')
@@ -4448,7 +4467,8 @@ R.enlist = function(player, word)
         run[keptId] = { tries = 0 }
         save()
         busy, lastTick = true, 0
-        tell(player, string.format('%s is enlisted again and on the way.', kept.name))
+        local sayAgain = quiet and routine or tell
+        sayAgain(player, string.format('%s is enlisted again and on the way.', kept.name))
         return true
     elseif keptId then
         st[keptId] = nil -- (its kept character is gone from this world)
@@ -4532,13 +4552,15 @@ R.enlist = function(player, word)
     save()
     R.tellPlans(id, mate.name, name, pid, true) -- (lined up under its card's name until now)
     busy, lastTick = true, 0
+    -- (2026-12-21) quiet: told only when its character had to take another name
+    local say = (quiet and name == wanted) and routine or tell
     if not newWorld then
-        tell(player, string.format('%s is enlisted%s and on the way. !recruit release %s makes it a squad mate again.',
+        say(player, string.format('%s is enlisted%s and on the way. !recruit release %s makes it a squad mate again.',
             mate.name, name ~= wanted and string.format(' (as %s: the name %s is taken)', name, wanted) or '', name))
         return true
     end
 
-    tell(player, string.format('%s is enlisted%s and on the way. !recruit release %s makes it a squad mate again.',
+    say(player, string.format('%s is enlisted%s and on the way. !recruit release %s makes it a squad mate again.',
         mate.name, name ~= wanted and string.format(' (as %s: the name %s is taken%s%s; its card keeps %s)', name, wanted,
             holder and string.format(' by %s', R.HOLDER_WORDS[holder] or holder) or '',
             notGiven and string.format(', and it could not give way now: %s', tostring(notGiven)) or '', tostring(mate.name)) or '', name))
