@@ -366,5 +366,12 @@ wedding
 # Pankration (Sept 2007, in era): The Colosseum's Pit (modules/pankration/README.md). Launcher: Rules > Expansions
 pankration
 
+# Ballista on demand (2026-12-21): !pvp, a match against bot players that real players can join (modules/ballista/README.md).
+# Needs custom/lua/bots.lua above and the match engine (scripts/globals/conflict). The order matters.
+ballista/lua/ballista_data.lua
+ballista/lua/ballista_match.lua
+ballista/lua/ballista_bots.lua
+ballista/lua/ballista_menu.lua
+
 # Loaded LAST: overrides here win over the era/phoenix folders above (fast travel, always on)
 custom/late

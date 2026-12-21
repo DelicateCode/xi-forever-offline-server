@@ -25,6 +25,7 @@
     BotAttack(charId, target) / BotAttackOff(charId)  BotCast(charId, spellId, target)
     BotWeaponSkill(charId, wsId, target)              BotAbility(charId, abilityId, target)
     BotShoot(charId, target) (a ranged attack, /shoot)
+    BotQuarry(charId) / BotSprint(charId) (in a Ballista match)   BotTalk(charId, npc)
     BotChat(charId, kind, text)  kind: 0 say, 1 shout, 4 party
     BotAnswerInvite(charId, accept)                   BotLeaveParty(charId)
     BotInvite(charId, playerEntity[, "alliance"]) (the bot invites you)  BotMakeLeader(charId, name)
@@ -3152,6 +3153,20 @@ class BotsModule : public CPPModule
         // a ranged attack (bow, gun, crossbow, throwing), the same packet as /shoot (bots_party.lua: RNG / COR / pullers)
         ::lua.set_function("BotShoot", [](uint32 charId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Shoot, targetOf(target), 0); });
+
+        // (2026-12-21) Ballista (modules/ballista): /quarry and /sprint, and a press on an NPC (a rook), the same packets a
+        // client sends, so the match engine's own checks, waits and penalties hold for a bot as for a player
+        ::lua.set_function("BotQuarry", [](uint32 charId) -> bool
+                           { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Quarry, nullptr, 0); });
+
+        ::lua.set_function("BotSprint", [](uint32 charId) -> bool
+                           { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Sprint, nullptr, 0); });
+
+        ::lua.set_function("BotTalk", [](uint32 charId, const sol::object& target) -> bool
+                           {
+                               CBaseEntity* PTarget = targetOf(target);
+                               return PTarget != nullptr && action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Talk, PTarget, 0);
+                           });
 
         ::lua.set_function("BotWeaponSkill", [](uint32 charId, uint32 wsId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill, targetOf(target), wsId); });
