@@ -409,7 +409,8 @@ M.BOT_LISTENERS =
             local pets = require('modules/custom/lua/bots_pets')
             -- (2026-12-13) the pact the rule means now: also Burst pact and the Weakness pacts, which no ability id stands for
             -- (a Classic mate chose them, a bot or a mate's body did nothing with such a rule)
-            local name = S.rulePact(bot, nil, aim, abilityId, pets.avatarHas(bot))
+            local prefs = pets.smnPrefs(bot)
+            local name = S.rulePact(bot, nil, aim, abilityId, pets.avatarHas(bot), prefs and S.AVATARS[prefs.choice] or nil)
             local entry = name and S.PACTS[name] or nil
             if entry == nil then
                 return
