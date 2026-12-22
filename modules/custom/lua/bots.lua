@@ -1960,7 +1960,9 @@ end
 --  * 'me': the one you engaged, while you do. What attacks them is ignored, so you can run past a train. When you have fallen
 --    (you cannot engage then) they fight what is on the party;
 --  * 'defend': that, and any monster that attacks the party, whether you fight or not;
---  * the one it fights already first: one it took within its distance is fought until it is dead (or beyond ORDER_LEASH);
+--  * the one it fights already first: one it took within its distance is fought until it is dead (or beyond ORDER_LEASH). (2026-12-22)
+--    But when you engage another one they go to yours, as without plans; the Tank and a member at a mark of its own keep theirs;
+--  * then what its party fights already (xi.bots.groupFoe), then the nearest;
 --  * a monster counts when it stands within the distance, or attacks a member who does. One being pulled counts once it is at
 --    the camp (CAMP_PULL_NEAR), so nobody runs out to it
 xi.bots.planTarget = function(bot, leader, camp)
@@ -1983,13 +1985,23 @@ xi.bots.planTarget = function(bot, leader, camp)
 
     local now = bot:isEngaged() and bot:getTarget() or nil
     local defends = joins == 'defend' or not leader:isAlive()
+    -- (2026-12-18, Discord Tetsu "Mates disengaging combat") at a camp, yours also beyond the distance while it attacks the party, out
+    -- to the leash (a caster or shooter stops short of the camp: they let go of it mid-fight)
+    local toYours = fits(yours, far) or (camp ~= nil and fits(yours, xi.bots.ORDER_LEASH) and onPartyOf(leader, yours))
     if fits(now, xi.bots.ORDER_LEASH) and (isYours(now) or (defends and now:getTarget() ~= nil)) then
+        -- (2026-12-22, Discord FalconX51 "they stay on the first monster") yours is another one now: to that one
+        if
+            toYours and not isYours(now) and
+            not xi.bots.campTank(bot) and not xi.bots.ownPlace(bot) and
+            xi.bots.foeIsFree(bot, leader, yours)
+        then
+            return yours, true
+        end
+
         return now, isYours(now)
     end
 
-    -- (2026-12-18, Discord Tetsu "Mates disengaging combat") at a camp, yours also beyond the distance while it attacks the party, out
-    -- to the leash (a caster or shooter stops short of the camp: they let go of it mid-fight)
-    if fits(yours, far) or (camp ~= nil and fits(yours, xi.bots.ORDER_LEASH) and onPartyOf(leader, yours)) then
+    if toYours then
         return yours, true
     elseif not defends then
         return nil, false
@@ -2001,6 +2013,13 @@ xi.bots.planTarget = function(bot, leader, camp)
     -- (2026-12-18, Discord Tetsu "Puller disengages BLM mobs") out to the leash while it is on the party: a caster stops short
     if brought ~= nil and brought:getTarget() ~= nil and (fits(brought, far) or (fits(brought, xi.bots.ORDER_LEASH) and onPartyOf(leader, brought))) then
         return brought, false
+    end
+
+    local group = xi.bots.groupFoe(bot, leader, function(mob)
+        return fits(mob, far)
+    end)
+    if group ~= nil then
+        return group, isYours(group)
     end
 
     local foes = rawget(_G, 'SquadPartyFoes')
@@ -2217,6 +2236,50 @@ xi.bots.allyFight = function(leader, place)
     return best
 end
 
+-- (2026-12-22, Discord tealeah_ / FalconX51 "WHM casting Dia on adds") the monster most of its own party fights already, for a member
+-- that has none: they chose the nearest at different moments and stood on one add each. A tank's own monster counts only when nobody
+-- else fights one; on a tie the lowest id, so they all say the same. Not counted: a member with an order or a place of its own (a
+-- mark), a monster the sleepers keep asleep or a member kites. A tank and a member at a mark do not ask. fits(mob): is it in reach?
+xi.bots.foeIsFree = function(bot, leader, mob)
+    local marks = xi.alliance ~= nil and xi.alliance.marks or nil
+    return xi.bots.awakeFoe(bot, leader, mob):getID() == mob:getID() and
+        (not xi.v2.party.alliancesOn() or marks == nil or type(marks.leaveAlone) ~= 'function' or marks.leaveAlone(bot, leader, mob) == mob)
+end
+
+xi.bots.ownPlace = function(member)
+    local st = xi.bots.state(member:getID())
+    return st ~= nil and st.markHold == true
+end
+
+xi.bots.groupFoe = function(bot, leader, fits)
+    if xi.bots.campTank(bot) or xi.bots.ownPlace(bot) then
+        return nil
+    end
+
+    local votes, best = {}, nil
+    for _, member in pairs(bot:getPartyWithTrusts() or {}) do
+        local mob = member:getID() ~= bot:getID() and member:isAlive() and member:isEngaged() and member:getTarget() or nil
+        local st = mob ~= nil and xi.bots.state(member:getID()) or nil
+        if
+            mob ~= nil and
+            mob:isAlive() and
+            mob:getObjType() == xi.objType.MOB and
+            mob:getTarget() ~= nil and
+            not (st ~= nil and (st.order ~= nil or st.markHold)) and
+            fits(mob) and
+            xi.bots.foeIsFree(bot, leader, mob)
+        then
+            local id = mob:getID()
+            votes[id] = (votes[id] or 0) + (xi.bots.campTank(member) and 1 or 100)
+            if best == nil or votes[id] > votes[best:getID()] or (votes[id] == votes[best:getID()] and id < best:getID()) then
+                best = mob
+            end
+        end
+    end
+
+    return best
+end
+
 xi.bots.fightOnTarget = function(bot, leader, place, back)
     local f = rawget(_G, 'SquadPartyFoes')
     local fallen = not leader:isAlive()
@@ -2251,6 +2314,15 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
         (place ~= nil or from:checkDistance(now) <= radius)
     then
         return now
+    end
+
+    -- (2026-12-22) what its party fights already, before the nearest
+    local group = xi.bots.groupFoe(bot, leader, function(mob)
+        local p = mob:getPos()
+        return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 <= radius * radius
+    end)
+    if group ~= nil then
+        return group
     end
 
     local mob = type(targ) == 'number' and targ > 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ) or nil
