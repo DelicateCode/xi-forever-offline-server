@@ -307,6 +307,37 @@ local function caseB(cost, n)
     return runs, mates, owner
 end
 
+-- C: Expanded merit caps switched on for five mates who were at the era's limits, their records holding every merit
+local function caseC(cost)
+    S.cost = 0
+    settings(0, 0)
+    local owner, mates, runs = newOwner(), {}, {}
+    for i = 1, 5 do
+        writeRecord(owner, i, FULLREC, 4)
+        mates[i] = { character(800 + i, {}, 0), owner, i }
+    end
+    boot()
+    play(mates, 3600) -- (they are played with for a while: at the era's limits)
+    local before = counts(mates[1][1])
+    S.cost = cost
+    for _, x in ipairs(mates) do x[1].login() end
+    boot()
+    local s0 = mates[1][1].steps
+    local calm = play(mates, 60) -- (called again, nothing switched: no work)
+    calm.steps = mates[1][1].steps - s0
+    settings(0, 1)
+    for i = 1, 12 do
+        boot()
+        local a, b = 0, 0
+        for _, x in ipairs(mates) do x[1].login() a = a + x[1].steps end
+        runs[i] = play(mates, 7200)
+        for _, x in ipairs(mates) do b = b + x[1].steps end
+        runs[i].steps = b - a
+        if not runs[i].crashed then break end
+    end
+    return runs, mates, owner, calm, before
+end
+
 if SIM_REPORT then
     local function show(label, runs)
         for i, r in ipairs(runs) do
@@ -320,6 +351,7 @@ if SIM_REPORT then
         show('A2 turned off again', (caseA2(ms / 1000)))
         show('B  1 new mate', (caseB(ms / 1000, 1)))
         show('B  5 new mates', (caseB(ms / 1000, 5)))
+        show('C  Expanded switched on', (caseC(ms / 1000)))
     end
     return
 end
@@ -349,6 +381,15 @@ for _, cost in ipairs({ 0.01, 0.03, 0.06 }) do
         check(ok and counts(x[1]) > 100, 'new mate ' .. i .. ': raised as far as the group limits allow' .. at)
         check(x[1].points == 4 and sameRecord(owner, i, FULLREC, 4), 'new mate ' .. i .. ': points and the whole record kept' .. at)
     end
+end
+
+for _, cost in ipairs({ 0.01, 0.03, 0.06, 0.3 }) do
+    local at = string.format(' (%d ms a step)', cost * 1000)
+    local runs, mates, owner, calm, before = caseC(cost)
+    check(calm.steps == 0 and not calm.crashed, 'Expanded caps off, called again: no work' .. at)
+    check(#runs == 1 and not runs[1].crashed and runs[1].longest <= 0.15 + cost + 0.001, 'Expanded caps switched on: no freeze' .. at)
+    check(runs[1].doneAt ~= nil and counts(mates[1][1]) > before, 'Expanded caps switched on: raised to the new limits' .. at)
+    for i = 1, 5 do check(sameRecord(owner, i, FULLREC, 4) and mates[i][1].points == 4, 'Expanded caps switched on: record and points of mate ' .. i .. at) end
 end
 
 -----------------------------------
