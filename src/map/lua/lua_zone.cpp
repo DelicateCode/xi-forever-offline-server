@@ -288,6 +288,7 @@ auto CLuaZone::initializeConflict(const sol::table& data) -> bool
                .signupFee           = data.get<sol::optional<uint16>>("signupFee").value_or(0),
                .maxPetrasPerScore   = data.get<sol::optional<uint8>>("maxPetrasPerScore").value_or(kDefaultMaxPetrasPerScore),
                .paysRewards         = data.get<sol::optional<bool>>("paysRewards").value_or(true),
+               .usesGateBreach      = data.get<sol::optional<bool>>("usesGateBreach").value_or(true),
                .isScheduled         = data.get<sol::optional<bool>>("isScheduled").value_or(false),
                .matchStart          = data.get<sol::optional<uint32>>("startTime").value_or(conflict::GetCurrentVanaTimestamp()),
                .matchLength         = data.get<sol::optional<uint32>>("length").value_or(conflictutils::kMatchLengthVanaMinutes),

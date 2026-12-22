@@ -17,6 +17,8 @@ calendar in `data/ballista.yaml`. Diorama Abdhaljs-Ghelsba runs private matches.
 - A zone can change the rules through `xi.conflict.hooks[zoneId]`, which `xi.conflict.getHooks`
   reads. The hooks are `onScore`, `getQuarryMissChance` and `getRookMask`. The Diorama uses all
   three.
+- A match can go without Gate Breach (`usesGateBreach = false`), and `conflict:addTeamScore(team, points)`
+  scores without petras. Brenner (`modules/ballista`) is played this way.
 - Every local var key is in `xi.conflict.localVar`. The engine clears `[Conflict]PetraOffer`
   itself, so don't rename it.
 - Run tests: `./xi_test --file conflict`.

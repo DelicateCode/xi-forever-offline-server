@@ -851,6 +851,11 @@ void ConflictInstance::AwardGateBreachForKill(CCharEntity* victim)
         killer->conflictEntry->AddBallistaPoints(kPointsPerKill);
     }
 
+    if (!settings_.usesGateBreach)
+    {
+        return;
+    }
+
     killer->conflictEntry->SetGateBreach(ConflictEntry::GateBreachOn::Yes, Silence::No);
 
     if (killer->PParty == nullptr)
@@ -995,6 +1000,21 @@ auto ConflictInstance::AddTeamRounds(const uint8 teamIdx, const uint8 rounds) ->
 
     // The board carries the match points.
     MarkScoreboardDirty();
+
+    return true;
+}
+
+// Points no petra earned, such as a flame lit in Brenner. Nobody's own score holds them, so a restart loses them.
+auto ConflictInstance::AddTeamScore(const uint8 teamIdx, const uint8 points) -> bool
+{
+    if (teamIdx >= kConflictTeamCount)
+    {
+        ShowErrorFmt("Invalid team index given when trying to add {} points: {}.", points, teamIdx);
+        return false;
+    }
+
+    teams_[teamIdx]->score += points;
+    ScoreUpdate(nullptr);
 
     return true;
 }

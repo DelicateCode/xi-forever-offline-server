@@ -73,6 +73,7 @@ struct ConflictSettings
     uint16 signupFee           = 0;
     uint8  maxPetrasPerScore   = kDefaultMaxPetrasPerScore; // 0 is no limit.
     bool   paysRewards         = true;                      // The Diorama pays nothing.
+    bool   usesGateBreach      = true;                      // Brenner has no gates to breach.
 
     // A scheduled match runs the Herald sign-up flow. An ad-hoc match skips straight to play.
     bool   isScheduled = true;
@@ -108,6 +109,7 @@ public:
     void ScoreUpdate(ConflictEntry* entry);
     void SetPhase(uint8 newPhase);
     auto AddTeamRounds(uint8 teamIdx, uint8 rounds) -> bool;
+    auto AddTeamScore(uint8 teamIdx, uint8 points) -> bool;
     void ConfigureGameSetup(uint8 maxTeamSize, uint8 rookCount);
 
     void SetCombatEnabled(conflict::CombatEnabled enable);

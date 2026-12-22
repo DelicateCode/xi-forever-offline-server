@@ -163,6 +163,11 @@ auto CLuaConflict::addTeamRoundWon(const uint8 teamIdx, const sol::optional<uint
     return m_PConflict->AddTeamRounds(teamIdx, roundsToAdd.value_or(1));
 }
 
+auto CLuaConflict::addTeamScore(const uint8 teamIdx, const uint8 points) -> bool
+{
+    return m_PConflict->AddTeamScore(teamIdx, points);
+}
+
 auto CLuaConflict::addPlayer(CLuaBaseEntity& entity, const sol::optional<uint8> teamIdx) -> bool
 {
     auto* player = dynamic_cast<CCharEntity*>(entity.GetBaseEntity());
@@ -347,6 +352,7 @@ void CLuaConflict::Register()
     SOL_REGISTER("getPhase", CLuaConflict::getPhase);
     SOL_REGISTER("setPhase", CLuaConflict::setPhase);
     SOL_REGISTER("addTeamRoundWon", CLuaConflict::addTeamRoundWon);
+    SOL_REGISTER("addTeamScore", CLuaConflict::addTeamScore);
     SOL_REGISTER("addPlayer", CLuaConflict::addPlayer);
     SOL_REGISTER("hasPlayerLeft", CLuaConflict::hasPlayerLeft);
     SOL_REGISTER("getPlayers", CLuaConflict::getPlayers);

@@ -114,6 +114,12 @@ end
 function CConflict:addTeamRoundWon(teamIdx, roundsToAdd)
 end
 
+---@param teamIdx integer
+---@param points integer
+---@return boolean
+function CConflict:addTeamScore(teamIdx, points)
+end
+
 ---@param entity CBaseEntity
 ---@param teamIdx integer?
 ---@return boolean
