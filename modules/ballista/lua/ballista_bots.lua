@@ -7,6 +7,8 @@
 -- Half a side hunts and half digs. A hunter guards the rook and goes for whoever is near, petra carriers first. A
 -- digger digs away from the rook, where petras are common, then looks for a kill once it carries enough. Everybody
 -- who holds petras and Gate Breach runs for the nearest rook. Healers cure their side, mages cast, the rest fight.
+--
+-- That is Ballista. How they play Brenner is in brenner_bots.lua, with the same hands (botPlay.kit).
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -16,9 +18,8 @@ xi = xi or {}
 xi.ballista = xi.ballista or {}
 xi.ballista.bots = xi.ballista.bots or {}
 
-local botPlay    = xi.ballista.bots
-local play = xi.ballista.play
-local fieldZone = xi.ballista.ZONE
+local botPlay = xi.ballista.bots
+local play    = xi.ballista.play
 
 local healers = set{ xi.job.WHM, xi.job.RDM, xi.job.SCH }
 local casters = set{ xi.job.BLM, xi.job.RDM, xi.job.SCH, xi.job.WHM, xi.job.SMN, xi.job.GEO }
@@ -199,6 +200,10 @@ end
 
 -- Every second bot of a side digs. Healers and mages dig first: they make poor hunters.
 botPlay.roleFor = function(bot, match, teamIdx)
+    if match.game.roleFor then
+        return match.game.roleFor(bot, match, teamIdx)
+    end
+
     local hunters, diggers = 0, 0
     for _, member in pairs(match.bots) do
         if member.team == teamIdx then
@@ -718,58 +723,20 @@ local function guardTurn(bot, member, seen)
     end
 end
 
--- One turn of a bot in a match.
-botPlay.turn = function(bot, st)
-    local match  = xi.ballista.match
-    local member = match.bots[bot:getID()]
-    local id     = bot:getID()
-    local t      = GetSystemTime()
+-- What a game's own file plays with.
+botPlay.kit =
+{
+    walkTo    = walkTo,
+    standDown = standDown,
+    isStuck   = isStuck,
+    fightTurn = fightTurn,
+    chooseFoe = chooseFoe,
+}
 
-    -- The match gets it up again, not its own Home Point.
-    st.deadWait = math.huge
-
-    if bot:getZoneID() ~= fieldZone then
-        if t - member.sentAt > 20 then
-            member.sentAt = t
-            xi.ballista.sendToCamp(bot, member.team, member.place)
-        end
-
-        return
-    end
-
-    local entry    = bot:getConflictEntry()
-    local conflict = entry and entry:getConflict() or nil
-    if not conflict or not conflict:isCombatEnabled() then
-        standDown(bot)
-        BotStop(id)
-        -- The cap takes gear off: it dresses for the new level before the gates open.
-        if conflict and member.dressedFor ~= bot:getMainLvl() then
-            member.dressedFor = bot:getMainLvl()
-            local okGear, gear = pcall(require, 'modules/custom/lua/bots_gear')
-            if okGear then
-                pcall(gear.equipOwned, bot)
-            end
-        end
-
-        return
-    end
-
-    if
-        xi.bots.isCasting(bot) or
-        bot:hasPreventActionEffect() or
-        bot:isInEvent()
-    then
-        return
-    end
-
-    local seen = look(conflict)
-    if itemTurn(bot, member, member.busy == 'fighting') then
-        return
-    end
-
-    if cureTurn(bot, member, seen) then
-        return
-    end
+-- What it does in Ballista.
+xi.ballista.games.ballista.turn = function(bot, st, member, entry, seen)
+    local id = bot:getID()
+    local t  = GetSystemTime()
 
     if scoreTurn(bot, member, seen, entry) then
         return
@@ -812,6 +779,62 @@ botPlay.turn = function(bot, st)
     digTurn(bot, member, seen)
 end
 
+-- One turn of a bot in a match.
+botPlay.turn = function(bot, st)
+    local match  = xi.ballista.match
+    local member = match.bots[bot:getID()]
+    local id     = bot:getID()
+    local t      = GetSystemTime()
+
+    -- The match gets it up again, not its own Home Point.
+    st.deadWait = math.huge
+
+    if bot:getZoneID() ~= match.game.zone then
+        if t - member.sentAt > 20 then
+            member.sentAt = t
+            xi.ballista.sendToCamp(bot, member.team, member.place)
+        end
+
+        return
+    end
+
+    local entry    = bot:getConflictEntry()
+    local conflict = entry and entry:getConflict() or nil
+    if not conflict or not conflict:isCombatEnabled() then
+        standDown(bot)
+        BotStop(id)
+        -- The cap takes gear off: it dresses for the new level before the gates open.
+        if conflict and member.dressedFor ~= bot:getMainLvl() then
+            member.dressedFor = bot:getMainLvl()
+            local okGear, gear = pcall(require, 'modules/custom/lua/bots_gear')
+            if okGear then
+                pcall(gear.equipOwned, bot)
+            end
+        end
+
+        return
+    end
+
+    if
+        xi.bots.isCasting(bot) or
+        bot:hasPreventActionEffect() or
+        bot:isInEvent()
+    then
+        return
+    end
+
+    local seen = look(conflict)
+    if itemTurn(bot, member, member.busy == 'fighting') then
+        return
+    end
+
+    if cureTurn(bot, member, seen) then
+        return
+    end
+
+    match.game.turn(bot, st, member, entry, seen)
+end
+
 -----------------------------------
 -- Into the bots' own turn (modules/custom/lua/bots.lua calls xi.v2.arena.tick for every living bot; true ends its turn)
 -----------------------------------
@@ -837,8 +860,8 @@ then
         -- Your own squad waits where it is while you play: the field takes nobody without a place.
         if
             leader and
-            leader:getZoneID() == fieldZone and
-            bot:getZoneID() ~= fieldZone
+            xi.ballista.isField(leader:getZoneID()) and
+            bot:getZoneID() ~= leader:getZoneID()
         then
             BotStop(bot:getID())
             return true
@@ -879,12 +902,8 @@ then
     xi.ballista.wrappedBotTick = function(...)
         keepOnline()
 
-        local result  = onTick(...)
-        local ok, why = pcall(xi.ballista.tick)
-        if not ok and GetSystemTime() >= (xi.ballista.errorAt or 0) then
-            xi.ballista.errorAt = GetSystemTime() + 30
-            print(string.format('[ballista] %s', tostring(why)))
-        end
+        local result = onTick(...)
+        xi.ballista.beat()
 
         return result
     end

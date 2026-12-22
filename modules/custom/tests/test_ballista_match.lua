@@ -1,4 +1,5 @@
--- Ballista on demand (modules/ballista): who gets a place, who gives one up, and what a match pays.
+-- Ballista on demand (modules/ballista): who gets a place, who gives one up, what a match pays, what the shops sell, and
+-- the matches at set times.
 -- luajit test_ballista_match.lua <server root>
 local root = (arg and arg[1] or '.') .. '/'
 
@@ -49,6 +50,10 @@ end
 function conflict:setCombatEnabled()
 end
 
+function conflict:isCombatEnabled()
+    return true
+end
+
 function conflict:addPlayer(player, teamIdx)
     seated[player.id] = { team = teamIdx, points = 0 }
     return true
@@ -90,6 +95,15 @@ local function newPerson(id, level)
     function person:isInEvent() return false end
     function person:getCurrency() return self.currency end
     function person:addCurrency(_, amount, cap) self.currency = math.min(self.currency + amount, cap) end
+    function person:delCurrency(_, amount) self.currency = self.currency - amount end
+    function person:hasItem(itemId) return self.bag ~= nil and self.bag[itemId] ~= nil end
+    function person:getFreeSlotsCount() return self.free or 10 end
+    function person:addItem(item)
+        self.bag          = self.bag or {}
+        self.bag[item.id] = (self.bag[item.id] or 0) + item.quantity
+        return true
+    end
+
     function person:addExp(amount) self.exp = self.exp + amount end
     function person:getConflictEntry()
         local seat = seated[self.id]
@@ -154,6 +168,7 @@ xi =
 
 dofile(root .. 'modules/ballista/lua/ballista_data.lua')
 dofile(root .. 'modules/ballista/lua/ballista_match.lua')
+dofile(root .. 'modules/ballista/lua/ballista_game.lua')
 
 local free = {}
 local discharged = {}
@@ -172,6 +187,7 @@ xi.ballista.bots =
     roleFor     = function() return 'hunter' end,
     enlist      = function(bot) bot.zone = FIELD end,
     discharge   = function(bot) discharged[bot.id] = true; bot.zone = TOWN end,
+    isAnyOnline = function() return #free > 0 end,
     leastUseful = function(match, teamIdx)
         local best
         for id, member in pairs(match.bots) do
@@ -308,6 +324,107 @@ host.zone = FIELD
 host.vars['[Ballista]BackZone'] = TOWN
 tick()
 check(host.zone == TOWN, 'left in the field with no match: sent home')
+
+-----------------------------------
+-- The shops
+-----------------------------------
+local rareFlag = 0x8000
+xi.itemFlag    = { RARE = rareFlag }
+bit            = bit or require('bit')
+GetReadOnlyItem = function(itemId)
+    return { getFlag = function()
+        return itemId > 10000 and rareFlag or 0
+    end }
+end
+
+xi.ballista.brennerConfig = xi.ballista.brennerConfig or {}
+xi.ballista.games.brenner =
+{
+    name      = 'Brenner',
+    zone      = 44,
+    camps     = xi.ballista.camps,
+    whyClosed = function() return nil end,
+    purse     =
+    {
+        name = 'Brenner Marks',
+        get  = function(player) return player.marks or 0 end,
+        take = function(player, amount) player.marks = player.marks - amount end,
+    },
+}
+dofile(root .. 'modules/ballista/lua/ballista_shop.lua')
+
+local shop      = xi.ballista.shop
+local silks     = shop.stock.ballista[1].goods[1]
+local shihei    = shop.stock.ballista[3].goods[1]
+host.currency   = 700
+check(shop.buy(host, 'ballista', silks) and host.currency == 400 and host.bag[silks[1]] == 1, 'a costume costs its price')
+check(not shop.buy(host, 'ballista', silks) and host.currency == 400, 'a Rare one is sold once')
+check(shop.buy(host, 'ballista', shihei) and shop.buy(host, 'ballista', shihei) and host.bag[1179] == 198, 'supplies are sold again')
+host.free = 0
+check(not shop.buy(host, 'ballista', shihei), 'a full bag takes nothing')
+host.free = 10
+check(not shop.buy(host, 'brenner', shop.stock.brenner[1].goods[1]), 'Ballista Points do not pay in the Brenner shop')
+
+local seen, isTwice = {}, false
+for _, itemId in ipairs(shop.cosmetics()) do
+    isTwice      = isTwice or seen[itemId] == true
+    seen[itemId] = true
+end
+
+check(not isTwice and seen[25777] and not seen[1179], 'each cosmetic is in one shop, and supplies are none')
+
+-----------------------------------
+-- Matches at set times
+-----------------------------------
+dofile(root .. 'modules/ballista/lua/ballista_schedule.lua')
+
+local rules = xi.ballista.config.schedule
+clock       = 3600 * 500 - 20 * 60
+people      = { [1] = host, [2] = friend }
+host.zone, friend.zone = TOWN, TOWN
+left, seated, free     = {}, {}, {}
+conflict.state         = 4
+
+local function beat(seconds)
+    for _ = 1, seconds do
+        clock = clock + 1
+        xi.ballista.tick()
+        xi.ballista.tickSchedule()
+    end
+end
+
+beat(15 * 60)
+check(xi.ballista.signup == nil, 'nothing is scheduled away from the hub')
+clock       = 3600 * 500 - 20 * 60
+xi.hardcore = { isHub = true }
+beat(5 * 60)
+check(xi.ballista.signup == nil, 'the list is not open yet')
+beat(6 * 60)
+check(xi.ballista.signup ~= nil and xi.ballista.signup.startAt == 3600 * 500, 'on the hub the list opens ten minutes before the hour')
+host.said = {}
+check(xi.ballista.putDown(host), 'a name on the list')
+beat(9 * 60 + 5)
+check(xi.ballista.match == nil and xi.ballista.signup == nil, 'one player without bots is no match')
+check(host.said[#host.said]:find('two players', 1, true) ~= nil, 'and is told so')
+
+beat(3600 - 5 * 60)
+local first = xi.ballista.signup.game
+xi.ballista.putDown(host)
+xi.ballista.putDown(friend)
+xi.ballista.takeOff(friend)
+xi.ballista.putDown(friend)
+xi.ballista.signup.game = 'ballista'
+beat(5 * 60)
+match = xi.ballista.match
+check(match ~= nil and match.players[1].team ~= match.players[2].team, 'two players on the list fight each other')
+check(first ~= select(2, pcall(function()
+    return rules.games[(500 % #rules.games) + 1]
+end)), 'the games take turns')
+
+for id = 11, 14 do
+    local extra = newPerson(id, 50)
+    check(xi.ballista.join(extra, 0), 'without bots there is room for more')
+end
 
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

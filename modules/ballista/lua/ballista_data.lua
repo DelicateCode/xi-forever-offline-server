@@ -52,14 +52,28 @@ xi.ballista.config =
         { level = 75, exp = 500 },
     },
 
+    -- Matches at set times, for real players.
+    schedule =
+    {
+        worlds        = 'hub', -- 'hub': only on the hub. 'all': on every server. 'none': nowhere
+        everyMinutes  = 60, -- on the hour, counted in UTC
+        openMinutes   = 10, -- the list opens this long before
+        remindMinutes = { 5, 1 },
+        games         = { 'ballista', 'brenner' }, -- in turn
+        levelCaps     = { 0, 30, 50, 75, 40, 60 }, -- in turn, each for both games
+        minutes       = 20,
+        size          = 18, -- places a side
+        fill          = 4, -- bots fill each side up to this many, where there are bots
+        callSeconds   = 180, -- a match a player calls where no bots are waits this long for others
+        waitSeconds   = 900, -- how long a due match waits for the one before it
+    },
+
     -- A reward needs this many Ballista Points earned in the match, or this share of it played.
     rewardMinimumPoints = 2,
     rewardMinimumShare  = 0.5,
 }
 
 -- Where each side starts, by team index: by the engine's own camps, on ground a bot can walk from.
-xi.ballista.ZONE = xi.zone.DIORAMA_ABDHALJS_GHELSBA
-
 xi.ballista.camps =
 {
     [0] = { x = -126.500, y = -20.700, z = 341.500 },
