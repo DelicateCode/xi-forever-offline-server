@@ -9142,6 +9142,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     say(player, string.format('squadsheet:spell|%s|%d', clean(sp.name), tonumber(sp.mp) or 0))
                 end
 
+                -- Dice teach individual rolls. Match bots_party.learnDice's world switch, not the owner's spell setting.
+                local dice = {}
+                local corJob = xi.job and xi.job.COR
+                if liveBody and type(corJob) == 'number' and corJob > 0 and (live:getMainJob() == corJob or live:getSubJob() == corJob) then
+                    local okParty, party = pcall(require, 'modules/custom/lua/bots_party')
+                    if okParty and type(party) == 'table' and party.scrollsOn and party.rolls then
+                        local okRolls, rolls = pcall(function() return party.scrollsOn() and party.rolls() or {} end)
+                        for _, roll in ipairs(okRolls and rolls or {}) do
+                            dice[roll.ability] = roll.die
+                        end
+                    end
+                end
+
                 for _, ab in ipairs(known.abilities or {}) do
                     -- the player rules (main job only, two hour, pets, merits) live in sq_logic.lua
                     local allowed = true
@@ -9150,7 +9163,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                         allowed = not okRule or may == true
                     end
 
-                    if allowed then
+                    if allowed and dice[ab.id] and not live:hasLearnedAbility(ab.id) then
+                        local die = GetReadOnlyItem(dice[ab.id])
+                        say(player, string.format('squadsheet:lockedroll|%s|%d|%s', clean(ab.name), ab.level, clean(die and die:getName() or dice[ab.id])))
+                    elseif allowed then
                         say(player, string.format('squadsheet:ability|%s|%d', clean(ab.name), tonumber(ab.level) or 0))
                     end
                 end
