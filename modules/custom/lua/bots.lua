@@ -2018,6 +2018,7 @@ xi.bots.planTarget = function(bot, leader, camp)
     local group = xi.bots.groupFoe(bot, leader, function(mob)
         return fits(mob, far)
     end)
+
     if group ~= nil then
         return group, isYours(group)
     end
@@ -2271,7 +2272,11 @@ xi.bots.groupFoe = function(bot, leader, fits)
         then
             local id = mob:getID()
             votes[id] = (votes[id] or 0) + (xi.bots.campTank(member) and 1 or 100)
-            if best == nil or votes[id] > votes[best:getID()] or (votes[id] == votes[best:getID()] and id < best:getID()) then
+            local most = best ~= nil and votes[best:getID()] or 0
+            if
+                votes[id] > most or
+                (votes[id] == most and id < best:getID())
+            then
                 best = mob
             end
         end
@@ -2321,6 +2326,7 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
         local p = mob:getPos()
         return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 <= radius * radius
     end)
+
     if group ~= nil then
         return group
     end
