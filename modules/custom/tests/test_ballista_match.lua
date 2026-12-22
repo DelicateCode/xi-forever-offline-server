@@ -426,5 +426,33 @@ for id = 11, 14 do
     check(xi.ballista.join(extra, 0), 'without bots there is room for more')
 end
 
+-- Real players with bots about: bots make up the places left over.
+local function evenSides(guestCount, botCount)
+    xi.ballista.match, xi.ballista.signup = nil, nil
+    conflict.state = 4
+    left, seated, free = {}, {}, {}
+    local guests = {}
+    for id = 21, 20 + guestCount do
+        table.insert(guests, newPerson(id, 50))
+        people[id] = guests[#guests]
+    end
+
+    for id = 61, 60 + botCount do
+        people[id] = newPerson(id, 50)
+        table.insert(free, id)
+    end
+
+    local isOpen = xi.ballista.host(guests, { game = 'ballista', cap = 0, size = 18, fill = 4, minutes = 20 })
+    local players0, bots0 = xi.ballista.counts(0)
+    local players1, bots1 = xi.ballista.counts(1)
+
+    return isOpen and string.format('%d+%d %d+%d', players0, bots0, players1, bots1)
+end
+
+check(evenSides(3, 20) == '1+3 2+2', 'three players: bots make it four a side')
+check(evenSides(8, 20) == '4+0 4+0', 'eight players need no bot')
+check(evenSides(9, 20) == '5+0 4+1', 'nine players: one bot makes the sides even')
+check(evenSides(9, 0) == '5+0 4+0', 'nine players without bots still play')
+
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

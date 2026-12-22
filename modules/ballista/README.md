@@ -44,7 +44,7 @@ experience, and does not count for Steel, Silver or permadeath characters.
 On the hub only, unless `schedule.worlds` in `lua/ballista_data.lua` says otherwise. Every hour on the hour one match for
 everyone, Ballista and Brenner in turn, with a different level cap every two hours. The list opens ten minutes before.
 `!pvp` signs you up, and at its time you are taken there. Sides are dealt out by level. Bots fill each side up to four where
-the server has bots. Without bots it takes two players.
+the server has bots, and one more evens out an odd number of players. Without bots it takes two players.
 
 On a server without bots, **Start** in `!pvp` calls for players and waits three minutes for them.
 

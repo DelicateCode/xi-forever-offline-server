@@ -268,7 +268,9 @@ xi.ballista.host = function(guests, options)
 
     local level  = levelFor(guests, options.cap)
     local fill   = options.fill or options.size
-    local bots   = xi.ballista.bots.pick(math.max(0, fill * 2 - #guests), level, options.cap > 0)
+    -- More players than that and an odd one out: one more bot makes the sides even.
+    local want   = math.max(fill * 2, #guests + #guests % 2)
+    local bots   = xi.ballista.bots.pick(want - #guests, level, options.cap > 0)
     local people = #guests + #bots
     if people < 2 then
         return false, string.format('no bot player of about level %d is free right now', level)
