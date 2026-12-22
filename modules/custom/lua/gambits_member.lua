@@ -430,6 +430,16 @@ M.BOT_LISTENERS =
             end
 
             accepted = pets.usePact(bot, aim, name, ruleIndex or 0)
+            -- A live physical weakness rule still wants its avatar while Rage is on recast.
+            -- Let Auto see the request even when the pact cannot fire on this pass.
+            if abilityId == S.WEAK_IDS.WEAK_PHYSICAL and prefs and prefs.choice == 0 and aim then
+                local st = xi.bots and xi.bots.state and xi.bots.state(bot:getID())
+                if st then
+                    st.smnPhysicalFoe = aim:getID()
+                    st.smnPhysicalAvatar = entry[1]
+                    st.smnPhysicalUntil = os.time() + S.PENDING_SECONDS
+                end
+            end
         end)
 
         bot:setLocalVar('SQUAD_PACT_ACCEPTED', accepted and 1 or 0)

@@ -42,6 +42,11 @@ local S = require('modules/custom/lua/squad_summoner')
 xi.v2.member.settingsId = function(entity) return entity:getID() end
 
 local owner = { cv = {} }
+xi.effect.LEAVEGAME = 1
+function owner:hasStatusEffect()
+    return false
+end
+
 function owner:getID() return 4 end
 function owner:getCharVar(k) return self.cv[k] or 0 end
 function owner:isEngaged() return true end
@@ -325,6 +330,72 @@ return function(bot, st, leader, camp, id)
         s.mp = math.min(100, s.mp + (s.anim == 33 and 1 or 0))
     end
     check(#s.pacts == 0 and s.summons <= 4 and sits <= 5, 'a pact the game refuses for two minutes: few tries: ' .. s.summons .. ', sat ' .. sits)
+end
+
+-- Raven (Bird): piercing and ice. The two Stock Summoner rules share the Rage timer.
+do
+    local request = require('modules/custom/lua/gambits_member').BOT_LISTENERS.SQUAD_PACT_REQUEST
+    local stock = require('modules/custom/lua/squad_default_sets').sets.SMN
+    xi.jobAbility.POISON_NAILS, xi.jobAbility.BLIZZARD_II, xi.jobAbility.FIRE_II = 513, 609, 545
+    xi.mod = { PIERCE_SDT = 1, ICE_RES_RANK = 2, FIRE_RES_RANK = 3 }
+    xi.element = { ICE = 1, FIRE = 2 }
+    xi.data = { element = { dataTable = { [1] = { [6] = 2 }, [2] = { [6] = 3 } } } }
+    local mods = { 2500, -3, -2 }
+    function foe:getMod(m)
+        return mods[m] or 0
+    end
+
+    local function fight(choice, seconds, blocked)
+        local member = withSet(newBot(xi.job.SMN, 14))
+        member.sight = not blocked
+        function member:getMainLvl()
+            return 35
+        end
+
+        function member:isEngaged()
+            return true
+        end
+
+        owner.cv[S.choiceVar(member.id)] = choice
+        for tick = 1, seconds do
+            clock = clock + 1
+            if tick % 2 == 0 then
+                for index, rule in ipairs(stock.rules) do
+                    local id = S.WEAK_IDS[rule.action[2]]
+                    if id and rule.on and member.mp >= rule.conds[1][2] then
+                        request(member, foe, id, index)
+                    end
+                end
+            end
+
+            Pets.fight(member, states[member.id], foe)
+            member.mp = 100
+        end
+
+        return member
+    end
+
+    local member = fight(0, 180)
+    local nails = xi.jobAbility.POISON_NAILS
+    check(#member.pacts == 3 and member.pacts[1] == nails and member.pacts[2] == nails and member.pacts[3] == nails,
+        'Stock physical rule still wins on all three Rage recasts')
+    check(member.summons == 1 and member.pet and member.pet.name == 'CARBUNCLE', 'Auto keeps the active piercing avatar across recasts')
+    run(member, S.PENDING_SECONDS + 1)
+    check(member.pet and member.pet.name == 'SHIVA', 'Auto resumes when the physical rule stops asking')
+    member = fight(0, 180, true)
+    check(member.summons == 1 and #member.pacts == 0, 'no line of sight: Auto does not send away the requested avatar')
+    member = fight(0, 50)
+    local other = setmetatable({}, { __index = foe })
+    function other:getID()
+        return 778
+    end
+
+    Pets.fight(member, states[member.id], other)
+    check(member.pet and member.pet.name == 'SHIVA', 'Auto can switch on a different enemy')
+    member = fight(S.indexOf('SHIVA'), 50)
+    check(member.pet and member.pet.name == 'SHIVA' and #member.pacts == 1, 'a fixed Shiva still comes back after the pact')
+    member = fight(stock.smnSettings.avatar, 50)
+    check(member.pet == nil and #member.pacts == 1, 'Stock None still releases after the pact')
 end
 
 print(string.format('test_bots_pets_1221: %d passed, %d failed', passed, failed))

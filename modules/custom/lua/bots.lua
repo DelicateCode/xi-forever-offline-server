@@ -740,6 +740,16 @@ xi.bots.usingItem = function(bot)
     return os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < xi.bots.ITEM_BUSY
 end
 
+-- A requested spell can outlast the request timer. Logout and shutdown also look like /heal,
+-- but should never start a rest or its meal. A normal /heal still brings the party down.
+xi.bots.idleRestBusy = function(bot, leader, st, rulesFirst)
+    if xi.bots.isCasting(bot) or leader:hasStatusEffect(xi.effect.LEAVEGAME) then
+        return true
+    end
+
+    return rulesFirst and os.time() < (st.restAgain or 0)
+end
+
 xi.bots.fightPause = function(bot, st, leader, target)
     if not bot:getGambitsEnabled() then
         return false
@@ -4115,7 +4125,6 @@ think = function(bot, token)
             -- spell, nor in the seconds after; and the row's own % is the line, for HP and MP (100: whenever it is not full)
             -- (2026-12-21, the owner) nor while a Blood Pact is on its way: with rest 100 the summon's MP sat it down before the pact went
             local pact = petsMod ~= nil and petsMod.pactBusy ~= nil and petsMod.pactBusy(bot)
-            local busy = pact
             if rulesFirst then
                 if xi.bots.isCasting(bot) or (st.mode == 'follow' and not camp and xi.bots.steppingIn(bot)) then
                     st.restAgain = os.time() + xi.bots.REST_AGAIN
@@ -4123,7 +4132,6 @@ think = function(bot, token)
                     st.restAgain = nil
                 end
 
-                busy = pact or os.time() < (st.restAgain or 0)
                 hurt = idleRest and (bot:getHPP() < restRow or (bot:getMaxMP() > 0 and bot:getMPP() < restRow))
                 if st.resting and not xi.bots.isCasting(bot) and st.mode == 'follow' and not camp and xi.bots.steppingIn(bot) then
                     st.resting = nil
@@ -4131,6 +4139,7 @@ think = function(bot, token)
                 end
             end
 
+            local busy = pact or xi.bots.idleRestBusy(bot, leader, st, rulesFirst)
             local wantRest = not camp and not onRequest and not busy and
                 (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
                 and bot:checkDistance(leader) < (xi.v2.party.alliancesOn() and xi.bots.REST_NEAR or 10) -- (off: the release's 10)

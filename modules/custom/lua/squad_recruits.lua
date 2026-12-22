@@ -2666,6 +2666,7 @@ local function step(id, e, list, t, cache)
     end
 
     if together then
+        r.loginRank = nil
         if (e.mate or 0) ~= 0 and e.built == 1 then
             chatOwners[e.owner] = true
         end
@@ -2865,6 +2866,33 @@ local function zoneWatch()
 end
 R.zoneWatch = zoneWatch -- (tests)
 
+-- A login can bring several mates back on the same pass. Keep each owner's returning cards in
+-- Call All order, leaving everyone else's place alone. A late arrival never holds up another mate.
+R.passIds = function(st, active)
+    local ids, groups = {}, {}
+    for id, e in pairs(st) do
+        ids[#ids + 1] = id
+        local r = active[id]
+        if r and r.loginRank and e.out == 1 and e.off ~= 1 and (e.mate or 0) ~= 0 then
+            local group = groups[e.owner] or { positions = {}, members = {} }
+            groups[e.owner] = group
+            group.positions[#group.positions + 1] = #ids
+            group.members[#group.members + 1] = id
+        end
+    end
+
+    for _, group in pairs(groups) do
+        table.sort(group.members, function(a, b)
+            return active[a].loginRank < active[b].loginRank
+        end)
+        for i, id in ipairs(group.members) do
+            ids[group.positions[i]] = id
+        end
+    end
+
+    return ids
+end
+
 -- once a second from bots_life.lua (L.tick); it does something every R.TICK_EVERY seconds
 R.tick = function(t)
     t = t or os.time()
@@ -2896,11 +2924,7 @@ R.tick = function(t)
     local c0 = perf and os.clock() or 0
     local list, dirty, cache = BotList(), false, {}
     local c1 = perf and os.clock() or 0
-    local ids = {}
-    for id in pairs(st) do
-        ids[#ids + 1] = id
-    end
-
+    local ids = R.passIds(st, run)
     for _, id in ipairs(ids) do
         local e = st[id]
         if e ~= nil then
@@ -4809,6 +4833,37 @@ R.stayHome = function(player)
     return 0
 end
 
+-- Resolve the saved card order once per login. Body IDs and card slots are independent.
+R.loginOrder = function(player)
+    local owner, returning = player:getID(), {}
+    for id, e in pairs(load()) do
+        if e.owner == owner then
+            if run[id] then
+                run[id].loginRank = nil
+            end
+
+            if e.out == 1 and e.off ~= 1 and (e.mate or 0) ~= 0 then
+                returning[e.mate] = id
+            end
+        end
+    end
+
+    if next(returning) and xi.squad and xi.squad.orderedSquad and type(GetSquad) == 'function' then
+        local ok, cards = pcall(GetSquad, owner)
+        if not ok or type(cards) ~= 'table' then
+            return
+        end
+
+        for rank, card in ipairs(xi.squad.orderedSquad(player, cards)) do
+            local id = returning[card.id]
+            if id then
+                run[id] = run[id] or {}
+                run[id].loginRank = rank
+            end
+        end
+    end
+end
+
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
     local renames = type(GetServerVariable) == 'function' and (tonumber(GetServerVariable(R.SEQ_VAR)) or 0) or 0
@@ -4816,6 +4871,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         return result
     end
 
+    R.loginOrder(player)
     player:timer(6000, function(playerArg)
         pcall(R.bodiesNotice, playerArg)
 

@@ -392,6 +392,66 @@ one('sleep 2 crab', 259, 'Tiny_Crab')
 one('sleep 1', 253, 'Ouryu')
 one('stone', 159, 'Ouryu')
 
+-- Copycat: a named mage may Sleep the party member controlled by Osschaart, never an ordinary ally.
+do
+    local oldMob, oldCast, oldKind = GetMobByID, BotCast, SquadSpellKind
+    local queries = 0
+    xi.allegiance, EFF.CHARM_I, IDS.SLEEPGA = { PLAYER = 1, MOB = 0 }, 14, 273
+    SquadSpellKind = function(id) return id == 273 and 'enemy' or oldKind(id) end
+    GetMobByID = function(id)
+        if id == sten.id then
+            queries = queries + 1
+            return ouryu -- a mob with the same low slot in an instance must never receive this order
+        end
+        return oldMob(id)
+    end
+    local function charmed()
+        fight()
+        queries = 0
+        for _, who in ipairs(you.party) do
+            who.getAllegiance = function(self) return self.side or 1 end
+            who.isCharmed = function(self) return self.charmed == true end
+        end
+        sten.side, sten.charmed, sten.effects[14] = 0, true, true
+    end
+
+    for _, line in ipairs({ 'Lina sleep Sten', 'Lina sleep2 on Sten' }) do
+        charmed() say(line) run(6)
+        local c = asked()
+        check(#c == 1 and c[1].who == 'Lina' and c[1].target == 'Sten' and c[1].id == (line:find('2') and 259 or 253), line)
+        check(queries == 0, 'the charmed member is resolved through the party, not a monster slot')
+    end
+    for _, line in ipairs({ 'Lina stone Sten', 'Lina dispel Sten', 'Lina sleepga Sten', 'Lina provoke Sten',
+                            'Lina attack Sten', 'Lina sleep me', 'all sleep Sten' }) do
+        charmed() say(line) run(5)
+        check(#casts == 0 and #attacks == 0 and #lina.used == 0 and heard('goes on an enemy'), line .. ' still refused')
+    end
+    for label, change in pairs({
+        friendly = function() sten.side = 1 end,
+        expired = function() sten.effects[14] = nil end,
+        uncontrolled = function() sten.charmed = false end,
+        fallen = function() sten.dead = true end,
+        hostileCaster = function() lina.side = 0 end,
+    }) do
+        charmed() change() say('Lina sleep Sten') run(5)
+        check(#casts == 0 and heard('goes on an enemy'), label .. ' is refused')
+    end
+    -- Stand in for the native enemy check when a queued cast is sent after Charm wore off.
+    BotCast = function(id, spellId, target)
+        if target:getAllegiance() == all[id]:getAllegiance() then return false end
+        return oldCast(id, spellId, target)
+    end
+    charmed() lina.recast['1:253'] = now + 2
+    say('Lina sleep Sten') run(1)
+    sten.side, sten.charmed, sten.effects[14] = 1, false, nil
+    run(12)
+    check(#asked() == 0 and queries == 0, 'late Sleep cannot land on a friendly member or redirect to a monster')
+    all[sten.id] = nil
+    check(Q.mob(lina, sten.id) == nil and queries == 1, 'a departed member cannot alias another entity with the same slot')
+    GetMobByID, BotCast, SquadSpellKind = oldMob, oldCast, oldKind
+    xi.allegiance, EFF.CHARM_I, IDS.SLEEPGA = nil, nil, nil
+end
+
 -- short forms (Discord Dexee)
 one('c1', 1, 'Tester')
 one('C2 please', 2, 'Tester')

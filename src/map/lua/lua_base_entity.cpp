@@ -19269,6 +19269,18 @@ auto CLuaBaseEntity::getRespawnTime() const -> uint32
 
 void CLuaBaseEntity::setRespawnTime(const uint32 seconds) const
 {
+    scheduleRespawn(seconds, true);
+}
+
+// A saved deadline already accounts for the world's rate. Register the exact
+// time left, even when the remainder crosses the one-hour scaling threshold.
+void CLuaBaseEntity::restoreRespawnTime(const uint32 seconds) const
+{
+    scheduleRespawn(seconds, false);
+}
+
+void CLuaBaseEntity::scheduleRespawn(const uint32 seconds, const bool scale) const
+{
     if (m_PBaseEntity->objtype != TYPE_MOB)
     {
         ShowWarning("Attempting to set respawn time for invalid entity type (%s).", m_PBaseEntity->getName());
@@ -19294,7 +19306,7 @@ void CLuaBaseEntity::setRespawnTime(const uint32 seconds) const
     uint32 wait = seconds;
     // (2026-12-01, Gael: Orcish Barricader never came back at Timed NM wait 0.05) many timed NMs are not marked notorious
     // in the zone data; an hour or more between spawns is a timed NM's wait, not an ordinary monster's
-    if ((PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal || seconds >= 3600)
+    if (scale && ((PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal || seconds >= 3600))
     {
         const float rate = settings::get<float>("main.NM_TIMED_RESPAWN");
         if (rate > 0.0f && rate != 1.0f)
@@ -22455,6 +22467,7 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("setSpawn", CLuaBaseEntity::setSpawn);
     SOL_REGISTER("getRespawnTime", CLuaBaseEntity::getRespawnTime);
     SOL_REGISTER("setRespawnTime", CLuaBaseEntity::setRespawnTime);
+    SOL_REGISTER("restoreRespawnTime", CLuaBaseEntity::restoreRespawnTime);
     SOL_REGISTER("getSpawnSlotMobs", CLuaBaseEntity::getSpawnSlotMobs);
 
     SOL_REGISTER("instantiateMob", CLuaBaseEntity::instantiateMob);

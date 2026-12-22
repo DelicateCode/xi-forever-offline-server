@@ -1353,6 +1353,12 @@ function Pets.smnSettle(bot, st, prefs, target)
     -- before a switch is allowed: an avatar borrowed for one pact stayed out for the whole fight
     local swapAt = bot:getLocalVar('BOT_PACT_SWAP_AT')
     if prefs.choice == 0 and target ~= nil and now() >= swapAt then
+        -- Raven: Auto would pay for Shiva at 45 seconds and the piercing rule for Carbuncle
+        -- again at 60. Keep the matching avatar only while that rule still asks on this foe.
+        if st.smnPhysicalFoe == target:getID() and st.smnPhysicalAvatar == current and now() < st.smnPhysicalUntil then
+            return false
+        end
+
         local seen = string.format('%d:%d:%d', target:getID(), bot:getLocalVar('BOT_PACT_AT'), swapAt)
         if st.smnSeen ~= seen then
             local best = S.betterAvatar(target, bot:getMainLvl(), avatarHas(bot), current)

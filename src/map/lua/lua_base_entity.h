@@ -69,6 +69,8 @@ protected:
     CBaseEntity* m_PBaseEntity;
     uint64       m_Serial;
 
+    void scheduleRespawn(uint32 seconds, bool scale) const;
+
 public:
     CLuaBaseEntity(CBaseEntity*);
 
@@ -930,6 +932,7 @@ public:
     void setSpawn(float x, float y, float z, const sol::object& rot);
     auto getRespawnTime() const -> uint32;
     void setRespawnTime(uint32 seconds) const;
+    void restoreRespawnTime(uint32 seconds) const;
     auto getSpawnSlotMobs() -> sol::table;
 
     void instantiateMob(uint32 groupID);

@@ -19,6 +19,7 @@ local now = 1000
 os.time = function() return now end
 xi = { bots = { REST_NEAR = 20 }, animation = { NONE = 0, HEALING = 33 }, v2 = { party = { alliancesOn = function() return true end, campRestOn = function() return CAMP_REST end } } }
 CAMP_REST = true
+xi.effect = { LEAVEGAME = 'leaving' }
 assert(loadstring(between('xi.bots.REST_AGAIN = 4', 'xi.bots.fightPause = function')))()
 xi.bots.isCasting = function(bot) return bot.casting > 0 end
 xi.bots.steppingIn = function(bot) return bot.walksIn == true end
@@ -44,6 +45,9 @@ local function world(hp, mp, row, engine, pets)
     function bot:getPos() return { x = 0, y = 0, z = 0 } end
     function bot:getParty() return {} end
     local leader = { anim = 0, x = 0, vars = {} }
+    function leader:hasStatusEffect(effect)
+        return effect == xi.effect.LEAVEGAME and self.leaving == true
+    end
     function leader:getPos() return { x = self.x, y = 0, z = 0 } end
     function leader:getAnimation() return self.anim end
     function leader:getCharVar(k) return self.vars[k] or 0 end
@@ -56,7 +60,13 @@ local function world(hp, mp, row, engine, pets)
         return true
     end
     BotStop, BotFollow, BotMoveTo, BotIsMoving = function() end, function() end, function() end, function() return false end
-    W.think = turn(pets or {}, { engineDrives = function() W.synced = W.synced + 1 return true end, juice = function() return false end, act = function() end }, 8,
+    local partyPlay = { engineDrives = function() W.synced = W.synced + 1 return true end, juice = function() return false end, act = function() end }
+    W.meals = 0
+    function partyPlay.eatBeforeRest()
+        W.meals = W.meals + 1
+        return false
+    end
+    W.think = turn(pets or {}, partyPlay, 8,
         function() return { x = 0, y = 0, z = 0 } end, function() return false end)
     -- n seconds; rule(): true when a rule can act this second
     function W.run(n, rule, camp)
@@ -147,6 +157,33 @@ W.run(4) check(W.bot.anim == 33, '... then down again')
 
 -- 3. at camp the same row
 local camp = {}
+for _, atCamp in ipairs({ false, true }) do
+    local spot = atCamp and camp or nil
+    local where = atCamp and 'camp' or 'field'
+    W = world(100, 45, nil)
+    W.st.stillSince = now - 10
+    W.st.requestUntil = now + 4
+    W.bot.casting = 9
+    W.run(8, nil, spot)
+    check(W.sits == 0 and W.meals == 0, string.format('%s: a long cast outlasts the request timer', where))
+    W.run(1, nil, spot)
+    check(sitting(W) and W.meals == 1, string.format('%s: it rests after the cast', where))
+
+    for _, row in ipairs({ false, 100 }) do
+        local mode = row and 'plans on' or 'plans off'
+        W = world(100, 45, row or nil, nil, { pactBusy = function() return true end })
+        W.run(30, nil, spot)
+        check(W.sits == 0 and W.meals == 0, string.format('%s, %s: pending Blood Pact prevents rest', where, mode))
+        W = world(100, 100, row or nil)
+        W.leader.anim, W.leader.leaving = 33, true
+        W.run(30, nil, spot)
+        check(W.sits == 0 and W.meals == 0, string.format('%s, %s: shutdown triggers no meal or rest', where, mode))
+        W.leader.leaving = false
+        W.run(1, nil, spot)
+        check(sitting(W) and W.meals == 1, string.format('%s, %s: normal /heal still checks for food and rests', where, mode))
+    end
+end
+
 W = world(100, 95, 100) W.run(2, nil, camp)
 check(sitting(W), 'camp, rest 100: 95 % sits')
 W = world(100, 70, 50) W.run(5, nil, camp)
@@ -192,7 +229,11 @@ do
     f:close()
     check(engine:find('auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool\n{\n    return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;\n}', 1, true) ~= nil,
         'gambits_container.cpp: one switch decides for whom')
-    check(select(2, engine:gsub('IsSupportGambit%(gambit, hpRules%)', '')) == 3 and not engine:find('IsSupportGambit(gambit))', 1, true),
+    -- The Sneak and Trick Attack window also checks support. Check the three rest conditions directly.
+    check(engine:find('restRules && IsSupportGambit(gambit, hpRules)', 1, true) and
+        engine:find('supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)', 1, true) and
+        engine:find('OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)', 1, true) and
+        not engine:find('IsSupportGambit(gambit))', 1, true),
         '... for a member that sits, stands by, or is on its way to its spot')
 end
 

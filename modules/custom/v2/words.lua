@@ -480,6 +480,21 @@ local function reading(player, text, scope)
         return read
     elseif needsEnemy then
         read.enemy = true
+        -- Copycat: an explicitly named mage can Sleep the member a monster controls. Keep W.enemy, group
+        -- orders, damage and area spells unchanged. Normal spell targeting checks allegiance again at cast.
+        local who, mage = read.who, read.asked
+        if
+            read.kind == 'spell' and (read.key == 'SLEEP' or read.key == 'SLEEP_II') and
+            mage ~= nil and who ~= nil and people[said] == who and not read.everyone and
+            who:getID() ~= player:getID() and who:getID() ~= mage:getID() and
+            who:getObjType() == xi.objType.PC and who:isAlive() and
+            who:hasStatusEffect(xi.effect.CHARM_I) and who:isCharmed() and
+            who:getAllegiance() == xi.allegiance.MOB and mage:getAllegiance() == xi.allegiance.PLAYER and
+            player:getAllegiance() == xi.allegiance.PLAYER
+        then
+            read.foe, read.who, read.named = who, nil, true
+        end
+
         return onEnemy()
     elseif read.foe ~= nil then
         return problem("%s doesn't go on an enemy", read.name)

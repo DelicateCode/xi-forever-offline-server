@@ -4609,6 +4609,13 @@ class BotsModule : public CPPModule
 
                                if (!PHead->PParty)
                                {
+                                   // BotJoinParty defers a join while the leader's saved party reloads.
+                                   // Report the pending request without scheduling another one.
+                                   if (squad::alliance::SwitchedOn() && PHead->ReloadParty())
+                                   {
+                                       return "the party has not loaded yet (reload pending)";
+                                   }
+
                                    return "";
                                }
 
