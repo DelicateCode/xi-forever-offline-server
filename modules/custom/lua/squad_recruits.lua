@@ -2662,6 +2662,8 @@ local function step(id, e, list, t, cache)
         local okM, whyM = pcall(R.merits.pass, id, bot, owner, e, t, together)
         if not okM then
             print('[recruits] merits: ' .. tostring(whyM))
+        elseif R.merits.busy and R.merits.busy(id) then
+            busy = true -- (its merits are brought to its record a little at a time)
         end
     end
 
