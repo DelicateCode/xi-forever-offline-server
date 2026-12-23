@@ -369,6 +369,9 @@ xi.settings.main =
     LINK_CONCIERGE_AGE_REQ       = 0,     -- days a character must be old before it can list its linkshell with a Linkshell Concierge (Phoenix: 45). 0 = at once (2026-12-17, the owner). The concierge's own text still says 45.
     TRADEABLE_DROPS              = 0,     -- 1 = on, 0 = off (as before). A drop that was later made Rare/Ex comes as its tradeable original (Bounding Boots -> Leaping Boots).
     HELM_REMEDY                  = 0,     -- 1 = on, 0 = off (the era). Fitting monsters can drop one extra mining, logging, harvesting, excavation, digging, gardening or fishing item (no real fish; not for Hardcore, Randomized or Era characters). modules/custom/late/helm_remedy.lua
+    HELM_SKILLS                  = 1,     -- 1 = on, 0 = off (the era). Mining, logging, harvesting and excavation become skills from 0 to 100: areas ask for a skill, more items unlock as it grows, 14 more areas get gathering points, and finds earn points for a shop in Lower Jeuno (not for bot players or for Hardcore, Randomized or Era characters). !helm shows them. modules/custom/late/helm_skills.lua
+    HELM_SKILL_RATE              = 1.000, -- Multiplies the HELM skill gained from each skill-up (2 = twice as fast). Only with HELM_SKILLS on.
+    HELM_CLUSTER_RATE            = 1.000, -- Multiplies the chance that a HELM find brings a cluster (1 = 2.5% for each of the skill's two kinds, 0 = none). Only with HELM_SKILLS on.
     GUILD_SHOPS_ALWAYS_STOCKED   = 0,     -- 1 = on, 0 = off (the era). Guild shops never run out of the items they sell.
     GUILD_SHOPS_ALWAYS_OPEN      = 1,     -- 1 = on, 0 = off (the era). Guild shops have no closing hours and no weekly holiday.
     CONQUEST_OWN_FIRST           = 0,     -- 1 = your nation counts as 1st in Conquest for shops, overseers and Signet (the tally itself is unchanged); 0 = off (the era). modules/custom/late/conquest_own_first.lua
