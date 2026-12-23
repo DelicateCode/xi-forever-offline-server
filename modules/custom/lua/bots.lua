@@ -975,7 +975,21 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
 
     local outside = center and (me.x - center.x) ^ 2 + (me.z - center.z) ^ 2 > 400
     local aim = sp.got or sp.want
-    if (outside or dist < aim - C.tolerance or dist > aim + C.tolerance) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
+    local far = dist < aim - C.tolerance or dist > aim + C.tolerance
+    -- A stationary squad caster can be at the right range behind a pillar.
+    -- Use the same sight query as Plan destinations and keep the normal walk limits.
+    local blockedZone
+    if
+        not far and now >= (st.casterMoveAt or 0) and not BotIsMoving(id) and
+        type(bot.playsBySquadRules) == 'function' and bot:playsBySquadRules() and type(bot.getZone) == 'function'
+    then
+        local zone = bot:getZone()
+        if zone and type(zone.lineOfSight) == 'function' and not zone:lineOfSight(me, fp) then
+            blockedZone = zone
+        end
+    end
+
+    if (outside or far or blockedZone) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
         st.casterMoveAt = now + C.every
         -- the spot it walked to last time: got nowhere, though it is still out of place -> skipped from now on
         local last = sp.order
@@ -985,9 +999,9 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         end
 
         sp.order = nil
-        if xi.bots.casterSpot(bot, sp, target, fp, me, center) then
+        if xi.bots.casterSpot(bot, sp, target, fp, me, center, blockedZone) then
             sp.walking = true
-        elseif dist < aim - C.tolerance or dist > aim + C.tolerance then
+        elseif far then
             sp.got = nil
             xi.bots.goNearer(bot, st, target, 0, true)
         end
@@ -998,7 +1012,7 @@ end
 
 -- (casterTurn) walks to the free spot nearest to its distance (CASTER, above). No answer from the navmesh (an area without
 -- one, a monster off it): its own line, as before. -> true when it walks (or stands there)
-xi.bots.casterSpot = function(bot, sp, target, fp, me, center)
+xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone)
     local C, id = xi.bots.CASTER, bot:getID()
     local move = BotCombatMoveTo or BotMoveTo
     local dx, dz = me.x - fp.x, me.z - fp.z
@@ -1024,7 +1038,7 @@ xi.bots.casterSpot = function(bot, sp, target, fp, me, center)
                 local key = string.format('%d', (math.floor(math.deg(math.atan2(pz, px)) / 30 + 0.5) * 30) % 360)
                 -- A blocked ray may stop at Wreaker's feet. Keep the caster back.
                 local safe = not center or (reach >= sp.low and (p.x - center.x) ^ 2 + (p.z - center.z) ^ 2 <= 18.8 ^ 2)
-                if safe and not sp.skip[key] then
+                if safe and not sp.skip[key] and (not blockedZone or (reach >= sp.low and blockedZone:lineOfSight(p, fp))) then
                     local off = math.abs((math.atan2(pz, px) - (sp.dir or own) + math.pi) % (2 * math.pi) - math.pi)
                     spots[#spots + 1] = { x = p.x, y = p.y or me.y, z = p.z, reach = reach, off = off, key = key }
                 end
@@ -1034,8 +1048,8 @@ xi.bots.casterSpot = function(bot, sp, target, fp, me, center)
 
     -- (no navmesh in this area, or the monster stands off it: the query has no answer)
     if #spots == 0 then
-        if center then
-            return false -- The straight-line fallback can leave Wreaker's area too.
+        if center or blockedZone then
+            return false -- The original line is unsafe or blocked.
         end
 
         spots[1] = { x = fp.x + math.cos(own) * sp.want, y = me.y, z = fp.z + math.sin(own) * sp.want, reach = sp.want, off = 0,

@@ -3877,13 +3877,15 @@ local function chatHookPlayer(player)
         end
 
         local ok, notorious = pcall(function() return mob:isNM() end)
-        if ok and notorious then
+        if ok and notorious and chatFightState.holder and chatFightState.holder.id == player:getID() then
             chatSend('BATTLE', mob:getName(), 1)
         end
     end)
 
     player:addListener('DEATH', 'SQUAD_CHAT_DEATH', function()
-        chatSend('DEATH', player:getZoneName())
+        if chatFightState.holder and chatFightState.holder.id == player:getID() then
+            chatSend('DEATH', player:getZoneName())
+        end
         if type(xi.squad.pack) == 'table' then
             pcall(xi.squad.pack.onPlayerDeath, player)
         end
@@ -3891,6 +3893,10 @@ local function chatHookPlayer(player)
 
     -- Your weapon skills: a mate may cheer (or needle) you. At most one every 20 seconds.
     player:addListener('WEAPONSKILL_USE', 'SQUAD_CHAT_WS', function(entity, target, skill, tp, action, damage)
+        if not chatFightState.holder or chatFightState.holder.id ~= player:getID() then
+            return
+        end
+
         local now = os.time()
         if now < (chatFightState.wsAt or 0) then
             return
@@ -3902,6 +3908,10 @@ local function chatHookPlayer(player)
 
     -- Every kill counts towards the fights a bot player shared with you (for the journal when it leaves).
     player:addListener('DEFEATED_MOB', 'SQUAD_CHAT_SHARED', function(mob)
+        if not chatFightState.holder or chatFightState.holder.id ~= player:getID() then
+            return
+        end
+
         for name in pairs(chatBotsInParty) do
             chatBotsInParty[name].fights = chatBotsInParty[name].fights + 1
         end
@@ -3947,6 +3957,16 @@ xi.squad.storyField = function(player)
     return ok and field or ''
 end
 
+-- every mate of this character, called or not: the sidecar shares journal notes with exactly these
+xi.squad.chatRoster = function(player)
+    local roster = {}
+    for _, mate in ipairs(GetSquad(player:getID()) or {}) do
+        roster[#roster + 1] = mate.name
+    end
+
+    return #roster > 0 and table.concat(roster, ',') or '-'
+end
+
 local function chatPushContext(player)
     chatHookPlayer(player)
     local now = os.time()
@@ -3956,7 +3976,9 @@ local function chatPushContext(player)
         return
     end
 
-    chatSend('CTX', zone, level, player:isEngaged() and 1 or 0, chatActiveNames(player), player:getName(), player:getRace()) -- name and race: who the mates follow
+    -- Active names decide who speaks. The last field scopes shared journals, including absent mates.
+    chatSend('CTX', zone, level, player:isEngaged() and 1 or 0, chatActiveNames(player), player:getName(), player:getRace(),
+        xi.squad.chatRoster(player))
     chatSend('CHAT_STATE', chatEnabled(player) and 1 or 0)
     chatLastContext = now
 
@@ -4263,12 +4285,28 @@ xi.squad.chatOwnerOk = function(player)
         return false
     end
 
+    chatFightState.holder = { id = id, at = now }
     if owner == nil or owner.id ~= id then
         chatFightState.skipOld = owner ~= nil
+        -- Switch before any CHAT or event, even for two characters of the same level in one zone.
+        chatLastZone, chatLastLevel = nil, nil
+        chatBotsInParty = {}
+        chatFightState.engaged, chatFightState.wonName = false, nil
+        if CHAT_ACTIVE then
+            chatPushContext(player)
+        end
     end
 
-    chatFightState.holder = { id = id, at = now }
     return true
+end
+
+-- Keep the bridge state out of the command handler, which is at LuaJIT's upvalue limit.
+xi.squad.chatDismiss = function(player)
+    if chatFightState.holder and chatFightState.holder.id == player:getID() then
+        -- nobody called, but the roster stays, so a note right after a dismissal still reaches this character's mates
+        chatSend('CTX', player:getZoneName(), player:getMainLvl(), 0, '', player:getName(), player:getRace(), xi.squad.chatRoster(player))
+        chatLastZone, chatLastLevel = nil, nil
+    end
 end
 
 local function chatTick(mob)
@@ -9935,7 +9973,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             pcall(xi.recruits.dismissAllMates, player)
         end
 
-        chatSend('CTX', player:getZoneName(), player:getMainLvl(), 0, '', player:getName(), player:getRace())
+        xi.squad.chatDismiss(player)
         say(player, 'Dismissal requested. Squad mates still fighting will leave after combat.')
         return
     end
