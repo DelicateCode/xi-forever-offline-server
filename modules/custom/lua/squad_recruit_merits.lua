@@ -426,6 +426,14 @@ end
 -- in matching[bot id]. True when it is done.
 local budget = { t = nil, n = 0, s = 0 } -- what all mates together used of this second
 
+local wishWait = {} -- [bot id] = a whole launcher or app wish is waiting for the next second
+
+local function resetBudget(t)
+    if budget.t ~= t then
+        budget.t, budget.n, budget.s = t, 0, 0
+    end
+end
+
 local function begin(bot, owner, mate, rec)
     local have, st = snapshot(bot).m, { owner = owner:getID(), mate = mate, points = math.max(0, math.min(250, rec.points)), todo = {} }
     for merit, n in pairs(have) do
@@ -462,9 +470,7 @@ end
 
 local function bring(bot, owner, st, t)
     earned(bot, owner, st)
-    if budget.t ~= t then
-        budget.t, budget.n, budget.s = t, 0, 0
-    end
+    resetBudget(t)
 
     local okH, hp, mp = pcall(function() return bot:getHP(), bot:getMP() end)
     local raised, changed = false, false
@@ -509,7 +515,7 @@ end
 
 -- ... and not waiting for a fight to end: squad_recruits.lua looks again in a second
 M.busy = function(id)
-    return matching[id] ~= nil and not matching[id].wait
+    return wishWait[id] == true or (matching[id] ~= nil and not matching[id].wait)
 end
 
 -- Full merits on: every merit is at its maximum in memory only, so neither its merits nor the record's are touched.
@@ -698,12 +704,24 @@ M.pass = function(id, bot, owner, e, t, inParty)
         dirty = refresh(id, bot, e, t)
     end
 
+    resetBudget(t)
+    wishWait[id] = nil
     local last, wished = sheets[id].last or 0, false
     for _, w in ipairs(readWishes()) do
         if w.bot == id and w.id > last then
             local result, count = 'notyours', 0
             if w.owner == e.owner then
-                local made, now, why = M.spend(bot, w.merit, math.abs(w.delta), w.delta < 0)
+                -- A wish has one result and one receipt. Leave it pending until it can run in full.
+                local steps = math.min(M.MAX_STEP, math.abs(w.delta))
+                if budget.n + steps > M.MATCH_MAX or budget.s >= M.MATCH_S then
+                    wishWait[id] = true
+                    break
+                end
+
+                local started = os.clock()
+                local made, now, why = M.spend(bot, w.merit, steps, w.delta < 0)
+                budget.s = budget.s + math.max(0, os.clock() - started)
+                budget.n = budget.n + math.max(1, made)
                 if why == 'fight' or why == 'setting' then
                     break -- (it waits for the fight to end, or for its merits to be as its record says; nothing is marked)
                 elseif why == 'full' then
@@ -741,7 +759,7 @@ end
 M.forget = function(id)
     load()
     readAt[id] = nil
-    base[id], lookedAt[id], matching[id] = nil, nil, nil
+    base[id], lookedAt[id], matching[id], wishWait[id] = nil, nil, nil, nil
     if sheets[id] ~= nil then
         sheets[id] = nil
         save()
