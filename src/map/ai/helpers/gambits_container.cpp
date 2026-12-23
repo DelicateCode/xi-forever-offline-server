@@ -5718,7 +5718,7 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<x
     {
         if (target->getMod(mod) == weakest)
         {
-            if (auto spell = Spells()->GetBestAvailable(family))
+            if (auto spell = Spells()->GetBestAvailable(family, target))
             {
                 return spell;
             }
@@ -5729,7 +5729,7 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<x
     uint16         bestCost = 0;
     for (const auto& [mod, family] : elements)
     {
-        if (const auto spell = Spells()->GetBestAvailable(family))
+        if (const auto spell = Spells()->GetBestAvailable(family, target))
         {
             if (const CSpell* PSpell = spell::GetSpell(*spell); PSpell != nullptr && PSpell->getMPCost() > bestCost)
             {
@@ -5999,6 +5999,11 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
     {
         const auto entry = std::ranges::find_if(families, [&](const auto& e) { return e.first == element; });
         if (entry == families.end() || element < xi::Element::Fire || element > xi::Element::Dark)
+        {
+            continue;
+        }
+
+        if (CMobSpellContainer::ElementalAbsorption(target, element) >= 100)
         {
             continue;
         }
