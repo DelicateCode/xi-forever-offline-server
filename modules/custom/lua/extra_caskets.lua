@@ -229,6 +229,11 @@ local function onCasketTrigger(player, npc)
         player:printToPlayer(string.format('You find %d gil inside.', gil), channel())
     end
 
+    -- (2026-12-23) 1 casket in 10 holds a potion too (casket_tweaks.lua)
+    if xi.caskets and xi.caskets.givePotion then
+        xi.caskets.givePotion(player, npc, npc:getLocalVar('POTION'))
+    end
+
     npc:timer(4000, function(n)
         removeCasket(n)
     end)
@@ -271,6 +276,10 @@ local function spawnCasket(player, x, y, z, rot, level)
     open[zoneId] = (open[zoneId] or 0) + 1
     npc:setLocalVar('PARTYID', player:getLeaderID())
     npc:setLocalVar('GIL', gil)
+    if xi.caskets and xi.caskets.rollPotion then
+        npc:setLocalVar('POTION', xi.caskets.rollPotion(level))
+    end
+
     for slot = 1, 4 do
         npc:setLocalVar('ITEM' .. slot, items[slot] or 0)
     end

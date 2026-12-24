@@ -17,6 +17,7 @@
 --     listings below the fair price - yours too: if a bot buys your item, the gil reaches you as with any sale.
 -----------------------------------
 local C = {}
+local ECO = require('modules/custom/lua/bots_economy') -- (2026-12-23) the launcher's bot market settings
 
 local DATA_PATH = 'modules/custom/lua/bots_craft_data'
 
@@ -191,13 +192,18 @@ end
 
 -- how many more listings it may put up now
 local function listRoom(bot)
+    local rate = ECO.listRate()
+    if rate <= 0 then
+        return 0
+    end
+
     local m = marketNow()
     local up = BotAucCount(bot:getID())
     if m.sim then
-        return MAX_LISTINGS - up
+        return ECO.scaled(MAX_LISTINGS, rate) - up
     end
 
-    return math.min(QUIET_LISTINGS - up, QUIET_TOTAL - m.total)
+    return math.min(ECO.scaled(QUIET_LISTINGS, rate) - up, ECO.scaled(QUIET_TOTAL, rate) - m.total)
 end
 
 -- its gil from sales: the server puts it in the delivery box (bots.cpp BotCollectSales takes it out). Items whose
@@ -313,6 +319,7 @@ function C.choose(bot)
 
     if not C.hasSellables(bot) then
         weights.market = math.floor(weights.market / 4)
+        weights.market = math.floor(weights.market * ECO.buyRate() + 0.5) -- (nothing to sell: this visit is to buy)
     elseif bot:getFreeSlotsCount() <= 2 then
         return 'market' -- (its bag is full: it sells before anything else)
     end
@@ -596,7 +603,7 @@ local function sellPlan(bot, keep, mode)
                 -- not listed again: an item whose listing came back unsold lately; simulator off, a third copy (the
                 -- bazaar offers both: a player at its stall may want them)
                 local listable = mode == 'bazaar' or
-                    (bot:getCharVar(string.format('[Bot]NoBuyer%d', id)) == 0 and (m.sim or (m.perItem[id] or 0) < QUIET_PER_ITEM))
+                    (bot:getCharVar(string.format('[Bot]NoBuyer%d', id)) == 0 and (m.sim or (m.perItem[id] or 0) < math.max(QUIET_PER_ITEM, ECO.scaled(QUIET_PER_ITEM, ECO.listRate()))))
                 if id ~= ROD and worth and ahOk and worth >= MIN_AH and worth >= vendor * NPC_MARGIN and listable then
                     -- what it crafts with and crystals go last (it sells those only above its reserve anyway)
                     r.rank = (full and 0 or 1) + ((isCrystal(id) or keep[id]) and 2 or 0)
@@ -738,7 +745,8 @@ local function chooseRecipe(bot, craft, lvl)
     return nil
 end
 
--- buys what is missing for n syntheses: cheap auction listings first, else from a guild or vendor (gil)
+-- buys what is missing for n syntheses: auction listings at about the usual price first (bots_economy.lua), else from a
+-- guild or vendor (gil). With "Bots buy only what is for sale" on, only what an NPC shop sells comes from there.
 local function buyMaterials(bot, r, n)
     local id = bot:getID()
     local need = {}
@@ -775,10 +783,33 @@ local function buyMaterials(bot, r, n)
         return false
     end
 
+    local spent, listings = ECO.buyListed(bot, missing, priceOf, npcCap, 300)
+    if listings > 0 then
+        note(string.format('%s buys materials at the auction house: %d listing%s for %d gil', bot:getName(), listings, listings > 1 and 's' or '', spent))
+    end
+
+    -- (what is still short is checked again: listings may have cost a little more than the usual price)
+    local rest = 0
     for item, qty in pairs(missing) do
-        local single = priceOf(item) or 100
-        bot:delGil(single * qty)
-        bot:addItem(item, qty)
+        if qty > 0 then
+            if ECO.only() and not npcCap(item) then
+                return false -- (nobody sells it: it crafts something else, and keeps what it bought for another day)
+            end
+
+            rest = rest + (priceOf(item) or 100) * qty
+        end
+    end
+
+    if bot:getGil() < rest then
+        return false
+    end
+
+    for item, qty in pairs(missing) do
+        if qty > 0 then
+            local single = priceOf(item) or 100
+            bot:delGil(single * qty)
+            bot:addItem(item, qty)
+        end
     end
 
     return true
@@ -981,7 +1012,7 @@ local function marketStep(bot, task)
     -- 3. one auction listing, while it may put one up (listRoom: the AH simulator setting and the caps)
     local listed = false
     if #ah > 0 and listRoom(bot) > 0 then
-        local mood = 0.85 + math.random() * 0.3 + (task.thrift - 2) * 0.05
+        local mood = (0.85 + math.random() * 0.3 + (task.thrift - 2) * 0.05) * ECO.askRate()
         for _, r in ipairs(ah) do
             local stack = r.stack > 1 and r.qty >= r.stack
             local price = math.max(MIN_AH, math.floor(r.price * mood))
@@ -1004,14 +1035,15 @@ local function marketStep(bot, task)
         end
     end
 
-    if listed or tight or task.bought >= 2 then
+    local buyRate, payRate = ECO.buyRate(), ECO.payRate()
+    if listed or tight or task.bought >= ECO.scaled(2, buyRate) then
         return -- (no shopping while it is still making room)
     end
 
     -- 4. buy: a material its craft needs (at about the fair price), else now and then a bargain
     local budget = bot:getGil() * 0.3
     local listings = BotAucListings(id, 200) or {}
-    for _ = 1, 20 do
+    for _ = 1, ECO.scaled(20, buyRate) do
         if #listings == 0 then
             break
         end
@@ -1021,7 +1053,7 @@ local function marketStep(bot, task)
         local fair = l.stack and stackPrice or single
         if fair and fair > 0 and l.price <= budget then
             local need = needs(bot, l.id, have[l.id], keep)
-            local limit = need and fair * 1.05 or fair * (0.85 - (task.thrift - 1) * 0.1)
+            local limit = (need and fair * 1.05 or fair * (0.85 - (task.thrift - 1) * 0.1)) * payRate
             local cap = npcCap(l.id)
             if cap then
                 -- never more than an NPC shop asks (materials at 1.05 x fair could go above it)
@@ -1029,7 +1061,7 @@ local function marketStep(bot, task)
             end
 
             -- a bargain only if it is worth reselling: not something it would just sell to a shop again
-            local bargain = not need and math.random() < 0.4 and fair >= MIN_AH and not isCrystal(l.id) and not keep[l.id]
+            local bargain = not need and math.random() < math.min(0.95, 0.4 * buyRate) and fair >= MIN_AH and not isCrystal(l.id) and not keep[l.id]
             if l.price <= limit and (need or bargain) then
                 if BotAucBuy(id, l.id, l.price, l.stack) then
                     note(string.format('%s bids %d gil for item %d%s (seller %d)', bot:getName(), l.price, l.id, l.stack and ' (stack)' or '', l.seller))
@@ -1046,7 +1078,7 @@ end
 -- Returns its free places and what it did ({ shopped, shopGil, sold, learned }).
 function C.sellNow(bot, steps)
     local p = C.personality(bot)
-    local task = { kind = 'market', sold = 0, bought = 2, steps = 0, thrift = p.thrift, craft = p.craft } -- (bought 2: no buying)
+    local task = { kind = 'market', sold = 0, bought = math.huge, steps = 0, thrift = p.thrift, craft = p.craft } -- (bought: no buying)
     for _ = 1, steps or 8 do
         marketStep(bot, task)
         if bot:getFreeSlotsCount() >= ROOMY then

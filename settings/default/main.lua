@@ -126,6 +126,12 @@ xi.settings.main =
     GIL_RATE            = 1.000, -- Multiplies gil earned from quests.  Won't always display in game.
     AH_PRICE_RATE       = 1.000, -- XI: Forever Offline: auction house prices (the simulator's listings and bot players' sales). 1 = as they are.
     AH_OUT_OF_ERA       = 0,     -- XI: Forever Offline: 1 = the auction house simulator also stocks items newer than the era (ah_sim.py reads it from the launcher's rates.json).
+    BOT_AH_SHOPPING     = 1,     -- XI: Forever Offline: 1 = bot players buy gear and craft materials from real auction house listings first (yours too), 0 = as before (modules/custom/lua/bots_economy.lua).
+    BOT_AH_ONLY         = 0,     -- XI: Forever Offline: 1 = bot players buy only what is really for sale (listings and NPC shops).
+    BOT_BUY_RATE        = 1.000, -- XI: Forever Offline: how often and how much bot players buy on the auction house (0-5).
+    BOT_PAY_RATE        = 1.000, -- XI: Forever Offline: how much over the usual price bot players accept (0.5-3).
+    BOT_LIST_RATE       = 1.000, -- XI: Forever Offline: how many listings each bot player puts up (0-5; 0 = none).
+    BOT_ASK_RATE        = 1.000, -- XI: Forever Offline: what bot players ask for their own listings (0.5-3).
     FAME_RATE           = 1.000, -- XI: Forever Offline: multiplies fame earned from quests and other rewards.
     BAYLD_RATE          = 1.000, -- Multiples bayld earned from quests.
     -- Note: EXP rates are also influenced by conf setting
