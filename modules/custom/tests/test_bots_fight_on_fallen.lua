@@ -79,6 +79,7 @@ nearCamp = function() return true end
 campTarget = function() return nil end
 local card = { nil, nil } -- (the mate's card and its owner: xi.v2.member.cardOf)
 xi = { objType = { MOB = 2 }, bots = {}, squad = {}, v2 = { member = { cardOf = function() return card[1], card[2] end }, party = { alliancesOn = function() return false end } } }
+assert(loadstring(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bots.lua mobByTargid'))() -- (2026-12-23) the lookup by targid
 assert(loadstring(cut('xi.bots.ORDER_LEASH, xi.bots.ORDER_STALE', '-- (2026-12-06, parity audit gap 5) its gambit engine holds', 'the two choices')))()
 assert(loadstring(cut('xi.bots.campTank = function', '\n-- true: this turn the tank', 'the tank')))()
 xi.bots.state = function() return nil end

@@ -50,6 +50,7 @@ local code = table.concat({
     part('        local target = xi.bots.orderedTarget(leader)', '        -- (2026-12-06, parity audit) the squad\'s skillchain wait'),
     '\n        return target\nend',
 })
+assert(loadstring(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bots.lua mobByTargid'))() -- (2026-12-23) the lookup by targid
 local choose = compile(code, 'bots.lua what it fights')()
 
 -- you; Oriel (PLD), Mira (WHM, stays back)

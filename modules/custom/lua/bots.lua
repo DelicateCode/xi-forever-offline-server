@@ -45,6 +45,31 @@ local m = Module:new('bot_players') -- (module names need 5+ letters)
 
 xi.bots = xi.bots or {}
 
+-- (2026-12-23, Discord Hasuko "Squad no longer responds to squad attack") the monster with this targid in who's area, or nil. A
+-- monster made while the server runs (Horro's slimes, Garrison ...) has a targid from 0x700 to 0x8FF, and its id is 0x100
+-- further on (zone_entities.cpp AssignDynamicTargIDandLongID). With zone * 4096 + targid as the id, those from 0x800 on were
+-- not found (or another one was): the order was dropped at the next turn, once an area had made 256 of them since the
+-- server started. In an instance GetMobByID wants the instance, and reads the targid itself from the low 12 bits.
+-- (not who:getEntity(targid): that one crashes the server for somebody who is between two areas)
+xi.bots.mobByTargid = function(who, targid)
+    if type(targid) ~= 'number' or targid <= 0 then
+        return nil
+    end
+
+    local base = 0x1000000 + who:getZoneID() * 4096
+    local ok, instance = pcall(function()
+        return who:getInstance()
+    end)
+
+    if ok and instance ~= nil then
+        -- (on the way in it has its instance already, but is still in the area before it: not a monster of the instance then)
+        local mob = GetMobByID(base + targid, instance)
+        return mob ~= nil and mob:getZoneID() == who:getZoneID() and mob or nil
+    end
+
+    return GetMobByID(base + targid + (targid >= 0x700 and 0x100 or 0))
+end
+
 -- an attack (or stand-up) packet while casting cancels the spell, so a casting bot is left alone until it is out
 xi.bots.isCasting = function(bot)
     -- a synthesis (bots_craft.lua) is a state getCurrentAction does not know: asked then, it logs
@@ -1798,7 +1823,7 @@ xi.bots.orderedTarget = function(leader)
         return nil
     end
 
-    local mob = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targid)
+    local mob = xi.bots.mobByTargid(leader, targid)
     local fresh = os.time() <= leader:getLocalVar('SQUAD_ATTACK_SEEN') + xi.bots.ORDER_STALE
     if
         mob == nil or not mob:isAlive() or mob:getObjType() ~= xi.objType.MOB or
@@ -2023,7 +2048,7 @@ xi.bots.planTarget = function(bot, leader, camp)
 
     -- the monster the puller brought first (SQUAD_CAMP_FOCUS on you, squad.lua SQUAD_CAMPX.home)
     local focus = camp ~= nil and leader:getLocalVar('SQUAD_CAMP_FOCUS') or 0
-    local brought = focus ~= 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + focus) or nil
+    local brought = focus ~= 0 and xi.bots.mobByTargid(leader, focus) or nil
     -- (2026-12-18, Discord Tetsu "Puller disengages BLM mobs") out to the leash while it is on the party: a caster stops short
     if brought ~= nil and brought:getTarget() ~= nil and (fits(brought, far) or (fits(brought, xi.bots.ORDER_LEASH) and onPartyOf(leader, brought))) then
         return brought, false
@@ -2043,7 +2068,7 @@ xi.bots.planTarget = function(bot, leader, camp)
         okF, n, _, targid = pcall(foes, leader, place.x, place.y or leader:getPos().y, place.z, far)
     end
 
-    local nearest = okF and n > 0 and targid > 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targid) or nil
+    local nearest = okF and n > 0 and targid > 0 and xi.bots.mobByTargid(leader, targid) or nil
     if fits(nearest, far) then
         return nearest, false
     end
@@ -2345,7 +2370,7 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
         return group
     end
 
-    local mob = type(targ) == 'number' and targ > 0 and GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ) or nil
+    local mob = type(targ) == 'number' and targ > 0 and xi.bots.mobByTargid(leader, targ) or nil
     return (mob and mob:isAlive()) and mob or nil
 end
 
@@ -2832,7 +2857,7 @@ local function campTarget(leader, c, st, bot)
 
     -- (2026-12-06, parity audit gap 8) the monster the puller brought first (SQUAD_CAMP_FOCUS on you, as the mates' campFocus)
     if focus ~= 0 then
-        local f = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + focus)
+        local f = xi.bots.mobByTargid(leader, focus)
         if f and f:isAlive() and f:isEngaged() and owned(f) then
             return f
         end
@@ -2866,7 +2891,7 @@ local function campTarget(leader, c, st, bot)
         for _, radius in ipairs({ reach, reach * CAMP_LEASH }) do
             local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, radius)
             if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
-                local t = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ)
+                local t = xi.bots.mobByTargid(leader, targ)
                 if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
                     return t
                 end

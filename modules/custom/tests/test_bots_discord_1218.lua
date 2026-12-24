@@ -31,6 +31,7 @@ MOBS = {}
 
 xi = { objType = { MOB = 2 }, bots = { isCasting = function(b) return b.casting == true end, planned = function() return false end,
     defends = function() return true end, fightsBack = function() return true end } }
+assert(loadstring(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bots.lua mobByTargid'))() -- (2026-12-23) the lookup by targid
 assert(loadstring(cut('xi.bots.ENGAGE_REACH = ', '\n-- Thief bots ')))()
 assert(loadstring(cut('xi.bots.fightsNow = function', '\n-- (2026-12-')))()
 xi.bots.FIGHT_ON_RADIUS = 25
