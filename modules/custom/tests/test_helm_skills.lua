@@ -53,7 +53,6 @@ xi =
     server   = { onServerStart = function() end },
     player   = { onGameIn = function() return 'as before' end },
     wotg     = { helpers = { helmTrade = function() return false end } },
-    pankration = { fitMenu = function(_, menu) return menu end },
     zones    = {},
 }
 for _, name in ipairs(AREAS) do
@@ -877,7 +876,13 @@ do
     local keeper = GetZone(xi.zone.LOWER_JEUNO).made[1]
     check(keeper.made.packetName == 'Pickett' and #keeper.made.look == 42, 'Pickett stands in Lower Jeuno')
     local p = person(xi.zone.LOWER_JEUNO)
-    local function pick(label)
+    local function menuSize(menu)
+        local size = #menu.title + 2
+        for _, option in ipairs(menu.options) do size = size + #option[1] + 2 end
+        return size
+    end
+
+    local function pickHere(label)
         for _, option in ipairs(p.menu.options) do
             if option[1] == label then
                 option[2](p)
@@ -888,6 +893,17 @@ do
         return false
     end
 
+    -- a choice on this page, or on a later one behind More
+    local function pick(label)
+        while not pickHere(label) do
+            if not pickHere('More') then
+                return false
+            end
+        end
+
+        return true
+    end
+
     local function buy(shelf, name, price)
         p.said = {}
         keeper.made.onTrigger(p, keeper)
@@ -895,23 +911,87 @@ do
     end
 
     p.vars['HelmSkill[Points]'] = 2999
-    check(buy('Crafting looks', 'Weaver\'s Smock', 3000) and p.bag[11332] == nil and said(p, 'That is 3000 points, and you have 2999.'), 'too few points')
+    check(buy('Guild smocks', 'Weaver\'s Smock', 3000) and p.bag[11332] == nil and said(p, 'That is 3000 points, and you have 2999.'), 'too few points')
     p.vars['HelmSkill[Points]'] = 10000
-    buy('Crafting looks', 'Weaver\'s Smock', 3000)
+    buy('Guild smocks', 'Weaver\'s Smock', 3000)
     check(p.bag[11332] == 1 and p.vars['HelmSkill[Points]'] == 7000 and said(p, 'You have 7000 points left'), 'a smock')
-    buy('Crafting looks', 'Weaver\'s Smock', 3000)
+    buy('Guild smocks', 'Weaver\'s Smock', 3000)
     check(p.bag[11332] == 1 and p.vars['HelmSkill[Points]'] == 7000 and said(p, 'already have one'), 'a look is bought once')
-    buy('Gathering looks', 'Overalls', 1500)
+    buy('Farmer\'s outfit', 'Overalls', 1500)
     p.gender = 0
-    buy('Gathering looks', 'Straw Hat', 1500)
+    buy('Farmer\'s outfit', 'Straw Hat', 1500)
     check(p.bag[27879] == 1 and p.bag[27880] == nil and p.bag[27734] == 1 and p.bag[27733] == nil, 'men and women get their own')
-    buy('Tools', 'Pickaxe x12', 60)
-    buy('Tools', 'Pickaxe x12', 60)
+    buy('Tools by the dozen', 'Pickaxe x12', 60)
+    buy('Tools by the dozen', 'Pickaxe x12', 60)
     check(p.bag[xi.item.PICKAXE] == 24, 'tools come by the dozen, again and again')
     p.free = 0
     local points = p.vars['HelmSkill[Points]']
-    buy('Gathering gear', 'Field Boots', 500)
+    buy('Field gear', 'Field Boots', 500)
     check(p.bag[14176] == nil and p.vars['HelmSkill[Points]'] == points and said(p, 'bag is full'), 'a full bag costs nothing')
+
+    -- A menu is one packet of 150 bytes, and the client cuts a longer one off. Every menu of the shop fits, every row is on
+    -- a page, and every page of a shelf ends with Back. Nothing here needs the Pankration module, which can be switched off.
+    -- The client answers with a tell of 128 bytes at most: GMTELL(_CUSTOM_MENU): Question(the title): Result (the choice)
+    local function answerSize(menu)
+        local longest = 0
+        for _, option in ipairs(menu.options) do longest = math.max(longest, #option[1]) end
+        return #'GMTELL(_CUSTOM_MENU): Question(): Result ()' + #menu.title + longest
+    end
+
+    check(xi.pankration == nil, 'no module with menu helpers is loaded')
+    p.free, p.vars['HelmSkill[Points]'] = 5, 1234567
+    keeper.made.onTrigger(p, keeper)
+    check(menuSize(p.menu) <= 150 and p.menu.options[#p.menu.options][1] == 'Nothing today', string.format('the first menu fits (%d)', menuSize(p.menu)))
+    local pages = 0
+    for _, shelf in ipairs(xi.helmSkills.stock) do
+        keeper.made.onTrigger(p, keeper)
+        pickHere(shelf.name)
+        local seen = {}
+        repeat
+            pages = pages + 1
+            local options = p.menu.options
+            check(menuSize(p.menu) <= 150, string.format('%s: a page fits (%d bytes)', shelf.name, menuSize(p.menu)))
+            check(answerSize(p.menu) <= 128, string.format('%s: so does its longest answer (%d bytes)', shelf.name, answerSize(p.menu)))
+            check(options[#options][1] == 'Back', string.format('%s: every page ends with Back', shelf.name))
+            for _, option in ipairs(options) do
+                if option[1] ~= 'More' and option[1] ~= 'Back' then
+                    table.insert(seen, option[1])
+                end
+            end
+        until not pickHere('More')
+
+        check(#seen == #shelf.goods, string.format('%s: %d of %d rows are on a page', shelf.name, #seen, #shelf.goods))
+        for index, row in ipairs(shelf.goods) do
+            check(seen[index] == string.format('%s: %d', row.name, row.price), string.format('%s is in its place', row.name))
+            keeper.made.onTrigger(p, keeper)
+            pickHere(shelf.name)
+            pick(seen[index])
+            check(menuSize(p.menu) <= 150 and answerSize(p.menu) <= 128 and p.menu.title == string.format('%s for %d points?', row.name, row.price), string.format('%s: the question fits', row.name))
+        end
+    end
+
+    check(pages == 9, string.format('six shelves on nine pages (%d)', pages))
+    keeper.made.onTrigger(p, keeper)
+    check(#p.menu.options == #xi.helmSkills.stock + 1, 'every shelf is on the first menu')
+    pickHere('Guild smocks')
+    check(#p.menu.options == 6 and p.menu.options[5][1] == 'More', 'four smocks fit a page')
+    keeper.made.onTrigger(p, keeper)
+    pickHere('Farmer\'s outfit')
+    check(#p.menu.options == 7 and p.menu.options[6][1] == 'More', 'and no page has more than five rows')
+
+    -- after a purchase or Back, the shelf opens at the page the row was on
+    p.bag, p.vars['HelmSkill[Points]'] = {}, 9000
+    keeper.made.onTrigger(p, keeper)
+    pickHere('Guild smocks')
+    local firstPage = p.menu.options[1][1]
+    pick('Fisherman\'s Smock: 3000')
+    pickHere('Buy')
+    check(p.bag[11337] == 1 and p.menu.options[1][1] ~= firstPage and pickHere('Fisherman\'s Smock: 3000'), 'the shelf opens again where the row was')
+    pickHere('Back')
+    check(p.menu.title == 'Guild smocks (you have 6000)' and pickHere('Fisherman\'s Smock: 3000'), 'and so after Back')
+    pickHere('Back')
+    pickHere('Back')
+    check(p.menu.title == 'HELM points: 6000', 'Back on a page goes to the shelves')
 
     -- the looks are Rare or Ex and level 1, and nothing else gives them
     local looks, seen = xi.helmSkills.cosmetics(), {}

@@ -1,30 +1,81 @@
 -----------------------------------
 -- HELM skills (modules/custom/late/helm_skills.lua, helm_areas.lua and helm_shop.lua) on the real server: on by default, the
 -- skill gate, a find through the game's own scene, a point that holds four finds, the points in an area that has none of its own,
--- the head start, the shop and !helmspots.
+-- the head start, the shop with its menus as the client gets and answers them, and !helmspots.
 --
 -- The chances and the tables have their own test: luajit modules/custom/tests/test_helm_skills.lua
 -----------------------------------
+local ffi = require('ffi')
+
 describe('Module: helm_skills', function()
     local player
+
+    local chatStd  = 0x017 -- GP_SERV_COMMAND_CHAT_STD: Kind at 4, Mes at 23
+    local chatName = 0x0B6 -- GP_CLI_COMMAND_CHAT_NAME: 3 at 4, sName at 6, Mes at 21
+    local gmPrompt = 12    -- MESSAGE_GMPROMPT, the kind a menu travels as
+    local menuBytes = 150  -- Mes[150]
+
+    local masterHelm      = 11485
+    local fishermansSmock = 11337
+
+    local function textOf(pkt)
+        local line = {}
+        for i = 23, pkt.size - 1 do
+            local byte = pkt.data[i]
+            if byte == nil or byte == 0 then
+                break
+            end
+
+            table.insert(line, string.char(byte))
+        end
+
+        return table.concat(line)
+    end
+
+    -- The menu the server sent last, as the client reads it: { title, choices, bytes }
+    local function menuSent()
+        local menu = nil
+        for _, pkt in pairs(player.packets:getIncoming()) do
+            if pkt.type == chatStd and pkt.data[4] == gmPrompt then
+                local text = textOf(pkt)
+                menu = { choices = {}, bytes = #text }
+                for quoted in string.gmatch(text, '%b""') do
+                    local part = string.sub(quoted, 2, -2)
+                    if not menu.title then
+                        menu.title = part
+                    else
+                        table.insert(menu.choices, part)
+                    end
+                end
+            end
+        end
+
+        return menu
+    end
+
+    -- Answers a menu the way the client does, with a tell to _CUSTOM_MENU, and returns the menu that follows. Without a
+    -- label the menu is closed, as with Escape. The server keeps an open menu's table until its answer comes.
+    local function choose(menu, label)
+        assert(menu and (not label or utils.contains(label, menu.choices)), string.format('"%s" is not on the menu "%s"', label, menu and menu.title or 'none'))
+        local text   = string.format('GMTELL(_CUSTOM_MENU): Question(%s): Result (%s)', menu.title, label or 'Canceled.')
+        local size   = math.ceil((21 + #text + 1) / 4) * 4
+        local packet = ffi.new('uint8_t[?]', size)
+        packet[4] = 3
+        ffi.copy(packet + 6, '_CUSTOM_MENU', 12)
+        ffi.copy(packet + 21, text, #text)
+        player.packets:clear()
+        player.packets:send(chatName, packet, size)
+        xi.test.world:skipTime(1)
+        xi.test.world:tick()
+
+        return menuSent()
+    end
 
     -- The text of every CHAT_STD (0x017) message the server sent the player, as in test_npcs_in_gm_home.lua
     local function said(text)
         for _, pkt in pairs(player.packets:getIncoming()) do
-            if pkt.type == 0x017 then
-                local line = {}
-                for i = 23, pkt.size - 1 do
-                    local byte = pkt.data[i]
-                    if byte == nil or byte == 0 then
-                        break
-                    end
-
-                    table.insert(line, string.char(byte))
-                end
-
-                if string.find(table.concat(line), text, 1, true) then
-                    return true
-                end
+            if pkt.type == chatStd and string.find(textOf(pkt), text, 1, true) then
+                return true
             end
         end
 
@@ -196,6 +247,90 @@ describe('Module: helm_skills', function()
         end
     end)
 
+    it('opens every shelf in menus that fit their packet, without the Pankration module', function()
+        xi.test.world:setSetting('main.HELM_SKILLS', 1)
+        player = xi.test.world:spawnPlayer({ zone = xi.zone.LOWER_JEUNO, job = xi.job.WAR, level = 75 })
+        xi.helmSkills.openShop(player:getZone())
+        player:setCharVar('HelmSkill[Points]', 10000)
+
+        -- Pankration has a helper for long menus, and a player can switch that module off: the shop must not ask for it.
+        local fitMenu = xi.pankration and xi.pankration.fitMenu
+        if xi.pankration then
+            xi.pankration.fitMenu = nil
+        end
+
+        local open = nil -- the menu the client has open
+        local isOk, err = pcall(function()
+            local function shelves()
+                if open then
+                    choose(open)
+                end
+
+                player.packets:clear()
+                player.entities:gotoAndTrigger('DE_HelmShop')
+                xi.test.world:skipTime(1)
+                xi.test.world:tick()
+                open = menuSent()
+
+                return open
+            end
+
+            local function pick(menu, label)
+                open = choose(menu, label)
+
+                return open
+            end
+
+            local first = shelves()
+            assert(first and first.title == 'HELM points: 10000' and first.bytes <= menuBytes, 'the first menu')
+            for _, shelf in ipairs(xi.helmSkills.stock) do
+                local page, rows = pick(shelves(), shelf.name), 0
+                while true do
+                    assert(page and page.bytes <= menuBytes, string.format('%s: a page of %d bytes', shelf.name, page and page.bytes or 0))
+                    assert(page.choices[#page.choices] == 'Back', string.format('%s: a page without Back', shelf.name))
+                    rows = rows + #page.choices - 1
+                    if not utils.contains('More', page.choices) then
+                        break
+                    end
+
+                    rows = rows - 1
+                    page = pick(page, 'More')
+                end
+
+                assert(rows == #shelf.goods, string.format('%s: %d of %d rows reach the client', shelf.name, rows, #shelf.goods))
+            end
+
+            -- a row on a later page, bought through the menus
+            local page = pick(shelves(), 'Guild smocks')
+            assert(not utils.contains('Fisherman\'s Smock: 3000', page.choices), 'ten smocks are more than a page')
+            while not utils.contains('Fisherman\'s Smock: 3000', page.choices) do
+                page = pick(page, 'More')
+            end
+
+            local question = pick(page, 'Fisherman\'s Smock: 3000')
+            assert(question.title == 'Fisherman\'s Smock for 3000 points?' and question.bytes <= menuBytes, 'the question')
+            page = pick(question, 'Buy')
+            assert(player:hasItem(fishermansSmock) and player:getCharVar('HelmSkill[Points]') == 7000, 'bought for 3000 points')
+            assert(said('Here you go: Fisherman\'s Smock. You have 7000 points left.'), 'Pickett says so')
+            assert(page.title == 'Guild smocks (you have 7000)' and utils.contains('Fisherman\'s Smock: 3000', page.choices), 'and the shelf is open where it was')
+            question = pick(page, 'Fisherman\'s Smock: 3000')
+            page = pick(question, 'Buy')
+            assert(player:getCharVar('HelmSkill[Points]') == 7000 and said('You already have one.'), 'a look is bought once')
+            page = pick(pick(page, 'Back'), 'Nothing today')
+            assert(page == nil and said('Good digging out there.'), 'and the shop closes')
+        end)
+
+        if xi.pankration then
+            xi.pankration.fitMenu = fitMenu
+        end
+
+        if not isOk and open then
+            pcall(choose, open)
+        end
+
+        assert(isOk, err)
+    end)
+
     it('gives the helm for all four skills at 100', function()
         xi.test.world:setSetting('main.HELM_SKILLS', 1)
         player = xi.test.world:spawnPlayer({ zone = xi.zone.LOWER_JEUNO, job = xi.job.WAR, level = 75, gmLevel = 1 })
@@ -207,7 +342,7 @@ describe('Module: helm_skills', function()
 
         assert(player:getCharVar('HelmSkill[Master]') == 1, 'a master')
         player.entities:gotoAndTrigger('DE_HelmShop')
-        assert(player:hasItem(11485) and player:getCharVar('HelmSkill[Master]') == 2, 'with the helm')
+        assert(player:hasItem(masterHelm) and player:getCharVar('HelmSkill[Master]') == 2, 'with the helm')
     end)
 
     it('walks a GM through the places', function()

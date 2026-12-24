@@ -7,6 +7,10 @@
 -- The looks are only had here: nothing else on this server gives, sells or drops them. Keep it so when you add one
 -- (hardcore_wardrobe.lua lets them into Mog Wardrobe 8 by itself). Each is bought once. The master's helm is not for sale:
 -- it is for all four skills at 100.
+--
+-- A menu travels in one chat packet of 150 bytes: its title and every choice, each in quotes. The client cuts a longer one
+-- off, and a row that is cut cannot be bought. So a shelf goes over pages: up to five rows, More while rows are left, and
+-- Back. Nothing here asks another module for its menu helpers: Pankration has some, and a player can switch it off.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -19,18 +23,28 @@ local channel    = xi.msg.channel.NS_SAY
 local keeperName = 'Pickett'
 local masterVar  = 'HelmSkill[Master]' -- 1 = all four skills reached 100, 2 = and the helm is given
 local masterHelm = 11485               -- Spelunker's Helm
+local menuBytes  = 150                 -- GP_SERV_COMMAND_CHAT_STD Mes[150]
+local pageRows   = 5                   -- rows of a shelf on one page, where the bytes allow more
+local moreLabel  = 'More'
 
--- women = the item women wear, where it is another one
+-- isLook = only had here, bought once, and let into Mog Wardrobe 8. women = the item women wear, where it is another one
 xi.helmSkills.stock =
 {
     {
-        name  = 'Gathering gear',
+        name  = 'Field gear',
         goods =
         {
-            { item = 14374, name = 'Field Tunica',  price =  500 },
-            { item = 14817, name = 'Field Gloves',  price =  500 },
-            { item = 14297, name = 'Field Hose',    price =  500 },
-            { item = 14176, name = 'Field Boots',   price =  500 },
+            { item = 14374, name = 'Field Tunica', price = 500 },
+            { item = 14817, name = 'Field Gloves', price = 500 },
+            { item = 14297, name = 'Field Hose',   price = 500 },
+            { item = 14176, name = 'Field Boots',  price = 500 },
+        },
+    },
+
+    {
+        name  = 'Worker gear',
+        goods =
+        {
             { item = 14375, name = 'Worker Tunica', price = 2500 },
             { item = 14818, name = 'Worker Gloves', price = 2500 },
             { item = 14298, name = 'Worker Hose',   price = 2500 },
@@ -39,7 +53,7 @@ xi.helmSkills.stock =
     },
 
     {
-        name   = 'Gathering looks',
+        name   = 'Farmer\'s outfit',
         isLook = true,
         goods  =
         {
@@ -54,7 +68,7 @@ xi.helmSkills.stock =
     },
 
     {
-        name   = 'Crafting looks',
+        name   = 'Guild smocks',
         isLook = true,
         goods  =
         {
@@ -68,14 +82,22 @@ xi.helmSkills.stock =
             { item = 11336, name = 'Culinarian\'s Smock', price = 3000 },
             { item = 11337, name = 'Fisherman\'s Smock',  price = 3000 },
             { item = 23801, name = 'Cancrine Apron +1',   price = 3000 },
-            { item = 18502, name = 'Trainee Axe',         price = 1500 },
-            { item = 18763, name = 'Trainee Scissors',    price = 1500 },
-            { item = 19274, name = 'Trainee Burin',       price = 1500 },
         },
     },
 
     {
-        name  = 'Tools',
+        name   = 'Trainee tools',
+        isLook = true,
+        goods  =
+        {
+            { item = 18502, name = 'Trainee Axe',      price = 1500 },
+            { item = 18763, name = 'Trainee Scissors', price = 1500 },
+            { item = 19274, name = 'Trainee Burin',    price = 1500 },
+        },
+    },
+
+    {
+        name  = 'Tools by the dozen',
         goods =
         {
             { item = xi.item.PICKAXE, name = 'Pickaxe x12', price = 60, count = 12 },
@@ -124,14 +146,55 @@ end
 local function show(player, menu)
     -- One menu closes before the next opens.
     player:timer(100, function(playerArg)
-        playerArg:customMenu(xi.pankration.fitMenu(playerArg, menu))
+        playerArg:customMenu(menu)
     end)
+end
+
+-- One page of a menu, from the row it starts at. rows = { label, function(player, first) }: a row is told the page it is on,
+-- so a shelf can open there again. last is the choice every page ends with, most the rows a page may have (nil: as many
+-- as fit).
+local function showPage(player, title, rows, last, first, most)
+    local options = {}
+    local used    = #title + 2 + #last[1] + 2
+    local index   = first
+    while index <= #rows do
+        local row  = rows[index]
+        local size = #row[1] + 2
+        local more = index < #rows and #moreLabel + 2 or 0
+        if #options > 0 and (#options == most or used + size + more > menuBytes) then
+            break
+        end
+
+        table.insert(options,
+        {
+            row[1],
+            function(chooser)
+                row[2](chooser, first)
+            end,
+        })
+
+        used  = used + size
+        index = index + 1
+    end
+
+    if index <= #rows then
+        table.insert(options,
+        {
+            moreLabel,
+            function(chooser)
+                showPage(chooser, title, rows, last, index, most)
+            end,
+        })
+    end
+
+    table.insert(options, last)
+    show(player, { title = title, options = options })
 end
 
 local openShelves
 local openShelf
 
-local function confirm(player, shelf, row)
+local function confirm(player, shelf, row, first)
     show(player,
     {
         title   = string.format('%s for %d points?', row.name, row.price),
@@ -142,39 +205,38 @@ local function confirm(player, shelf, row)
                 function(buyer)
                     local problem = buy(buyer, shelf, row)
                     buyer:printToPlayer(problem or string.format('Here you go: %s. You have %d points left.', row.name, buyer:getCharVar(xi.helmSkills.POINTS)), channel, keeperName)
-                    openShelf(buyer, shelf)
+                    openShelf(buyer, shelf, first)
                 end,
             },
             {
                 'Back',
                 function(buyer)
-                    openShelf(buyer, shelf)
+                    openShelf(buyer, shelf, first)
                 end,
             },
         },
     })
 end
 
-openShelf = function(player, shelf)
-    local options = {}
+openShelf = function(player, shelf, first)
+    local rows = {}
     for _, row in ipairs(shelf.goods) do
-        table.insert(options,
+        table.insert(rows,
         {
             string.format('%s: %d', row.name, row.price),
-            function(chooser)
-                confirm(chooser, shelf, row)
+            function(chooser, pageFirst)
+                confirm(chooser, shelf, row, pageFirst)
             end,
         })
     end
 
-    table.insert(options, { 'Back', openShelves })
-    show(player, { title = string.format('%s (you have %d)', shelf.name, player:getCharVar(xi.helmSkills.POINTS)), options = options })
+    showPage(player, string.format('%s (you have %d)', shelf.name, player:getCharVar(xi.helmSkills.POINTS)), rows, { 'Back', openShelves }, first or 1, pageRows)
 end
 
 openShelves = function(player)
-    local options = {}
+    local rows = {}
     for _, shelf in ipairs(xi.helmSkills.stock) do
-        table.insert(options,
+        table.insert(rows,
         {
             shelf.name,
             function(chooser)
@@ -183,15 +245,15 @@ openShelves = function(player)
         })
     end
 
-    table.insert(options,
+    local last =
     {
         'Nothing today',
         function(chooser)
             chooser:printToPlayer('Good digging out there.', channel, keeperName)
         end,
-    })
+    }
 
-    show(player, { title = string.format('HELM points: %d', player:getCharVar(xi.helmSkills.POINTS)), options = options })
+    showPage(player, string.format('HELM points: %d', player:getCharVar(xi.helmSkills.POINTS)), rows, last, 1)
 end
 
 local function onTrigger(player)
