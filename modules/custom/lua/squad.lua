@@ -3811,6 +3811,11 @@ local function chatSend(kind, ...)
     end
 
     handle:write(table.concat(parts, '\t'), '\n')
+    -- (2026-12-23) where the file ends now: squad_tell.lua tells from it whether the chat helper is reading
+    if type(xi.squad.tell) == 'table' then
+        pcall(xi.squad.tell.wrote, handle:seek('end'))
+    end
+
     handle:close()
     return true
 end
@@ -4245,8 +4250,18 @@ local function chatRead(player)
             -- characters literally, so strip them before the line goes into party chat.
             text = chatClean(text):gsub('^%s+', ''):gsub('%s+$', '')
         end
+        -- (2026-12-23) TOLD: a squadmate's answer to its player's tell (squad_tell.lua). It goes back by tell, from its
+        -- character; so does the next line of a squadmate whose answer is awaited from a chat helper that writes SAY
+        local told = kind == 'TOLD'
+        if told then
+            kind = 'SAY'
+        end
+
         if kind == 'SAY' and outNow ~= nil and not outNow[mate] then
             print(string.format('[squad] chat: a line of %s was dropped (not out now)', tostring(mate)))
+        elseif kind == 'SAY' and mate ~= '' and text ~= '' and xi.squad.tellAnswer ~= nil and xi.squad.tellAnswer(player, mate, text, told) then
+            xi.squad.aiSaidAt = os.time()
+            print(string.format('[squad] chat %s (by tell): %s', mate, text))
         elseif kind == 'SAY' and mate ~= '' and text ~= '' and not xi.squad.quiet() then
             xi.squad.aiSaidAt = os.time() -- (the pack's fight and idle lines stay quiet while the AI talks)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
@@ -4369,6 +4384,11 @@ xi.squad.chatTickRecruit = function(player)
     pcall(chatFight, player)
     pcall(chatWorld, player)
     chatRead(player)
+    -- (2026-12-23) a tell to a squadmate that got no answer goes to the bots' chat after all (squad_tell.lua)
+    if type(xi.squad.tell) == 'table' then
+        pcall(xi.squad.tell.sweep, player)
+    end
+
     return true
 end
 
@@ -4443,6 +4463,56 @@ do
     else
         print('[squad] could not load squad_shell.lua - no squad mates on the linkshell: ' .. tostring(shellMod))
     end
+end
+
+-- (2026-12-23, Discord Crimson: a /tell to a squad mate, "they act like complete strangers") a tell from its own player to
+-- a New squadmate's character is the squad chat's to answer, as that squadmate, and the answer goes back by tell:
+-- squad_tell.lua. The bots' chat asks xi.squad.tellMate (bots_chat.lua B.onTell, through xi.v2.party) and keeps the tell
+-- when this says no; chatRead asks xi.squad.tellAnswer for every line a squadmate says.
+do
+    local okTell, tellMod = pcall(require, 'modules/custom/lua/squad_tell')
+    if okTell and type(tellMod) == 'table' then
+        xi.squad.tell = tellMod
+        tellMod.setup({
+            live    = function() return CHAT_ACTIVE end,
+            dir     = CHAT_DIR,
+            send    = chatSend,
+            clean   = chatClean,
+            enabled = chatEnabled,
+            names   = chatActiveNames,
+        })
+    else
+        print('[squad] could not load squad_tell.lua - the bots\' chat answers a tell to a squadmate: ' .. tostring(tellMod))
+    end
+end
+
+-- from: the name of the player who sent the tell; body: the squadmate's character; again(): what the bots' chat does
+-- with the tell when no answer comes. -> true when the squad's chat took it
+xi.squad.tellMate = function(from, body, text, again)
+    if type(xi.squad.tell) ~= 'table' then
+        return false
+    end
+
+    local ok, took = pcall(xi.squad.tell.take, from, body, text, again)
+    if not ok then
+        print('[squad] tell: ' .. tostring(took))
+    end
+
+    return ok and took == true
+end
+
+-- -> true when this line of a squadmate went to the player as a tell (told: the chat helper marked it as an answer to one)
+xi.squad.tellAnswer = function(player, mate, text, told)
+    if type(xi.squad.tell) ~= 'table' then
+        return false
+    end
+
+    local ok, went = pcall(xi.squad.tell.answer, player, mate, text, told)
+    if not ok then
+        print('[squad] tell: ' .. tostring(went))
+    end
+
+    return ok and went == true
 end
 
 local nationNames = { [0] = "San d'Oria", [1] = 'Bastok', [2] = 'Windurst' }
@@ -13178,6 +13248,79 @@ for _, name in ipairs(templates) do
     end)
 end
 -- V1 END: the Trust templates' spawn, despawn and death
+
+-----------------------------------
+-- (2026-12-23, Discord Hasuko: "V2 ... disregards your hand-written personalities") A New squadmate (a character,
+-- squad_recruits.lua R.speaks) says its own lines, as a Classic one did in the closed block above: the launcher's Squad
+-- tab > Greetings ("when called", "knocked out", "weapon skill"), else the lines of its voice (squad_dialogue.lua, with
+-- its switches and its weapon skill chance). Until now a New squadmate spoke only at a level up.
+--   'spawn'        its player called it and it is there. A mate without "when called" lines of its own says a line of
+--                  the dialogue pack now and then instead (a first meeting, "we go again" ...: squad_pack.lua onCall)
+--   'death'        it fell: three times in ten a line of the dialogue pack, as squad_pack.lua onDown
+--   'weaponskill'  it used a weapon skill: dialogue.wsShoutChance in a hundred, and at the most one such line every
+--                  xi.squad.WS_SHOUT_GAP seconds per player (an alliance has up to 17 of them)
+-- row: its squad row (race, job and level, for the pack), when at hand. -> true when a line was due
+-----------------------------------
+xi.squad.WS_SHOUT_GAP = 8
+xi.squad.mateSpeaks = function(player, name, event, row)
+    if player == nil or type(name) ~= 'string' or name == '' or xi.squad.quiet() then
+        return false
+    end
+
+    if event == 'spawn' then
+        if not dialogue.speakOnSpawn then
+            return false
+        end
+
+        local known = type(row) == 'table' and type(row.jobs) == 'table'
+        local own = dialogue.linesByName and dialogue.linesByName[name] and dialogue.linesByName[name].spawn
+        local okPack, saidPack = false, false
+        if type(xi.squad.pack) == 'table' and known and not (type(own) == 'table' and #own > 0) then
+            okPack, saidPack = pcall(xi.squad.pack.onCall, player, nil, name, row.race, row.mjob, jobLevel(row, row.mjob))
+        end
+
+        if not (okPack and saidPack) then
+            speak(player, name, 'spawn', { job = known and jobTitles[row.mjob] or '' })
+        end
+
+        return true
+    elseif event == 'death' then
+        if not dialogue.speakOnDeath then
+            return false
+        end
+
+        local pack, text = xi.squad.pack, nil
+        if type(pack) == 'table' and type(pack.line) == 'function' and math.random() <= 0.3 then
+            local okLine, line = pcall(pack.line, 's.down', name)
+            text = (okLine and type(line) == 'string' and line ~= '') and line or nil
+        end
+
+        if text ~= nil then
+            player:printToPlayer(text, 4, name)
+            squadPartyEcho(player, text, 4, name)
+        else
+            speak(player, name, 'death')
+        end
+
+        return true
+    elseif event == 'weaponskill' then
+        local chance = tonumber(dialogue.wsShoutChance) or 0
+        if chance <= 0 or math.random(100) > chance then
+            return false
+        end
+
+        local now = os.time()
+        if now < player:getLocalVar('SQUAD_WS_LINE_AT') then
+            return false
+        end
+
+        player:setLocalVar('SQUAD_WS_LINE_AT', now + xi.squad.WS_SHOUT_GAP)
+        speak(player, name, 'weaponskill')
+        return true
+    end
+
+    return false
+end
 
 -- Template trust speeches (like Naji's battle cries) are skipped for squad mates, whatever their job
 -- (2026-11-21, sparkiie: a Ninja mate's Mijin Gakure did its damage but the mate lived) the ability ends with

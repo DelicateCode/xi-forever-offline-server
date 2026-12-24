@@ -627,6 +627,10 @@ local function noteFall(bot, owner, e, r)
         r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
         T.noteFall(owner, { mate = e.mate }, nil, bot) -- (2026-12-19: logged in dead, or an older fall still waiting: the same fall)
         pcall(R.chargeFall, bot, e, r) -- (Squadmates V2 step 3: its fall's exp is taken from its row)
+        -- (2026-12-23) its "knocked out" line, beside its player (one that logged in dead lies with the fall it logged out with)
+        if bot:getZoneID() == owner:getZoneID() and bot:getLocalVar(T.DEAD_IN) ~= 1 then
+            pcall(R.speaks, owner, e, 'death')
+        end
     elseif not dead and r.fell then
         local pos, at = bot:getPos(), r.fell
         r.fell = nil
@@ -2673,6 +2677,13 @@ local function step(id, e, list, t, cache)
             chatOwners[e.owner] = true
         end
 
+        -- (2026-12-23) a squadmate's own lines: "when called" for one that arrived without a join (still in the party), and
+        -- its weapon skill line now and then (R.greets, R.wsVoice)
+        if (e.mate or 0) ~= 0 then
+            pcall(R.greets, bot, owner, e, r, t, cache)
+            pcall(R.wsVoice, bot)
+        end
+
         r.tries = 0
         R.handOver(id, bot, owner, r, gilSeen)
         r.poolZone = tonumber(bot:getZoneID()) -- (2026-12-15: the area whose pool it passed on; zoneWatch)
@@ -2787,6 +2798,7 @@ local function step(id, e, list, t, cache)
         r.syncAt = t + R.SYNC_EVERY
         routine(owner, string.format('%s joined your party.', e.name))
         R.sync(bot, owner, e)
+        pcall(R.greets, bot, owner, e, r, t, cache) -- (2026-12-23) called by its player: its "when called" line
         R.callDone(e.name, r, t)
         return true
     end
@@ -3333,7 +3345,8 @@ R.call = function(player, word, timed, quiet)
         e.out, e.away = 1, nil
         run[id] = { tries = 0, applied = run[id] and run[id].applied or nil,
             meritsOf = run[id] and run[id].meritsOf or nil, lvlCap = run[id] and run[id].lvlCap or nil,
-            calledAt = os.time(), byHand = true, rose = rose or nil } -- (step 5b: its call is timed, R.callTimes)
+            calledAt = os.time(), byHand = true, rose = rose or nil, -- (step 5b: its call is timed, R.callTimes)
+            hello = timed and os.time() or nil } -- (2026-12-23) its player called it: it says its line when it is there (R.greets)
         -- (alliances, fix 6) a form or a breakup calls many at once: one line for them (alliance.lua A.notice); one alone
         -- reads as before
         local alliance = rawget(xi, 'alliance')
@@ -3625,6 +3638,89 @@ R.mateNameOf = function(botId)
     end
 
     return nil
+end
+
+-----------------------------------
+-- (2026-12-23, Discord Hasuko: "V2 ... disregards your hand-written personalities") A squadmate's own lines, said as a
+-- Classic one's were (squad.lua xi.squad.mateSpeaks: the launcher's Squad tab > Greetings, else the lines of its voice):
+--   'spawn'        its player called it (R.call, timed) and it stands in its player's area: R.greets
+--   'death'        it fell in its player's area (noteFall)
+--   'weaponskill'  now and then when it uses one (R.wsVoice: a listener on its character)
+-- A recruited bot player (no card yet) talks as the bot player it is.
+-----------------------------------
+R.HELLO_S  = 120              -- seconds after a call in which its arrival still gets its "when called" line
+R.WS_VOICE = 'SQUAD_WS_VOICE' -- the listener's name, and the local var that says this character object has it
+
+R.speaks = function(owner, e, event, cache)
+    local squad = rawget(xi, 'squad')
+    if (e.mate or 0) == 0 or type(squad) ~= 'table' or type(squad.mateSpeaks) ~= 'function' then
+        return false
+    end
+
+    local row = nil
+    if event == 'spawn' then
+        local okR, mate = pcall(mateRow, owner:getID(), e.mate, cache)
+        row = okR and mate or nil
+    end
+
+    local ok, said = pcall(squad.mateSpeaks, owner, (e.mn or '') ~= '' and e.mn or e.name, event, row)
+    if not ok then
+        print(string.format('[recruits] %s: its line (%s): %s', tostring(e.name), tostring(event), tostring(said)))
+    end
+
+    return ok and said == true
+end
+
+-- its player called it a moment ago (r.hello: when): once it stands in its player's area it says its line
+R.greets = function(bot, owner, e, r, t, cache)
+    if not r.hello then
+        return false
+    end
+
+    if t - r.hello > R.HELLO_S then
+        r.hello = nil
+        return false
+    end
+
+    if bot:isDead() or bot:getZoneID() ~= owner:getZoneID() then
+        return false -- (not there yet: a fallen one that was called is on its way from its Home Point)
+    end
+
+    r.hello = nil
+    return R.speaks(owner, e, 'spawn', cache)
+end
+
+-- its weapon skill line: the listener is set once per character object (a new one after every change of area and every
+-- log in, with its local vars at 0 again)
+R.wsVoice = function(bot)
+    if bot:getLocalVar(R.WS_VOICE) ~= 0 then
+        return false
+    end
+
+    bot:setLocalVar(R.WS_VOICE, 1)
+    bot:addListener('WEAPONSKILL_USE', R.WS_VOICE, function(body)
+        pcall(R.wsSaid, body)
+    end)
+
+    return true
+end
+
+R.wsSaid = function(body)
+    if not ready() then
+        return false
+    end
+
+    local e = load()[body:getID()]
+    if not e or (e.mate or 0) == 0 or e.owner == 0 or e.out ~= 1 or e.off == 1 then
+        return false
+    end
+
+    local owner = GetPlayerByID(e.owner)
+    if owner == nil or owner:getZoneID() ~= body:getZoneID() or not inParty(body, owner) then
+        return false
+    end
+
+    return R.speaks(owner, e, 'weaponskill')
 end
 
 -- (2026-12-13) its card was changed by a preset (squad_presets.lua): the look at its jobs runs now, not up to a minute later
