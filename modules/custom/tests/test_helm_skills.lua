@@ -669,6 +669,20 @@ do
 
     local least, most, p = earned(xi.zone.ZERUHN_MINES, MINING)
     check(least == 5 and most == 10, 'Zeruhn: 5 points a find, 10 for an unlocked item')
+
+    -- rocks unlock in Zeruhn Mines, and the original hands out the day's color: a blue rock today
+    local rocks, doubled = 0, 0
+    for _ = 1, 4000 do
+        keep(p, MINING, 1000)
+        local before = p.vars['HelmSkill[Points]']
+        swing(p, MINING)
+        if p.event[1] == xi.item.BLUE_ROCK then
+            rocks   = rocks + 1
+            doubled = doubled + (p.vars['HelmSkill[Points]'] - before == 10 and 1 or 0)
+        end
+    end
+
+    check(rocks > 50 and doubled == rocks and p.bag[xi.item.RED_ROCK] == nil, string.format('the day\'s rock earns the unlock\'s double (%d of %d)', doubled, rocks))
     local hints = 0
     for _, line in ipairs(p.said) do hints = hints + (line:find('Finds earn HELM points') and 1 or 0) end
     check(hints == 1, 'the first find tells about them, once')
@@ -808,6 +822,18 @@ do
     p.said = {}
     point.made.onTrade(p, point, trade(xi.item.PICKAXE))
     check(p.said[1] == 'Finish this swing first.', 'a swing takes four seconds')
+
+    -- turned away for the skill: no swing was made, so the next one need not wait
+    now = now + 61
+    keep(p, MINING, 399)
+    p.said = {}
+    point.status = 0
+    point.made.onTrade(p, point, trade(xi.item.PICKAXE))
+    check(p.said[1] == 'You need Mining 40 to gather in Gustav Tunnel. Yours is 39.9.', 'too low a skill is told')
+    keep(p, MINING, 400)
+    p.said, p.got = {}, {}
+    point.made.onTrade(p, point, trade(xi.item.PICKAXE))
+    check(p.said[1] ~= 'Finish this swing first.' and (#p.got > 0 or said(p, 'You find nothing')), 'and leaves no wait behind')
     GetZone(zoneId).players = {}
 end
 

@@ -100,8 +100,10 @@ local function onTrade(player, npc, trade, helmType)
         return
     end
 
-    player:setLocalVar(nextSwingVar, now + swingWait)
-    xi.helm.onTrade(player, npc, trade, helmType)
+    -- A swing takes its time. A character that is turned away, by its skill or by a point with nothing left, has made none.
+    if xi.helm.onTrade(player, npc, trade, helmType) then
+        player:setLocalVar(nextSwingVar, now + swingWait)
+    end
 end
 
 local function placePoints(zone, helmType, places)

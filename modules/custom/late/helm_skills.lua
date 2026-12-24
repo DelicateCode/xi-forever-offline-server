@@ -75,6 +75,19 @@ local gearMods =
     [xi.helmType.MINING]     = { xi.mod.MINING_RESULT_NQ,     xi.mod.MINING_RESULT_HQ     },
 }
 
+-- The original turns a red rock it picks into the rock of the day.
+local dayRocks =
+{
+    [xi.item.RED_ROCK]         = true,
+    [xi.item.TRANSLUCENT_ROCK] = true,
+    [xi.item.GREEN_ROCK]       = true,
+    [xi.item.YELLOW_ROCK]      = true,
+    [xi.item.PURPLE_ROCK]      = true,
+    [xi.item.BLUE_ROCK]        = true,
+    [xi.item.WHITE_ROCK]       = true,
+    [xi.item.BLACK_ROCK]       = true,
+}
+
 -- The points helm_areas.lua put in areas that have none of their own: [helm type][zone id] = { npc id, ... }
 xi.helmSkills.placed = xi.helmSkills.placed or {}
 
@@ -421,11 +434,12 @@ local function raiseSkill(player, helmType, rule, later)
     end
 end
 
--- 5 HELM points at need 0, up to 25 at need 80. An unlocked item earns double.
+-- 5 HELM points at need 0, up to 25 at need 80. An unlocked item earns double, and so does the day's rock where rocks unlock.
 local function earnPoints(player, rule, itemId, later)
     local earned = 5 + math.floor(rule.need / 4)
+    local found  = dayRocks[itemId] and xi.item.RED_ROCK or itemId
     for _, unlock in ipairs(rule.unlocks) do
-        if unlock[3] == itemId then
+        if unlock[3] == found then
             earned = earned * 2
             break
         end
@@ -450,6 +464,7 @@ m:addOverride('xi.helm.result', function(player, helmType, broke, itemID)
     outcome = itemID
 end)
 
+-- true when a swing was made. The original returns nothing, and so does this for a character on the era's rules.
 m:addOverride('xi.helm.onTrade', function(player, npc, trade, helmType, csid, func)
     local info = xi.helm.dataTable[helmType]
     local rule = xi.helmSkills.ruleFor(player, helmType)
@@ -537,6 +552,8 @@ m:addOverride('xi.helm.onTrade', function(player, npc, trade, helmType, csid, fu
     end
 
     sayLater(player, later)
+
+    return true
 end)
 
 m:addOverride('xi.helm.onTrigger', function(player, helmType)
