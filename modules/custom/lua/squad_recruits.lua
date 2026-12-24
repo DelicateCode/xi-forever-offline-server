@@ -3704,16 +3704,46 @@ local function ownerDeleted(ownerId, ownerName)
     return false
 end
 
+-- (2026-12-23) what the tables themselves say of another player's squad mate's character (bots.cpp BotLeftBehind): 1 its
+-- owner was deleted (in the game too: accid 0, the row and its own name stay) or has no row, 2 its owner lives and that
+-- squad card is gone (GetSquad cannot say so: no cards and a table that could not be read both come back empty), 0
+-- neither. nil: an older map server, or the tables could not be asked: nothing is concluded, as before
+local function leftBehind(ownerId, mateId)
+    if type(BotLeftBehind) ~= 'function' then
+        return nil
+    end
+
+    local ok, what = pcall(BotLeftBehind, tonumber(ownerId) or 0, tonumber(mateId) or 0)
+    return ok and tonumber(what) or nil
+end
+
 -- Is this a character left over from a squad mate that is no more: its card was deleted, or its owner was? It is never
 -- called again, and kept its name from the next squad mate of that name. ownerId: the player whose squad mate wants the
 -- name. Never a visitor's (it is found again by its name at the next visit), a recruited bot player's (it is freed when
--- its card goes) or one of another player who is still there. A squad that could not be read, or reads as empty, says nothing.
+-- its card goes) or one of another player who is still there and still has its card. A squad that could not be read, or
+-- reads as empty, says nothing.
 R.leftOver = function(e, ownerId)
     if (e.owner or 0) == 0 or (e.g or 0) == 1 or (e.rec or 0) == 1 then
         return false
     end
 
     if e.owner ~= ownerId then
+        -- (2026-12-23, Discord Blastinrails "Squad Names some gain +a": an Era+ character's squad, then a second character
+        -- with the same squad names: every one came with an "a", and deleting the first squad's cards did not give the
+        -- names back) another player's, which is also another character of the same player. Until now only a deleted
+        -- owner counted, and only on the proof by name, so two kinds held their names for good: the squad of a character
+        -- deleted in the game (its row keeps its own name), and a card another living character deleted (its squad was
+        -- never looked at). Asked of the tables themselves where this map server can (leftBehind).
+        local what = leftBehind(e.owner, e.mate)
+        if what == 1 or what == 2 then
+            return true
+        end
+
+        -- set aside for good (unlink: no squad mate at all, discharged): never called again, whoever its owner is
+        if (e.mate or 0) == 0 and e.off == 1 then
+            return true
+        end
+
         return ownerDeleted(e.owner, e.on)
     end
 

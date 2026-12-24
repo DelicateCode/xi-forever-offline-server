@@ -2865,6 +2865,37 @@ class BotsModule : public CPPModule
                                return !taken || taken->rowsCount() > 0;
                            });
 
+        // (2026-12-23, Discord Blastinrails "Squad Names some gain +a") is another player's squad mate's character left behind
+        // for good? Asked of the tables themselves, because Lua cannot tell: a character deleted in the game keeps its row
+        // AND its own name (view_session.cpp only sets accid 0), so the proof by name (_<charid>, Del<charid><name>) never
+        // saw it; and GetSquad reads as empty for "no cards" and for a failed query alike, so a deleted card of a player
+        // with no other cards could not be told from a table that was away. A character that travels keeps an account
+        // (the away account) and its cards, so it is never taken for one of these.
+        // -> 1 its owner was deleted (accid 0) or has no row, 2 its owner lives and has no such squad card (mateId 0: not
+        // asked), 0 neither, or a table could not be asked (then nothing is concluded)
+        ::lua.set_function("BotLeftBehind",
+                           [](uint32 ownerId, uint32 mateId) -> int32
+                           {
+                               auto owner = db::preparedStmt("SELECT accid FROM chars WHERE charid = ? LIMIT 1", ownerId);
+                               if (!owner)
+                               {
+                                   return 0;
+                               }
+
+                               if (!owner->next() || owner->get<uint32>("accid") == 0)
+                               {
+                                   return 1;
+                               }
+
+                               if (mateId == 0)
+                               {
+                                   return 0;
+                               }
+
+                               auto card = db::preparedStmt("SELECT id FROM squad_mate WHERE id = ? AND charid = ? LIMIT 1", mateId, ownerId);
+                               return (card && card->rowsCount() == 0) ? 2 : 0;
+                           });
+
         ::lua.set_function("BotIsBot", [](uint32 charId) -> bool
                            { return botOf(charId) != nullptr; });
 
