@@ -1073,6 +1073,24 @@ local function snapshot(mate)
     return table.concat(parts, ';')
 end
 
+-- (2026-12-23, Discord Hasuko: squadmates that levelled up under Level Sync had the HP and MP of their own level) a level
+-- limit laid over a character, and its Max HP and Max MP with it. levelRestriction lowers the level and the stats, but the
+-- maximum is set by updateHealth alone (the Level Sync effect calls it after its script, a script has to do it itself).
+-- Without it the maximum of setLevel's full level stayed, and R.refill filled HP and MP to that
+local function limitLevel(bot, level)
+    bot:levelRestriction(level)
+    bot:updateHealth()
+end
+
+-- a job change builds the character at the job's own level: the limit it had (Level Sync) is laid over again
+local function playJob(bot, job)
+    local cap = tonumber(bot:levelRestriction()) or 0
+    bot:changeJob(job)
+    if cap > 0 then
+        limitLevel(bot, cap)
+    end
+end
+
 -- one job on the character as its row says: unlocked, at that level, with that exp
 local function putJob(bot, job, level, exp)
     bot:unlockJob(job)
@@ -1086,7 +1104,7 @@ local function putJob(bot, job, level, exp)
     local cap = tonumber(bot:levelRestriction()) or 0
     bot:setLevel(level)
     if cap > 0 then
-        bot:levelRestriction(cap)
+        limitLevel(bot, cap)
     end
 
     -- setLevel leaves the exp one point under the next level (it is the GM command's): back down to the row's
@@ -1148,7 +1166,7 @@ local function applyJobs(bot, mate, all)
         putJob(bot, main, rowLevel(mate, main))
     elseif bot:getMainJob() ~= main then
         bot:unlockJob(main)
-        bot:changeJob(main)
+        playJob(bot, main)
     end
 
     local sub = tonumber(mate.sjob) or 0
@@ -1164,11 +1182,7 @@ local function applyJobs(bot, mate, all)
         -- changeJob of its main job sets it by the game's rule (SetSLevel: half the main level, never above the support
         -- job's own level) and builds its abilities and traits again, as bot_job_request.lua does. A level limit it had
         -- (Level Sync) is laid over again, as in putJob.
-        local cap = tonumber(bot:levelRestriction()) or 0
-        bot:changeJob(main)
-        if cap > 0 then
-            bot:levelRestriction(cap)
-        end
+        playJob(bot, main)
     end
 
     return #todo > 0 or mainTodo
@@ -1450,6 +1464,7 @@ local function applyRecord(bot, owner, e, mate)
         -- player who levels (party.cpp SquadMateLevelled; nothing happens when the party is synced to someone else)
         if type(SquadSyncLevelled) == 'function' then
             pcall(SquadSyncLevelled, bot, bot:getName(), tonumber(bot:getJobLevel(bot:getMainJob())) or 0)
+            bot:updateHealth() -- (2026-12-23) (the sync's new level raises its level and stats, not its Max HP and Max MP)
         end
     end
 
@@ -2315,7 +2330,7 @@ R.levelLimit = function(bot, owner, r)
         return false -- (nothing of ours to take off)
     end
 
-    bot:levelRestriction(want)
+    limitLevel(bot, want)
     if want > 0 and r.lvlCap == nil then
         -- (alliances, fix 5) many capped at one moment (a battlefield with a level cap) are said in one line, a second
         -- later (alliance.lua A.notice); one alone reads as before
