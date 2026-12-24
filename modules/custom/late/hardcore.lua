@@ -2359,8 +2359,13 @@ end
 -- The same for the game's own caskets, when casket_tweaks.lua is not loaded. The casket rolls its items the
 -- first time it is opened, with xi.itemUtils.pickItemRandom; for a Randomized opener each roll is swapped for an
 -- item of the area's pool before the casket shows them, so what you see is what you get.
+-- (2026-12-23, datadecay, Altair: "Blue Chests are now Temporary Items") a blue casket of temporary items (loot type
+-- 1, what "Blue caskets hold everyday items" off leaves in place since v0.5.6) is left alone: its rolls were swapped
+-- too, so the area's Copper Ore came out as a temporary item you could hold one of.
+local CASKET_TEMPORARY = 1
 m:addOverride('xi.caskets.onTrigger', function(player, npc)
     if H.mode(player) ~= H.RANDOM or npc:getLocalVar('[caskets]ITEMS_SET') == 1 or
+        npc:getLocalVar('[caskets]LOOT_TYPE') == CASKET_TEMPORARY or
         type(xi.itemUtils) ~= 'table' or type(xi.itemUtils.pickItemRandom) ~= 'function'
     then
         return super(player, npc)
