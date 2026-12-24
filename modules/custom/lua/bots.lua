@@ -3409,9 +3409,23 @@ end
 
 local WAIT_FOR_LEADER = 45 -- (2026-11-30) seconds a bot in a party waits for its player to come back from a zone change
 
+-- (2026-12-23, tealeah_'s v0.5.7 bundles: [map-progress] shows the main thread late by 2 to 2.5 s in the Characters
+-- step of areas where only bot players are, Tahrongi Canyon and Valkurm Dunes) one thought of one bot that takes half a
+-- second or more is written to the log with its name, so the next bundle says which bot it was and what it was doing
 local function schedule(bot, token)
     bot:timer(THINK_MS, function(b)
+        local clock = type(os) == 'table' and os.clock or nil
+        local began = clock and clock() or 0
         think(b, token)
+        local took = clock and (clock() - began) or 0
+        if took >= 0.5 then
+            pcall(function()
+                local st = state[b:getID()] or {}
+                print(string.format('[bots-slow] %s thought for %d ms in zone %d (mode %s, hunt %s, life %s, engaged %s)', b:getName(),
+                    math.floor(took * 1000), b:getZoneID(), tostring(st.mode), tostring(st.hunt ~= nil), tostring(st.life ~= nil),
+                    tostring(b:isEngaged())))
+            end)
+        end
     end)
 end
 
