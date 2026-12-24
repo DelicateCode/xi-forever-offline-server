@@ -382,6 +382,7 @@ xi.settings.main =
     GUILD_SHOPS_ALWAYS_OPEN      = 1,     -- 1 = on, 0 = off (the era). Guild shops have no closing hours and no weekly holiday.
     CONQUEST_OWN_FIRST           = 0,     -- 1 = your nation counts as 1st in Conquest for shops, overseers and Signet (the tally itself is unchanged); 0 = off (the era). modules/custom/late/conquest_own_first.lua
     EPHEMERAL_MOOGLES            = 1,     -- 1 = on (default), 0 = off. The crafting guilds' Ephemeral Moogles (Seekers of Adoulin) keep your crystals. src/map/utils/zoneutils.cpp
+    PORTER_MOOGLES               = 1,     -- 1 = on (default), 0 = off. The towns' Porter Moogles (Abyssea era) keep gear on Moogle Storage Slips. src/map/utils/zoneutils.cpp
     DIG_SKILL_RATE               = 1.000, -- Multiplies the chocobo digging experience from each find (1 = the era, 2 = digging skill rises twice as fast). modules/custom/late/comforts.lua
     ANCESTRY_MOOGLES             = 0,     -- 1 = on, 0 = off (default). The Ancestry Moogles in Port San d'Oria, Port Bastok and Windurst Walls (Seekers of Adoulin) change your race, face, hair and size, free and as often as you like. src/map/utils/zoneutils.cpp, modules/custom/late/comforts.lua
     TREASURE_WAIT_MULTIPLIER     = 1.000, -- Multiplies the wait after a treasure chest or coffer is opened before one in that area gives loot again (the 15-60 minute "illusion"; 1 = the era, 0 = none). modules/custom/late/comforts.lua
