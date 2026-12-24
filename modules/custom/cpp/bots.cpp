@@ -2962,6 +2962,35 @@ class BotsModule : public CPPModule
                                return (card && card->rowsCount() == 0) ? 2 : 0;
                            });
 
+        // (2026-12-24, Discord Shadow73: "Squads body size always at small") a squad mate's character takes the body size
+        // picked for it in the squad menu. A character is drawn at the size of its own look (char_look.size: 0 small,
+        // 1 medium, 2 large), and every bot character is made small (insertBotCharacter), so the choice was never seen on
+        // a New squadmate. Written to the table, which a log in reads, and to the character when it is in the game (the
+        // game draws a character's size when it appears, so one already on screen shows it at its next appearance).
+        // -> true when it was saved
+        ::lua.set_function("BotSetSize",
+                           [](uint32 charId, uint8 size) -> bool
+                           {
+                               Bot* b = botOf(charId);
+                               if (b == nullptr || size > 2)
+                               {
+                                   return false;
+                               }
+
+                               if (!db::preparedStmt("UPDATE char_look SET size = ? WHERE charid = ?", size, charId))
+                               {
+                                   return false;
+                               }
+
+                               if (CCharEntity* PChar = charOf(b))
+                               {
+                                   PChar->look.size = size;
+                                   PChar->updatemask |= UPDATE_HP;
+                               }
+
+                               return true;
+                           });
+
         ::lua.set_function("BotIsBot", [](uint32 charId) -> bool
                            { return botOf(charId) != nullptr; });
 

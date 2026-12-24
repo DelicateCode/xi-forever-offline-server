@@ -2064,6 +2064,29 @@ end
 -- in its owner's party, at each pass: what it found and gained goes to its owner. (Squadmates V2 step 5) "Gil and
 -- drops" off: it keeps its share and takes part in the loot as any bot player (the world's loot option,
 -- bots_live_loot.lua). -> true when something was handed over
+-- (2026-12-24, Discord Shadow73: "Squads body size always at small") the body size picked for a squad mate in the squad
+-- menu (!squad size: its player's SQUAD_SIZE_<mate id>, 1-3 = small / medium / large, 0 = not picked) goes onto its
+-- character just before it logs in (bots.cpp BotSetSize: char_look.size 0-2), where the game reads it. Until now only a
+-- Classic mate (a Trust) was given it, so a New squadmate stayed small, as every bot character is made. Not picked: its
+-- character keeps the size it has. An older map server has no BotSetSize: nothing happens. -> true when it was set
+R.bodySize = function(id, e, owner)
+    if type(BotSetSize) ~= 'function' or owner == nil or type(e) ~= 'table' or (tonumber(e.mate) or 0) == 0 then
+        return false
+    end
+
+    local picked = tonumber(owner:getCharVar('SQUAD_SIZE_' .. e.mate)) or 0
+    if picked < 1 or picked > 3 then
+        return false
+    end
+
+    local ok, done = pcall(BotSetSize, id, picked - 1)
+    if not ok then
+        print(string.format('[recruits] %s: its body size could not be set: %s', tostring(e.name), tostring(done)))
+    end
+
+    return ok and done == true
+end
+
 R.handOver = function(id, bot, owner, r, gilSeen)
     if not perkOn(bot, 'noShare') then
         return false
@@ -2626,6 +2649,7 @@ local function step(id, e, list, t, cache)
             end
 
             pcall(R.followRename, id, e, list)
+            pcall(R.bodySize, id, e, owner) -- (its size from the squad menu, before it appears)
             -- (2026-12-16) a character that got a letter takes its squad mate's own name back (Squadmates on New)
             local okN, whyN = pcall(R.nameBack, id, e, owner, r, cache)
             if not okN then
