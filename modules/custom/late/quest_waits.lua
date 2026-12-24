@@ -24,6 +24,8 @@
 --     (checked at log in and at each zone change).
 --   * Cosmo-Cleanse (2026-12-21, Sethy): era = 71 hours between two Limbus entries (as Phoenix); short = 1 hour, the
 --     same as Rhapsody in Mauve gives. Sagheera and the alliance entry ask xi.questWaits.cosmoCleanseHours().
+--   * Lamian Fang Key (2026-12-23, Trinn, FalconX51, Albe; Hurami: yes): era = one key from the ??? in Caedarva Mire
+--     per conquest tally; short = one per Vana'diel day, the wait retail has had since March 2012.
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
 -----------------------------------
 require('modules/module_utils')
@@ -490,6 +492,32 @@ m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrigger', function(player, np
     end
 
     return super(player, npc)
+end)
+
+-- (2026-12-23, Trinn, FalconX51, Albe; Hurami: yes) Lamian Fang Key: the era module (modules/era/lua/zones/
+-- caedarva_mire/npcs/qm8.lua) gives one key per conquest tally: a flag of 1 that expires at the tally. With short waits
+-- it is one key per Vana'diel day, as on retail since March 2012: a flag left by an earlier day is cleared before the
+-- era copy looks at it, and the day a key was taken is kept beside it. Off, the flag stands and the era wait holds.
+-- custom/late loads after era/lua, so super() is the era copy.
+local LAMIAN_FLAG, LAMIAN_DAY = '[TIMER]Lamian_Fang_Key', '[QW]Lamian_Fang_Key'
+
+m:addOverride('xi.zones.Caedarva_Mire.npcs.qm8.onTrigger', function(player, npc)
+    if not shortWaits() then
+        return super(player, npc)
+    end
+
+    local today = VanadielUniqueDay()
+    if player:getCharVar(LAMIAN_FLAG) ~= 0 and player:getCharVar(LAMIAN_DAY) ~= today then
+        player:setCharVar(LAMIAN_FLAG, 0)
+    end
+
+    local before = player:getCharVar(LAMIAN_FLAG)
+    local result = super(player, npc)
+    if before == 0 and player:getCharVar(LAMIAN_FLAG) ~= 0 then
+        player:setCharVar(LAMIAN_DAY, today) -- (a key was given just now)
+    end
+
+    return result
 end)
 
 -- (2026-12-17, mark devlin) Missionary Man: the era module (modules/era/lua/zones/northern_san_doria/npcs/
