@@ -22,6 +22,9 @@
 -- character variables in tenths (HelmSkill[Mining] = 123 is 12.3). They must not start with [HELM][, which
 -- xi.helm.onZoneOut clears.
 --
+-- Visiting  The skills and the HELM points are the character's: they go along to a friend's world or The Hub and come home
+--           with it. On The Hub a visitor gathers at the two rates of its home world, like its other rates.
+--
 --   !helm                       your four skills, your HELM points, and what this area has for you
 --   !helm mining                every area for one skill
 --   !helm set mining 40         GMs, for testing: also "set points 5000"
@@ -114,6 +117,14 @@ xi.helmSkills.ruleFor = function(player, helmType)
     end
 
     return nil
+end
+
+-- HELM_SKILL_RATE or HELM_CLUSTER_RATE for this character: the world's setting, or on The Hub the rate a visitor brought
+-- from home, like its other rates (custom/late/hardcore.lua rateFor, the launcher's HUB_RATE_KEYS)
+local function rateOf(player, name)
+    local own = xi.hardcore and xi.hardcore.rateFor and xi.hardcore.rateFor(player, 'main.' .. name)
+
+    return math.max(0, tonumber(own or xi.settings.main[name]) or 1)
 end
 
 local function itemName(itemId)
@@ -393,7 +404,7 @@ local function raiseSkill(player, helmType, rule, later)
     end
 
     -- HELM_SKILL_RATE scales the amount. A part of a tenth is settled by chance.
-    local gain  = math.randomInt(1, 4) * math.max(0, tonumber(xi.settings.main.HELM_SKILL_RATE) or 1)
+    local gain  = math.randomInt(1, 4) * rateOf(player, 'HELM_SKILL_RATE')
     local whole = math.floor(gain)
     if math.randomFloat(0, 1) < gain - whole then
         whole = whole + 1
@@ -539,7 +550,7 @@ m:addOverride('xi.helm.onTrade', function(player, npc, trade, helmType, csid, fu
             give(player, pickSecond(mine), later)
         end
 
-        local clusterChance = config.clusterChance * math.max(0, tonumber(xi.settings.main.HELM_CLUSTER_RATE) or 1)
+        local clusterChance = config.clusterChance * rateOf(player, 'HELM_CLUSTER_RATE')
         for _, clusterId in ipairs(skill.clusters) do
             if math.randomFloat(0, 100) < clusterChance then
                 give(player, clusterId, later)

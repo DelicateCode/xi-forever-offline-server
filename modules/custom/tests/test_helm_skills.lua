@@ -712,6 +712,57 @@ do
     check(#announced == 0 and three.vars['HelmSkill[Master]'] == nil, 'three are not enough')
 end
 
+-------------------------------------------------- The Hub: a visitor's own rates
+-- custom/late/hardcore.lua rateFor gives a character's own value for a rate: on The Hub, the one its launcher sent along as
+-- [HR]<key>. Asked for the two gathering rates, it decides; with nothing sent, or anywhere else, the world's setting does.
+do
+    local asked = {}
+    xi.hardcore =
+    {
+        rateFor = function(player, key)
+            asked[key] = true
+            return player.hubRates and player.hubRates[key]
+        end,
+    }
+
+    local function gains(rates)
+        local p, sum, finds = person(xi.zone.TAHRONGI_CANYON), 0, 0
+        p.hubRates = rates
+        for _ = 1, 30000 do
+            keep(p, EXCAVATION, 50)
+            swing(p, EXCAVATION)
+            if p.event[1] > 0 then
+                finds = finds + 1
+                sum   = sum + p.vars[SKILL[EXCAVATION]] - 50
+            end
+        end
+
+        return sum / finds, ((p.bag[xi.item.LIGHT_CLUSTER] or 0) + (p.bag[xi.item.DARK_CLUSTER] or 0)) / finds
+    end
+
+    local skill, cluster = gains({ ['main.HELM_SKILL_RATE'] = 4, ['main.HELM_CLUSTER_RATE'] = 2 })
+    near(skill, 5, 0.25, 'a visitor from a 4x world learns four times as fast on The Hub')
+    near(cluster, 0.10, 0.012, 'and one from a 2x world finds twice the clusters')
+    check(asked['main.HELM_SKILL_RATE'] and asked['main.HELM_CLUSTER_RATE'], 'both rates are asked for by their setting\'s name')
+    skill, cluster = gains({ ['main.HELM_SKILL_RATE'] = 0, ['main.HELM_CLUSTER_RATE'] = 0 })
+    check(skill == 0 and cluster == 0, 'a rate of 0 from home counts too')
+    skill, cluster = gains(nil)
+    near(skill, 1.25, 0.08, 'a visitor that brought none plays at the world\'s rate')
+    near(cluster, 0.05, 0.008, 'for clusters too')
+    xi.settings.main.HELM_SKILL_RATE = 2
+    skill = gains({ ['main.HELM_CLUSTER_RATE'] = 1 })
+    near(skill, 2.5, 0.15, 'each rate by itself: the world\'s where only the other came along')
+    xi.settings.main.HELM_SKILL_RATE = 1
+    xi.hardcore = nil
+
+    -- the keys travel: hardcore.lua lists them for The Hub, as the launcher's HUB_RATE_KEYS does (dev/coop-tests/test_hubrates.py)
+    local file = io.open('modules/custom/late/hardcore.lua')
+    local text = file:read('*a')
+    file:close()
+    local list = text:match('H%.HUB_KEYS =%s*(%b{})')
+    check(list ~= nil and list:find("'main.HELM_SKILL_RATE'", 1, true) ~= nil and list:find("'main.HELM_CLUSTER_RATE'", 1, true) ~= nil, 'hardcore.lua lists both for The Hub')
+end
+
 -------------------------------------------------- who keeps the era's rules
 do
     BotIsBot = function(id) return id == 7 end

@@ -168,6 +168,45 @@ describe('Module: helm_skills', function()
         assert(player:getCharVar('HelmSkill[Logging]') == 0, 'one skill at a time')
     end)
 
+    it('plays a visitor of The Hub at the gathering rate it brought from home', function()
+        xi.test.world:setSetting('main.HELM_SKILLS', 1)
+        local point = player.entities:get(zones[xi.zone.ZERUHN_MINES].npc.MINING[1])
+
+        -- the first rise of a skill that starts at 0, in tenths, at a point with no end
+        local function firstRise()
+            player:setCharVar('HelmSkill[Mining]', 0)
+            for _ = 1, 80 do
+                point:setStatus(xi.status.NORMAL)
+                point:setLocalVar('[HELM]PositionIndex', point:getLocalVar('[HELM]PositionIndex') % 18 + 1)
+                player:delContainerItems(xi.inv.INVENTORY)
+                swing(point, { eventId = 165 })
+                if player:getCharVar('HelmSkill[Mining]') > 0 then
+                    break
+                end
+            end
+
+            return player:getCharVar('HelmSkill[Mining]')
+        end
+
+        -- 20x, as the visitor's launcher writes it into the passport: the rate times 1000, plus 1
+        player:setCharVar('[HR]main.HELM_SKILL_RATE', 20001)
+        local atHome = firstRise()
+        assert(atHome >= 1 and atHome <= 4, string.format('only The Hub reads it: 0.1 to 0.4 in any other world (got %d)', atHome))
+
+        local visitorRates = xi.hardcore.visitorRates
+        xi.hardcore.visitorRates = true
+        local isOk, err = pcall(function()
+            local onHub = firstRise()
+            assert(onHub >= 20 and onHub <= 80 and onHub % 20 == 0, string.format('20 times as much on The Hub: 2.0 to 8.0 (got %d)', onHub))
+            player:setCharVar('[HR]main.HELM_SKILL_RATE', 0)
+            local plain = firstRise()
+            assert(plain >= 1 and plain <= 4, string.format('a visitor that brought no rate plays at the world\'s (got %d)', plain))
+        end)
+
+        xi.hardcore.visitorRates = visitorRates
+        assert(isOk, err)
+    end)
+
     it('gives an area without points its own', function()
         xi.test.world:setSetting('main.HELM_SKILLS', 1)
         player = xi.test.world:spawnPlayer({ zone = xi.zone.GUSTAV_TUNNEL, job = xi.job.WAR, level = 75 })

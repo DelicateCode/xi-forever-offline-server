@@ -373,6 +373,7 @@ H.HUB_KEYS =
     'map.CRAFT_HQ_CHANCE_MULTIPLIER', 'map.FISHING_SKILL_MULTIPLIER',
     'main.GIL_RATE', 'main.TABS_RATE', 'main.BOOK_EXP_RATE', 'main.CASKET_DROP_RATE', 'main.DIG_SKILL_RATE',
     'main.TM_CARD_DROP_RATE', 'main.TM_CASKET_CARD_RATE', 'main.TM_GIL_RATE', 'main.TM_PRICE_RATE',
+    'main.HELM_SKILL_RATE', 'main.HELM_CLUSTER_RATE', -- (2026-12-23) gathering skills: custom/late/helm_skills.lua asks rateFor
 }
 
 -- the profile row of this character (a Randomized permadeath character has its own: [5]), or nil
