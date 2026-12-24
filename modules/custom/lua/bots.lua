@@ -7714,6 +7714,9 @@ xi.bots.partyOrder = function(player, text)
     -- (2026-12-15, the owner: "on it" only when it is on it) an attack order that cannot be carried out is not given: one member
     -- says why, nobody moves
     local attackLine = 'on it'
+    -- (2026-12-23, Discord Hasuko: "(Meursault) on it" after every Attack button) the order came from a command or a button
+    -- (xi.bots.commandOrder), not from a line typed in party chat: it is carried out the same, and nobody answers it there
+    local silent = xi.bots.orderSilent == true
     -- (2026-12-17, review) "stop" for everyone ends a !squad attack too (Classic mates read it)
     if
         word == 'stop' and
@@ -7834,7 +7837,7 @@ xi.bots.partyOrder = function(player, text)
             member:timer(math.random(500, 1500), function(b)
                 local line = ({ follow = 'k, following', stay = 'k, staying here', stop = 'stopping', attack = attackLine,
                                 release = (b:isDead() and 'ok, see you back in town') or (letGo and 'ok, no avatar for a minute') or nil })[word]
-                if line and not (oneVoice and answered) then
+                if line and not silent and not (oneVoice and answered) then
                     answered = true
                     answer(b, 4, line)
                 end
@@ -7862,6 +7865,25 @@ end
 
 -- (alliances, 2026-12-13) the handler itself, for alliance_calls.lua (bots_live_jobtalk.lua wraps partyOrder later)
 xi.bots.partyWords = xi.bots.partyOrder
+
+-- (2026-12-23, Discord Hasuko: every press of the Squads menu's Attack button was answered "on it" in party chat by one
+-- of the squadmates, in a voice that is not theirs) "attack" or "stop" from a command or a button (!squad attack, !squad
+-- stop: squad.lua): the order goes the way the same word in party chat goes, through whatever reads party chat first
+-- (the raid calls, job talk), and it is carried out the same. Nobody answers it in party chat: the command says its own
+-- line ("Your squad attacks the ..."), and nothing was typed for a member to answer. An order that cannot be carried
+-- out is still answered with the reason. The mark is read once, when the handler starts (its answers are said a moment
+-- later), and put back however the handler ends.
+xi.bots.commandOrder = function(player, word)
+    local before = xi.bots.orderSilent
+    xi.bots.orderSilent = true
+    local ok, err = pcall(xi.bots.partyOrder, player, word)
+    xi.bots.orderSilent = before
+    if not ok then
+        print('[bots] command order: ' .. tostring(err))
+    end
+
+    return ok
+end
 
 -- (2026-11-23, Yenkei) !squad attack / !squad stop (squad.lua) order the bot players in your party too, as "attack" /
 -- "stop" in party chat do. Returns how many bots took the order.

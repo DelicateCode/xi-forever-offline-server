@@ -10517,7 +10517,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local result = xi.squad.attackOrder(player, stop)
         if xi.bots and type(xi.bots.partyOrder) == 'function' then
             if stop or result == true then
-                pcall(xi.bots.partyOrder, player, stop and 'stop' or 'attack')
+                -- (2026-12-23, Discord Hasuko) a command, not a line of party chat: carried out as before, and no member
+                -- answers "on it" / "stopping" in party chat (bots.lua xi.bots.commandOrder; an older bots.lua: as before)
+                local order = type(xi.bots.commandOrder) == 'function' and xi.bots.commandOrder or xi.bots.partyOrder
+                pcall(order, player, stop and 'stop' or 'attack')
             end
         end
 
