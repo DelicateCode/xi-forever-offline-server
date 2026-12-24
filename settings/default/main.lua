@@ -37,6 +37,7 @@ xi.settings.main =
     ENABLE_ROV       = 1,
     ENABLE_TVR       = 1,
     ENABLE_VOIDWATCH = 1, -- Not an expansion, but has its own storyline. (Not Implemented)
+    ENABLE_WOTG_NMS  = 0, -- (XI: Forever Offline) 1 = the recipes for the drops of the WotG-era NMs in older areas (content_tag WOTG_NMS). Keep it 1 whenever ENABLE_WOTG = 1 (the launcher does). The NMs: modules/init.txt custom/data/wotg_nms.
 
     -- MOG HOUSE
     ENABLE_MOG_HOUSE_2F = 1, -- Enables Access to Mog House 2F / Mog Safe 2.

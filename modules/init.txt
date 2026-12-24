@@ -50,6 +50,11 @@ era/data/abyssea
 # Load the quest component itself so Altedour spawns beside the Tavnazia Bell trade point.
 era/data/abyssea/pieujes_decision
 
+# WotG-era notorious monsters in older areas (Nov 2009): a data patch that loads them while ENABLE_WOTG is off
+# (modules/custom/tools/wotg_nms_list.txt). Off by default; the launcher's Rules > Expansions switch uncomments it
+# and sets main.ENABLE_WOTG_NMS for their recipes (custom/sql/wotg_nms_recipes.sql).
+# custom/data/wotg_nms
+
 # Sql
 phoenix/sql
 era/sql/rov
@@ -274,6 +279,8 @@ custom/sql/foxi_polo.sql
 # Shelved gear comes off every squad (the FOXI Polo, 2026-11-29)
 custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
+# WotG-era NM recipes: tagged WOTG_NMS, so main.ENABLE_WOTG_NMS (launcher, Rules > Expansions) opens them
+custom/sql/wotg_nms_recipes.sql
 # Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
 custom/sql/all_jobs_crossbow.sql
 # Cosmetic pieces get the stats their item text promises: DEF, Poroggo Coat +1's rain bonus and a few more (2026-12-17)
