@@ -83,7 +83,7 @@ local TOPICS =
         '!rse <race | own>  |  !rse day  |  shout "need tele holla" and a bot White Mage may answer',
     } },
     { 'me', 'your character', {
-        '!newyear  check the New Year event and this year\'s animal',
+        '!newyear  check the New Year event (on | off | auto to force it)',
         '!hardcore  your run: mode, rates and milestones  |  /hcicons  the mode shields beside names',
         '!mounts  the mounts you have and how to earn the rest  |  /mount  ride one',
         '!choco  call your raised chocobo or send it home  |  !choco ride | stable | home',
