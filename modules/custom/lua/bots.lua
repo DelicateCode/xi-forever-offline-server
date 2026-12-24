@@ -6295,13 +6295,25 @@ local function requestCanCast(bot, spellId)
         return false, 'silenced'
     end
 
-    if bot:getMP() < (sp:getMPCost() or 0) then
+    -- (2026-12-23, Discord Sethy "Low MP Manafont (Manual Cast)") under Manafont a spell costs nothing: the cast itself
+    -- already knew that, the request's own MP checks did not, so an empty BLM that had just used it answered "not enough mp"
+    if not xi.bots.hasMpFor(bot, sp:getMPCost() or 0) then
         return false, 'mp'
     end
 
     -- (2026-12-07 request matrix: "shellra" right after "protectra" got no answer at all) a recast is waited out by the
     -- request runner, so it no longer makes the bot unable to answer
     return true
+end
+
+-- (2026-12-23, Discord Sethy) enough MP for a cast of this cost; Manafont makes every cast free
+xi.bots.hasMpFor = function(bot, cost)
+    if bot:getMP() >= (cost or 0) then
+        return true
+    end
+
+    local manafont = xi.effect and xi.effect.MANAFONT
+    return manafont ~= nil and bot:hasStatusEffect(manafont) == true
 end
 
 -- (2026-12-18, Discord Jaymz "squad can't command buff a silenced player") it cannot cast at all now
@@ -6536,7 +6548,7 @@ local function requestRun(run)
 
     -- (a cast the server refuses for MP still "starts" here and never lands: the bot says so and stops)
     local okS, spell = pcall(GetSpell, run.spellId)
-    if okS and spell and caster:getMP() < spell:getMPCost() then
+    if okS and spell and not xi.bots.hasMpFor(caster, spell:getMPCost()) then
         requestLog('%s by %s: out of MP (%d), %d member(s) left', run.spellName, caster:getName(), caster:getMP(), #run.queue - run.index + 1)
         chat(caster, 4, 'out of mp, sorry')
         requestEnd(run.casterId, run)
@@ -6635,7 +6647,7 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
     end
 
     -- (2026-12-12) out of MP (the request before this one took it): says so at once, as requestRun
-    if okS and spell and caster:getMP() < spell:getMPCost() then
+    if okS and spell and not xi.bots.hasMpFor(caster, spell:getMPCost()) then
         chat(caster, 4, 'out of mp, sorry')
         requestEnd(casterId)
         return
