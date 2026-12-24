@@ -11703,6 +11703,27 @@ do
     end
 end
 
+-- (2026-12-23) !squad panel lean: a handheld client (the 3DS) reads a dozen of the answer's lines, and gets only those
+-- (squad_panel_lean.lua). Here for the same reason as the panel above; around it, so the whole answer is built as always.
+do
+    local okL, panelLean = pcall(require, 'modules/custom/lua/squad_panel_lean')
+    if okL and type(panelLean) == 'table' then
+        xi.squad.panelLean = panelLean
+        local run = commandObj.onTrigger
+        commandObj.onTrigger = function(player, action, arg1, ...)
+            if string.lower(tostring(action or '')) ~= 'panel' or not panelLean.asks(arg1) then
+                return run(player, action, arg1, ...)
+            end
+
+            panelLean.answer(player, function()
+                run(player, action)
+            end)
+        end
+    else
+        print('[squad] could not load squad_panel_lean.lua - a handheld client gets the whole answer each time: ' .. tostring(panelLean))
+    end
+end
+
 -- (alliances, 2026-12-13) !squad role | status | watchlist, and a party's own value (!squad engage first pt2):
 -- alliance_calls.lua, which is asked first. Here, not in the command function, for the same reason as the panel above
 -- (2026-12-14) with alliances switched off (xi.squad.alliancesOn) their commands answer one line and change nothing.
