@@ -69,6 +69,7 @@
 #include "map/packets/entity_update.h" // MODEL_EQUIPPED (squadRefreshLook)
 #include "map/ai/controllers/trust_controller.h"
 #include "map/ai/helpers/gambits_container.h"
+#include "map/ai/helpers/gambits_host.h" // (ContainerOf)
 #include "map/ai/helpers/squad_cast_approach.h"
 #include "map/ai/helpers/squad_gear_rules.h" // (2026-12-02) the look of a covering piece
 #include "map/ai/helpers/squad_spell_kind.h"
@@ -2520,6 +2521,29 @@ auto squadFoesOn(CLuaBaseEntity* mate) -> int32
     return count;
 }
 
+// Lua: SquadRequestAdds(mate, spellId) -> { ids of the adds a request of yours may go on, nearest first } (2026-12-26, Discord blitz:
+// "sleepga add"): the choice of the Gambits target Enemy add (AddsForRequest). spellId 0: an ability or a weapon skill
+auto squadRequestAdds(CLuaBaseEntity* mate, const uint32 spellId) -> sol::table
+{
+    constexpr float RequestReach = 50.0f; // (custom/v2/requests.lua Q.REACH: it walks there)
+
+    auto  out        = ::lua.create_table();
+    auto* PEntity    = mate != nullptr ? mate->GetBaseEntity() : nullptr;
+    auto* PContainer = PEntity != nullptr ? gambits::ContainerOf(PEntity) : nullptr;
+    if (PContainer == nullptr)
+    {
+        return out;
+    }
+
+    CSpell* PSpell = spellId > 0 && spellId < MAX_SPELL_ID ? spell::GetSpell(static_cast<xi::Spell>(spellId)) : nullptr;
+    for (const auto* PAdd : PContainer->AddsForRequest(PSpell, RequestReach))
+    {
+        out.add(PAdd->id);
+    }
+
+    return out;
+}
+
 // Lua: SquadTryAbility(player, mate, abilityId) -> result name (cast, unknown, notready, notarget, busy)
 auto squadTryAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 abilityId) -> std::string
 {
@@ -2808,6 +2832,7 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadRaiseComing", squadRaiseComing); // (2026-12-17) a Raise is being cast on this fallen member
         ::lua.set_function("SquadPartyFoes", squadPartyFoes); // (B1) links and pets still on the party at camp
         ::lua.set_function("SquadFoesOn", squadFoesOn);       // (F18) monsters on one mate
+        ::lua.set_function("SquadRequestAdds", squadRequestAdds); // (2026-12-26) "sleepga add" in party chat
         // (2026-11-27, feedback batch B7-F24) marker: this xi_map has condition subjects (F22), ERASABLE (F20), the ENEMY_ADD target
         // (F21), the burst tier cap (F10), WAKE / rest in fights (F18) and the chat cast results far / approach / stepin (B9, B11)
         ::lua.set_function("SquadCondSubjectEngine", []() -> int32 { return 1; });
