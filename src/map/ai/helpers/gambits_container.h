@@ -761,6 +761,7 @@ private:
     std::string       m_steppedRule;            // the rule whose area spell the owner walks in for
     // XI: Forever Offline (2026-12-03): another squad mate of the party, alive and near, knows a higher Protectra / Shellra than spellId
     auto HigherAreaBuffElsewhere(xi::Spell spellId) const -> bool;
+    auto LeaveAreaBuff(xi::Spell spellId, timer::time_point tick) -> bool; // ... and it is given the time to cast it
     // XI: Forever Offline (2026-12-03): no camp, or PEntity is inside the camp's fight reach (IN_CAMP, the add targets)
     auto InCampOrRoaming(const CBattleEntity* PEntity) const -> bool;
     auto PartyHasTank() -> bool;
@@ -774,6 +775,9 @@ private:
     // XI: Forever Offline (2026-12-09, Discord blitz): "Cure to fit" and "Remove ailment". Asks Lua (xi.squad.smartSpell,
     // squad_smart.lua) for the candidates in order and returns the first one this member can cast now, or nothing
     auto SquadPickSpell(CBattleEntity* target, uint32 arg) -> Maybe<xi::Spell>;
+    bool              m_pickNoDamage = false;     // (2026-12-26) a hold call or kiting stops damage: "Weaken enemy" leaves out Dia, Bio and Poison
+    bool              m_pickLeavesAreaBuff = false; // "Keep buffs up" out of combat leaves Protectra / Shellra to a mate with a higher tier
+    timer::time_point m_pickTick{};
     auto HoldWeaponSkill(CBattleEntity* target) -> bool; // XI: Forever Offline (job expansion): squad SA/TA before a WS
     // XI: Forever Offline (2026-11-23, final batch, gambits_sata.h)
     auto SataOpeningStart(const CBattleEntity* target) const -> std::optional<timer::time_point>; // a tier-0 opening's start

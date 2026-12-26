@@ -98,6 +98,29 @@ auto CoveredByAnother(CCharEntity* PMaster, const CBattleEntity* PTarget, CSpell
     return covered;
 }
 
+auto AnotherCasts(CCharEntity* PMaster, const CBattleEntity* POwner, const xi::SpellFamily family) -> bool
+{
+    if (PMaster == nullptr)
+    {
+        return false;
+    }
+
+    bool casts = false;
+    // clang-format off
+    PMaster->ForPartyWithTrusts([&](const CBattleEntity* PMember)
+    {
+        if (casts || PMember == POwner || !IsCompanionCaster(PMember) || !PMember->PAI->IsCurrentState<CMagicState>())
+        {
+            return;
+        }
+
+        auto* PCast = static_cast<CMagicState*>(PMember->PAI->GetCurrentState())->GetSpell();
+        casts       = PCast != nullptr && PCast->getSpellFamily() == family;
+    });
+    // clang-format on
+    return casts;
+}
+
 // (moved here unchanged from CTrustController::Cast, 2026-12-05: POwner is any battle entity, PMaster and squadRules are given)
 auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CSpell* PSpell, const bool squadRules) -> std::optional<EntityId>
 {

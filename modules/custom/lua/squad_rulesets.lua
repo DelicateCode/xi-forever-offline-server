@@ -75,6 +75,8 @@ local ACTION_KINDS = { sata = true, -- (2026-12-12) { 'sata', NAME }: Sneak + Tr
                        shot = true, -- (2026-12-12) { 'shot', NAME }: a ranged attack with that ammunition (custom/v2/ammo.lua)
                        spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
                        pact = true, enweak = false, item = true, pet = true, ws = true, curefit = false, cleanse = 'mask',
+                       keepbuffs = 'smart', weaken = 'smart', -- (2026-12-26) { 'keepbuffs', ticks }, { 'weaken', ticks + 128 x resist choice } (squad_smart.lua)
+                       regenfit = false, curagafit = 'hurt', -- (2026-12-26) { 'regenfit' }, { 'curagafit', how many members are hurt, 2-6 } (squad_smart.lua)
                        erase = 'emask' } -- (2026-12-10) erase = { 'erase', mask }: Erase for the ticked erasable effects (squad_smart.lua S.ERASABLES, 1-32767)
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
@@ -923,6 +925,9 @@ function R.scopeWide(action)
     local targets = nil
     if kind == 'curefit' or kind == 'cleanse' then
         return true -- (the Cure family and the -na spells; the spell is checked again when it is picked)
+    elseif kind == 'keepbuffs' then
+        local okS, smart = pcall(require, 'modules/custom/lua/squad_smart') -- (Haste, Protect and Shell; the others stay in the party)
+        return okS and type(smart) == 'table' and bit.band(tonumber(name) or 0, smart.BUFFS_WIDE or 0) ~= 0
     elseif type(name) ~= 'string' then
         return false
     elseif kind == 'spell' and xi.magic.spell[name] ~= nil then
@@ -1375,6 +1380,58 @@ R.REFUSED_CONDITIONS =
 -- (2026-12-09, Discord blitz) the actions curefit and cleanse: the engine's SQUAD_PICK asks squad_smart.lua for the spell
 function R.smartReady()
     return type(rawget(_G, 'SquadSmartPickEngine')) == 'function'
+end
+
+-- (2026-12-26) the actions keepbuffs and weaken: the map server that knows their kinds (reach, holds, two casters at once)
+function R.smartKeepReady()
+    return type(rawget(_G, 'SquadSmartKeepEngine')) == 'function'
+end
+
+-- why a keepbuffs / weaken action cannot be saved, or nil
+function R.smartProblem(kind, value, target)
+    local okS, smart = pcall(require, 'modules/custom/lua/squad_smart')
+    if not R.smartKeepReady() or not okS or type(smart) ~= 'table' or type(smart.validWeaken) ~= 'function' then
+        return (kind == 'weaken' and 'Weaken enemy' or 'Keep buffs up') .. ' needs the updated map server (xi_map, 2026-12-26)'
+    end
+
+    if kind == 'weaken' then
+        if not smart.validWeaken(value) then
+            return 'Weaken enemy needs at least one spell, and not both Dia and Bio'
+        elseif not R.PACT_ENEMY_TARGETS[target or ''] then
+            return 'Weaken enemy is for the enemy or an add'
+        end
+
+        return nil
+    end
+
+    if not smart.validBuffMask(value) then
+        return 'Keep buffs up needs at least one buff'
+    elseif R.PACT_ENEMY_TARGETS[target or ''] or target == 'PARTY_DEAD' or target == 'PARTY_FALLEN' then
+        return 'Keep buffs up is for the mate itself or the party'
+    elseif target ~= 'SELF' and target ~= 'TRIGGER_TARGET_ACTION_SELF' and not smart.buffsForOthers(value) then
+        return 'the ticked buffs work on the mate itself only: choose Self as the target, or tick one that works on others'
+    end
+
+    return nil
+end
+
+-- (2026-12-26, Discord blitz) the actions regenfit and curagafit: the map server that keeps two healers from casting the same Curaga
+function R.smartFitReady()
+    return type(rawget(_G, 'SquadSmartFitEngine')) == 'function'
+end
+
+-- why a regenfit / curagafit action cannot be saved, or nil
+function R.fitProblem(kind, hurt, target)
+    local label = kind == 'regenfit' and 'Regen to fit' or 'Curaga to fit'
+    if not R.smartFitReady() then
+        return label .. ' needs the updated map server (xi_map, 2026-12-26)'
+    elseif R.PACT_ENEMY_TARGETS[target or ''] or target == 'PARTY_DEAD' or target == 'PARTY_FALLEN' then
+        return label .. ' is for the mate itself or the party'
+    elseif kind == 'curagafit' and (type(hurt) ~= 'number' or hurt ~= math.floor(hurt) or hurt < 2 or hurt > 6) then
+        return 'Curaga to fit needs how many members must be hurt, 2-6'
+    end
+
+    return nil
 end
 
 function R.earlyReady()
@@ -2036,7 +2093,7 @@ ruleProblemsOf = function(rule)
             out[#out + 1] = 'early must be true or false'
         elseif rule.early and not R.earlyReady() then
             out[#out + 1] = 'Refresh early needs the updated map server (xi_map, 2026-12-08)'
-        elseif rule.early and not (type(rule.action) == 'table' and (rule.action[1] == 'spell' or rule.action[1] == 'family')) then
+        elseif rule.early and not (type(rule.action) == 'table' and (rule.action[1] == 'spell' or rule.action[1] == 'family' or rule.action[1] == 'keepbuffs')) then
             out[#out + 1] = 'Refresh early is for a rule that casts a spell'
         end
     end
@@ -2044,7 +2101,7 @@ ruleProblemsOf = function(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws|shot|sata, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects } or { ranged|nuke|burst|gaweak|enweak|curefit }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws|shot|sata, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects }, { keepbuffs, buffs }, { weaken, spells }, { curagafit, members } or { ranged|nuke|burst|gaweak|enweak|curefit|regenfit }'
     elseif action[1] == 'pet' then
         problem = 'action pet needs a NAME'
         if isName(action[2]) then
@@ -2081,6 +2138,16 @@ ruleProblemsOf = function(rule)
         local AM = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'ammo') or nil
         problem = type(AM) ~= 'table' and 'a ranged attack with chosen ammunition is not available on this server (custom/v2/ammo.lua)'
             or AM.ruleProblem(action[2], rule.target, R.PACT_ENEMY_TARGETS)
+        if problem then
+            out[#out + 1] = problem
+        end
+    elseif named == 'smart' then
+        problem = R.smartProblem(action[1], action[2], rule.target)
+        if problem then
+            out[#out + 1] = problem
+        end
+    elseif action[1] == 'regenfit' or action[1] == 'curagafit' then
+        problem = R.fitProblem(action[1], action[2], rule.target)
         if problem then
             out[#out + 1] = problem
         end
@@ -2155,12 +2222,12 @@ ruleProblemsOf = function(rule)
 end
 
 -- (2026-12-15) the actions with a start of their own: something is worked out as they begin
-R.GEAR_START_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
-    curefit = true, cleanse = true, erase = true, ranged = true, shot = true }
+R.GEAR_START_ACTIONS = { regenfit = true, curagafit = true, spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
+    curefit = true, cleanse = true, erase = true, keepbuffs = true, weaken = true, ranged = true, shot = true }
 
 -- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not Blood Pacts, pet commands or items: later)
-R.GEAR_SET_ACTIONS = { spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
-    curefit = true, cleanse = true, erase = true, ws = true, sata = true, ja = true, ranged = true, shot = true }
+R.GEAR_SET_ACTIONS = { regenfit = true, curagafit = true, spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
+    curefit = true, cleanse = true, erase = true, keepbuffs = true, weaken = true, ws = true, sata = true, ja = true, ranged = true, shot = true }
 
 -- is this a gear set's name as squad_gearsets.lua keeps it?
 function R.gearSetName(name)

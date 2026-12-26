@@ -12589,7 +12589,7 @@ local function ruleCondition(spec, isSub)
     return cond(id, ruleArg(spec[2], isSub))
 end
 
-local function ruleAction(spec)
+local function ruleAction(spec, early)
     if type(spec) ~= 'table' then
         return nil
     end
@@ -12669,6 +12669,40 @@ local function ruleAction(spec)
         end
 
         return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(smart.KIND.ERASE, mask) }
+    elseif kind == 'keepbuffs' or kind == 'weaken' then
+        -- (2026-12-26) "Keep buffs up" and "Weaken enemy" (squad_smart.lua S.BUFFS, S.WEAKEN). early = the rule's Refresh early
+        local okSm, smart = pcall(require, 'modules/custom/lua/squad_smart')
+        local value = tonumber(spec[2]) or 0
+        local valid = okSm and type(smart) == 'table' and type(smart.validWeaken) == 'function' and ai.s.SQUAD_PICK ~= nil and
+            type(rawget(_G, 'SquadSmartKeepEngine')) == 'function'
+        if valid and kind == 'keepbuffs' then
+            valid = smart.validBuffMask(value)
+        elseif valid then
+            valid = smart.validWeaken(value)
+        end
+
+        if not valid then
+            print(string.format('[squad] %s needs the updated map server and its ticks - rule skipped', kind))
+            return nil
+        end
+
+        local pick = smart.KIND.WEAKEN
+        if kind == 'keepbuffs' then
+            pick = early and smart.KIND.BUFFS_EARLY or smart.KIND.BUFFS
+        end
+
+        return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(pick, value) }
+    elseif kind == 'regenfit' or kind == 'curagafit' then
+        -- (2026-12-26, Discord blitz) "Regen to fit" and "Curaga to fit" (squad_smart.lua). curagafit: spec[2] = how many are hurt
+        local okSm, smart = pcall(require, 'modules/custom/lua/squad_smart')
+        local hurt = kind == 'curagafit' and tonumber(spec[2]) or 0
+        if not okSm or type(smart) ~= 'table' or ai.s.SQUAD_PICK == nil or type(rawget(_G, 'SquadSmartFitEngine')) ~= 'function'
+            or type(smart.validHurt) ~= 'function' or (kind == 'curagafit' and not smart.validHurt(hurt)) then
+            print(string.format('[squad] %s needs the updated map server%s - rule skipped', kind, kind == 'curagafit' and ' and a number of members (2-6)' or ''))
+            return nil
+        end
+
+        return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(kind == 'regenfit' and smart.KIND.REGENFIT or smart.KIND.CURAGAFIT, hurt) }
     elseif kind == 'curefit' or kind == 'cleanse' then
         -- (2026-12-09, Discord blitz) "Cure to fit" and "Remove ailment": the spell is picked when the rule fires
         -- (squad_smart.lua, asked by the engine's SQUAD_PICK). cleanse carries its mask of ailments as spec[2].
@@ -12864,7 +12898,7 @@ local function applyRules(mob, rules, isSub)
                 end
 
                 if target ~= nil then
-                    local id = addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
+                    local id = addGambit(mob, target, condition, ruleAction(rule.action, rule.early == true), rule.retry)
                     -- (2026-12-14, gear swaps stage 3) gs = the gear set a squad mate's body wears for this rule's action
                     -- (2026-12-15) gss = the set for the start of a cast or a shot only (Fast Cast, Snapshot), over gs
                     if (rule.gs ~= nil or rule.gss ~= nil) and id ~= nil and rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
