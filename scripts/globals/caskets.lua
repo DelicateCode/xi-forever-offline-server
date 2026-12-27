@@ -523,6 +523,15 @@ local function getChestItem(npc, slot)
 end
 
 -----------------------------------
+-- XI: Forever Offline (2026-12-26, Nyssara Veylith): a casket's item goes to the opener's XITrove when their Auto-store
+-- drops choice takes it, as the same drop from a monster does (modules/custom/cpp/xitrove.cpp, XiTroveLoot).
+-- false: nothing was stored, and it goes to the inventory as always.
+-----------------------------------
+xi.caskets.storeLoot = function(player, itemID, quantity)
+    return type(XiTroveLoot) == 'function' and XiTroveLoot(player, itemID, quantity or 1) == true
+end
+
+-----------------------------------
 -- Desc: Gives the player the item from a casket based on the selection of the csid
 -----------------------------------
 local function giveItem(player, npc, itemNum, subOption)
@@ -547,7 +556,11 @@ local function giveItem(player, npc, itemNum, subOption)
         player:messageSpecial(ID.text.UNABLE_TO_OBTAIN_ITEM)
         return
     else
-        if player:getFreeSlotsCount() == 0 then
+        if xi.caskets.storeLoot(player, itemID, casketInfo.multipleItems[itemID] and 33 or 1) then
+            messageChest(player, 'PLAYER_OBTAINS_ITEM', itemID, 0, 0, 0)
+            npc:setLocalVar(itemQuery, 0)
+            checkItemChestIsEmpty(npc)
+        elseif player:getFreeSlotsCount() == 0 then
             player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, itemID)
             return
         elseif player:getFreeSlotsCount() > 0 then

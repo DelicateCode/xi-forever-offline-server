@@ -4,6 +4,7 @@
 -- A locked casket still has to be opened by its combination. In the areas whose caskets the server makes itself
 -- (custom/lua/extra_caskets.lua) everything already comes out at once.
 -- What you can't take (a full bag, a temporary item you already hold) stays in the casket.
+-- (2026-12-26) What your XITrove's Auto-store drops takes goes there, also with a full bag.
 --
 -- (2026-12-26, Jaymz, Xombie, krazy: Choose showed the items, but none could be picked) Choose used to open the game's
 -- own window once the menu was answered. The server only knows which casket a window belongs to while the touch
@@ -161,6 +162,14 @@ local function takeSlot(player, npc, slot)
 
         npc:setLocalVar(key .. slot, 0)
         announce(player, ID.text.PLAYER_OBTAINS_TEMP_ITEM, itemId)
+
+        return 'taken', itemId
+    end
+
+    -- (2026-12-26) to the opener's XITrove, when their Auto-store drops takes it: no room in the bag is needed
+    if xi.caskets.storeLoot(player, itemId, BULK[itemId] and 33 or 1) then
+        npc:setLocalVar(key .. slot, 0)
+        announce(player, ID.text.PLAYER_OBTAINS_ITEM, itemId)
 
         return 'taken', itemId
     end
