@@ -368,8 +368,8 @@ auto MapEngine::sampleProgress() -> Task<void>
             const auto point = map_progress::read();
             const auto age   = std::chrono::duration_cast<std::chrono::milliseconds>(now - heartbeat).count();
             const auto gap   = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous).count();
-            ShowInfoFmt("[map-progress] age={}ms sampleGap={}ms sequence={} last={} zone={}",
-                        std::max<int64>(0, age), gap, point.sequence, magic_enum::enum_name(point.step), point.zone);
+            ShowInfoFmt("[map-progress] age={}ms sampleGap={}ms sequence={} last={} zone={} char={}",
+                        std::max<int64>(0, age), gap, point.sequence, magic_enum::enum_name(point.step), point.zone, map_progress::subject.load(std::memory_order_relaxed));
         }
     }
 }
@@ -421,7 +421,7 @@ auto MapEngine::watchdogWatcher() -> Task<void>
                 ShowCriticalFmt("!!! INACTIVITY WATCHDOG HAS TRIGGERED !!!");
                 ShowCriticalFmt("Process main tick has taken {}ms or more.", period);
                 const auto point = map_progress::read();
-                ShowCriticalFmt("[map-progress] watchdog sequence={} last={} zone={}", point.sequence, magic_enum::enum_name(point.step), point.zone);
+                ShowCriticalFmt("[map-progress] watchdog sequence={} last={} zone={} char={}", point.sequence, magic_enum::enum_name(point.step), point.zone, map_progress::subject.load(std::memory_order_relaxed));
                 ShowCriticalFmt("Killing Process!!!");
 
                 // Allow some time for logging to flush
