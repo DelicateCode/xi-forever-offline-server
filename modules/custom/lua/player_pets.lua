@@ -136,7 +136,9 @@ function P.command(player, command)
             return false
         end
 
-        if job == BST and refused(xi.job_utils.beastmaster.checkFight, player, target, id) then
+        -- beastmaster.useFight silently skips petAttack past 25 yalms even when
+        -- the player is close enough to the enemy. Keep the rule available.
+        if job == BST and (player:checkDistance(pet) > 25 or refused(xi.job_utils.beastmaster.checkFight, player, target, id)) then
             return false
         end
 

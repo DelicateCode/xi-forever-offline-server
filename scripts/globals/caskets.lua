@@ -484,7 +484,7 @@ local function giveTempItem(player, npc, tempNum, subOption)
     -- 2 = "do not obtain"
     -- 1 = "obtain"
     -- 0 = "None of them"
-    if subOption == 2 or subOption == 0 then
+    if subOption ~= 1 then
         return
     end
 
@@ -496,9 +496,11 @@ local function giveTempItem(player, npc, tempNum, subOption)
             return player:messageSpecial(ID.text.ALREADY_POSSESS_TEMP)
         else
             if player:addTempItem(tempID) then
-                messageChest(player, 'PLAYER_OBTAINS_TEMP_ITEM', tempID, 0, 0, 0)
                 npc:setLocalVar(tempQuery, 0)
                 checkTempChestIsEmpty(npc)
+                messageChest(player, 'PLAYER_OBTAINS_TEMP_ITEM', tempID, 0, 0, 0)
+            else
+                player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, tempID)
             end
         end
     end
@@ -548,7 +550,7 @@ local function giveItem(player, npc, itemNum, subOption)
     -- 2 = "do not obtain"
     -- 1 = "obtain"
     -- 0 = "None of them"
-    if subOption == 2 or subOption == 0 then
+    if subOption ~= 1 then
         return
     end
 
@@ -557,9 +559,10 @@ local function giveItem(player, npc, itemNum, subOption)
         return
     else
         if xi.caskets.storeLoot(player, itemID, casketInfo.multipleItems[itemID] and 33 or 1) then
-            messageChest(player, 'PLAYER_OBTAINS_ITEM', itemID, 0, 0, 0)
+            -- Retire a committed award before any party notification can interrupt delivery.
             npc:setLocalVar(itemQuery, 0)
             checkItemChestIsEmpty(npc)
+            messageChest(player, 'PLAYER_OBTAINS_ITEM', itemID, 0, 0, 0)
         elseif player:getFreeSlotsCount() == 0 then
             player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, itemID)
             return
@@ -572,9 +575,9 @@ local function giveItem(player, npc, itemNum, subOption)
 
                 if player:addItem(itemID, quantity) then
                     -- TODO is the message supposed to give some indication if quantity > 1?
-                    messageChest(player, 'PLAYER_OBTAINS_ITEM', itemID, 0, 0, 0)
                     npc:setLocalVar(itemQuery, 0)
                     checkItemChestIsEmpty(npc)
+                    messageChest(player, 'PLAYER_OBTAINS_ITEM', itemID, 0, 0, 0)
                 end
             end
         end
@@ -754,6 +757,10 @@ xi.caskets.onEventFinish = function(player, csid, option, npc)
     -- Basic chest var's
     -----------------------------------
     local chestObj          = player:getEventTarget()
+    if not chestObj then
+        return
+    end
+
     local spawnStatus       = chestObj:getLocalVar('[caskets]SPAWNSTATUS')
     local locked            = chestObj:getLocalVar('[caskets]LOCKED')
     local dropType          = chestObj:getLocalVar('[caskets]LOOT_TYPE')

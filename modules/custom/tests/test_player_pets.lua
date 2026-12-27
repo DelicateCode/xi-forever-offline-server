@@ -138,7 +138,12 @@ check(ask(bst, C.REWARD) == nil and bst:getLocalVar('GAMBIT_PET_NEXT') == 0, 'a 
 bst.accept, bst.refuseFight = true, true
 check(ask(bst, C.FIGHT) == nil, 'Fight waits for a legal target')
 bst.refuseFight = false
-check(ask(bst, C.FIGHT) == 69, 'Fight enters a new ability state')
+function bst:checkDistance(other) return other == self.pet and self.petDistance or 3 end
+bst.petDistance = 25.1
+check(ask(bst, C.FIGHT) == nil and bst:getLocalVar('GAMBIT_PET_NEXT') == 0,
+    'an in-range enemy with a pet beyond the command radius does not consume Fight')
+bst.action, bst.petDistance = xi.action.category.BASIC_ATTACK, 25
+check(ask(bst, C.FIGHT) == 69, 'Fight enters a new ability state at the exact pet range boundary')
 check(ask(bst, C.REWARD) == nil, 'a previous ability state is not a new success')
 bst.action = xi.action.category.BASIC_ATTACK
 check(ask(bst, C.REWARD) == 78, 'Reward retries when the player is free')

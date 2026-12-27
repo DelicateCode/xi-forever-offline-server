@@ -386,6 +386,29 @@ local function whereIs(bot, id)
     return worn
 end
 
+-- delItem searches by ID and may remove the first matching piece in a wardrobe.
+-- When an original shares that ID, reclaim only a free, unsigned, plain instance.
+local function takePlainCopy(bot, id)
+    for _, item in ipairs(bot:findItems(id)) do
+        if item:state() == (xi.itemState.FREE or 0) and item:getQuantity() == 1 and item:getSignature() == '' then
+            local raw = item:getExDataRaw()
+            local plain = true
+            for i = 0, 23 do
+                if raw[i] ~= 0 then
+                    plain = false
+                    break
+                end
+            end
+
+            if plain then
+                return bot:delItemAt(id, 1, item:getLocationID(), item:getSlotID())
+            end
+        end
+    end
+
+    return false
+end
+
 -- every copy it has of an issued item is taken back (off first)
 local function takeBack(bot, id)
     local kind = bot:getCharVar(K.GEAR_PREFIX .. id)
@@ -414,29 +437,47 @@ local function takeBack(bot, id)
     for _ = 1, 20 do -- (a piece may sit in more than one bag)
         local loc = whereIs(bot, id)
         local have = tonumber(bot:getItemCount(id)) or 0
-        if left <= 0 or not loc or have <= 0 then
+        -- A kind-3 record predates its issued duplicates. Never reclaim the last original
+        -- if the recorded duplicate has already disappeared.
+        local reclaimable = kind == 3 and have - 1 or have
+        if left <= 0 or reclaimable <= 0 then
+            break
+        end
+        if not loc then
+            failed = true
             break
         end
 
-        local n = math.min(have, left)
-        local ok, done = pcall(bot.delItem, bot, id, n, loc)
-        if ok and done then
-            left = left - n
-        else
-            -- (not that many in this one bag: one at a time)
-            ok, done = pcall(bot.delItem, bot, id, 1, loc)
+        if kind == 3 or (kind == 1 and have > left) then
+            -- Keep the claim pending if all copies have instance data or the API is missing.
+            local ok, done = pcall(takePlainCopy, bot, id)
             if not ok or not done then
                 failed = true
                 break
             end
 
             left = left - 1
+        else
+            local n = math.min(reclaimable, left)
+            local ok, done = pcall(bot.delItem, bot, id, n, loc)
+            if ok and done then
+                left = left - n
+            else
+                -- (not that many in this one bag: one at a time)
+                ok, done = pcall(bot.delItem, bot, id, 1, loc)
+                if not ok or not done then
+                    failed = true
+                    break
+                end
+
+                left = left - 1
+            end
         end
     end
 
     -- (2026-12-15) a copy that could not be deleted keeps its mark (how many are left to take back): unmarked, K.bagKeep
     -- would hand an issued piece to its owner, and the kit would issue another. Tried again at its next look
-    if failed and kind ~= 3 then
+    if failed then
         if left ~= math.huge then
             bot:setCharVar(K.COUNT_PREFIX .. id, left)
         end
@@ -658,14 +699,20 @@ K.fighting = function(bot, want)
 end
 
 -- Native EquipItem refuses to move the exact copy worn on the opposite hand.
--- If both copies are already on, free the offhand before applying the saved pair.
+-- Free a saved main worn in the offhand before applying the saved pair.
 -- No inventory changes. Restore the original pair if either native action fails.
-local function reversedHands(bot, want)
+-- Returns changed, handled. A refused pair must not be retried piecemeal below.
+local function restoreHands(bot, want)
     local main, sub = want[0], want[1]
+    local previous = bot:getEquipID(0)
     if not main or not sub or main == sub or main <= 0 or sub <= 0 or
-        bot:getEquipID(0) ~= sub or bot:getEquipID(1) ~= main or K.fighting(bot, want)
+        previous == 0 or previous == main or bot:getEquipID(1) ~= main
     then
-        return false
+        return false, false
+    end
+
+    if K.fighting(bot, want) or whereIs(bot, sub) == nil then
+        return false, true
     end
 
     local function put(id, slot)
@@ -681,14 +728,14 @@ local function reversedHands(bot, want)
     pcall(bot.unequipItem, bot, 1)
     if bot:getEquipID(1) == 0 then
         if put(main, 0) and put(sub, 1) then
-            return true
+            return true, true
         end
-        if put(sub, 0) then
+        if put(previous, 0) then
             put(main, 1)
         end
     end
 
-    return false
+    return false, true
 end
 
 -- The mate's outfit on its character. full: every slot is looked at (its log in, a job change); else only what is
@@ -803,7 +850,12 @@ K.outfit = function(bot, mate, full, owner, outfit)
                 -- An issue mark without a count means 'take all' on legacy saves.
                 -- A failed addition must never claim a piece acquired later.
                 if given > 0 then
-                    if have[id] ~= 3 then
+                    if have[id] == nil and count > 0 then
+                        -- The first outfit can request two matching rings when the mate already
+                        -- owns one. Keep that original out of the bag hand-back after the swap.
+                        bot:setCharVar(K.GEAR_PREFIX .. id, 3)
+                        bot:setCharVar(K.OWN_PREFIX .. id, 1)
+                    elseif have[id] ~= 3 then
                         bot:setCharVar(K.GEAR_PREFIX .. id, 1)
                     end
 
@@ -821,10 +873,11 @@ K.outfit = function(bot, mate, full, owner, outfit)
         end
     end
 
-    changed = reversedHands(bot, want) or changed
+    local moved, handled = restoreHands(bot, want)
+    changed = moved or changed
     for _, slot in ipairs(K.SLOTS) do
         local id = want[slot]
-        if id then
+        if id and not (handled and slot <= 1) then
             local worn = bot:getEquipID(slot)
             local leave = not full and worn ~= 0 and (slot == K.RANGED or slot == K.AMMO)
             if worn ~= id and not leave then
@@ -887,10 +940,15 @@ end
 -- job change); else the ranged and ammunition slots are left alone while something is worn there. -> changed, how many
 -- pieces of the outfit it does not carry
 K.wear = function(bot, want, full)
-    local changed, missing = reversedHands(bot, want), 0
+    local changed, handled = restoreHands(bot, want)
+    local missing = 0
     for _, slot in ipairs(K.SLOTS) do
         local id = want[slot]
-        if id then
+        if id and handled and slot <= 1 then
+            if bot:getEquipID(slot) ~= id and whereIs(bot, id) == nil then
+                missing = missing + 1
+            end
+        elseif id then
             local worn = bot:getEquipID(slot)
             local leave = not full and worn ~= 0 and (slot == K.RANGED or slot == K.AMMO)
             if worn ~= id and not leave then

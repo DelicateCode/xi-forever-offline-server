@@ -164,6 +164,25 @@ p.menu.options[1][2](p)
 check(p.said[1] == 3 and n.vars['[caskets]ITEM2'] == 701 and not n.gone, 'what auto-store does not take still needs room')
 
 -- choose: the party, the distance, a casket that is gone
+for _, mode in ipairs({ 1, 2 }) do
+    p, n = person(0), chest({ LOOT_TYPE = 1, ITEMS_SET = 1, TEMP1 = 5001 })
+    local attempts = 0
+    p.addTempItem = function(_, id)
+        attempts = attempts + 1
+        if attempts == 1 then return false end
+        p.temps[id] = true
+        return true
+    end
+    touch(p, n)
+    p.menu.options[mode][2](p)
+    if mode == 2 then p.menu.options[1][2](p) end
+    check(p.said[1] == 3 and not n.gone and n.vars['[caskets]TEMP1'] == 5001,
+        'temporary refusal is visible and retained, mode ' .. mode)
+    touch(p, n)
+    p.menu.options[1][2](p)
+    check(attempts == 2 and p.temps[5001] and n.gone, 'temporary retry grants once, mode ' .. mode)
+end
+
 p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700, ITEM2 = 701 })
 touch(p, n); p.menu.options[2][2](p); n.vars['[caskets]ITEM1'] = 0; p.menu.options[1][2](p)
 check(p.bag[700] == nil and p.bag[701] == nil and labels(p.menu) == 'Leather vest|Leave the rest', 'what a party member took meanwhile is not given twice')

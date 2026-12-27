@@ -521,15 +521,25 @@ public:
 
         const auto now       = timer::now();
         const auto signature = std::make_tuple(m_PChar->GetMJob(), m_PChar->GetSJob(), m_PChar->GetMLevel(), m_PChar->GetSLevel(), weaponId(SLOT_MAIN), weaponId(SLOT_RANGED), m_PChar->GetLocalVar("SQUAD_WSP_REV")); // (2026-12-10: the preferred list changed, squad.cpp SquadPreferWeaponSkills; was the unused SQUAD_WSC_WS)
-        if (signature == m_Signature && now < m_RefreshedAt + RefreshEvery)
+        const bool refresh = signature != m_Signature || now >= m_RefreshedAt + RefreshEvery;
+        if (refresh)
         {
-            return;
+            m_Signature   = signature;
+            m_RefreshedAt = now;
         }
 
-        m_Signature   = signature;
-        m_RefreshedAt = now;
-        RefreshSpells();
-        RefreshWeaponSkills(container);
+        // Learning or revoking an action need not change the level, weapon or preference.
+        if (refresh || m_KnownSpells.data != m_PChar->m_SpellList.data)
+        {
+            RefreshSpells();
+            m_KnownSpells = m_PChar->m_SpellList;
+        }
+
+        if (refresh || !std::ranges::equal(m_KnownWeaponSkills, m_PChar->m_WeaponSkills))
+        {
+            RefreshWeaponSkills(container);
+            m_KnownWeaponSkills = std::to_array(m_PChar->m_WeaponSkills);
+        }
     }
 
     // XI: Forever Offline (2026-12-06, parity audit gap 5; the user: Nanaya's Protectra / Shellra missed members) a bot with a
@@ -1136,6 +1146,8 @@ private:
     bool                                                               m_StepInCasting{ false }; // (StepInTick's own cast: not held again)
     timer::time_point                                                  m_RefreshedAt{};
     std::tuple<xi::Job, xi::Job, uint8, uint8, uint16, uint16, uint32> m_Signature{};
+    decltype(CCharEntity::m_SpellList) m_KnownSpells{};
+    std::array<uint8, sizeof(CCharEntity::m_WeaponSkills)> m_KnownWeaponSkills{};
 };
 
 } // namespace

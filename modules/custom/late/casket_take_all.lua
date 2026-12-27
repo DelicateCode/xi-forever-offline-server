@@ -157,6 +157,8 @@ local function takeSlot(player, npc, slot)
         if player:hasItem(itemId, xi.inv.TEMP_ITEMS) then
             return 'held', itemId
         elseif not player:addTempItem(itemId) then
+            -- The native temporary grant returns false without a player-facing error.
+            player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, itemId)
             return 'refused', itemId
         end
 

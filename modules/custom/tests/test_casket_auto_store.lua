@@ -69,5 +69,42 @@ p = person(0, n)
 choose(p, n, 3)
 check(n.gone, 'the casket leaves when the last item was stored')
 
+-- A late finish may have no target. Only explicit Obtain can commit a slot.
+do
+    n = chest({ ITEM1 = 900 })
+    p = person(0, n)
+    local seen = #asked
+    choose(p, n, 1, 3)
+    check(#asked == seen and n.vars['[caskets]ITEM1'] == 900, 'unknown choice never takes a reward')
+    p.getEventTarget = function() return nil end
+    check(pcall(choose, p, n, 1) and #asked == seen, 'late finish without a chest')
+end
+
+-- Once a grant succeeded, a failure delivering the party announcement must not make it repeatable.
+for _, store in ipairs({ true, false }) do
+    local item = store and 900 or 701
+    n = chest({ ITEM1 = item, ITEM2 = 702 })
+    p = person(2, n)
+    local named, seen = p.messageName, #asked
+    p.messageName = function() error('party left') end
+    pcall(choose, p, n, 1)
+    p.messageName = named
+    choose(p, n, 1)
+    check(#asked == seen + 1 and p.free == (store and 2 or 1), 'no duplicate after a party message error')
+end
+
+n = chest({ LOOT_TYPE = 1, TEMP1 = 5001, TEMP2 = 5002 })
+p = person(0, n)
+p.hasItem = function() return false end
+p.addTempItem = function() return false end
+choose(p, n, 1)
+check(n.vars['[caskets]TEMP1'] == 5001 and p.said[1] == 3, 'failed temporary grant leaves an explicit retry')
+local tempCount = 0
+p.addTempItem = function() tempCount = tempCount + 1 return true end
+p.messageName = function() error('party left') end
+pcall(choose, p, n, 1)
+pcall(choose, p, n, 1)
+check(tempCount == 1 and n.vars['[caskets]TEMP1'] == 0, 'only one temporary grant survives announcement failure')
+
 print(string.format('%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

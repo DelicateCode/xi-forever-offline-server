@@ -624,7 +624,7 @@ local function noteFall(bot, owner, e, r)
     local dead = bot:isDead() and bot:getHP() == 0
     if dead and not r.fell then
         local pos = bot:getPos()
-        r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
+        r.fell = { zone = bot:getZoneID(), x = pos.x, y = pos.y, z = pos.z }
         T.noteFall(owner, { mate = e.mate }, nil, bot) -- (2026-12-19: logged in dead, or an older fall still waiting: the same fall)
         pcall(R.chargeFall, bot, e, r) -- (Squadmates V2 step 3: its fall's exp is taken from its row)
         -- (2026-12-23) its "knocked out" line, beside its player (one that logged in dead lies with the fall it logged out with)
@@ -634,7 +634,9 @@ local function noteFall(bot, owner, e, r)
     elseif not dead and r.fell then
         local pos, at = bot:getPos(), r.fell
         r.fell = nil
-        if bot:getZoneID() == at.zone and (pos.x - at.x) ^ 2 + (pos.z - at.z) ^ 2 <= R.RAISED_NEAR ^ 2 then
+        -- A Home Point on another floor can share the fall site's map coordinates.
+        local dy = at.y and pos.y and (pos.y - at.y) or 0
+        if bot:getZoneID() == at.zone and (pos.x - at.x) ^ 2 + dy ^ 2 + (pos.z - at.z) ^ 2 <= R.RAISED_NEAR ^ 2 then
             T.raised(owner, { mate = e.mate })
             pcall(R.returnFall, bot, e, at.charge) -- (raised: what the Raise gave back goes back to the row)
         end
@@ -700,9 +702,13 @@ R.riseOnCall = function(bot, owner, e)
         return false
     end
 
+    -- The action requests a warp for the zone tick. A refusal leaves the prior wait intact.
+    if BotHomepoint(bot:getID()) == false then
+        return false
+    end
+
     bot:setCharVar('[Bot]BackAt', 0) -- (no wait at its Home Point: the call brings it)
     bot:setCharVar(T.HOME_TRIP, 1) -- (2026-12-19: a fallen one's trip home, for the Dynamis rule)
-    BotHomepoint(bot:getID())
     return true
 end
 
@@ -4010,6 +4016,13 @@ R.currentRoster = function(ownerId, list, squad)
     end
 
     return active, callable
+end
+
+-- Alliance selection uses the same verified links and limit as a call.
+-- Keep R.of for release, ownership checks and rename collision detection.
+R.callableIds = function(ownerId)
+    local roster, callable = R.currentRoster(ownerId)
+    return #roster <= R.MAX_OWNED and callable or {}
 end
 
 -- Is this a character left over from a squad mate that is no more: its card was deleted, or its owner was? It is never
