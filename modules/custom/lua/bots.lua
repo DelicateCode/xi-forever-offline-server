@@ -38,6 +38,7 @@ require('modules/custom/v2/arena') -- (Squadmates V2, 2026-12-12) xi.v2.arena: i
 require('modules/custom/v2/pace') -- (Squadmates V2, 2026-12-13) xi.v2.pace: keeps up with you
 require('modules/custom/v2/words') -- (Squadmates V2, 2026-12-12) xi.v2.words: one reading of a party chat line
 require('modules/custom/v2/requests') -- (Squadmates V2) xi.v2.requests: what you ask for in party chat
+require('modules/custom/v2/chain') -- (Squadmates V2, 2026-12-26) xi.v2.chain: "elemental seal then sleepga"
 require('modules/custom/lua/call_timer') -- (2026-12-19) xi.callTimer: the call/death timer, one wait for calling and falling
 pcall(require, 'modules/custom/lua/nav_guard') -- (xi.navguard: keeps units out of walls, nav_guard.lua)
 -----------------------------------
@@ -6658,6 +6659,10 @@ local function requestRun(run)
         m:getZoneID() ~= caster:getZoneID()
     then
         requestLog('%s by %s: skips member %d (gone, knocked out or in another area)', run.spellName, caster:getName(), run.queue[run.index])
+        if run.says then -- (2026-12-26: the ability before it was used for this, custom/v2/chain.lua)
+            chat(caster, 4, 'my target is gone, no ' .. run.spellName)
+        end
+
         stepTo(200, run.index + 1, 0)
         return
     end
@@ -6736,6 +6741,14 @@ local function requestRun(run)
         requestLog('%s by %s: out of MP (%d), %d member(s) left', run.spellName, caster:getName(), caster:getMP(), #run.queue - run.index + 1)
         chat(caster, 4, 'out of mp, sorry')
         requestEnd(run.casterId, run)
+        return
+    end
+
+    -- (2026-12-26) "sleepga add": only while it still is an add (custom/v2/words.lua W.isAdd), never on the main target instead
+    if run.still ~= nil and not run.still(caster, run.spellId, m) then
+        requestLog('%s by %s on %s: no add any more, skipped', run.spellName, caster:getName(), m:getName())
+        chat(caster, 4, string.format('%s is no add to go on now, no %s', (m:getName():gsub('_', ' ')), run.spellName))
+        stepTo(200, run.index + 1, 0)
         return
     end
 
@@ -7067,7 +7080,7 @@ local function spellRequest(player, read)
             local run =
             {
                 casterId = bot:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName,
-                queue = { target:getID() }, index = 1, tries = 0, rescanned = true, enemy = true,
+                queue = { target:getID() }, index = 1, tries = 0, rescanned = true, enemy = true, still = read.add and xi.v2.words.isAdd or nil,
             }
             local st = state[run.casterId] or {}
             state[run.casterId] = st
@@ -7270,6 +7283,7 @@ local function spellRequest(player, read)
         -- (2026-12-09 test: "raise Mayaya" was taken, then Mayaya skipped as knocked out) a Raise goes on a fallen member
         dead = target:isDead(),
         enemy = enemy,
+        still = read.add and xi.v2.words.isAdd or nil,
     }
     if run.dead then
         xi.bots.raiseDue(target, 20) -- (the request may wait its turn behind another one)
@@ -7312,21 +7326,8 @@ local function abilityRequest(player, read)
     local oneHour = read.key == '2HR'
     local foeId, whoId = read.foe and read.foe:getID() or nil, read.who and read.who:getID() or nil
 
-    -- (2026-12-06 review) which job and level each ability needs (squad_ja_jobs_data.lua, from abilities.sql): only a bot whose
-    -- main job (or support job, where allowed) has it is asked; BotAbility only says the request was sent
     local okD, jaData = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
-    local function canUse(bot, id)
-        local e = okD and type(jaData) == 'table' and jaData.abilities and jaData.abilities[id] or nil
-        if e == nil then
-            return false
-        end
-
-        if bot:getMainJob() == e[1] and bot:getMainLvl() >= math.max(1, e[2]) then
-            return true
-        end
-
-        return not e.sp and not e.main and bot:getSubJob() == e[1] and e[2] > 0 and bot:getSubLvl() >= e[2]
-    end
+    local canUse = xi.v2.requests.canUseAbility
 
     -- (2026-12-14, Discord Jaymz: "steal" only worked when the mate already stood beside the monster) out of the ability's
     -- reach (ability_state.cpp: its range and both hitboxes) it walks there first; then back to its own place, as after a
@@ -7599,6 +7600,67 @@ xi.v2.requests.busy = function(bot)
     return st ~= nil and st.requestBusy ~= nil
 end
 
+-- (Squadmates V2, 2026-12-26, Discord blitz) "elemental seal then sleepga": the same runner, for custom/v2/chain.lua. -> true when it was one
+local function chainRequest(player, text)
+    if xi.v2.chain == nil or xi.v2.chain.split(text) == nil then
+        return false
+    end
+
+    local bots = {}
+    for _, member in pairs(xi.bots.lineParty(player, 'act') or player:getPartyWithTrusts() or {}) do
+        if
+            member:getObjType() == xi.objType.PC and
+            BotIsBot(member:getID()) and
+            member:isAlive() and
+            member:getZoneID() == player:getZoneID()
+        then
+            bots[#bots + 1] = member
+        end
+    end
+
+    local ok, took = pcall(xi.v2.chain.order, player, text, bots, {
+        canCast = requestCanCast, busy = xi.v2.requests.busy, run = requestRun, finish = requestEnd,
+        begin = function(botId, start)
+            state[botId] = state[botId] or {}
+            requestBegin(botId, start)
+        end,
+        keep = function(bot) -- (its own rules, its walking about and its party play wait)
+            local st = state[bot:getID()]
+            xi.v2.requests.hold(bot)
+            if st ~= nil then
+                st.requestUntil, st.partyWait = os.time() + 12, math.max(st.partyWait or 0, os.time() + 3)
+            end
+        end,
+        stand = function(bot)
+            local st = state[bot:getID()]
+            if (st == nil or not st.resting) and bot:getAnimation() ~= xi.animation.HEALING then
+                return false
+            end
+
+            if st ~= nil then
+                st.resting = nil
+            end
+
+            BotHeal(bot:getID(), false)
+            return true
+        end,
+        claim = function(bot, spellId, target)
+            claimForRequest(bot, spellId, { target }, 20)
+        end,
+        say = function(bot, line)
+            answer(bot, 4, line)
+        end,
+        oneHour = function(bot)
+            return ONE_HOUR[bot:getMainJob()]
+        end,
+    })
+    if not ok then
+        print('[bots] party request (then): ' .. tostring(took))
+    end
+
+    return ok and took == true
+end
+
 -- (Squadmates V2, 2026-12-12) the request runner above, for custom/v2/requests.lua. -> true (done), false, or the spell to ask for
 -- may(bot), or nil: only the bots it says true for (2026-12-21: the camp's top-up)
 local function bodyRequest(player, text, may)
@@ -7709,6 +7771,11 @@ xi.bots.partyOrder = function(player, text)
 
     -- (v0.3.3, G1) a line a squad mate already took is not answered a second time, by a spell request or by chatter
     if xi.v2.party ~= nil and xi.v2.party.lineTaken ~= nil and xi.v2.party.lineTaken(player, text) then
+        return
+    end
+
+    -- (2026-12-26) "X then Y" before anything reads only the first half of it
+    if chainRequest(player, text) then
         return
     end
 

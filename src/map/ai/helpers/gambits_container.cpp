@@ -5937,7 +5937,19 @@ auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> b
     return distance(camp, PEntity->loc.p, true) <= reach + PEntity->modelHitboxSize;
 }
 
-auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds, const bool sleepOnly) -> std::vector<CBattleEntity*>
+auto CGambitsContainer::AddsForRequest(CSpell* PSpell, const float reach) -> std::vector<CBattleEntity*>
+{
+    const bool sleepOnly = PutsToSleep(PSpell);
+    auto       adds      = PickAdds(reach, false, false, sleepOnly, true);
+    if (adds.empty())
+    {
+        adds = PickAdds(reach, false, true, sleepOnly, true);
+    }
+
+    return adds;
+}
+
+auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds, const bool sleepOnly, const bool ignoreTries) -> std::vector<CBattleEntity*>
 {
     namespace at = squad::addtarget;
     std::vector<CBattleEntity*> out;
@@ -6035,7 +6047,7 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
         c.isMainTarget         = PFoe == PMain || at::FocusIsFight(isFocus, PMain != nullptr, held, sleepOnly);
         c.inReach       = distance(POwner->loc.p, PFoe->loc.p) <= reach + PFoe->modelHitboxSize;
         c.reservedOther = at::ReservedByOther(PFoe->GetLocalVar(at::VarBy), PFoe->GetLocalVar(at::VarUntil), POwner->id, now);
-        c.backedOff     = at::BackedOff(tries, now);
+        c.backedOff     = !ignoreTries && at::BackedOff(tries, now);
         if (c.asleep)
         {
             tries = at::Tries{}; // (asleep: the resists before do not count any more)

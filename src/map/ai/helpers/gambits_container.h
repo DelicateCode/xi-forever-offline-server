@@ -593,6 +593,11 @@ public:
     // wakeOnly (F18): resting in a fight, only the rules marked "Wake to act" (G_CONDITION::WAKE); one that acts stands the mate up for that action only
     auto Tick(timer::time_point tick, bool supportOnly = false, bool wakeOnly = false) -> Task<void>;
 
+    // XI: Forever Offline (2026-12-26, Discord blitz: "sleepga add" in party chat): the adds a request may go on, nearest first, by the
+    // same choice as the target ENEMY_ADD. What the player asks for does not wait out this caster's resists, and an add another
+    // mate is busy with comes only when there is no other. PSpell: what is asked for, or nullptr (an ability, a weapon skill)
+    auto AddsForRequest(CSpell* PSpell, float reach) -> std::vector<CBattleEntity*>;
+
     // XI: Forever Offline (unified gambits): the host's start of a tick (a character reads its spells and weapon skills again)
     void BeginHostTick()
     {
@@ -768,7 +773,7 @@ private:
     auto BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<xi::Spell>;             // XI: Forever Offline (2026-11-29): G_SELECT::BEST_AOE_WEAKNESS
     // XI: Forever Offline (F21, 2026-11-27): the add for an ENEMY_ADD rule (squad_add_target.h), or nullptr
     auto                                     PickFallen(const CSpell* PSpell, const std::vector<CBattleEntity*>& members) -> std::vector<CBattleEntity*>; // (2026-12-13) the fallen members this spell can go on now
-    auto                                     PickAdds(float reach, bool allowAsleep, bool ignoreHolds, bool sleepOnly) -> std::vector<CBattleEntity*>;    // eligible adds, nearest first
+    auto                                     PickAdds(float reach, bool allowAsleep, bool ignoreHolds, bool sleepOnly, bool ignoreTries = false) -> std::vector<CBattleEntity*>; // eligible adds, nearest first
     HashMap<uint32, squad::addtarget::Tries> m_AddTries;        // (F21) this caster's tries per add (the resist backoff)
     auto EstimatedCastTime(CSpell* PSpell) const -> timer::duration;
     // XI: Forever Offline (2026-12-09, Discord blitz): "Cure to fit" and "Remove ailment". Asks Lua (xi.squad.smartSpell,
