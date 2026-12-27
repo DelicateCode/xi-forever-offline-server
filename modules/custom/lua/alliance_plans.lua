@@ -3485,7 +3485,7 @@ plans.use = function(player, plan, why)
     plans.campApply(player, plan)
     local members = rawget(xi.alliance, 'memberSettings')
     if type(members) == 'table' and type(members.apply) == 'function' then
-        local ok, err = pcall(members.apply, player, plan)
+        local ok, err = pcall(members.apply, player, plan, why)
         if not ok then
             print(string.format('[alliance] plans: the member settings of the plan %s: %s', tostring(plan.name), tostring(err)))
         end
