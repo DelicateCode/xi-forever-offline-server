@@ -102,7 +102,6 @@ MapEngine::~MapEngine()
     battleutils::FreePetSkillList();
     fishingutils::CleanupFishing();
     guildutils::Cleanup();
-    mobutils::Cleanup();
     traits::ClearTraitsList();
 
     petutils::FreePetList();
@@ -209,7 +208,6 @@ auto MapEngine::init() -> Task<void>
     battleutils::LoadPetSkillsList();
     petutils::LoadPetList();
     trustutils::LoadTrustList();
-    mobutils::LoadSqlModifiers();
     jobpointutils::LoadGifts();
     daily::LoadDailyItems();
     roeutils::UpdateUnityRankings();
@@ -218,7 +216,6 @@ auto MapEngine::init() -> Task<void>
     CItemEquipment::LoadAugmentData(); // TODO: Move to itemutils
 
     co_await zoneutils::Initialize(scheduler_, config_);
-    instanceutils::Initialize(config_);
 
     if (!config_.lazyZones)
     {
