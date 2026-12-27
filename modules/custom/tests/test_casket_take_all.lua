@@ -1,6 +1,7 @@
 -- luajit modules/custom/tests/test_casket_take_all.lua   (from the server folder)
 -- (2026-12-23) Take all on treasure caskets, and the potion 1 casket in 10 holds. Runs casket_tweaks.lua and
 -- late/casket_take_all.lua on stand-ins.
+-- (2026-12-26) Choose is a list of its own (the game's window opened from the menu belonged to no casket).
 local pass, fail = 0, 0
 local function check(ok, what) if ok then pass = pass + 1 else fail = fail + 1 print('FAIL: ' .. what) end end
 
@@ -32,6 +33,20 @@ zones = { [172] = { text = { PLAYER_OBTAINS_TEMP_ITEM = 1, PLAYER_OBTAINS_ITEM =
 npcUtil = { giveItem = function(p, id) return p:addItem(id, 1) end }
 dofile('modules/custom/lua/casket_tweaks.lua')
 dofile('modules/custom/late/casket_take_all.lua')
+
+-- item names as the server has them, and Tetra Master's card (lua/tetramaster.lua) as a counter
+local names = { [700] = 'bronze_sword', [701] = 'leather_vest', [900] = 'handful_of_stone_arrowheads', [4112] = 'potion',
+    [5001] = 'flask_of_eye_drops', [5002] = 'pot_of_silent_oil',
+    [801] = 'handful_of_darksteel_bolt_heads', [802] = 'handful_of_darksteel_bolt_heads',
+    [803] = 'handful_of_darksteel_bolt_tails', [804] = 'handful_of_platinum_arrowheads_x' }
+GetReadOnlyItem = function(id) if names[id] then return { getName = function() return names[id] end } end end
+local cards = 0
+xi.caskets.rollCard = function(_, npc)
+    if npc.vars['[caskets]SPAWNSTATUS'] == 2 and npc.vars['TM_ROLLED'] ~= 1 then
+        npc.vars['TM_ROLLED'] = 1
+        cards = cards + 1
+    end
+end
 local touch = function(p, n) return chain['xi.caskets.onTrigger'](p, n) end
 
 local function chest(vars)
@@ -48,13 +63,13 @@ local function chest(vars)
 end
 
 local function person(free)
-    local p = { bag = {}, temps = {}, pool = {}, gil = 0, free = free or 10, far = 2, said = {} }
+    local p = { bag = {}, temps = {}, pool = {}, gil = 0, free = free or 10, far = 2, said = {}, lines = {} }
     p.getLeaderID = function() return 1 end
     p.getZoneID = function() return 172 end
     p.getAlliance = function() return { p } end
     p.messageName = function() end
     p.messageSpecial = function(_, m) p.said[#p.said + 1] = m end
-    p.printToPlayer = function() end
+    p.printToPlayer = function(_, text) p.lines[#p.lines + 1] = text end
     p.checkDistance = function() return p.far end
     p.getFreeSlotsCount = function() return p.free end
     p.addItem = function(_, id, n) if p.free == 0 then return false end p.free = p.free - 1 p.bag[id] = n return true end
@@ -74,11 +89,13 @@ check(p.menu and p.menu.title == 'Treasure casket: 2 items' and gameOpened == 0,
 check(n.vars['[caskets]SPAWNSTATUS'] == 1 and p.gil == 0, 'closing the menu leaves the casket shut and unpaid')
 p.menu.options[1][2](p)
 check(p.temps[5001] and p.temps[5002] and n.gone and p.gil == 300, 'take all: both items, the gil, and the casket goes')
+check(cards == 1, "take all: Tetra Master's card is rolled")
 
 -- one already held stays
 p, n = person(), chest({ LOOT_TYPE = 1, GIL = 300 }); p.temps[5001] = true
 touch(p, n); p.menu.options[1][2](p)
 check(p.temps[5002] and not n.gone and n.vars['[caskets]TEMP1'] == 5001 and n.vars['[caskets]TEMP2'] == 0, 'a temporary item you hold stays inside')
+check(p.said[1] == 4 and p.lines[1] == 'Still in the casket, because you already carry one: Flask of eye drops.', 'and the player is told which, and why')
 touch(p, n); p.menu.options[1][2](p)
 check(p.gil == 300, 'the gil is paid once')
 
@@ -93,10 +110,67 @@ touch(p, n); p.menu.options[1][2](p)
 check(p.bag[700] == 1 and n.vars['[caskets]ITEM2'] == 701 and not n.gone and p.said[1] == 3, 'what does not fit stays inside')
 check(p.pool[1] == 4112, 'the potion goes to the treasure pool then')
 
--- choose, and the refusals
-p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700 })
+-- choose: a list of what is inside, one pick at a time
+local function labels(menu) local t = {} for i, o in ipairs(menu.options) do t[i] = o[1] end return table.concat(t, '|') end
+local function bytes(menu) local b = #menu.title + 2 for _, o in ipairs(menu.options) do b = b + #o[1] + 2 end return b end
+local opened, before = gameOpened, cards
+p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700, ITEM3 = 701, GIL = 100 })
 touch(p, n); p.menu.options[2][2](p)
-check(gameOpened == 1 and p.bag[700] == nil, "Choose opens the game's own window")
+check(gameOpened == opened, "Choose does not open the game's own window")
+check(n.vars['[caskets]SPAWNSTATUS'] == 2 and p.gil == 100 and cards == before + 1, 'Choose opens the casket: the lid, the gil, the card')
+check(p.menu.title == 'Take which?' and labels(p.menu) == 'Bronze sword|Leather vest|Leave the rest' and next(p.bag) == nil, 'and lists what is inside by name')
+p.menu.options[2][2](p)
+check(p.bag[701] == 1 and p.bag[700] == nil and n.vars['[caskets]ITEM3'] == 0 and not n.gone, 'a pick hands over that one item')
+check(labels(p.menu) == 'Bronze sword|Leave the rest', 'and the list comes back with what is left')
+p.menu.options[2][2](p)
+check(n.vars['[caskets]ITEM1'] == 700 and not n.gone and p.bag[700] == nil, 'leaving the rest leaves it')
+p.menu = nil; touch(p, n)
+check(p.menu.title == 'Treasure casket: 1 item', 'the casket asks again at the next touch')
+p.menu.options[2][2](p); p.menu.options[1][2](p)
+check(p.bag[700] == 1 and n.gone and p.gil == 100 and cards == before + 1, 'the last pick ends it; the gil and the card came once')
+
+-- choose: a temporary item you already carry, and a full bag
+p, n = person(), chest({ LOOT_TYPE = 1 }); p.temps[5001] = true
+touch(p, n); p.menu.options[2][2](p)
+check(labels(p.menu) == 'Flask of eye drops|Pot of silent oil|Leave the rest', 'temporary items are listed the same way')
+p.menu.options[1][2](p)
+check(p.said[1] == 4 and n.vars['[caskets]TEMP1'] == 5001 and labels(p.menu) == 'Flask of eye drops|Pot of silent oil|Leave the rest', 'one you already carry stays, and the list comes back')
+p.menu.options[2][2](p)
+check(p.temps[5002] and n.vars['[caskets]TEMP2'] == 0 and not n.gone and labels(p.menu) == 'Flask of eye drops|Leave the rest', 'the other one is yours')
+p, n = person(0), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700 })
+touch(p, n); p.menu.options[2][2](p); p.menu.options[1][2](p)
+check(p.said[1] == 3 and n.vars['[caskets]ITEM1'] == 700 and not n.gone and labels(p.menu) == 'Bronze sword|Leave the rest', 'a full bag: it stays, and you are told')
+
+-- choose: the party, the distance, a casket that is gone
+p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700, ITEM2 = 701 })
+touch(p, n); p.menu.options[2][2](p); n.vars['[caskets]ITEM1'] = 0; p.menu.options[1][2](p)
+check(p.bag[700] == nil and p.bag[701] == nil and labels(p.menu) == 'Leather vest|Leave the rest', 'what a party member took meanwhile is not given twice')
+n.vars['[caskets]ITEM2'] = 0; p.menu.options[1][2](p)
+check(p.bag[701] == nil and n.gone, 'and an emptied casket goes')
+p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700 })
+touch(p, n); p.menu.options[2][2](p); p.far = 30; p.menu.options[1][2](p)
+check(p.bag[700] == nil and p.lines[#p.lines] == 'The casket is no longer within reach.', 'a pick from across the area')
+p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700 })
+touch(p, n); p.menu.options[2][2](p); n.vars['[caskets]SPAWNTIME'] = 99; p.menu.options[1][2](p)
+check(p.bag[700] == nil, 'a pick from a casket that has been replaced')
+
+-- choose: the labels
+p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 4112, ITEM2 = 4112, ITEM4 = 9999 })
+touch(p, n); p.menu.options[2][2](p)
+check(labels(p.menu) == 'Potion|Potion (2)|Item 9999|Leave the rest', 'two of the same get a number, an unknown item its id')
+p.menu.options[2][2](p)
+check(n.vars['[caskets]ITEM1'] == 4112 and n.vars['[caskets]ITEM2'] == 0 and labels(p.menu) == 'Potion|Item 9999|Leave the rest', 'the numbered one is the second slot')
+p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 801, ITEM2 = 802, ITEM3 = 803, ITEM4 = 804 })
+touch(p, n); p.menu.options[2][2](p)
+do
+    local seen, same = {}, false
+    for _, o in ipairs(p.menu.options) do same = same or seen[o[1]] ~= nil seen[o[1]] = true end
+    check(bytes(p.menu) <= 148 and not same and #p.menu.options == 5, 'four long names fit one packet (' .. bytes(p.menu) .. ' bytes) and stay apart: ' .. labels(p.menu))
+end
+p.menu.options[2][2](p)
+check(p.bag[802] == 1 and p.bag[801] == nil, 'a shortened label still takes its own slot')
+
+-- the refusals
 p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700 })
 touch(p, n); n.vars['[caskets]SPAWNTIME'] = 99; p.menu.options[1][2](p)
 check(p.bag[700] == nil, 'a new casket in its place is not emptied by the old menu')
