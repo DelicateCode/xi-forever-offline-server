@@ -28,7 +28,7 @@ check((loadstring or load)(bots, '=bots.lua') ~= nil, 'bots.lua compiles')
 check(hunt:find("local full, nIn, zonesIn = H.bandFull(huntLvl, t)\n    if full then\n        lst0.seek, lst0.noRoomUntil = nil, t + H.ROOM_WAIT", 1, true) ~= nil,
     'formParty: no room, no party; its leader stops looking')
 local gate = hunt:find('local full, nIn, zonesIn = H.bandFull(huntLvl, t)', 1, true)
-local campAt = hunt:find('local zoneId, camp, chance, there = H.partyCamp(huntLvl, #members + 1, lowest', 1, true)
+local campAt = hunt:find('local zoneId, camp, chance, there = H.partyCampFor(leader, huntLvl, #members + 1, lowest', 1, true)
 check(gate and campAt and gate < campAt, 'the check comes before the zone draw')
 check(hunt:find('local full, n, zones = H.bandFull(lvl, t)\n    if full then\n        st.noRoomUntil = t + H.ROOM_WAIT', 1, true) ~= nil,
     'lookForParty: no room, no seeking')
@@ -57,6 +57,16 @@ local chunk = assert((loadstring or load)('local H, now, PARTY_AREAS, ZONE_FULL_
 chunk(H, function() return T end, AREAS, 10, 4, function(z) return count[z] or 0 end, 10,
     function(s) said[#said + 1] = s end, function(z) return { getName = function() return zoneNames[z] end } end)
 H.SPREAD_NEAR = 2
+H.zoneCap = function(z, lvl)
+    local cap = 4
+    for _, a in ipairs(AREAS) do
+        if a[3] == z and a[4] >= 25 and lvl >= a[1] - 2 and lvl <= a[2] + 2 then
+            cap = 10
+        end
+    end
+    return cap
+end -- (2026-12-19: the old rule; the real caps come from the spawn data)
+H.noCamp = function() return false end -- (2026-12-19: a zone with no camp for the level, bots_hunt_camps.lua)
 
 local full, n, zones = H.bandFull(13, T)
 check(full == false and zones == 4, 'empty zones: room (Lv13 sees 103, 118, 102 and Jugner 15-19 next to it)', zones)

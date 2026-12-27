@@ -102,6 +102,9 @@ local function handOff(bot, st, h, heir, why)
     hst.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, scanAt = t + 5, lastHP = 0, leaderOf = true,
                  huntLvl = h.huntLvl, size = h.size, passAt = t + PASS_CHECK * 3, turnPulls = rnd(TURN_PULLS[1], TURN_PULLS[2]),
                  errandDone = hst.hunt and hst.hunt.errandDone or nil,
+                 -- (2026-12-19: "ends after 0 min" in the party's end line; a quest or mission group became a plain party)
+                 startedAt = h.startedAt, questGroup = h.questGroup, mission = h.mission,
+                 expSum = h.expSum, expLoss = h.expLoss, -- (2026-12-19: its exp so far, H.onExp)
                  -- (a lent lead stays lent when it passes on: the fallen leader still gets it back)
                  tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil }
     st.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, errandDone = h.errandDone }
@@ -584,7 +587,7 @@ function H.noWayEscape(bot, st, h, why)
         return nil
     end
 
-    local zoneId, newCamp = H.partyCamp(lvl, #party, probe, bot:getZoneID(), H.partyLevels(party, h))
+    local zoneId, newCamp = H.partyCampFor(bot, lvl, #party, probe, bot:getZoneID(), H.partyLevels(party, h))
     if not zoneId then
         -- (no other zone of its band has a camp for it: a camp anywhere here, and the count starts over)
         camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h))
@@ -602,17 +605,52 @@ function H.noWayEscape(bot, st, h, why)
     end)
     print(string.format('[bots] %s: %s: it leaves for %s', who, why or 'pulls it could not get to, camp after camp', okZ and zName or ('zone ' .. zoneId)))
     h.zone, h.camp, h.noWayMoves, h.skip, h.risky, h.riskyWhy = zoneId, newCamp, 0, {}, nil, nil
+    H.takeAlong(bot, party, zoneId, newCamp)
+    return 'zoning'
+end
+
+-- (2026-12-19, the 18:16 session: 13 bots in 8 parties fell in the zone their leader had just left, a monster still on
+-- them) a bot party that leaves for another zone leaves together: the leader and every member standing beside it in
+-- the zone go at once, each beside the new camp. A fallen member only gets the new zone and camp: it comes back there
+-- from its Home Point, as always. Used by H.noWayEscape and by a party asked to move (bots_hunt_think.lua).
+function H.takeAlong(bot, party, zoneId, camp)
+    local here = bot:getZoneID()
+    local zone = GetZone(zoneId)
+    local along = {}
     for _, m in ipairs(party) do
-        local mst = m:getID() ~= bot:getID() and state[m:getID()]
+        local mid = m:getID()
+        local mst = mid ~= bot:getID() and state[mid]
         if mst and mst.hunt then
-            mst.hunt.zone, mst.hunt.camp = zoneId, newCamp -- (the members follow their leader into the zone)
+            mst.hunt.zone, mst.hunt.camp, mst.hunt.waitUntil = zoneId, camp, nil -- (the members follow their leader into the zone)
+            if m:isAlive() and m:getZoneID() == here and not mst.hunt.backAt then
+                along[#along + 1] = m
+            end
         end
     end
 
+    for i, m in ipairs(along) do
+        if m:isEngaged() then
+            BotAttackOff(m:getID())
+        end
+
+        BotStop(m:getID())
+        local a = i * math.pi / 3
+        local g = grounded(zone, { x = camp.x + 2 * math.cos(a), y = camp.y, z = camp.z + 2 * math.sin(a) })
+        if xi.navguard then
+            xi.navguard.setPos(m, g.x, g.y, g.z, 0, zoneId, camp)
+        else
+            m:setPos(g.x, g.y, g.z, 0, zoneId)
+        end
+    end
+
+    if bot:isEngaged() then
+        BotAttackOff(bot:getID())
+    end
+
     BotStop(bot:getID())
-    local g = grounded(GetZone(zoneId), newCamp)
+    local g = grounded(zone, camp)
     bot:setPos(g.x, g.y, g.z, 0, zoneId)
-    return 'zoning'
+    return #along
 end
 
 -- for the parts after this one

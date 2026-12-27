@@ -274,7 +274,7 @@ function H.moveAway(bot, st, h, party)
 
     local zoneId, newCamp
     if not H.bandFull(lvl) then
-        zoneId, newCamp = H.partyCamp(lvl, #party, probe, bot:getZoneID(), levels)
+        zoneId, newCamp = H.partyCampFor(bot, lvl, #party, probe, bot:getZoneID(), levels)
     end
 
     if not zoneId or zoneId == bot:getZoneID() then
@@ -287,16 +287,7 @@ function H.moveAway(bot, st, h, party)
     print(string.format('[bots] %s moves away, as %s asked: no other camp here, it leaves for %s', who, by,
         okZ and zName or ('zone ' .. zoneId)))
     h.zone, h.camp, h.noWayMoves, h.skip, h.risky, h.riskyWhy = zoneId, newCamp, 0, {}, nil, nil
-    for _, m in ipairs(party) do
-        local mst = m:getID() ~= bot:getID() and state[m:getID()]
-        if mst and mst.hunt then
-            mst.hunt.zone, mst.hunt.camp = zoneId, newCamp
-        end
-    end
-
-    BotStop(bot:getID())
-    local g = grounded(GetZone(zoneId), newCamp)
-    bot:setPos(g.x, g.y, g.z, 0, zoneId)
+    H.takeAlong(bot, party, zoneId, newCamp) -- (2026-12-19: the whole party at once, bots_hunt_pull.lua)
     return 'zoning'
 end
 
@@ -347,11 +338,35 @@ function H.leaderFight(lh)
 end
 
 H.FIGHT_STALL = 120 -- s
+-- (2026-12-19, the 18:16 session: 181 give-ups, 95 of them seconds after a fresh pull of a monster pulled before, "no
+-- HP in 192 s" 13 s into the fight; each sent the party to another zone) the wait is this fight's own: it starts over
+-- with every pull or attack (h.fightAt), and not while the monster sleeps (an add the party holds asleep,
+-- is not a fight it cannot win)
+H.SLEEPS = { 'SLEEP_I', 'SLEEP_II', 'LULLABY' }
+function H.asleep(mob)
+    local eff = xi and xi.effect
+    if not eff then
+        return false
+    end
+
+    for _, name in ipairs(H.SLEEPS) do
+        local okS, has = pcall(function()
+            return eff[name] and mob:hasStatusEffect(eff[name])
+        end)
+        if okS and has then
+            return true
+        end
+    end
+
+    return false
+end
+
 function H.fightStall(bot, st, h, party, target, t)
     local tid = target:getID()
     local hpp = target:getHPP()
-    if h.stallId ~= tid or hpp < (h.stallHPP or 101) then
-        h.stallId, h.stallHPP, h.stallAt = tid, hpp, t -- (a new fight, or it lost HP: the wait starts over)
+    if h.stallId ~= tid or h.stallFight ~= h.fightAt or hpp < (h.stallHPP or 101) or H.asleep(target) then
+        -- (a new fight, it lost HP, or it sleeps: the wait starts over)
+        h.stallId, h.stallFight, h.stallHPP, h.stallAt = tid, h.fightAt, hpp, t
         return false
     end
 
@@ -374,7 +389,7 @@ function H.fightStall(bot, st, h, party, target, t)
     end
 
     h.target, h.attacking, h.fightAt, h.pullPhase, h.pullRanged = nil, nil, nil, nil, nil
-    h.stallId, h.stallHPP, h.stallAt = nil, nil, nil
+    h.stallId, h.stallFight, h.stallHPP, h.stallAt = nil, nil, nil, nil
     h.bad, h.holdSince = nil, nil
     h.phase = 'find'
     h.noWayMoves = 2 -- (straight to the last step: another zone)
@@ -383,6 +398,10 @@ function H.fightStall(bot, st, h, party, target, t)
 end
 
 function H.think(bot, st)
+    if xi and xi.experiencePoints and xi.experiencePoints.calculate ~= H.expWrap then
+        pcall(H.hookExp) -- (2026-12-19: again after a reload of experience_points.lua)
+    end
+
     local h = st.hunt
     local id = bot:getID()
     local t = now()
@@ -397,6 +416,7 @@ function H.think(bot, st)
 
         if not h.deadAt then
             H.noteKiller(bot, st)
+            pcall(H.noteExpLoss, bot, st) -- (2026-12-19: the exp it lost comes off its party's)
         end
 
         h.deadAt = h.deadAt or t
@@ -522,6 +542,10 @@ function H.think(bot, st)
     -- in a bot party, not the leader: go where the leader is, help it
     local leader = bot:getPartyLeader()
     if leader and leader:getID() ~= id and isBot(leader) then
+        -- (2026-12-19, the 18:16 session) in its party now: the minute it waited for the invite is over. It was kept, and
+        -- the moment its leader changed zones (no leader to see for a second) the member below dropped its hunt at once:
+        -- three of a party stayed behind in Carpenters' Landing, out of the hunt, and fell there
+        h.waitUntil = nil
         -- (2026-12-04: "if a leader dies, they won't follow them forever") the leader is down, or on its run back
         -- from its Home Point: the party does not follow it. It holds the camp, fights what comes at it, raises the
         -- fallen and rests, until the leader is back (or the party's time is up).
@@ -654,6 +678,9 @@ function H.think(bot, st)
 
         if t >= h.waitUntil then
             st.hunt = nil
+            if bot:getPartySize() > 1 then
+                BotLeaveParty(id) -- (2026-12-19: out of the hunt, out of the party too: not a member that follows nobody)
+            end
         end
 
         return
@@ -897,7 +924,9 @@ function H.think(bot, st)
             -- a party leader pulls: out to the monster, and once it is on someone it runs back so the fight is at camp
             if h.pullPhase == 'out' and not untouched then
                 h.noWay, h.pullBest, h.pullBestAt, h.stuckTries, h.noWayMoves = 0, nil, nil, nil, nil -- (it got there: a pull landed)
-                if d2(target:getPos(), h.camp) > PULL_IN * PULL_IN then
+                -- (2026-12-27) one that never moves (a worm) does not follow it home: it stays and fights there, and the
+                -- party, no longer holding the camp for the pull, comes to it
+                if d2(target:getPos(), h.camp) > PULL_IN * PULL_IN and not H.neverMoves(target) then
                     h.pullPhase, h.pullUntil = 'back', t + 25 + 6 * #(h.routeBack or {})
                 else
                     h.pullPhase = nil
@@ -1130,6 +1159,14 @@ function H.think(bot, st)
         reach = H.PULL_FAR
     end
 
+    -- (2026-12-19) a party's own reach at this camp, wider where its monsters are sparse (H.campReach); a monster
+    -- nearer another party's camp stays theirs
+    local wide = sizeProbe and H.campReach(bot, h, party, sizeProbe, lvl, levels, t) or CAMP_RADIUS
+    if wide > reach then
+        reach = wide
+        others = others or H.otherCamps(bot, h)
+    end
+
     for _, mob in ipairs(mobs) do
         local ml = mob:getMainLvl()
         if ml >= lo and ml <= hi then
@@ -1145,13 +1182,17 @@ function H.think(bot, st)
                 end
 
                 if fit then
-                    free[#free + 1] = { mob = mob, d = d2(mp, bot:getPos()), fit = fit }
+                    free[#free + 1] = { mob = mob, d = d2(mp, bot:getPos()), fit = fit, far = dc > CAMP_RADIUS * CAMP_RADIUS }
                 end
             end
         end
     end
 
     table.sort(free, function(a, b)
+        if a.far ~= b.far then
+            return not a.far -- (2026-12-19: within CAMP_RADIUS first, then the wider reach)
+        end
+
         if a.fit ~= b.fit then
             return a.fit < b.fit
         end

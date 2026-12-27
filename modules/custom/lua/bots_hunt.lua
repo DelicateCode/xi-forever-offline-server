@@ -28,7 +28,7 @@ local H = {}
 -- onSetCraft: the parts that keep the brains' state or the market, told when H.setup / H.setCraft hand it over.
 local P = { onSetup = {}, onSetCraft = {} }
 local DIR = debug.getinfo(1, 'S').source:match('^@(.*[/\\])') or 'modules/custom/lua/'
-for _, part in ipairs({ 'data', 'util', 'camps', 'fight', 'pull', 'think', 'parties' }) do
+for _, part in ipairs({ 'data', 'util', 'camps', 'fight', 'pull', 'think', 'parties', 'roles' }) do
     assert(loadfile(DIR .. 'bots_hunt_' .. part .. '.lua'))(H, P)
 end
 

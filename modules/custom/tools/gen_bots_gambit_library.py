@@ -59,7 +59,7 @@ xi = rawget(_G, 'xi') or {}
 dofile(SERVER_ROOT .. '/scripts/enum/effect.codegen.lua')
 dofile(SERVER_ROOT .. '/scripts/enum/mod.codegen.lua')
 dofile(SERVER_ROOT .. '/scripts/enum/magic.lua')
-dofile(SERVER_ROOT .. '/scripts/enum/job_ability.lua')
+dofile(SERVER_ROOT .. '/scripts/enum/job_ability.codegen.lua')
 xi.msg = { channel = { SYSTEM_3 = 121 } }
 xi.settings = { main = {} }
 package.preload['modules/custom/lua/squad_rulesets'] = function() return dofile(LUA_DIR .. '/squad_rulesets.lua') end
@@ -121,8 +121,8 @@ end
 
 
 def parse_title(title):
-    # "WHM/BLM EXP 44–75", "WHM/BLM Endgame 75", "PLD/WAR Tank 1–75"
-    m = re.match(r"([A-Z]{3})/([A-Z]{3})\s+(.*?)\s+(\d+)(?:\s*[–-]\s*(\d+))?$", title)
+    # "WHM/BLM EXP 44–75", "WHM/BLM Endgame 75", "PLD/WAR Tank 1–75"; since Rev6.5 a space: "WHM BLM Healer 1-43"
+    m = re.match(r"([A-Z]{3})[/ ]([A-Z]{3})\s+(.*?)\s+(\d+)(?:\s*[–-]\s*(\d+))?$", title)
     if not m:
         return None
     lo = int(m.group(4))
@@ -256,6 +256,9 @@ def main():
     )
     for line in report or ["no change in any profile"]:
         print("  " + line)
+    if not blocks:
+        print("nothing written: no profile of this page could be read")
+        sys.exit(1)
     if check:
         return
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:

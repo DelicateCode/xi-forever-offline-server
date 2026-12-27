@@ -22,12 +22,22 @@ local a1 = assert(hunt:find('\nlocal PARTY_AREAS = {', 1, true))
 local _, a2 = assert(hunt:find('\n}\n', a1, true))
 local c1 = assert(hunt:find('\nlocal ZONE_FULL_BIG, ZONE_FULL_SMALL = ', 1, true))
 local _, c2 = assert(hunt:find('\n', c1 + 1, true))
-local p1 = assert(hunt:find('\nlocal function partyArea(', 1, true))
+local p1 = assert(hunt:find('\nlocal function areaRows(', 1, true)) -- (2026-12-19: partyArea's rows, then partyArea)
 local _, p2 = assert(hunt:find('\nH.SPREAD_NEAR = [^\n]*\n', p1))
 local src = 'local H, partiesIn = ...\n' .. hunt:sub(a1, a2) .. hunt:sub(c1, c2) .. hunt:sub(p1, p2) ..
     '\nreturn partyArea, PARTY_AREAS, ZONE_FULL_BIG, ZONE_FULL_SMALL\n'
-local H = {}
+local H = { noCamp = function() return false end, prefer = function(_, w) return w end } -- (prefer: nobody picking)
 local partyArea, AREAS, BIG, SMALL = assert((loadstring or load)(src, '=partyArea'))(H, function() return 0 end)
+-- (2026-12-19) H.zoneCap comes from the spawn data now: here the old rule, 10 for a main camp, 4 else
+H.zoneCap = function(z, lvl)
+    local cap = 4
+    for _, a in ipairs(AREAS) do
+        if a[3] == z and a[4] >= 25 and lvl >= a[1] - 2 and lvl <= a[2] + 2 then
+            cap = 10
+        end
+    end
+    return cap
+end
 check(BIG == 10 and SMALL == 4, 'a main camp holds 10 parties, any other zone 4', BIG .. '/' .. SMALL)
 
 local VALKURM, BUBURIMU, LA_THEINE, JUGNER = 103, 118, 102, 104
@@ -100,15 +110,21 @@ do
     check((got[JUGNER] or 0) > 0, 'Lv14, its band full: Jugner (the 15-19 band) is drawn', got[JUGNER])
 end
 
--- 4. every zone it may go to full: the least crowded ones only, as before
+-- 4. every zone it may go to full: none (2026-12-19: the least crowded full one was drawn, Valkurm went to 17 for 10)
 do
     local counts = {}
     for _, a in ipairs(AREAS) do
         counts[a[3]] = (a[4] >= 25 and 10 or 4) + 3
     end
     counts[BUBURIMU] = 10 -- (full, but the least crowded for what it holds)
-    local got = draws(13, counts)
-    check(got[BUBURIMU] == 4000, 'all full: the least crowded one', got[BUBURIMU])
+    local crowd = function(z) return counts[z] or 0 end
+    local any = 0
+    for _ = 1, 500 do
+        if partyArea(13, crowd) ~= nil or partyArea(13, crowd, {}) ~= nil then
+            any = any + 1
+        end
+    end
+    check(any == 0, 'all full: no zone at all, not the least crowded', any)
 end
 
 -- 5. every zone tried: nil

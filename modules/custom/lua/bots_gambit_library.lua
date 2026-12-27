@@ -10,8 +10,11 @@
 --     (L.SUB_ACTIONS: /WAR Berserk and Warcry, /NIN Utsusemi, /SAM Hasso and Meditate, /WHM cures, /BLM Aspir);
 --   * the Stock set's tank rows of its job (Provoke when it is the party's tank / when the party has none), which the
 --     library's damage profiles leave out;
---   * skipped: profiles marked experimental, and the special ones (L.SKIP_KINDS: Colibri camps, a puller, a backup healer,
---     a melee Bard); no profile for its job or level: the Stock set, as before.
+--   * skipped: profiles marked experimental, and the special ones (L.SKIP_KINDS, any case: Colibri camps, a puller, a
+--     melee Bard, the Lv75 endgame and accuracy sets: bot parties hunt for exp); a backup profile (L.LATER_KINDS) only
+--     when nothing else fits its exact main/support pair; no profile for its job or level: the Stock set, as before.
+--   * (2026-12-18, Rev6.0) its exact main/support pair first (the narrowest level band); else its job's widest profile
+--     (PLD/WHM: PLD/WAR Tank 1-75, not PLD/BLU Tank 16-75), with its support job's rows added (L.subRows).
 -- Parties with a real player, squad mates and your own !gambits: unchanged. L.ENABLED = false: every bot back on Stock.
 -- Every rule still goes through squad_rulesets.lua R.ruleProblems (what this map server can run), as the Stock sets do.
 -----------------------------------
@@ -20,7 +23,10 @@ local L = {}
 L.ENABLED = true
 L.DATA_MODULE = 'modules/custom/lua/bots_gambit_library_data'
 L.SKIP_STATE = { experimental = true }
-L.SKIP_KINDS = { 'COLIBRI', 'Puller', 'Backup', 'Melee' }
+-- (2026-12-24, Rev6.7 renamed some: Bird Heal and Bird Songs are the Colibri sets, Tank MP and EXP-ACC / ACC-ATK the Lv75 ones)
+-- (2026-12-27, Rev6.12: 2xMarch is a Lv60+ Bard for a party that hits well, which a bot party may not: March-ACC instead)
+L.SKIP_KINDS = { 'colibri', 'bird', 'puller', 'melee', 'endgame', 'tank mp', 'accuracy', 'exp-acc', 'acc-atk', '2xmarch' }
+L.LATER_KINDS = { 'backup' }
 L.SUB_ACTIONS = {
     WAR = { BERSERK = true, WARCRY = true, AGGRESSOR = true },
     NIN = { UTSUSEMI_ICHI = true, UTSUSEMI_NI = true },
@@ -35,6 +41,12 @@ L.FIRST = { UTSUSEMI_ICHI = true, UTSUSEMI_NI = true } -- (sub rows put at the t
 -- alone on library sets, not of a hate check; the 14:42 session's bots alone cast none at all with it. Undone: the library's rows run as
 -- written.)
 L.SWAP_CONDS = {}
+
+-- (2026-12-24) Rev6.7's Black Mage nukes down to 40% of its MP (60% before), and a bot party sits down when a member is under
+-- 40% (bots_hunt_data.lua REST_BELOW_MP): one more nuke at 41% would rest the whole party. A bot's nuke rows stop at this
+-- much MP instead (20 Dec 2026 session, 4037 party nukes under the 60% floor: 95% left 51% MP or more, so a nuke costs
+-- about 9%). nil: as the library wrote it.
+L.NUKE_MIN_MPP = 50
 
 local data = nil
 function L.data()
@@ -67,8 +79,9 @@ local function usable(p)
         return false
     end
 
+    local kind = string.lower(p.kind or '')
     for _, word in ipairs(L.SKIP_KINDS) do
-        if string.find(p.kind or '', word, 1, true) then
+        if string.find(kind, word, 1, true) then
             return false
         end
     end
@@ -76,7 +89,18 @@ local function usable(p)
     return true
 end
 
--- the profile for a main job, support job name (or nil) and level: exact pair first, then the narrowest level band
+local function later(p)
+    local kind = string.lower(p.kind or '')
+    for _, word in ipairs(L.LATER_KINDS) do
+        if string.find(kind, word, 1, true) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- the profile for a main job, support job name (or nil) and level: its exact pair (narrowest band), else its widest
 function L.pick(job, sub, lvl)
     local d = L.data()
     if not d then
@@ -86,7 +110,8 @@ function L.pick(job, sub, lvl)
     local best, bestScore
     for i, p in ipairs(d.profiles) do
         if p.job == job and usable(p) and lvl >= (p.lo or 1) and lvl <= (p.hi or 75) then
-            local score = (p.sub == sub and 0 or 1000) + ((p.hi or 75) - (p.lo or 1)) + i / 1000
+            local width = (p.hi or 75) - (p.lo or 1)
+            local score = (p.sub == sub and width or (1000 + 74 - width)) + (later(p) and 500 or 0) + i / 1000
             if not bestScore or score < bestScore then
                 best, bestScore = p, score
             end
@@ -117,6 +142,23 @@ function L.swapConds(rule)
     end
 
     return n
+end
+
+-- a nuke row's "my MP at least N%" raised to L.NUKE_MIN_MPP (in place, on a copy): true when it was
+function L.raiseNukeFloor(rule)
+    if not L.NUKE_MIN_MPP or type(rule.action) ~= 'table' or rule.action[1] ~= 'nuke' then
+        return false
+    end
+
+    local raised = false
+    for _, c in ipairs(rule.conds or { rule.cond, rule.cond2 }) do
+        if type(c) == 'table' and c[1] == 'MPP_GTE' and c.of == 'SELF' and (tonumber(c[2]) or 0) < L.NUKE_MIN_MPP then
+            c[2] = L.NUKE_MIN_MPP
+            raised = true
+        end
+    end
+
+    return raised
 end
 
 local function actionName(rule)
@@ -234,9 +276,10 @@ function L.setFor(member, jobId, R, stockSet)
         end
     end
 
-    local swapped = 0
+    local swapped, floored = 0, 0
     for _, rule in ipairs(rules) do
         swapped = swapped + L.swapConds(rule)
+        floored = floored + (L.raiseNukeFloor(rule) and 1 or 0)
     end
 
     -- what this map server can run (as R.stockSet does)
@@ -252,10 +295,11 @@ function L.setFor(member, jobId, R, stockSet)
         end
     end
 
-    local words = string.format('library %s (%s)%s%s%s%s', p.key, tostring(L.data().source),
+    local words = string.format('library %s (%s)%s%s%s%s%s', p.key, tostring(L.data().source),
         added > 0 and string.format(', +%d %s rows', added, subName) or '',
         tankRows > 0 and string.format(', +%d tank rows', tankRows) or '',
         swapped > 0 and string.format(', %d hate checks read as not on me', swapped) or '',
+        floored > 0 and string.format(', nukes down to %d pct MP', L.NUKE_MIN_MPP) or '',
         left > 0 and string.format(', %d rows this server cannot run', left) or '')
     return set, words
 end

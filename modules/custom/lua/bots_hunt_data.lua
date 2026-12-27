@@ -168,6 +168,8 @@ local PARTY_AREAS = {
 -- (2026-12-05: "If a zone becomes too full") a zone with parties camping in it already is drawn less: a main camp
 -- (weight 25+) holds ZONE_FULL_BIG parties, any other ZONE_FULL_SMALL; full: left out while the band has room (see partyArea)
 -- (2026-12-11) 10 and 4 as before; the parties spread inside the zone instead (findCamp: H.roomyPick)
+-- (2026-12-19) only for a zone bots_zone_caps_data.lua does not hold: each zone's cap per party level comes from our spawn
+-- data now (H.zoneCap, modules/custom/tools/gen_bots_zone_caps.py)
 local ZONE_FULL_BIG, ZONE_FULL_SMALL = 10, 4
 
 local HOME_NATION = { [230] = 0, [231] = 0, [232] = 0, [100] = 0, [101] = 0, [102] = 0, [234] = 1, [235] = 1, [236] = 1, [106] = 1, [107] = 1, [108] = 1,

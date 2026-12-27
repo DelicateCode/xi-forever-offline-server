@@ -130,6 +130,16 @@ check(H.onMoveAsk(leader, 'Adventurer', 'scram') == true and h.moveAsk ~= nil, '
 -- no camp here: another zone with room
 H.bandFull = function() return false end
 H.partyCamp = function() return 104, { x = 5, y = 0, z = 5 } end
+H.partyCampFor = function(_, ...) return H.partyCamp(...) end -- (2026-12-19: who picks, bots_hunt_camps.lua)
+H.takeAlong = function(bot, party, zoneId, camp) -- (2026-12-19: the party leaves together, bots_hunt_pull.lua)
+    for _, m in ipairs(party) do
+        local mst = state[m:getID()]
+        if mst and mst.hunt and m:getID() ~= bot:getID() then
+            mst.hunt.zone, mst.hunt.camp = zoneId, camp
+        end
+    end
+    return 0
+end
 check(H.moveAway(leader, state[1], h, leader.party) == 'zoning' and h.zone == 104 and state[2].hunt.zone == 104, 'no camp here: another zone, the members follow')
 check(said[#said]:find('it leaves for Zone104', 1, true) ~= nil, 'and says so', said[#said])
 

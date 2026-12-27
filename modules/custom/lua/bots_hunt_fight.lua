@@ -693,7 +693,7 @@ end
 -- of the fought one's link group roaming within its link range: the party steps its camp away from it (H.stepAside),
 -- and the member the monster is on walks it there (dragTo), out of that one's link range. Twice a fight at most.
 function H.chainWatch(bot, h, party, target, t)
-    if not senses or not target or t < (h.chainAt or 0) then
+    if not senses or not target or t < (h.chainAt or 0) or H.neverMoves(target) then -- (a worm cannot be dragged off)
         return false
     end
 
@@ -975,6 +975,16 @@ end
 
 H.backLineTurn = function(...) return backLineTurn(...) end
 
+-- (2026-12-27, the 13:15 session: a Land Worm 43 yalms from the camp took 9 minutes, the Monk, Warrior and Thief stood at
+-- the camp all along) a monster that never moves (base speed 0 in data/ecosystems.yaml: worms, mimics) cannot be brought to
+-- the camp, and nobody runs after it: the leash is not for it. The base speed, not the speed of now: a bound monster has 0 too
+function H.neverMoves(target)
+    local ok, speed = pcall(function()
+        return target:getBaseSpeed()
+    end)
+    return ok and speed == 0
+end
+
 local function fightTurn(bot, h, target)
     local id = bot:getID()
     -- (2026-12-05) H.chainWatch: the monster is on it, a linking one close: it walks it to the new spot first
@@ -1026,7 +1036,7 @@ local function fightTurn(bot, h, target)
         -- move at all and stay within their camp") a monster LEASH yalms or more from the camp, on someone else: the
         -- member holds the camp instead of running after it (no chase through the other monsters). On it: it fights.
         local leashed = false
-        if inParty and h.camp and not h.pullPhase and d2(target:getPos(), h.camp) > LEASH * LEASH then
+        if inParty and h.camp and not h.pullPhase and d2(target:getPos(), h.camp) > LEASH * LEASH and not H.neverMoves(target) then
             local okT, onMe = pcall(function()
                 local t = target:getTarget()
                 return t ~= nil and t:getID() == id
