@@ -1450,6 +1450,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // (2026-11-23, final batch I-B) whether a rule before the current one acted on this pass: a Sneak/Trick Attack request made
     // after another rule's action is not completed between passes (that rule had priority on this pass)
     bool passActed = false;
+    std::optional<timer::time_point> rangedReady;
 
     // XI: Forever Offline (alliances, 2026-12-13, squad_alliance.h): the member's alliance settings (all 0 outside an alliance
     // and its calls). (2026-12-14, the owner) Nothing acts before the rules: the sleep duty is the Stock sets' sleep rows, gated
@@ -2366,6 +2367,20 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
             if (action.reaction == G_REACTION::RATTACK)
             {
+                // CRangeState enforces this free phase after the weapon returns.
+                // Do not swap ammo or submit a shot the state will refuse as too early.
+                if (const auto* PChar = dynamic_cast<CCharEntity*>(POwner))
+                {
+                    const auto delay = std::chrono::milliseconds(settings::get<uint32>("main.RANGED_ATTACK_FREE_PHASE_DELAY"));
+                    const auto ready = PChar->m_LastRangedAttackTime + delay;
+                    if (tick < ready)
+                    {
+                        rangedReady = ready;
+                        TraceRefusal(POwner, "ra", 0, target->entityId(), "ranged recovery");
+                        continue;
+                    }
+                }
+
                 // (Squadmates V2, 2026-12-12) "Ranged attack with <ammunition>": a character puts that ammunition on first
                 // (RequestRuleAmmo). A Trust wears none: it shoots as with a plain ranged attack.
                 if (!RequestRuleAmmo(action.select_arg))
@@ -3071,6 +3086,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         }
         // (2026-11-30) a rule of Blood Pacts only leaves the mate's turn free: its avatar acts (squad_pact_rule.h)
         passActed = passActed || (executedAnyAction && !pactOnly);
+    }
+
+    // Re-evaluate all conditions on the first eligible tick if no other action won.
+    // The cadence gate above tests tick + position_offset against this deadline.
+    if (rangedReady && !passActed)
+    {
+        m_lastAction = std::min(m_lastAction, *rangedReady + position_offset);
     }
 }
 
@@ -5182,6 +5204,14 @@ auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dr
         return false;
     }
 
+    const auto traceNamed = [&](const char* reason)
+    {
+        if (!dryRun && action.select == G_SELECT::SPECIFIC && action.select_arg != 0)
+        {
+            TraceRefusal(POwner, "ws", action.select_arg, target->entityId(), reason);
+        }
+    };
+
     Maybe<TrustSkill_t> chosen_skill;
     if (action.select == G_SELECT::SPECIFIC && action.select_arg != 0)
     {
@@ -5217,28 +5247,33 @@ auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dr
 
     if (!chosen_skill || chosen_skill->skill_type != G_REACTION::WS)
     {
+        traceNamed("not among usable weapon skills");
         return false;
     }
 
     CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(chosen_skill->skill_id);
     if (PWeaponSkill == nullptr)
     {
+        traceNamed("weapon skill data unavailable");
         return false;
     }
 
     auto* wsTarget = (chosen_skill->valid_targets & xi::TargetType::Self) != xi::TargetType::None ? static_cast<CBattleEntity*>(POwner) : target;
     if (wsTarget != POwner && !InWeaponSkillRange(PWeaponSkill, wsTarget))
     {
+        traceNamed("outside weapon skill range");
         return false; // too far: keep the TP, the rule tries again on the next pass
     }
 
     if (wsTarget != POwner && SkillchainTooFresh(wsTarget))
     {
+        traceNamed("skillchain window too early");
         return false; // (2026-12-09) lands 3 s after the last one at the earliest, or it would not chain
     }
 
     if (wsTarget != POwner && WeaponSkillHeld(PWeaponSkill, wsTarget))
     {
+        traceNamed("held by weapon skill policy");
         return false; // (alliances: a hold call, sleep safety; the TP is kept)
     }
 

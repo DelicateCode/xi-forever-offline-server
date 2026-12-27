@@ -363,6 +363,7 @@ public:
         {
             if (!IsBot())
             {
+                gambits::TraceRefusal(m_PChar, "ws", wsid, target, "not facing target");
                 return false;
             }
 

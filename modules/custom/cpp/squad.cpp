@@ -1393,7 +1393,11 @@ auto squadBodyLook(CLuaBaseEntity* member, const sol::object& looks) -> bool
         return false;
     }
 
-    if (!looks.is<sol::table>() || looks.as<sol::table>().empty())
+    // A confirmed card look can differ from char_look after the first call. Keep the
+    // overlay on this bot only. An invited or released bot passes nil and clears it.
+    const auto model = PChar->GetLocalVar("SQUAD_CARD_MODEL");
+    const bool card  = model >= 0x0100 && model <= 0x080F && (model & 0xFF) <= 15 && model != PChar->look.modelid;
+    if (!looks.is<sol::table>() || (looks.as<sol::table>().empty() && !card))
     {
         if (!PChar->getStyleLocked())
         {
@@ -1422,6 +1426,11 @@ auto squadBodyLook(CLuaBaseEntity* member, const sol::object& looks) -> bool
     };
 
     look_t want = PChar->look;
+    if (card)
+    {
+        want.modelid = static_cast<uint16>(model);
+    }
+
     want.main   = has(0) ? bare(locked.main, 0x6000) : want.main;
     if (has(1))
     {

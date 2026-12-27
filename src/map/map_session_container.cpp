@@ -217,7 +217,7 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
         auto& map_session_data = it->second;
 
         auto* PChar = map_session_data->PChar.get();
-        auto  now   = earth_time::now();
+        auto  now   = timer::now();
 
         if (now > map_session_data->last_update + 5s)
         {
@@ -229,7 +229,7 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
                 PChar->updatemask |= UPDATE_HP;
 
                 // Is this unintentionally sending extra packets when a player is disconnecting?
-                if (PChar->status == xi::Status::Normal)
+                if (PChar->status == xi::Status::Normal && PChar->loc.zone != nullptr)
                 {
                     PChar->loc.zone->SpawnPCs(PChar);
                 }
@@ -253,6 +253,9 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
                         otherMap = true;
                     }
                 }
+
+                ShowInfoFmt("[map-timeout] age={}s limit={}s character={} otherMap={}",
+                            timer::count_seconds(now - map_session_data->last_update), timeoutSetting, PChar != nullptr, otherMap);
 
                 if (PChar != nullptr)
                 {
@@ -313,7 +316,7 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
             PChar->isLinkDead = false;
             PChar->updatemask |= UPDATE_HP;
 
-            if (PChar->status == xi::Status::Normal)
+            if (PChar->status == xi::Status::Normal && PChar->loc.zone != nullptr)
             {
                 PChar->loc.zone->SpawnPCs(PChar);
             }
@@ -328,7 +331,7 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
         {
             auto& map_session_data = pair.second;
 
-            auto now = earth_time::now();
+            auto now = timer::now();
 
             if (now > map_session_data->last_update + std::chrono::seconds(timeoutSetting))
             {

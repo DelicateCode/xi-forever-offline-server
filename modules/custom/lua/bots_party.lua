@@ -1167,14 +1167,22 @@ end
 -- bot (optional): a squad mate's character follows its player's own rule, as a Classic mate does (a Hardcore or Randomized
 -- character's mode). Any other bot, and no bot: the world's switch.
 local scrollsSeen = {} -- [player id, 0 = the world] = { on, asked again at }
-function P.scrollsOn(bot)
+function P.scrollsOn(bot, refresh)
     local _, owner = mateOwner(bot)
     local key = owner and owner:getID() or 0
     local seen = scrollsSeen[key]
-    if not seen or os.time() >= seen[2] then
+    if refresh or not seen or os.time() >= seen[2] then
         local ok, on = pcall(function()
-            return squadScrollsOn ~= nil and squadScrollsOn(owner) or false
+            if squadScrollsOn ~= nil then
+                return squadScrollsOn(owner)
+            end
+
+            return nil
         end)
+        if refresh and (not ok or type(on) ~= 'boolean') then
+            return nil
+        end
+
         seen = { ok and on == true, os.time() + 60 }
         scrollsSeen[key] = seen
     end
@@ -1210,7 +1218,16 @@ function P.learn(bot)
         return -- (its player is between two areas: whose rule it is, is not known now, and a spell taught stays)
     end
 
-    local on = P.scrollsOn(bot)
+    -- A level or job change can teach permanent spells. Do not reuse a different level's
+    -- cached owner rule. A failed lookup leaves the level eligible for a retry.
+    local levels = string.format('%d:%d:%d:%d:%d:', owner and owner:getID() or 0, bot:getMainJob(), bot:getMainLvl(),
+        bot:getSubJob(), bot:getSubLvl())
+    local previous = learnedKey[bot:getID()] or ''
+    local on = P.scrollsOn(bot, isMate and previous:sub(1, #levels) ~= levels)
+    if on == nil then
+        return
+    end
+
     -- (switch on) a squad mate has the avatars its player has a pact with, as a Classic one (squad.lua xi.squad.avatarHas)
     local pacts = {}
     for id = 297, 307 do
@@ -1220,7 +1237,7 @@ function P.learn(bot)
         end
     end
 
-    local key = string.format('%d:%d:%d:%d:%s', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), tostring(on))
+    local key = string.format('%s%s', levels, tostring(on))
     for id = 297, 307 do
         key = key .. (pacts[id] and '1' or '0')
     end

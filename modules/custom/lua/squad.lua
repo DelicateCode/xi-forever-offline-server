@@ -510,7 +510,9 @@ local function usage(player)
     end
     say(player, '!squad autoattack <slot> auto | on | off   - whether a mate fights with its normal attacks (auto = by its job)')
     say(player, '!squad range <slot> melee | close | near | mid | long | far | auto   - how far a mate stands from the monster (6 / 10 / 15 / 18 / 20 yalms)')
-    say(player, '!squad give <item name or id>   - give an item to your squad once; every mate can then wear it')
+    say(player, '!squad give <item name or id>   - unlock gear for eligible squad mates')
+    say(player, '!squad gearcheck <item name or id>   - check the server level and jobs for a piece')
+    say(player, '!squad score <mate> <item name or id>   - explain an individual gear rating')
     say(player, '   item names as the game shows them, any capitals, spaces or underscores: Light Crossbow +1, light_crossbow_+1, or the id 17228')
     say(player, '!squad unlocked   - show what your squad has been given')
     say(player, '!squad equip <slot> <item name or id> [equip slot]   |   !squad unequip <slot> <equip slot or all>')
@@ -10232,6 +10234,34 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
+    if action == 'gearcheck' then
+        local itemId, _, why = squadFindItem(player, { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, 'wear', false)
+        if itemId == 0 then
+            say(player, why)
+            return
+        end
+
+        local info = GetSquadItemInfo(itemId)
+        if not (info and info.valid) then
+            say(player, 'Choose an equippable item.')
+            return
+        end
+
+        local allowed = {}
+        for id = 1, #jobNames do
+            if hasBit(info.jobs, id - 1) then
+                allowed[#allowed + 1] = jobNames[id]
+            end
+        end
+
+        say(player, string.format('%s Lv%d (squad jobs)', info.name, info.level))
+        say(player, 'Server jobs: ' .. (#allowed > 0 and table.concat(allowed, ' ') or 'none'))
+        if (info.shield or 0) > 0 then
+            say(player, 'Shield eligibility follows the world rules. The client may list newer jobs.')
+        end
+        return
+    end
+
     if action == 'give' then
         -- (2026-12-03) an automaton attachment by its name or id (squad_puppet.lua): the item finder below knows equipment
         -- and scrolls, and "strobe" is two items to it (the one you trade and the automaton's own)
@@ -10707,6 +10737,31 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action == 'sw' or action == 'switch' or action == 'switches' then
         -- (Gambits-only plan, N4) gone: say where it went, change nothing
         say(player, 'The action switches are gone: the Rule Set decides what a mate does (switch a rule off in Gambits, SQUAD tab), and !squad position / !squad range where it stands.')
+        return
+    end
+
+    if action == 'score' then
+        local itemId, _, why = squadFindItem(player, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, 'wear', false)
+        if itemId == 0 then
+            say(player, why)
+            return
+        end
+
+        local info = GetSquadItemInfo(itemId)
+        local lvl = levelsFor(mate)
+        if not (info and info.valid) then
+            say(player, 'Choose an equippable item.')
+        elseif not hasBit(info.jobs, mate.mjob - 1) then
+            say(player, jobNames[mate.mjob] .. ' cannot wear that item.')
+        elseif info.level > lvl then
+            say(player, string.format('Requires level %d. Your mate is level %d.', info.level, lvl))
+        elseif type(SQUAD_GEAR_SCORE) ~= 'table' or type(SQUAD_GEAR_SCORE.explain) ~= 'function' then
+            say(player, 'Gear ratings are unavailable.')
+        else
+            for _, line in ipairs(SQUAD_GEAR_SCORE.explain(info, mate.mjob, lvl)) do
+                say(player, line)
+            end
+        end
         return
     end
 

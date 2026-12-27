@@ -161,6 +161,7 @@ local function part(from, to)
     return src:sub(a, b - 1)
 end
 assert((loadstring or load)(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bots.lua mobByTargid'))() -- (2026-12-23) the lookup by targid
+assert((loadstring or load)(src:match('(xi%.bots%.campTank = function.-\nend\n)'), '=bots.lua tank role'))()
 local campOf, campTarget, campPullTurn = assert((loadstring or load)('local TALK = ...\nlocal function chat(_, _, t) TALK[#TALK + 1] = t end\nlocal partyPlay = nil\n' ..
     part('local CAMP_FIGHT = 20', '-- what to fight at camp') .. part('local function campTarget(', '-- its own spot around the camp') ..
     part('-- the bot puller, once a second', '\nlocal think\n'):gsub('^', function() return src:find('local function campPullOver', 1, true)
@@ -878,6 +879,83 @@ do
 
     -- the way out: a new plan at 8 s walks it at once (BotFollow), also when it stands next to the monster
     check(src:find('BotStop(bot:getID())\n        BotFollow(bot:getID(), mob, 2)', 1, true) ~= nil, 'the replan walks it again itself')
+end
+
+section('a tank joining a fight chooses the claimed enemy before a yellow link')
+do
+    local tank = character(WARP, 'Tank', WAR)
+    local first = character(WHMB, 'First', WHM)
+    local second = character(BRDB, 'Second', BRD)
+    local p, c = world({ first, second, tank }, WARP)
+    local link = monster(51, 'Link', 4, first)
+    local primary = monster(52, 'Primary', 5, second)
+    first.target, second.target = link, primary
+    function p:hasClaim(target)
+        return target == primary
+    end
+
+    tank.vars.SQUAD_ROLE = 1
+    check(xi.bots.campTank(tank), 'the candidate has the tank role')
+    check(campTarget(p, c, {}, tank) == primary, 'the first unclaimed add loses to the claimed primary')
+    tank.target = link
+    check(campTarget(p, c, {}, tank) == link, 'a tank already holding a link stays on it')
+    tank.target = nil
+    primary.x = 75
+    check(campTarget(p, c, {}, tank) == link, 'an out-of-range claim does not suppress defense')
+    primary.x = 5
+    check(campTarget(p, c, {}, first) == link, 'another role keeps its own target')
+end
+
+section('a far monster is still incoming when the puller reaches camp')
+do
+    local p, c, war, _, st = out()
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    war.x, pullable.x = 2, 45
+    local move = BotMoveTo
+    BotMoveTo = function()
+        return false
+    end
+
+    check(turn(p, war, st) and c.state == 'pulling' and not st.pullMob, 'a refused drag does not hand off at 45 yalms')
+    check(not c.focusEnt and not campTarget(p, c, {}, war), 'no remote focus while waiting')
+    BotMoveTo = move
+    pullable.x = 8
+    check(not turn(p, war, st) and c.state == 'fighting' and c.focusEnt == pullable, 'handoff on arrival')
+
+    p, c, war, _, st = out()
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    war.x, pullable.x, st.pull.drags = 2, 45, 2
+    turn(p, war, st)
+    if st.pull then
+        st.pull.waitHome = os.time() - 10
+    end
+
+    check(not turn(p, war, st) and not st.pull and not st.pullMob and not c.focusEnt, 'bounded wait, no forced chase at 45')
+
+    for _, case in ipairs({ { 20, 38 }, { 20, 40 }, { 10, 35 }, { 25, 50 } }) do
+        p, c, war, _, st = out()
+        c.fight, war.x, pullable.target = case[1], 25, war
+        campPullTurn(war, st, p, c)
+        war.x, pullable.x, st.pull.drags = 2, case[2], 2
+        check(not campPullTurn(war, st, p, c) and c.state == 'fighting' and c.focusEnt == pullable,
+            string.format('Fight %d accepts an active caster at %d after both drags', case[1], case[2]))
+    end
+end
+
+section('a lost pull clears its stale attack and can be picked again')
+do
+    local p, c, war, _, st = out()
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    st.pull.again = 99 -- (its tries to fetch it again are used up: xi.bots.PULL_AGAIN)
+    war.x, war.target, pullable.target = 2, pullable, nil
+    DID = {}
+    check(not turn(p, war, st) and did('BotAttackOff') and not st.pullMob, 'disengage a lost target at camp')
+    check(c.state == 'idle' and c.targetEnt == nil and not c.focusEnt, 'no focus on a lost target')
+    war.target, c.nextPull = nil, 0
+    check(turn(p, war, st) and st.pull.mob == pullable:getID(), 'eligible again without waiting for despawn')
 end
 end
 

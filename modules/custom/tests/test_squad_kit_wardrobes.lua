@@ -348,5 +348,70 @@ local recSrc = readAll(ROOT .. '/modules/custom/lua/squad_recruits.lua'):gsub('\
 check(not recSrc:find('local function watchLoot', 1, true) and recSrc:find('R.bagKeep(bot, owner, e, r)', 1, true) ~= nil,
     'the hand-back is the kit\'s bag keeping now')
 check(type(K.bagKeep) == 'function', 'K.bagKeep is there')
+
+-- A persisted pair can be the exact reverse of the two copies still worn on login.
+-- The native equip action rejects an attempt to use the copy on the opposite hand.
+do
+    local main, sub = 16450, 16480
+    local saved = { [0] = main, [1] = sub }
+    local function reversed(id)
+        local bot = character(id, 'Pair', { [INV] = 10, [W1] = 10, [W2] = 10 })
+        bot:put(W1, main)
+        bot:put(W2, sub)
+        bot:equipItem(sub, W2, 0)
+        bot:equipItem(main, W1, 1)
+        return bot
+    end
+    local b = reversed(22000001)
+    local changedPair, absent = K.outfit(b, mate, true, nil, saved)
+    check(changedPair and absent == 0 and b:getEquipID(0) == main and b:getEquipID(1) == sub,
+        'shared outfit moves both original copies to their saved hands')
+    check(b:getItemCount(main) == 1 and b:getItemCount(sub) == 1, 'no extra copies on recall')
+    check(not K.outfit(b, mate, false, nil, saved), 'the next pass does not repeat the swap')
+    local own = reversed(22000002)
+    local moved, missingPair = K.wear(own, saved, true)
+    check(moved and missingPair == 0 and own:getEquipID(0) == main and own:getEquipID(1) == sub,
+        'the owned bag path restores a reversed pair as well')
+    local busy = reversed(22000003)
+    busy.isEngaged = function() return true end
+    K.outfit(busy, mate, true, nil, saved)
+    check(busy:getEquipID(0) == sub and busy:getEquipID(1) == main, 'no swapping during combat')
+    local denied = reversed(22000004)
+    local equip = denied.equipItem
+    denied.equipItem = function(self, id, loc, slot)
+        if id == sub and slot == 1 then return end
+        equip(self, id, loc, slot)
+    end
+    K.wear(denied, saved, true)
+    check(denied:getEquipID(0) == sub and denied:getEquipID(1) == main, 'a rejected offhand restores the previous pair')
+end
+
+-- In a full bag the previous stack has to leave before the replacement comes in.
+-- A capped refill can be smaller than what left and still belongs to the kit.
+do
+    local b = character(22000005, 'Reload', { [INV] = 1 })
+    b:put(INV, BOLT, 30)
+    b:setCharVar('[RG]' .. BOLT, 2)
+    local add = b.addItem
+    b.addItem = function(self, id, n) return add(self, id, math.min(n, 12)) end
+    local refilled, absent = K.outfit(b, mate, true, nil, { [3] = BOLT })
+    check(refilled and absent == 0 and b:getItemCount(BOLT) == 12 and b:getCharVar('[RG]' .. BOLT) == 2,
+        'a smaller full-bag refill is still marked as issued')
+    K.outfit(b, mate, true, nil, {})
+    check(b:getItemCount(BOLT) == 0, 'the replacement is taken back when the outfit changes')
+end
+
+-- A refused issue must not tag a piece the bot gets for itself later.
+for k, result in ipairs({ false, true }) do
+    local b = character(22000100 + k, 'Owned', { [INV] = 10, [W1] = 10 })
+    b.addItem = function() return result end -- neither call actually added anything
+    local _, absent = K.outfit(b, mate, true, nil, { [4] = HAT })
+    check(absent == 1 and b:getCharVar('[RG]' .. HAT) == 0 and b:getCharVar('[RN]' .. HAT) == 0,
+        'a failed issue has no claim to a future piece')
+    b:put(W1, HAT)
+    b:equipItem(HAT, W1, 4)
+    K.outfit(b, mate, true, nil, {})
+    check(b:getEquipID(4) == HAT and b:getItemCount(HAT) == 1, 'its own new gear survives the next outfit pass')
+end
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

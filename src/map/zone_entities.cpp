@@ -1740,7 +1740,10 @@ auto CZoneEntities::mobTick(CMobEntity* PMob, timer::time_point tick) -> Task<vo
     TracyZoneScoped;
     TracyZoneString(PMob->getName());
 
-    ShowTraceFmt("CZoneEntities::ZoneServer: Mob: {} ({})", PMob->getName(), PMob->id);
+    if (!m_charList.empty())
+    {
+        ShowTraceFmt("CZoneEntities::ZoneServer: Mob: {} ({})", PMob->getName(), PMob->id);
+    }
 
     PMob->PRecastContainer->Check();
 
@@ -1843,7 +1846,10 @@ auto CZoneEntities::npcTick(CNpcEntity* PNpc, timer::time_point tick) -> Task<vo
     TracyZoneScoped;
     TracyZoneString(PNpc->getName());
 
-    ShowTraceFmt("CZoneEntities::ZoneServer: NPC: {} ({})", PNpc->getName(), PNpc->id);
+    if (!m_charList.empty())
+    {
+        ShowTraceFmt("CZoneEntities::ZoneServer: NPC: {} ({})", PNpc->getName(), PNpc->id);
+    }
 
     co_await PNpc->PAI->Tick(tick);
 
@@ -2000,6 +2006,13 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     rebuildSpatialGrid();
 
     map_progress::mark(map_progress::Step::Mobs, zoneNumber);
+    // The trace ring formats every entry even when normal debug output is off.
+    // Keep a zone summary while empty and resume individual traces on entry.
+    if (m_charList.empty() && (!m_mobList.empty() || !m_npcList.empty()))
+    {
+        ShowTraceFmt("CZoneEntities::ZoneServer: unoccupied zone {} mobs={} NPCs={}", zoneNumber, m_mobList.size(), m_npcList.size());
+    }
+
     // Snapshot each list, then tick inline.
     tickEntityScratch_.clear();
     FOR_EACH_PAIR_CAST_SECOND(CMobEntity*, PMob, m_mobList)

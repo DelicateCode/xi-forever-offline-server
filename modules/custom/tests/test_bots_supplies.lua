@@ -334,6 +334,28 @@ do
     local easy = entity({ id = 1041, job = 3, lvl = 30 })
     P.learn(easy)
     check(easy.spells[100] and easy.spells[107], 'a normal player\'s mate in the same world: every spell of its level')
+    -- The owner enables scrolls and levels before the old 60-second cache expires.
+    local oldRule = squadScrollsOn
+    SPELLS[210] = { lv = { [3] = 31 }, tool = 0 }
+    squadScrollsOn = function()
+        return true
+    end
+
+    easy.lvl = 31
+    P.learn(easy)
+    check(easy.spells[100] and not easy.spells[210], 'a level-up checks the current rule without removing earlier spells')
+    SPELLS[211] = { lv = { [13] = 31 }, tool = 0 }
+    easy.job = 13
+    squadScrollsOn = function()
+        error('temporary rule lookup failure')
+    end
+
+    P.learn(easy)
+    check(not easy.spells[211], 'a failed rule lookup cannot teach ninjutsu')
+    squadScrollsOn = oldRule
+    P.learn(easy)
+    check(easy.spells[211], 'a retry at the same level can learn once the owner rule is known')
+    SPELLS[210], SPELLS[211] = nil, nil
     local free2 = entity({ id = 1042, job = 3, lvl = 30 })
     P.learn(free2)
     check(free2.spells[100], 'a free bot: the world\'s switch')

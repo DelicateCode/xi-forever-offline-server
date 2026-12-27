@@ -2845,6 +2845,8 @@ local function campTarget(leader, c, st, bot)
     -- (review) the camp's tank keeps the monster it holds (the 12-16 rule below): it does not leave an add to walk onto the
     -- healer each time you change target
     local heldNow = bot ~= nil and bot:isEngaged() and bot:getTarget() or nil
+    -- (2026-12-27) a tank joining a fight can see a yellow link before the claimed target in party order (the party loop below)
+    local tank, fallback = bot ~= nil and xi.bots.campTank(bot), nil
     if
         yours and heldNow and heldNow:getID() ~= yours:getID() and heldNow:isAlive() and
         heldNow:getObjType() == xi.objType.MOB and xi.bots.campTank(bot) and owned(heldNow)
@@ -2879,9 +2881,17 @@ local function campTarget(leader, c, st, bot)
         if m:isEngaged() then
             local t = m:getTarget()
             if t and t:isAlive() and t:getObjType() == xi.objType.MOB and owned(t) then
-                return t
+                if not tank or leader:hasClaim(t) then
+                    return t
+                end
+
+                fallback = fallback or t
             end
         end
+    end
+
+    if fallback then
+        return fallback
     end
 
     if st.pullMob then
@@ -3321,6 +3331,19 @@ local function campPullTurn(bot, st, leader, c)
     end
 
     if nearCamp(c, bot, 4) then
+        if not mob:isEngaged() or not onPartyOf(leader, mob) then
+            -- The pull broke on the way home. An attack left on the returning monster keeps
+            -- campNextPull busy even though nobody is fighting it any more.
+            local target = bot:isEngaged() and bot:getTarget() or nil
+            if target and target:getID() == p.mob then
+                BotAttackOff(id)
+            end
+
+            st.pull, st.pullMob, st.pullHere = nil, nil, nil
+            campPullOver(leader, nil, 5)
+            return false
+        end
+
         local okD, spot = pcall(function()
             return not hurt and xi.v2.party.campDragSpot and xi.v2.party.campDragSpot(leader, mob, p.drags or 0)
         end)
@@ -3329,8 +3352,25 @@ local function campPullTurn(bot, st, leader, c)
             return true
         end
 
+        -- A failed or exhausted drag used to promote even a distant monster to the camp focus.
+        -- Keep the same reach as SQUAD_CAMPX.leashFoes. A caster preventing another pull must
+        -- remain eligible for handoff. Give a straggler one home grace period before releasing it.
+        if not nearCamp(c, mob, math.max(35, (c.fight or CAMP_FIGHT) * CAMP_LEASH)) then
+            if p.waitHome == nil or p.waitTry ~= p.again then
+                p.waitHome, p.waitTry = t, p.again -- (a new wait each time it went out for it again)
+            end
+
+            if not hurt and t - p.waitHome < 8 then
+                return true
+            end
+
+            st.pull, st.pullMob, st.pullHere = nil, nil, nil
+            campPullOver(leader, nil, 5)
+            return false
+        end
+
         st.pullMob, st.pull = p.mob, nil -- (the camp fight takes over)
-        campPullOver(leader, mob:isEngaged() and mob or nil, 5)
+        campPullOver(leader, mob, 5)
         return false
     end
 
@@ -3451,16 +3491,17 @@ local WAIT_FOR_LEADER = 45 -- (2026-11-30) seconds a bot in a party waits for it
 -- second or more is written to the log with its name, so the next bundle says which bot it was and what it was doing
 local function schedule(bot, token)
     bot:timer(THINK_MS, function(b)
-        local clock = type(os) == 'table' and os.clock or nil
+        local clock = type(BotElapsedSeconds) == 'function' and BotElapsedSeconds or (type(os) == 'table' and os.clock or nil)
         local began = clock and clock() or 0
         think(b, token)
         local took = clock and (clock() - began) or 0
         if took >= 0.5 then
             pcall(function()
                 local st = state[b:getID()] or {}
-                print(string.format('[bots-slow] %s thought for %d ms in zone %d (mode %s, hunt %s, life %s, engaged %s)', b:getName(),
+                local sequence = type(BotProgressSequence) == 'function' and BotProgressSequence() or 0
+                print(string.format('[bots-slow] %s thought for %d ms in zone %d (mode %s, hunt %s, life %s, engaged %s) sequence=%d', b:getName(),
                     math.floor(took * 1000), b:getZoneID(), tostring(st.mode), tostring(st.hunt ~= nil), tostring(st.life ~= nil),
-                    tostring(b:isEngaged())))
+                    tostring(b:isEngaged()), sequence))
             end)
         end
     end)

@@ -657,6 +657,40 @@ K.fighting = function(bot, want)
     return ok and engaged and not (want and want[0] and bot:getEquipID(0) == 0)
 end
 
+-- Native EquipItem refuses to move the exact copy worn on the opposite hand.
+-- If both copies are already on, free the offhand before applying the saved pair.
+-- No inventory changes. Restore the original pair if either native action fails.
+local function reversedHands(bot, want)
+    local main, sub = want[0], want[1]
+    if not main or not sub or main == sub or main <= 0 or sub <= 0 or
+        bot:getEquipID(0) ~= sub or bot:getEquipID(1) ~= main or K.fighting(bot, want)
+    then
+        return false
+    end
+
+    local function put(id, slot)
+        if bot:getEquipID(slot) ~= id then
+            local loc = whereIs(bot, id)
+            if loc ~= nil then
+                pcall(bot.equipItem, bot, id, loc, slot)
+            end
+        end
+        return bot:getEquipID(slot) == id
+    end
+
+    pcall(bot.unequipItem, bot, 1)
+    if bot:getEquipID(1) == 0 then
+        if put(main, 0) and put(sub, 1) then
+            return true
+        end
+        if put(sub, 0) then
+            put(main, 1)
+        end
+    end
+
+    return false
+end
+
 -- The mate's outfit on its character. full: every slot is looked at (its log in, a job change); else only what is
 -- missing is put right, and the ranged and ammunition slots are left alone while something is worn there (a puller's
 -- own pull weapon). owner: its player, for the WS gear set's pieces (issued too, not put on). -> true when something
@@ -733,6 +767,7 @@ K.outfit = function(bot, mate, full, owner, outfit)
             -- with a full bag ran out. What is left of the issued stack goes back first: that is the free slot
             if stack and free < 1 and have[id] == 2 and whereIs(bot, id) == (xi.inv and xi.inv.INVENTORY or 0) then
                 takeBack(bot, id)
+                count = tonumber(bot:getItemCount(id)) or 0 -- compare the refill against what remained after takeBack
                 free, add = tonumber(bot:getFreeSlotsCount()) or 0, K.AMMO_STACK
             end
 
@@ -742,15 +777,18 @@ K.outfit = function(bot, mate, full, owner, outfit)
             if not staged and free < (stack and 1 or add) then
                 missing = missing + 1
             elseif stack then
-                if pcall(bot.addItem, bot, id, add) then
+                pcall(bot.addItem, bot, id, add)
+                if (tonumber(bot:getItemCount(id)) or 0) > count then
                     bot:setCharVar(K.GEAR_PREFIX .. id, 2)
                     changed = true
+                else
+                    missing = missing + 1
                 end
             else
                 local given = 0
                 for _ = 1, add do -- (a piece does not stack: one at a time)
-                    local okA, done = pcall(bot.addItem, bot, id, 1)
-                    if okA and done ~= false then
+                    pcall(bot.addItem, bot, id, 1)
+                    if (tonumber(bot:getItemCount(id)) or 0) > count + given then
                         given = given + 1
                         if staged and not K.toWardrobe(bot, id) and (tonumber(bot:getFreeSlotsCount()) or 0) < 1 then
                             break -- (it stayed in the inventory, which is full now)
@@ -762,13 +800,16 @@ K.outfit = function(bot, mate, full, owner, outfit)
                     missing = missing + 1
                 end
 
-                -- (2026-12-11) how many were issued, on top of what it had (its own copies stay its own)
-                if have[id] ~= 3 then
-                    bot:setCharVar(K.GEAR_PREFIX .. id, 1)
-                end
+                -- An issue mark without a count means 'take all' on legacy saves.
+                -- A failed addition must never claim a piece acquired later.
+                if given > 0 then
+                    if have[id] ~= 3 then
+                        bot:setCharVar(K.GEAR_PREFIX .. id, 1)
+                    end
 
-                bot:setCharVar(K.COUNT_PREFIX .. id, bot:getCharVar(K.COUNT_PREFIX .. id) + given)
-                changed = true
+                    bot:setCharVar(K.COUNT_PREFIX .. id, bot:getCharVar(K.COUNT_PREFIX .. id) + given)
+                    changed = true
+                end
             end
         elseif have[id] == nil and count > 0 then
             -- (it had one already, its starting gear: the outfit's while it serves; 2026-12-11: marked 3, it is only
@@ -780,6 +821,7 @@ K.outfit = function(bot, mate, full, owner, outfit)
         end
     end
 
+    changed = reversedHands(bot, want) or changed
     for _, slot in ipairs(K.SLOTS) do
         local id = want[slot]
         if id then
@@ -845,7 +887,7 @@ end
 -- job change); else the ranged and ammunition slots are left alone while something is worn there. -> changed, how many
 -- pieces of the outfit it does not carry
 K.wear = function(bot, want, full)
-    local changed, missing = false, 0
+    local changed, missing = reversedHands(bot, want), 0
     for _, slot in ipairs(K.SLOTS) do
         local id = want[slot]
         if id then

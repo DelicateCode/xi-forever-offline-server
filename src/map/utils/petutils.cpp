@@ -30,6 +30,7 @@
 #include "entities/mob_entity.h"
 #include "entities/trust_entity.h"
 #include "grades.h"
+#include "hardcoreutils.h"
 #include "items/item_weapon.h"
 #include "job_points.h"
 #include "latent_effect_container.h"
@@ -123,20 +124,34 @@ void applyWyvernLook(CBattleEntity* PMaster, CPetEntity* PPet)
         return;
     }
 
-    const int32 colour = charutils::GetCharVar(POwner, fmt::format("[Wyv]C{}", mate));
+    int32 colour = charutils::GetCharVar(POwner, fmt::format("[Wyv]C{}", mate));
+    int32 nameId = mate != 0 ? charutils::GetCharVar(POwner, fmt::format("[Wyv]N{}", mate)) : 0;
+    // A V2 body is a character. Its owner's squad card carries the settings, just like a Trust's.
+    if (mate == 0 && hardcoreutils::isBotPlayer(POwner))
+    {
+        sol::object fn = ::lua["SquadWyvernLook"];
+        if (fn.get_type() == sol::type::function)
+        {
+            auto result = fn.as<sol::protected_function>()(POwner->id);
+            if (result.valid() && result.get_type() == sol::type::table)
+            {
+                const auto look = result.get<sol::table>();
+                colour          = look["colour"].get_or(0);
+                nameId          = look["nameId"].get_or(0);
+            }
+        }
+    }
+
     if (colour >= 1 && colour < static_cast<int32>(WyvernColourModels.size()) && wyvernColourInGame(colour))
     {
         PPet->SetModelId(WyvernColourModels[colour]);
     }
 
-    if (mate != 0)
+    if (nameId > 0)
     {
-        if (const int32 nameId = charutils::GetCharVar(POwner, fmt::format("[Wyv]N{}", mate)); nameId > 0)
+        if (const auto name = petutils::GetPetName(xi::PetId::Wyvern, static_cast<uint16>(nameId)); !name.empty())
         {
-            if (const auto name = petutils::GetPetName(xi::PetId::Wyvern, static_cast<uint16>(nameId)); !name.empty())
-            {
-                PPet->name = name;
-            }
+            PPet->name = name;
         }
     }
 }

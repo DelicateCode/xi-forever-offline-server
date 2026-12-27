@@ -3052,6 +3052,17 @@ class BotsModule : public CPPModule
                            });
 
         // cheap checks for the brains (called every second per bot)
+        // Elapsed seconds, including blocked time. Lua os.clock measures CPU time on Linux.
+        ::lua.set_function("BotElapsedSeconds", []() -> double
+                           {
+                               return std::chrono::duration<double>(timer::now().time_since_epoch()).count();
+                           });
+
+        ::lua.set_function("BotProgressSequence", []() -> uint32
+                           {
+                               return map_progress::read().sequence;
+                           });
+
         // The periodic inventory pass runs inside the global Lua tick, across all zones.
         ::lua.set_function("BotInventoryProgress", [](bool active)
                            {
