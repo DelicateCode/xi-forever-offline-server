@@ -1587,19 +1587,31 @@ local function jobsWait(bot, owner, e, mate)
     return true, moved
 end
 
--- A card can acquire a permanent look after its character has been created.
--- Mirror the explicit choice for SquadBodyLook without changing the character or its stats.
-local function cardModel(bot, owner, mate)
-    local race = tonumber(mate.race) or 0
-    local face = tonumber(mate.face) or -1
-    local model = 0
-    if owner and race >= 1 and race <= 8 and face >= 0 and face <= 15 and
-        owner:getCharVar(string.format('SQUAD_LOOK_%d', mate.id)) == 1
-    then
-        model = race * 256 + face
+local function validModel(race, face)
+    race, face = tonumber(race) or 0, tonumber(face) or -1
+    if race >= 1 and race <= 8 and face >= 0 and face <= 15 and race % 1 == 0 and face % 1 == 0 then
+        return race * 256 + face
     end
 
-    bot:setLocalVar('SQUAD_CARD_MODEL', model)
+    return nil
+end
+
+-- Follow the menu's valid Randomized roll. A missing or unusable roll can
+-- still show a confirmed manual choice. Neither changes the character's stats.
+local function cardModel(bot, owner, mate)
+    local model
+    if owner and type(xi.hardcore) == 'table' and type(xi.hardcore.randomSquadLook) == 'function' then
+        local ok, fateRace, fateFace = pcall(xi.hardcore.randomSquadLook, owner, mate)
+        if ok then
+            model = validModel(fateRace, fateFace)
+        end
+    end
+
+    if owner and not model and owner:getCharVar(string.format('SQUAD_LOOK_%d', mate.id)) == 1 then
+        model = validModel(mate.race, mate.face)
+    end
+
+    bot:setLocalVar('SQUAD_CARD_MODEL', model or 0)
 end
 
 -- the record of an enlisted recruit that is online: nil when it is not one, else true when the saved entry changed
