@@ -241,6 +241,27 @@ local function fight(body, st, seconds, rules)
 end
 
 local hastega, punch = { aim = you, pact = xi.jobAbility.HASTEGA }, { aim = enemy, pact = xi.jobAbility.PUNCH }
+-- A release order outlives a refused named avatar. A valid new order may end it.
+do
+    local low, state = new(0)
+    function low:getMainLvl()
+        return 9
+    end
+
+    local carbuncle = S.indexOf('CARBUNCLE')
+    check(Pets.orderAvatar(low, carbuncle) and out(low) == 'CARBUNCLE', 'level 9 Carbuncle is available')
+    check(Pets.orderRelease(low, state) and out(low) == 'none', 'release sends Carbuncle home')
+    local untilTime = low.vars.SMN_RELEASED_UNTIL
+    check(not Pets.orderAvatar(low, S.indexOf('GARUDA')), 'level 9 Garuda order refused')
+    check(low.vars.SMN_RELEASED_UNTIL == untilTime, 'rejected Garuda order leaves release active')
+    check(not Pets.swapTo(low, 'CARBUNCLE', true), 'no automatic summon after refusal')
+    low.mp = 0
+    check(not Pets.orderAvatar(low, carbuncle) and low.vars.SMN_RELEASED_UNTIL == untilTime, 'no MP leaves release active')
+    low.mp = 100
+    check(Pets.orderAvatar(low, carbuncle) and low.vars.SMN_RELEASED_UNTIL == 0, 'valid order ends the release')
+    check(Pets.orderAvatar(low, carbuncle) and low.mp == 100 - S.summonCost('CARBUNCLE'), 'same order does not cost more MP')
+end
+
 local body, st = new(S.NONE)
 fight(body, st, 6, { hastega })
 check(sent[1] == xi.jobAbility.HASTEGA, 'New: with avatar None, Garuda stays until she has used Hastega')

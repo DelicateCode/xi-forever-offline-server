@@ -1070,33 +1070,14 @@ xi.botsGearUsefulAny = L.usefulAnyJob
 
 -- (2026-12-02 session A2, the user: Mitri won a Maple Shield and kept wearing her Lauan Shield) a bot that got gear (a
 -- drop from the pool, a gift) dresses as soon as it is out of combat, not at its next town gear check
-L.dressQueue = L.dressQueue or {} -- [botId] = os.time() it got the gear
+L.dressQueue = L.dressQueue or {} -- [botId] = timestamp when it got the gear
 xi.botsDressSoon = function(bot)
-    L.dressQueue[bot:getID()] = os.time()
+    L.dressQueue[bot:getID()] = GetSystemTime()
 end
 
-if xi.bots and type(xi.bots.onTick) == 'function' then
-    local lastDress = 0
-    L.extend(xi.bots, 'onTick', 'keep', function(onTick, ...)
-        if next(L.dressQueue) and os.time() - lastDress >= 5 then
-            lastDress = os.time()
-            for id, at in pairs(L.dressQueue) do
-                local okB, bot = pcall(GetPlayerByID, id)
-                if not okB or not bot or os.time() - at > 600 or L.mode('keep') ~= 'on' then
-                    L.dressQueue[id] = nil
-                elseif not bot:isEngaged() then
-                    L.dressQueue[id] = nil
-                    if type(L.timed) == 'function' then
-                        L.timed('dress', L.dress, bot) -- (the timing probe: its cost in the perf line)
-                    else
-                        pcall(L.dress, bot)
-                    end
-                end
-            end
-        end
-
-        return onTick(...)
-    end)
+-- Inventory normally owns the shared queue. Keep can also run alone.
+if not L.inventoryInstalled and xi.bots and type(xi.bots.onTick) == 'function' then
+    require('modules/custom/lua/bots_bag_upkeep').install(L)
 end
 
 L.log('keep', string.format('installed (mode %s)', L.mode('keep')))

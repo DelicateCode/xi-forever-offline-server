@@ -376,7 +376,9 @@ end
 -- squad_summoner.lua S.SWAP_SECONDS. force: not held by the switch time (a Rule Set's pact, whose timer decides: Pets.usePact;
 -- back to the chosen avatar after one). up: a resting one stands up for it (a pact); else it stays seated and nothing is called.
 -- Returns true when name is out now.
-function Pets.swapTo(bot, name, force, up)
+-- A new manual name may override release for this attempt. The caller clears
+-- the hold only after the order succeeds.
+function Pets.swapTo(bot, name, force, up, manualOrder)
     local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
     if not okS or type(S) ~= 'table' or name == nil then
         return false
@@ -386,7 +388,7 @@ function Pets.swapTo(bot, name, force, up)
         return true
     end
 
-    if released(bot) or (not up and seated(bot)) or not petZone(bot) then
+    if (not manualOrder and released(bot)) or (not up and seated(bot)) or not petZone(bot) then
         return false
     end
 
@@ -430,11 +432,11 @@ function Pets.orderAvatar(bot, index)
         return false
     end
 
-    bot:setLocalVar('SMN_RELEASED_UNTIL', 0) -- (named after "release": it may come again)
-    if not Pets.swapTo(bot, prefs.S.AVATARS[index], true) then
+    if not Pets.swapTo(bot, prefs.S.AVATARS[index], true, false, true) then
         return false
     end
 
+    bot:setLocalVar('SMN_RELEASED_UNTIL', 0)
     bot:setLocalVar('SMN_ORDER', index)
     bot:setLocalVar('SMN_ORDER_LEADER', bot:getLocalVar('GAMBIT_LEADER'))
     bot:setLocalVar('SMN_MANUAL_UNTIL', now() + prefs.S.MANUAL_SECONDS)

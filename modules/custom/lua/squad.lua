@@ -5510,7 +5510,7 @@ function squadAutoEquip(player, mate, sync)
                 break -- (sorted: everything from here on would make this job worse)
             end
 
-            if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info)) then
+            if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info, c.id)) then
                 use(c.id)
                 return c.id, c.info
             end
@@ -5625,6 +5625,14 @@ function squadAutoEquip(player, mate, sync)
         end
     end
 
+    -- GetSquadGearPool omits subskill. Look up only shortlisted Marksmanship
+    -- pieces in the existing item cache so a gun is not mistaken for a crossbow.
+    local function ammoType(info, id)
+        if info.skill == 26 and info.subskill == nil then
+            info = infoOf(id) or info
+        end
+        return info.subskill or 0
+    end
     local rangeId, rangeInfo
     if locked(2) then
         rangeId = saved[2]
@@ -5640,8 +5648,8 @@ function squadAutoEquip(player, mate, sync)
         local ammoSkill = ammoLock and (ammoLock.skill or 0) or 0
         if ammoLock and xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate) then
             local ammoKind = ammoLock.subskill or 0
-            rangeId, rangeInfo = best(2, function(i)
-                return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or (i.subskill or 0) == ammoKind)
+            rangeId, rangeInfo = best(2, function(i, id)
+                return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or ammoType(i, id) == ammoKind)
             end)
             pick[2] = rangeId or (ammoSkill ~= 25 and ammoSkill ~= 26 and 0 or nil)
         elseif ammoSkill == 25 or ammoSkill == 26 then
@@ -5656,7 +5664,12 @@ function squadAutoEquip(player, mate, sync)
     if rangeId and not locked(3) then
         local rs = rangeInfo.skill or 0
         if rs == 25 or rs == 26 then
-            pick[3] = best(3, function(i) return (i.skill or 0) == rs end) or 0
+            -- EquipArmor removes the ranged weapon if a bullet goes on beside a crossbow
+            -- or a bolt beside a gun. Only bows share arrows across weapon subtypes.
+            local kind = ammoType(rangeInfo, rangeId)
+            pick[3] = best(3, function(i, id)
+                return (i.skill or 0) == rs and (rs == 25 or ammoType(i, id) == kind)
+            end) or 0
         elseif pick[2] ~= nil then
             -- (2026-12-06, R19) Ranged changed to something that shoots nothing (a throwing weapon): arrows or bolts left
             -- in Ammo would have no bow to go with, so they come off

@@ -3345,6 +3345,10 @@ local function campPullTurn(bot, st, leader, c)
         end
 
         local d = bot:checkDistance(mob)
+        -- BotFollow reserves a melee spot clear of the monster's hitbox. On a
+        -- Desert Dhalmel that spot is over 3 yalms away but in swing range.
+        local okReach, reach = pcall(function() return bot:getMeleeRange(mob) end)
+        reach = okReach and type(reach) == 'number' and reach > 0 and reach or 3
         local ranged = false
         pcall(function()
             ranged = bot:getEquipID(xi.slot.RANGED) ~= 0
@@ -3359,7 +3363,7 @@ local function campPullTurn(bot, st, leader, c)
             if partyPlay.pullOpen(bot, leader, mob, p) then
                 p.stillAt = t
             else
-                if d <= 3 then
+                if d <= reach then
                     -- (2026-12-18, Discord Dragus) the server only lets a character swing at something it faces (as the fight does)
                     pcall(function()
                         bot:lookAt(mob:getPos())
@@ -3380,7 +3384,7 @@ local function campPullTurn(bot, st, leader, c)
                 p.shotAt = t + 4
                 BotShoot(id, mob)
             end
-        elseif d <= 3 then
+        elseif d <= reach then
             pcall(function()
                 bot:lookAt(mob:getPos()) -- (2026-12-18, Discord Dragus: it faces the monster first)
             end)

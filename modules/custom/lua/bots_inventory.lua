@@ -289,9 +289,9 @@ end
 INV.rows, INV.dropRow, INV.sellRow = rows, dropRow, sellRow -- (the in-game test command and later modules)
 INV._rows = rows -- (tests)
 
-local function freeSlots(bot)
+local function freeSlots(bot, container)
     local ok, n = pcall(function()
-        return bot:getFreeSlotsCount()
+        return bot:getFreeSlotsCount(container)
     end)
 
     return ok and n or 0
@@ -800,8 +800,8 @@ local function gearToWardrobes(bot)
             -- (log: Mog Wardrobe n, not the container id: Wardrobe 1 is container 8)
             local placed = false
             for n, w in ipairs(WARDROBES) do
-                local _, free = rows(bot, w)
-                if (free or 0) > 0 then
+                -- Read the current count after each move without rebuilding every item.
+                if freeSlots(bot, w) > 0 then
                     if INV.DRY then
                         log(string.format('%s store %s in Mog Wardrobe %d', bot:getName(), nameOf(r.id), n))
                     elseif BotMoveItem(bot:getID(), C_INV, r.slot, w, r.qty or 1) then

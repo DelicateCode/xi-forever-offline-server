@@ -321,6 +321,29 @@ do
     check(hold ~= nil and hold < cpp:find('BeginHostTick', at, true), 'the engine reads it before any rule, the wake pass and a walk-in')
 end
 
+section('a large monster stops the puller outside three yalms')
+do
+    local nin = character(WARP, 'Nin', 13)
+    local p, c = world({ nin }, WARP)
+    local st = {}
+    local reach = 5.2
+    function nin:getMeleeRange(target)
+        assert(target == pullable)
+        return reach
+    end
+    check(turn(p, nin, st), 'the pull starts')
+    for _, row in ipairs({
+        { 5.3, 5.2, false, 'out of reach' },
+        { 4.5, 5.2, true, 'the Desert Dhalmel melee ring' },
+        { 4.5, 3, false, 'the same distance from a small monster' },
+        { 4.5, 0, false, 'no usable engine range' },
+        { 2.9, 0, true, 'legacy three-yalm fallback' },
+    }) do
+        nin.x, reach, DID = pullable.x - row[1], row[2], {}
+        check(turn(p, nin, st) and did('BotAttack') == row[3] and did('BotFollow') ~= row[3], row[4])
+    end
+end
+
 section('a pull from start to end')
 do
     local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
