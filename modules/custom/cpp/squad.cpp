@@ -3069,6 +3069,10 @@ class SquadModule : public CPPModule
                            });
         // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
         ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
+        // (2026-12-26) ... and "Keep buffs up" and "Weaken enemy": this map server knows their kinds
+        ::lua.set_function("SquadSmartKeepEngine", []() -> int32 { return 1; });
+        // (2026-12-26) ... and "Regen to fit" and "Curaga to fit"
+        ::lua.set_function("SquadSmartFitEngine", []() -> int32 { return 1; });
         // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat
         // rules quiet in towns (CGambitsContainer::InTown) and the position "Behind the tank" (squad_position.h BehindTank)
         ::lua.set_function("SquadSuggest1210Engine", []() -> int32 { return 1; });

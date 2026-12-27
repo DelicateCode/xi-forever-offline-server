@@ -613,6 +613,39 @@ auto RuleSpellSample(const Action_t& action) -> CSpell*
     return spell::GetSpell(static_cast<xi::Spell>(sample));
 }
 
+// (2026-12-26) the kinds of a spell picked by squad_smart.lua (S.KIND there: select_arg = kind * 65536 + value) the engine knows apart
+constexpr uint32 PickKindCleanse    = 2; // "Remove ailment"
+constexpr uint32 PickKindBuffs      = 4; // "Keep buffs up"
+constexpr uint32 PickKindWeaken     = 5; // "Weaken enemy"
+constexpr uint32 PickKindBuffsEarly = 6; // "Keep buffs up" with Refresh early
+constexpr uint32 PickKindCuragaFit  = 8; // "Curaga to fit"
+
+auto PickKind(const uint32 arg) -> uint32
+{
+    return arg >> 16;
+}
+
+// (2026-12-26, Discord blitz) a "Remove ailment" rule that has Doom / Curse ticked (squad_smart.lua S.AILMENTS): a member with Doom is
+// helped before the others. The members were looked at in party order, so a Paralysis on the first one went before it
+auto DoomedFirst(const Gambit_t& gambit) -> bool
+{
+    constexpr uint32 CurseTick = 16;
+    if (gambit.actions.empty())
+    {
+        return false;
+    }
+
+    const auto& first = gambit.actions.front();
+    return first.reaction == G_REACTION::MA && first.select == G_SELECT::SQUAD_PICK && PickKind(first.select_arg) == PickKindCleanse &&
+           (first.select_arg & CurseTick) != 0;
+}
+
+// "Weaken enemy": a spell picked for its target like the cures, but cast on a monster
+auto PicksForEnemy(const Action_t& action) -> bool
+{
+    return action.reaction == G_REACTION::MA && action.select == G_SELECT::SQUAD_PICK && PickKind(action.select_arg) == PickKindWeaken;
+}
+
 // damage over time: Dia, Bio, Poison, the elemental ones (Burn ...), Requiem, the helixes
 auto IsDotSpell(CSpell* PSpell) -> bool
 {
@@ -840,7 +873,7 @@ auto RuleScopeWide(const Gambit_t& gambit) -> bool
     {
         if (action.select == G_SELECT::SQUAD_PICK)
         {
-            return true;
+            return !PicksForEnemy(action);
         }
 
         const auto* PSpell = RuleSpellSample(action);
@@ -1536,6 +1569,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             continue;
         }
 
+        // (2026-12-26) "Weaken enemy" goes on under a hold, without its damage over time (SquadPickSpell)
+        m_pickNoDamage       = al::Held(al::Category::Magic, gambit.target_selector == G_TARGET::ENEMY_ADD ? ally.addGates : ally.gates, false);
+        m_pickLeavesAreaBuff = squadMate && supportOnly && !wakeOnly;
+        m_pickTick           = tick;
+
         // (design 7.1, swap) an off tank's hate rows on the monster being fought wait while a tank before it stands; its
         // rules for an add keep going. So do a kiter's: it holds its monster with them. (soak 2026-12-14) A member that is
         // not one of the tanks leaves the main tank's monster to it as well (HateLeftToTank).
@@ -1981,7 +2019,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
                 const bool sleepOnly = PutsToSleep(PSleep);
                 if (POwner->objtype == TYPE_PC && battleutils::PlaysBySquadRules(POwner) && !gambit.actions.empty() &&
-                    gambit.actions.front().reaction == G_REACTION::MA && gambit.actions.front().select != G_SELECT::SQUAD_PICK)
+                    gambit.actions.front().reaction == G_REACTION::MA &&
+                    (gambit.actions.front().select != G_SELECT::SQUAD_PICK || PicksForEnemy(gambit.actions.front())))
                 {
                     // (a spell picked against the monster is not known yet: attack magic reaches 20 yalms in its data)
                     const CSpell* PRule = RuleSpellSample(gambit.actions.front());
@@ -2031,6 +2070,12 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                 });
             // clang-format on
+        }
+
+        if (potentialTargets.size() > 1 && DoomedFirst(gambit))
+        {
+            std::ranges::stable_partition(potentialTargets, [](const CBattleEntity* PMember)
+                                          { return PMember != nullptr && PMember->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Doom); });
         }
 
         // For each potential target, check if the predicates resolves
@@ -2281,17 +2326,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     // left to the squad mate with the highest tier: a /WHM no longer casts its lower one first
                     // (2026-12-26: asked here; it stood in a branch that was never reached.) For 20 seconds at most, so nobody goes
                     // without when that mate does not get to it
-                    if (maybeSpell.has_value() && action.select == G_SELECT::HIGHEST && squadMate && supportOnly && !wakeOnly && HigherAreaBuffElsewhere(maybeSpell.value()))
+                    // ("Keep buffs up" asks the same for each of its spells: SquadPickSpell)
+                    if (maybeSpell.has_value() && action.select == G_SELECT::HIGHEST && squadMate && supportOnly && !wakeOnly && LeaveAreaBuff(maybeSpell.value(), tick))
                     {
-                        if (tick - m_areaBuffLeftAt > 60s)
-                        {
-                            m_areaBuffLeftAt = tick;
-                        }
-
-                        if (tick - m_areaBuffLeftAt < 20s)
-                        {
-                            maybeSpell = std::nullopt;
-                        }
+                        maybeSpell = std::nullopt;
                     }
 
                     // XI: Forever Offline (2026-12-06, Discord reports / play test: a resting mage never woke to nuke) only the
@@ -5761,7 +5799,22 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const xi::Spell spellId) const -
         // (2026-12-26) and it has a rule that casts it: one that only knows the spell never would
         const bool casts = std::ranges::any_of(POther->gambits, [&](const Gambit_t& other)
         {
-            CSpell* PRule = other.actions.empty() ? nullptr : RuleSpellSample(other.actions.front());
+            if (other.actions.empty())
+            {
+                return false;
+            }
+
+            // ("Keep buffs up" with Protectra / Shellra ticked: squad_smart.lua S.BUFFS; they are cast by a rule for itself only)
+            const auto& first = other.actions.front();
+            const auto  kind  = PickKind(first.select_arg);
+            if (first.reaction == G_REACTION::MA && first.select == G_SELECT::SQUAD_PICK && (kind == PickKindBuffs || kind == PickKindBuffsEarly))
+            {
+                const uint32 tick = family == xi::SpellFamily::Protectra ? 32 : 64;
+                return (first.select_arg & tick) != 0 &&
+                       (other.target_selector == G_TARGET::SELF || other.target_selector == G_TARGET::TRIGGER_TARGET_ACTION_SELF);
+            }
+
+            CSpell* PRule = RuleSpellSample(first);
             return PRule != nullptr && PRule->getSpellFamily() == family;
         });
         if (!casts)
@@ -5778,6 +5831,22 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const xi::Spell spellId) const -
     // clang-format on
 
     return higher;
+}
+
+// true: the area buff is left to that mate now. For 20 seconds at most, so nobody goes without when it does not get to it
+auto CGambitsContainer::LeaveAreaBuff(const xi::Spell spellId, const timer::time_point tick) -> bool
+{
+    if (!HigherAreaBuffElsewhere(spellId))
+    {
+        return false;
+    }
+
+    if (tick - m_areaBuffLeftAt > 60s)
+    {
+        m_areaBuffLeftAt = tick;
+    }
+
+    return tick - m_areaBuffLeftAt < 20s;
 }
 
 // currently only used for Uka Totlihn to determin what samba to use.
@@ -6410,8 +6479,19 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
 // and the next rule is tried. At most MaxCandidates questions, only when the rule's conditions already hold.
 auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) -> Maybe<xi::Spell>
 {
-    constexpr uint32 MaxCandidates = 12;
+    bool leftProtect = false; // (Protectra is left to another mate: no Protect in its place either)
+    bool leftShell   = false;
+    constexpr uint32 MaxCandidates = 16; // (one for each tick of "Keep buffs up")
+    const uint32     kind          = PickKind(arg);
+    const bool       several       = kind == PickKindBuffs || kind == PickKindBuffsEarly || kind == PickKindWeaken;
     if (target == nullptr || Spells() == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    // (2026-12-26) one Curaga at a time: it heals the same members whoever of them it is cast on, so a second healer waits to see
+    // what the first one left
+    if (kind == PickKindCuragaFit && castpolicy::AnotherCasts(Master(), POwner, xi::SpellFamily::Curaga))
     {
         return std::nullopt;
     }
@@ -6428,6 +6508,31 @@ auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) 
         if (!CanReachMember(spell::GetSpell(static_cast<xi::Spell>(id)), target))
         {
             continue;
+        }
+
+        // (2026-12-26) several different spells: one held back (damage under a hold call), or on its way from another mate, leaves
+        // the turn to the next ticked one
+        if (several)
+        {
+            CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
+            if (PSpell == nullptr || (m_pickNoDamage && squad::alliance::IsDamage(SpellCategory(PSpell))))
+            {
+                continue;
+            }
+
+            // (left to a mate with a higher tier, or another mate is casting it now: either way it covers this member too)
+            const auto family = PSpell->getSpellFamily();
+            if (castpolicy::CoveredByAnother(Master(), target, PSpell) || (m_pickLeavesAreaBuff && LeaveAreaBuff(static_cast<xi::Spell>(id), m_pickTick)))
+            {
+                leftProtect = leftProtect || family == xi::SpellFamily::Protectra;
+                leftShell   = leftShell || family == xi::SpellFamily::Shellra;
+                continue;
+            }
+
+            if ((leftProtect && family == xi::SpellFamily::Protect) || (leftShell && family == xi::SpellFamily::Shell))
+            {
+                continue;
+            }
         }
 
         if (const auto available = Spells()->GetAvailable(static_cast<xi::Spell>(id)); available.has_value())
