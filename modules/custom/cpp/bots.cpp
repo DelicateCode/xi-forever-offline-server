@@ -74,7 +74,6 @@
 #include "map/packets/c2s/0x033_trade_res.h"
 #include "map/packets/c2s/0x034_trade_list.h"
 #include "map/packets/s2c/0x023_item_trade_list.h"
-#include "map/utils/jailutils.h"
 #include "map/utils/hardcoreutils.h"
 #include "common/settings.h" // (2026-12-21) mateLotsRare: the squad bags level
 #include <functional>
@@ -475,7 +474,7 @@ auto readyForPearl(CCharEntity* character) -> bool
 {
     return character->loc.zone && character->status != xi::Status::Disappear && !character->requestedZoneChange &&
            !character->isDead() && !character->isInEvent() && !character->m_PMonstrosity && !character->m_moghouseID &&
-           !character->PInstance && !character->PBattlefield && !character->isInDynamis() && !jailutils::InPrison(character) &&
+           !character->PInstance && !character->PBattlefield && !character->isInDynamis() && !character->isJailed() &&
            character->PAI && !character->PAI->IsEngaged();
 }
 

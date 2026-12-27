@@ -567,9 +567,7 @@ void CZoneEntities::DecreaseZoneCounter(CCharEntity* PChar)
     // Remove pets
     if (PChar->PPet != nullptr)
     {
-        auto* PPet = static_cast<CPetEntity*>(PChar->PPet);
-
-        charutils::BuildingCharPetAbilityTable(PChar, PPet, 0); // blank the pet commands
+        charutils::BuildingCharPetAbilityTable(PChar, nullptr);
 
         if (PChar->PPet->isCharmed)
         {
@@ -578,7 +576,7 @@ void CZoneEntities::DecreaseZoneCounter(CCharEntity* PChar)
         else
         {
             PChar->PPet->status = xi::Status::Disappear;
-            if (static_cast<CPetEntity*>(PChar->PPet)->getPetType() == PET_TYPE::AVATAR)
+            if (static_cast<CPetEntity*>(PChar->PPet)->getPetType() == xi::PetType::Avatar)
             {
                 PChar->setModifier(xi::Mod::AVATAR_PERPETUATION, 0);
             }

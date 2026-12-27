@@ -84,6 +84,8 @@
 #include "map/utils/petutils.h"
 #include "map/utils/trustutils.h"
 #include "map/utils/battleutils.h"
+#include "map/utils/dataset_loader.h"
+#include "map/data/datasets/spells/dataset.h"
 #include "map/weapon_skill.h"
 #include "map/mobskill.h"
 
@@ -1217,7 +1219,34 @@ auto squadScrollSpell(const uint32 itemId) -> sol::object
     return sol::make_object(::lua, t);
 }
 
-// (squad option "spells from scrolls") the blue magic a monster can teach (its skill list x blue_spell_list):
+// (2026-12-26) which blue spells each monster skill teaches, from data/spells.yaml (blue_magic, learned_from). The
+// blue_spell_list table held this until blue magic moved into the spell data. Read once, on the first question, and
+// whatever content the server has switched on (as the table was read): a squad Blue Mage does not depend on it.
+auto blueSpellsByMobSkill() -> const std::multimap<xi::MobSkill, xi::Spell>&
+{
+    static const std::multimap<xi::MobSkill, xi::Spell> taught = []
+    {
+        std::multimap<xi::MobSkill, xi::Spell> pairs;
+        for (const auto& entry : xi::data::loadDataset<xi::data::datasets::spells::Dataset>())
+        {
+            if (!entry.BlueMagic)
+            {
+                continue;
+            }
+
+            for (const auto mobSkill : entry.BlueMagic->LearnedFrom)
+            {
+                pairs.emplace(mobSkill, entry.Id);
+            }
+        }
+
+        return pairs;
+    }();
+
+    return taught;
+}
+
+// (squad option "spells from scrolls") the blue magic a monster can teach (its skill list x the spells' learned_from):
 // { { spell, name, level }, ... } with level = the Blue Mage level of the spell
 auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
 {
@@ -1229,25 +1258,28 @@ auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
     }
 
     // (2026-12-17) the skill lists are data/mob_skill_lists.yaml since v0.4.30, no table any more
-    const auto& skills = battleutils::GetMobSkillList(PMob->m_MobSkillList);
-    const auto  rset   = db::preparedStmt("SELECT DISTINCT mob_skill_id, spellid FROM blue_spell_list");
-    int         index  = 1;
-    FOR_DB_MULTIPLE_RESULTS(rset)
+    // (2026-12-26) the spells in id order, each once, as the table gave them
+    const auto&          skills = battleutils::GetMobSkillList(PMob->m_MobSkillList);
+    std::set<xi::Spell> spells;
+    for (const auto& [mobSkill, spellId] : blueSpellsByMobSkill())
     {
-        if (std::ranges::find(skills, static_cast<xi::MobSkill>(rset->get<uint16>("mob_skill_id"))) == skills.end())
+        if (std::ranges::find(skills, mobSkill) != skills.end())
         {
-            continue;
+            spells.insert(spellId);
         }
+    }
 
-        const auto spellId = rset->get<uint16>("spellid");
-        CSpell*    PSpell  = spell::GetSpell(static_cast<xi::Spell>(spellId));
+    int index = 1;
+    for (const auto spellId : spells)
+    {
+        CSpell* PSpell = spell::GetSpell(spellId);
         if (PSpell == nullptr)
         {
             continue;
         }
 
         auto e       = ::lua.create_table();
-        e["spell"]   = spellId;
+        e["spell"]   = std::to_underlying(spellId);
         e["name"]    = PSpell->getName();
         e["level"]   = PSpell->getJob(xi::Job::BLU);
         out[index++] = e;
@@ -1615,12 +1647,19 @@ auto toSquadMate(CLuaBaseEntity* mate) -> CTrustEntity*
 bool squadSpawnPet(CLuaBaseEntity* mate, const int petId)
 {
     auto* PTrust = toSquadMate(mate);
-    if (PTrust == nullptr || PTrust->PPet != nullptr || petId < 0 || petId >= MAX_PETID)
+    if (PTrust == nullptr || PTrust->PPet != nullptr || petId < 0 || petId > 255)
     {
         return false;
     }
 
-    petutils::SpawnPet(PTrust, static_cast<uint32>(petId), false);
+    // (2026-12-26) pet ids are xi::PetId now, and the pets are data/pets.yaml: an id it does not have is refused here
+    const auto id = static_cast<xi::PetId>(petId);
+    if (petutils::GetPetInfo(id) == nullptr)
+    {
+        return false;
+    }
+
+    petutils::SpawnPet(PTrust, id, false);
     return PTrust->PPet != nullptr;
 }
 
@@ -2749,18 +2788,21 @@ class SquadModule : public CPPModule
         // (XI: Forever Offline, 2026-12-10) LandSandBoat dropped the spell_list table (spells come from data/spells.yaml
         // now): a trust's pool is its spell id + 5000, and the trust pools are 5896-6019 (the 122 trust spells 896-1019;
         // 6040 is the Luopan), so mob_pools alone gives the same rows the spell_list join did, before and after.
-        const auto rset = db::preparedStmt("SELECT mp.poolid AS poolid, mp.mJob AS mjob, mp.name AS name, "
-                                           "mp.skill_list_id AS skill_list_id "
-                                           "FROM mob_pools mp WHERE mp.poolid BETWEEN 5896 AND 6039 ORDER BY mp.poolid");
-
+        // (2026-12-26) the trusts left mob_pools too (data/trusts.yaml): the trusts the server loaded (trustutils, before
+        // any module starts), lowest spell id first, give the same ids, jobs, names and skill counts the rows did.
         std::map<int, uint16> templateSkillCounts;
 
-        FOR_DB_MULTIPLE_RESULTS(rset)
+        for (const auto& trust : trustutils::ListTrustTemplates())
         {
-            const auto spellId    = rset->get<uint32>("poolid") - 5000;
-            const auto job        = static_cast<int>(rset->get<uint8>("mjob"));
-            const auto name       = rset->get<std::string>("name");
-            const auto skillCount = static_cast<uint16>(battleutils::GetMobSkillList(rset->get<uint16>("skill_list_id")).size());
+            if (trust.trustID < 896 || trust.trustID > 1039)
+            {
+                continue;
+            }
+
+            const auto  spellId    = trust.trustID;
+            const auto  job        = static_cast<int>(trust.mJob);
+            const auto& name       = trust.name;
+            const auto  skillCount = trust.skillCount;
 
             if (!isPassiveTemplate(name))
             {
