@@ -841,8 +841,8 @@ R.ownerOf = function(id)
 end
 
 -- a character's recruits: bot character ids, oldest first (not the kept characters of discharged mates)
-R.of = function(ownerId)
-    local st, ids = load(), {}
+R.of = function(ownerId, entries)
+    local st, ids = entries or load(), {}
     for id, e in pairs(st) do
         if e.owner == ownerId and ownerId ~= 0 and e.off ~= 1 then
             ids[#ids + 1] = id
@@ -1055,14 +1055,14 @@ R.mateRow = mateRow
 
 -- a character whose own card is gone: the card of its owner's squad that has its mate's name and look and that no
 -- character serves. Never for a recruited bot player (its card was made from it) or a visitor's. -> the row | nil
-local function cardAgain(e, cache)
+local function cardAgain(e, cache, entries)
     if (e.rec or 0) == 1 or (e.g or 0) == 1 or (e.mn or '') == '' or (e.mate or 0) == 0 or (e.owner or 0) == 0 then
         return nil
     end
 
     for _, mate in pairs(squadOf(e.owner, cache) or {}) do
         if type(mate) == 'table' and mate.id ~= e.mate and plainName(mate.name) == e.mn and
-            ((e.lk or 0) == 0 or e.lk == lookOf(mate)) and not ofMate(e.owner, mate.id, true)
+            ((e.lk or 0) == 0 or e.lk == lookOf(mate)) and not ofMate(e.owner, mate.id, true, entries)
         then
             return mate
         end
@@ -3973,8 +3973,11 @@ end
 -- Count conservatively, but only call bodies with verified links. A failed or empty read
 -- cannot release a place or make a deleted card callable. Leave the records intact for
 -- explicit release and recovery, including characters that never reach online syncRecord.
-R.currentRoster = function(ownerId, list, squad)
-    local ids, entries = R.of(ownerId), load()
+R.currentRoster = function(ownerId, list, squad, entries)
+    -- A conversion preview must keep its read-only snapshot. A normal load can
+    -- import the legacy roster and mark it as migrated.
+    entries = entries or load()
+    local ids = R.of(ownerId, entries)
     local active, callable = {}, {}
     if #ids == 0 then
         return active, callable
@@ -3996,7 +3999,7 @@ R.currentRoster = function(ownerId, list, squad)
                 end
 
                 -- Use the same single winner as enlistment for competing old profiles.
-                local row, restored = list[id], cardAgain(e, cache)
+                local row, restored = list[id], cardAgain(e, cache, entries)
                 local chosen = restored and R.servedBefore(ownerId, restored, entries, list, cache)
                 if chosen == id then
                     allowed = true
@@ -4425,7 +4428,9 @@ R.conversionCheck = function(player, quiet)
     end
 
     local list = BotList()
-    local mine, n, would, clashes = #R.currentRoster(player:getID(), list, squad), 0, 0, {}
+    local ownerId, guest = player:getID(), isGuest(player)
+    local mine, n, would, clashes = #R.currentRoster(ownerId, list, squad, st), 0, 0, {}
+    local cache = { [ownerId] = squad }
 
     local lines = {}
     for _, mate in pairs(squad) do
@@ -4433,7 +4438,15 @@ R.conversionCheck = function(player, quiet)
             n = n + 1
             local name = tostring(mate.name)
             local text
-            local linkedId, le = ofMate(player:getID(), mate.id, true, st)
+            local linkedId, le = ofMate(ownerId, mate.id, true, st)
+            -- A backup can renumber every card. Use the same previous character
+            -- as enlistment, without changing its saved link during the check.
+            local restored
+            if not linkedId and not guest then
+                local _, previous = R.servedBefore(ownerId, mate, st, list, cache)
+                restored = previous
+            end
+
             if linkedId and not sameMate(le, mate, true) then
                 text = 'needs review because the saved character does not match this card'
             elseif linkedId and not list[linkedId] then
@@ -4458,8 +4471,13 @@ R.conversionCheck = function(player, quiet)
                             tostring(le.name), tostring(whyNot), back)
                     end
                 end
+            elseif restored and restored.off ~= 1 and mine <= R.MAX_OWNED then
+                text = 'keeps its previous character when called'
             elseif mine + would >= R.MAX_OWNED then
                 text = string.format('would stay as it is: you would have more than %d characters in your squad', R.MAX_OWNED)
+            elseif restored then
+                would = would + 1
+                text = 'returns to its previous character when called'
             else
                 would = would + 1
                 local notes = {}

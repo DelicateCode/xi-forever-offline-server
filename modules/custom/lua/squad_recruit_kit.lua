@@ -702,7 +702,7 @@ end
 -- Free a saved main worn in the offhand before applying the saved pair.
 -- No inventory changes. Restore the original pair if either native action fails.
 -- Returns changed, handled. A refused pair must not be retried piecemeal below.
-local function restoreHands(bot, want)
+K.restoreHands = function(bot, want)
     local main, sub = want[0], want[1]
     local previous = bot:getEquipID(0)
     if not main or not sub or main == sub or main <= 0 or sub <= 0 or
@@ -873,7 +873,7 @@ K.outfit = function(bot, mate, full, owner, outfit)
         end
     end
 
-    local moved, handled = restoreHands(bot, want)
+    local moved, handled = K.restoreHands(bot, want)
     changed = moved or changed
     for _, slot in ipairs(K.SLOTS) do
         local id = want[slot]
@@ -940,7 +940,7 @@ end
 -- job change); else the ranged and ammunition slots are left alone while something is worn there. -> changed, how many
 -- pieces of the outfit it does not carry
 K.wear = function(bot, want, full)
-    local changed, handled = restoreHands(bot, want)
+    local changed, handled = K.restoreHands(bot, want)
     local missing = 0
     for _, slot in ipairs(K.SLOTS) do
         local id = want[slot]
