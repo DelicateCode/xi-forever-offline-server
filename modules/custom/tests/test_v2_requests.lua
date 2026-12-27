@@ -972,6 +972,249 @@ do
     SquadSpellKind, BotAbility = kindOf, useAbility
 end
 
+-- Run the real chat parser, bot dispatcher, Call Beast check and use hooks.
+-- Only the engine ability state and the characters below are simulated.
+do
+    xi.job.BST = 9
+    xi.jobAbility.CALL_BEAST = 85
+    xi.slot = { AMMO = 3 }
+    xi.zoneMisc = { PET = 128 }
+    xi.recastID.SIC = 102
+    xi.msg = { basic = { ALREADY_HAS_A_PET = 1, NO_JUG_PET_ITEM = 2, CANT_BE_USED_IN_AREA = 3 } }
+    xi.pet = { spawnPet = function(b, id)
+        b:spawnPet(id)
+    end }
+    package.path = string.format('%s/?.lua;%s', ROOT, package.path)
+    dofile(string.format('%s/scripts/enum/pet_id.codegen.lua', ROOT))
+    local jobs = require('modules/custom/lua/squad_ja_jobs_data')
+    jobs.abilities[xi.jobAbility.CALL_BEAST] = { xi.job.BST, 23 }
+    local recastID = 104
+    local getAbility = GetAbility
+    GetAbility = function(id)
+        if id == xi.jobAbility.CALL_BEAST then
+            return { getRecastID = function() return recastID end }
+        end
+
+        return getAbility(id)
+    end
+    local f = assert(io.open(string.format('%s/scripts/globals/job_utils/beastmaster.lua', ROOT), 'rb'))
+    local code = f:read('*a'):gsub('\r\n', '\n')
+    f:close()
+    xi.job_utils = { beastmaster = {} }
+    local bst = xi.job_utils.beastmaster
+    local chunks = {}
+    for _, marker in ipairs({ 'local getValidJugPetID =', 'xi.job_utils.beastmaster.checkCallBeast =', 'xi.job_utils.beastmaster.useCallBeast =' }) do
+        local start = assert(code:find(marker, 1, true))
+        chunks[#chunks + 1] = code:sub(start, select(2, code:find('\nend\n', start, true)))
+    end
+    assert(loadstring(table.concat(chunks, '\n')))()
+    for _, job in ipairs({ 'beastmaster', 'paladin', 'thief' }) do
+        package.loaded[string.format('scripts/globals/job_utils/%s', job)] = true
+    end
+
+    Module = {}
+    function Module:new()
+        return self
+    end
+
+    function Module:addOverride(name, fn)
+        local key = name:match('^xi%.job_utils%.beastmaster%.(%w+)$')
+        if key then
+            bst[key] = setfenv(fn, setmetatable({ super = bst[key] }, { __index = _G }))
+        end
+    end
+
+    load('late/squad_abilities.lua')
+    local function arena(id, area)
+        return {
+            getID = function() return id end,
+            getArea = function() return area end,
+        }
+    end
+
+    local function team(five)
+        world()
+        mira.job, lina.job = xi.job.BST, xi.job.BST
+        if five then
+            sten.job = xi.job.BST
+            for _, name in ipairs({ 'Four', 'Five' }) do
+                local member = entity(#you.party + 1, name, xi.objType.PC, xi.job.BST)
+                member.bot, member.party, state[member.id] = true, you.party, {}
+                table.insert(you.party, member)
+            end
+        end
+
+        for _, b in ipairs(you.party) do
+            b:setLocalVar('GAMBIT_LEADER', you:getID())
+            b:setLocalVar('SQUAD_FREE_SUPPLIES', 1)
+            b.level, b.pets, b.calls, b.usedAmmo, b.packets = 30, true, 0, 0, 0
+            b.battle = arena(1, 1)
+            b.getBattlefield = function(self) return self.battle end
+            b.getMainLvl = function(self) return self.level end
+            b.getPet = function(self) return self.pet end
+            b.getEquippedItem = function(self) return self.ammo end
+            b.getWeaponSkillType = function() return 0 end
+            b.getWeaponSubSkillType = function(self) return self.ammo and self.ammo.pet or 0 end
+            b.canUseMisc = function(self, flag) return self.pets and flag == xi.zoneMisc.PET end
+            b.removeAmmo = function(self, n) self.usedAmmo = self.usedAmmo + n end
+            b.addRecast = function(self, kind, id, duration)
+                self.recast[string.format('%d:%d', kind, id)] = now + duration
+            end
+            b.spawnPet = function(self, id)
+                self.calls = self.calls + 1
+                if not self.refuse then
+                    self.pet = id
+                end
+            end
+        end
+    end
+
+    BotAbility = function(id, ja, target)
+        local b = all[id]
+        assert(ja == xi.jobAbility.CALL_BEAST and target == b)
+        b.packets = b.packets + 1
+        if b:hasRecast(xi.recast.ABILITY, recastID) then
+            return false
+        end
+
+        b.ability = now + 0.4
+        b:timer(200, function(later)
+            if not later.amnesia and bst.checkCallBeast(later, later, nil) == 0 then
+                bst.useCallBeast(later, later, nil)
+                later:addRecast(xi.recast.ABILITY, recastID, 300)
+            end
+        end)
+        return true
+    end
+
+    team()
+    say('Call Beast')
+    run(10)
+    check(mira.pet == xi.petId.TIGER_FAMILIAR and not lina.pet, 'level 30 order chooses the first eligible Beastmaster and the 28 tier')
+    check(mira.calls == 1 and mira.usedAmmo == 0 and #said == 1, 'one successful order, one answer, no item creation or consumption')
+    say('Call Beast')
+    run(10)
+    check(lina.calls == 1 and mira.calls == 1, 'the second request reaches the next Beastmaster')
+    team()
+    mira.pet = xi.petId.CRAB_FAMILIAR
+    say('Call Beast')
+    run(2)
+    check(mira.calls == 0 and lina.calls == 1 and mira.pet == xi.petId.CRAB_FAMILIAR, 'skip the member that already has a pet')
+    team(true)
+    say('all call beast')
+    run(3)
+    for i = 2, 6 do
+        local b = you.party[i]
+        check(b.calls == 1 and b.pet == xi.petId.TIGER_FAMILIAR, string.format('all calls once for member %d', i - 1))
+        check(b.packets == 1, 'one packet per member')
+        check(b:getLocalVar('BOT_BEAST_ORDER') == 0 and b:hasRecast(xi.recast.ABILITY, recastID), 'order cleared and recast active')
+    end
+    team()
+    mira.pet, lina.pet = xi.petId.CRAB_FAMILIAR, xi.petId.HARE_FAMILIAR
+    say('Call Beast')
+    run(3)
+    check(mira.calls == 0 and lina.calls == 0 and heard('already out'), 'existing pets are left alone and reported')
+    team()
+    say('Lina call beast')
+    say('Lina call beast')
+    run(4)
+    check(lina.calls == 1 and lina.usedAmmo == 0 and lina.packets == 1, 'two pending requests cannot produce two pets')
+    team()
+    startCast(lina, 1, lina, 3, true)
+    say('Lina call beast')
+    say('Lina call beast')
+    run(1)
+    check(lina.packets == 0 and Q.waiting[lina:getID()] == 1, 'duplicate orders collapse while busy')
+    run(4)
+    check(lina.packets == 1 and lina:getLocalVar('BOT_BEAST_PENDING') == 0, 'one deferred dispatch clears the pending flag')
+    team()
+    lina:setLocalVar('SQUAD_FREE_SUPPLIES', 0)
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 0 and lina.calls == 0 and not heard(': ok'), 'no free jug when supplies are off or gear is level three')
+    team()
+    lina:setLocalVar('SQUAD_FREE_SUPPLIES', 0)
+    lina.ammo = { pet = xi.petId.HARE_FAMILIAR, getReqLvl = function() return 23 end }
+    say('Lina call beast')
+    run(3)
+    check(lina.pet == xi.petId.HARE_FAMILIAR and lina.usedAmmo == 1 and mira.calls == 0, 'named order uses and consumes a real jug once')
+    team()
+    lina.ammo = { pet = xi.petId.AMIGO_SABOTENDER, getReqLvl = function() return 75 end }
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 0 and lina.calls == 0 and lina.usedAmmo == 0 and not heard(': ok'), 'unusable equipped jug is left alone')
+    team()
+    lina.ammo = { pet = xi.petId.HARE_FAMILIAR, getReqLvl = function() return 23 end }
+    lina.refuse = true
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 1 and lina.usedAmmo == 1 and not heard(': ok'), 'no second jug charge on refused native spawn')
+    for _, reason in ipairs({ 'outside', 'other', 'room', 'far' }) do
+        team()
+        lina.ammo = { pet = xi.petId.HARE_FAMILIAR, getReqLvl = function() return 23 end }
+        if reason == 'outside' then
+            lina.battle = nil
+        elseif reason == 'other' then
+            lina.battle = arena(2, 1)
+        elseif reason == 'room' then
+            lina.battle = arena(1, 2)
+        else
+            lina.dist = 240
+        end
+
+        say('Lina call beast')
+        run(3)
+        check(lina.packets == 0 and lina.usedAmmo == 0, string.format('member away at entry, %s', reason))
+    end
+
+    team()
+    startCast(lina, 1, lina, 3, true)
+    say('Lina call beast')
+    run(1)
+    lina.battle = nil
+    run(4)
+    check(lina.packets == 0 and lina:getLocalVar('BOT_BEAST_PENDING') == 0, 'member left the room during the wait')
+    team()
+    you.battle, lina.battle = nil, nil
+    say('Lina call beast')
+    run(3)
+    check(lina.calls == 1, 'same-zone order still works outside battlefields')
+    for _, block in ipairs({ 'pets', 'recast', 'level', 'amnesia', 'refuse' }) do
+        team()
+        if block == 'recast' then
+            lina:addRecast(xi.recast.ABILITY, recastID, 60)
+        elseif block == 'level' then
+            lina.level = 22
+        elseif block == 'pets' then
+            lina.pets = false
+        else
+            lina[block] = true
+        end
+
+        say('Lina call beast')
+        run(12)
+        check(not lina.pet and not heard(': ok') and #said == 1, string.format('%s blocks the call without false success', block))
+        check(lina.calls == (block == 'refuse' and 1 or 0), string.format('no retry through recast for %s', block))
+        check(lina.packets == ((block == 'refuse' or block == 'amnesia') and 1 or 0), string.format('bounded packet count for %s', block))
+    end
+
+    team()
+    startCast(lina, 1, lina, 3, true)
+    say('Lina call beast')
+    run(1)
+    lina:setLocalVar('GAMBIT_LEADER', 55)
+    run(12)
+    check(lina.calls == 0 and not heard(': ok'), 'a delayed request does not follow a member to another leader')
+    team()
+    you.job = xi.job.BST
+    you:setLocalVar('BOT_BEAST_ORDER', you:getID())
+    Q.waiting[you:getID()] = 1
+    check(bst.checkCallBeast(you, you, nil) == xi.msg.basic.NO_JUG_PET_ITEM, 'ordinary players still need a jug')
+    lina:setLocalVar('BOT_BEAST_ORDER', you:getID())
+    check(bst.checkCallBeast(lina, lina, nil) == xi.msg.basic.NO_JUG_PET_ITEM, 'an ordinary job ability outside the order still needs a jug')
+end
+
+
 print = realPrint
 print(string.format('test_v2_requests: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -7389,7 +7389,24 @@ local function abilityRequest(player, read)
         local bst = state[b:getID()]
         return bst ~= nil and bst.requestBusy ~= nil
     end }
-    local can, notReady, noEnemy = {}, false, false
+    local function beastInRange(leader, bot)
+        if bot:getZoneID() ~= leader:getZoneID() or bot:checkDistance(leader) > xi.v2.requests.REACH then
+            return false
+        end
+
+        local mine, theirs = leader:getBattlefield(), bot:getBattlefield()
+        if not mine or not theirs then
+            return not mine and not theirs
+        end
+
+        return mine:getID() == theirs:getID() and mine:getArea() == theirs:getArea()
+    end
+
+    local function callingBeast(bot)
+        return bot:getLocalVar('BOT_BEAST_PENDING') > os.time() and (xi.v2.requests.waiting[bot:getID()] or 0) > 0
+    end
+
+    local can, notReady, noEnemy, hasPet, pending, away = {}, false, false, false, false, false
     for n, bot in ipairs(named and { named } or bots) do
         local id = oneHour and xi.jobAbility[ONE_HOUR[bot:getMainJob()] or ''] or (not oneHour and read.id or nil)
         local ability = id and canUse(bot, id) and GetAbility(id) or nil
@@ -7400,7 +7417,13 @@ local function abilityRequest(player, read)
 
             -- (BotAbility aims an enemy-only ability at the monster the bot fights: one that fights nothing cannot use it)
             local needs = type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(id)
-            if okR and onRecast then
+            if id == xi.jobAbility.CALL_BEAST and not beastInRange(player, bot) then
+                away = true
+            elseif id == xi.jobAbility.CALL_BEAST and bot:getPet() ~= nil then
+                hasPet = true
+            elseif id == xi.jobAbility.CALL_BEAST and callingBeast(bot) then
+                pending = true
+            elseif okR and onRecast then
                 notReady = true
             elseif needs and foeId == nil and bot:getTarget() == nil then
                 noEnemy = true
@@ -7429,7 +7452,7 @@ local function abilityRequest(player, read)
     local playerId = player:getID()
     local function ask(n)
         local row = can[n]
-        local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, function(b, why)
+        local function failed(b, why)
             local after = not everyone and can[n + 1] or nil
             local there = after ~= nil and xi.bots.partyMember(playerId, after.botId) or nil -- (looked up again: it may have left)
             if there ~= nil and there:isAlive() then
@@ -7439,7 +7462,84 @@ local function abilityRequest(player, read)
                 answer(b, 4, (why == 'far' and "can't get to it") or (why == 'stay' and "you told me to stay, i can't reach it") or
                     "can't do that right now")
             end
-        end)
+        end
+
+        if row.id == xi.jobAbility.CALL_BEAST then
+            -- One order can send at most one packet per member. A refused
+            -- packet never counts as success or starts another retry loop.
+            if callingBeast(row.bot) then
+                return
+            end
+
+            local Q = xi.v2.requests
+            local originalLeader = row.bot:getLocalVar('GAMBIT_LEADER')
+            row.bot:setLocalVar('BOT_BEAST_PENDING', os.time() + Q.MOST_SECS + 2)
+            local function clear(b)
+                b:setLocalVar('BOT_BEAST_PENDING', 0)
+                b:setLocalVar('BOT_BEAST_ORDER', 0)
+            end
+
+            local function refused(b)
+                clear(b)
+                failed(b)
+                return 'stop'
+            end
+
+            Q.whenFree(row.bot, function(b)
+                local leader = GetPlayerByID(playerId)
+                if
+                    not leader or not BotIsBot(b:getID()) or not beastInRange(leader, b) or
+                    not xi.bots.partyMember(playerId, b:getID()) or
+                    b:getLocalVar('GAMBIT_LEADER') ~= originalLeader
+                then
+                    clear(b)
+                    return 'stop'
+                end
+
+                if b:getPet() then
+                    clear(b)
+                    answer(b, 4, 'my pet is already out')
+                    return true
+                end
+
+                if not canUse(b, row.id) or b:hasRecast(xi.recast.ABILITY, row.recastId) then
+                    return refused(b)
+                end
+
+                if
+                    originalLeader == playerId and b:getMainJob() == xi.job.BST and
+                    b:getLocalVar('SQUAD_FREE_SUPPLIES') == 1 and b:getEquippedItem(xi.slot.AMMO) == nil
+                then
+                    b:setLocalVar('BOT_BEAST_ORDER', playerId)
+                end
+
+                local ok, err = pcall(xi.job_utils.beastmaster.checkCallBeast, b, b, GetAbility(row.id))
+                if not ok or err ~= 0 then
+                    return refused(b)
+                end
+
+                local sent, accepted = pcall(BotAbility, b:getID(), row.id, b)
+                if not sent or not accepted then
+                    return refused(b)
+                end
+
+                return 'look'
+            end, refused, E.busy, function(b)
+                clear(b)
+                if b:isAlive() then
+                    if b:getPet() then
+                        answer(b, 4, 'ok, my pet is out')
+                    else
+                        failed(b)
+                    end
+                end
+
+                return true
+            end)
+            return
+        end
+
+        local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, failed)
         row.bot:timer(math.random(300, 700), function(b)
             answer(b, 4, waits and 'ok, right after this' or 'ok')
         end)
@@ -7460,6 +7560,8 @@ local function abilityRequest(player, read)
         speaker:timer(math.random(800, 1600), function(b)
             -- (2026-12-14) why: it is on recast, or there is nothing to use it on
             answer(b, 4, (notReady and (oneHour and 'not ready yet' or read.name .. " isn't ready yet")) or (noEnemy and 'no enemy targeted') or
+                (pending and 'already calling a pet') or (away and 'too far away or in another battlefield') or
+                (hasPet and (named and 'my pet is already out' or 'our pets are already out')) or
                 (named and "can't do that right now") or 'none of us can do ' .. read.name .. ' right now')
         end)
 
