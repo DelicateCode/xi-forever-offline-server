@@ -61,6 +61,7 @@
 #include "map/entities/mob_entity.h"
 #include "map/items.h"
 #include "map/lua/lua_base_entity.h"
+#include "map/map_progress.h"
 #include "map/map_session.h"
 #include "map/map_constants.h"
 #include "map/navmesh/navmesh.h"
@@ -4929,6 +4930,10 @@ class BotsModule : public CPPModule
                                return PChar->PParty->GetSyncTarget()->getName();
                            });
 
+        // the bot the Lua side works on now (0 = none), so the watchdog's last line names it if that work never ends
+        ::lua.set_function("BotWorkingOn", [](uint32 charId)
+                           { map_progress::about(charId); });
+
         // how fast the bots run at normal speed (yalms per second), set from bots.lua
         ::lua.set_function("BotSetRunSpeed", [](float yalmsPerSec) -> float
                            {
@@ -5449,8 +5454,10 @@ class BotsModule : public CPPModule
                 continue;
             }
 
+            map_progress::about(id);
             tickBot(b.get());
         }
+        map_progress::about(0);
 
         // (2026-11-21, delukard) bot players in a party with a real player pass every drop at once, so your loot comes
         // to you without waiting out the lot timer. The launcher's "Bots pass all loot" (bots_config.lua pass_loot, on by

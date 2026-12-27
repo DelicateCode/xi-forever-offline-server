@@ -2311,7 +2311,9 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     // Module hooks
     //
 
+    map_progress::mark(map_progress::Step::ZoneModules, zoneNumber);
     moduleutils::OnZoneTick(m_zone);
+    map_progress::mark(map_progress::Step::ZoneDone, zoneNumber);
 
     //
     // Clear intermediate containers

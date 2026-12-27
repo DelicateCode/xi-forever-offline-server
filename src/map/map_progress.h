@@ -23,6 +23,8 @@ enum class Step : std::uint16_t
     Characters,
     Cleanup,
     ZoneYield,
+    ZoneModules,
+    ZoneDone,
     TimeServer,
     DaySave,
     Timers,
@@ -46,10 +48,20 @@ struct Checkpoint
 
 inline std::atomic<Checkpoint> latest{ Checkpoint{} };
 
+// The character (its id) the work since the last checkpoint is about, 0 when nobody said. Bot players run many
+// characters inside one checkpoint, so a pause there names nobody without it.
+inline std::atomic<std::uint32_t> subject{ 0 };
+
+inline void about(std::uint32_t charId)
+{
+    subject.store(charId, std::memory_order_relaxed);
+}
+
 inline void mark(Step step, std::uint16_t zone = 0)
 {
     // One writer, the map main thread. No locks, formatting or timers per entity.
     static thread_local std::uint32_t sequence = 0;
+    about(0);
     latest.store({ ++sequence, zone, step }, std::memory_order_relaxed);
 }
 
