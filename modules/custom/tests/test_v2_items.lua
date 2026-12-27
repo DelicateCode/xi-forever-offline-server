@@ -921,6 +921,25 @@ do
     give(SCROLL_ID, 1)
     check(asked == 0 and body.bag[SCROLL_ID] == 1, 'its spells do not come from the squad: the scroll is its own')
 
+    -- (2026-12-27, Discord Jaymz) a scroll the squad would not take stays out of the trade: you keep it, and are told why
+    local function offerScroll(from)
+        owner.said, friend.said = {}, {}
+        return xi.bots.onTradeOffer(body, { from = from or 'Wild', items = { { slot = 1, id = 4112, qty = 1 }, { slot = 3, id = SCROLL_ID, qty = 1 } } })
+    end
+    perks.spells, teaches = nil, false
+    local kept = offerScroll()
+    check(#kept == 1 and kept[1] == 3, 'the squad knows it: its slot leaves the trade, the potion stays in')
+    check(owner.said[1] == 'already knows The scroll stays with you.', 'told why, and that it stays: ' .. tostring(owner.said[1]))
+    kept = offerScroll('Pal')
+    check(#kept == 1 and friend.said[1] ~= nil and #owner.said == 0, 'a friend who gives it is the one told')
+    teaches, asked = true, 0
+    kept = offerScroll()
+    check(#kept == 0 and asked == 1 and #owner.said == 0, 'a scroll it learns: the trade goes on, nothing said yet, nothing learned yet')
+    perks.spells, asked = false, 0
+    kept = offerScroll()
+    check(#kept == 0 and asked == 0, 'its spells do not come from the squad: the trade goes on')
+    perks.spells = nil
+
     check(SquadBodyOwnerId(BODY) == OWNER and SquadBodyOwnerId(OTHER_BOT) == 0 and SquadBodyOwnerId(FRIEND) == 0,
         'whose squad mate a character is, for the Hardcore trade rule')
 end
