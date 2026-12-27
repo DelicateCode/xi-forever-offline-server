@@ -2573,6 +2573,12 @@ m:addOverride('xi.player.onPlayerDeath', function(player)
         return
     end
 
+    -- (2026-12-27, the user: the same as Ballista) defending Al Zahbi in Besieged
+    if xi.siege and xi.siege.isDefending and xi.siege.isDefending(player) then
+        tell(player, H.modeName(mode) .. ': a knock-out in Besieged does not count.')
+        return
+    end
+
     local mijin = player:getLocalVar(MIJIN_VAR)
     if mijin ~= 0 then
         player:setLocalVar(MIJIN_VAR, 0)

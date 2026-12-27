@@ -387,5 +387,10 @@ ballista/lua/ballista_shop.lua
 ballista/lua/ballista_schedule.lua
 ballista/lua/ballista_menu.lua
 
+# Besieged and the Astral Candescence (Ranyxia). Includes zone data, battlefield SQL and the region map.
+besieged/cpp/besieged_map.cpp
+besieged/sql/candescence.sql
+besieged/lua/besieged.lua
+
 # Loaded LAST: overrides here win over the era/phoenix folders above (fast travel, always on)
 custom/late
