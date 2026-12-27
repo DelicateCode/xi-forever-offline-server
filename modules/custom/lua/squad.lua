@@ -2055,15 +2055,30 @@ function SQUAD_CAMPX.linkIds(mob)
     return ids
 end
 
+-- CanLink checks distance in three dimensions. A matching Superlink ignores distance,
+-- so keep the previous horizontal estimates for those targets and for missing heights.
+function SQUAD_CAMPX.linkHeight(mob, pos)
+    if pos.y and xi.mobMod.SUPERLINK then
+        local ok, group = pcall(mob.getMobMod, mob, xi.mobMod.SUPERLINK)
+        if not ok or group ~= 0 then
+            return nil
+        end
+    end
+
+    return pos.y
+end
+
 -- the number of other living, unengaged monsters within `yalms` of pos (squadLinkPool's list) that can link with mob
 -- (2026-12-09: only those of its link party; before, any monster counted. Unknown party: any monster, as before)
 function SQUAD_CAMPX.neighbours(pool, mob, pos, yalms)
     local n, id = 0, mob:getID()
     local links = SQUAD_CAMPX.linkIds(mob)
+    local y = SQUAD_CAMPX.linkHeight(mob, pos)
     for _, o in ipairs(pool) do
         if o.id ~= id and (links == nil or links[o.id]) then
             local dx, dz = o.x - pos.x, o.z - pos.z
-            if dx * dx + dz * dz <= yalms * yalms then
+            local dy = y and o.y and o.y - y or 0
+            if dx * dx + dy * dy + dz * dz <= yalms * yalms then
                 n = n + 1
             end
         end
@@ -2525,7 +2540,7 @@ function squadLinkPool(zone)
         for _, m in ipairs(zone:getMobs() or {}) do
             if m:isAlive() and not m:isEngaged() then
                 local pos = m:getPos()
-                pool[#pool + 1] = { id = m:getID(), name = m:getName(), x = pos.x, z = pos.z }
+                pool[#pool + 1] = { id = m:getID(), name = m:getName(), x = pos.x, y = pos.y, z = pos.z }
             end
         end
     end)
@@ -2535,10 +2550,12 @@ end
 
 function squadLinkCount(pool, mob, pos)
     local n, name, id, R = 0, mob:getName(), mob:getID(), SQUAD_LINK.radius
+    local y = SQUAD_CAMPX.linkHeight(mob, pos)
     for _, o in ipairs(pool) do
         if o.id ~= id then
             local dx, dz = o.x - pos.x, o.z - pos.z
-            local d2 = dx * dx + dz * dz
+            local dy = y and o.y and o.y - y or 0
+            local d2 = dx * dx + dy * dy + dz * dz
             if (o.name == name and d2 <= R * R) or d2 <= (SQUAD_LINK.near or 12) ^ 2 then
                 n = n + 1
             end

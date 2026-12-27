@@ -762,13 +762,24 @@ end
 -- v2/items.lua, bots_party.lua). A /heal sent in these seconds stopped the drink, which never landed and was tried again every 5 s
 xi.bots.ITEM_BUSY = 3
 xi.bots.usingItem = function(bot)
-    return os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < xi.bots.ITEM_BUSY
+    -- Cover the packet delay first. Long medicines such as Super Ether
+    -- can still be in CItemState when that delay has elapsed.
+    if os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < xi.bots.ITEM_BUSY then
+        return true
+    end
+
+    local synthUntil = xi.bots.synthUntil and xi.bots.synthUntil[bot:getID()]
+    if synthUntil and os.time() < synthUntil then
+        return false
+    end
+
+    return bot.getCurrentAction ~= nil and bot:getCurrentAction() == xi.action.category.ITEM_USING
 end
 
 -- A requested spell can outlast the request timer. Logout and shutdown also look like /heal,
 -- but should never start a rest or its meal. A normal /heal still brings the party down.
 xi.bots.idleRestBusy = function(bot, leader, st, rulesFirst)
-    if xi.bots.isCasting(bot) or leader:hasStatusEffect(xi.effect.LEAVEGAME) then
+    if xi.bots.isCasting(bot) or xi.bots.usingItem(bot) or leader:hasStatusEffect(xi.effect.LEAVEGAME) then
         return true
     end
 
@@ -884,6 +895,7 @@ xi.bots.fightPause = function(bot, st, leader, target)
         mpp >= (magicHeld and 100 or threshold) or
         now < (st.restFightNext or 0) or
         xi.bots.isCasting(bot) or
+        xi.bots.usingItem(bot) or
         bot:checkDistance(leader) > RF.reach or
         (type(BotFoesOn) == 'function' and BotFoesOn(id) > 0)
     then
@@ -4280,7 +4292,7 @@ think = function(bot, token)
                 not st.resting and
                 partyPlay and
                 partyPlay.engineDrives(bot, leader) and
-                (partyPlay.juice(bot, st) or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 3 or
+                (partyPlay.juice(bot, st) or
                     -- (2026-12-18, Discord Kupo Nut) a mate's body with no food on eats first (its food settings: bots_party.lua)
                     (partyPlay.eatBeforeRest ~= nil and partyPlay.eatBeforeRest(bot, st)))
             then
@@ -4332,8 +4344,6 @@ think = function(bot, token)
                         not st.resting and
                         not busy and
                         (st.requestUntil or 0) <= os.time() and
-                        -- (2026-12-18, Discord Kupo Nut) not while an item use is under way; a mate's body with no food on eats first
-                        not xi.bots.usingItem(bot) and
                         not (partyPlay and partyPlay.eatBeforeRest ~= nil and partyPlay.eatBeforeRest(bot, st))
                     then
                         st.resting = true
