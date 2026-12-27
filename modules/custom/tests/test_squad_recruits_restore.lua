@@ -392,6 +392,30 @@ pass(1)
 check(st[16000603] ~= nil and st[16000603].mate == 0, 'its player gone, its card gone: it has no card (free at the next pass), not the card of its name: ' .. tostring(st[16000603] and st[16000603].mate))
 offline(16000603)
 
+-- A co-op passport takes the owner's medicine/juice counts, never the host bot's bag.
+do
+    local guest = newPlayer(33, 'Guest')
+    mates[105] = { charid = 33, slot = 1, name = 'Buddy', race = 2, face = 1 }
+    check(R.enlist(guest, '1', true, 105), 'enlist a disposable guest card')
+    local id = 16000900 + #made
+    local b = body(id, guest)
+    local paid, level3 = 0, false
+    R.kit.levelThree = function() return level3 end
+    R.kit.supplyMoveBack = function(bot, owner, mateId)
+        if bot == b and owner == guest and mateId == 105 then paid = paid + 1 end
+    end
+    R.dismiss(guest, tostring(id), true, 'player')
+    check(paid == 0, 'a resident still keeps stock on its body')
+    guest:setCharVar('COOP_GUEST', 1)
+    level3, st[id].out = true, 1
+    R.dismiss(guest, tostring(id), true, 'player')
+    check(paid == 0, 'level 3 uses the actual bag')
+    level3, st[id].out = false, 1
+    R.dismiss(guest, tostring(id), true, 'player')
+    check(paid == 1, 'a visiting owner gets unused marked supplies back on dismissal')
+    offline(id)
+end
+
 for _, path in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp', RENAMES }) do os.remove(path) end
 io.write(string.format('test_squad_recruits_restore: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

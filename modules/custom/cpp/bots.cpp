@@ -61,6 +61,7 @@
 #include "map/entities/mob_entity.h"
 #include "map/items.h"
 #include "map/lua/lua_base_entity.h"
+#include "map/map_progress.h"
 #include "map/map_session.h"
 #include "map/map_constants.h"
 #include "map/navmesh/navmesh.h"
@@ -3051,6 +3052,19 @@ class BotsModule : public CPPModule
                            });
 
         // cheap checks for the brains (called every second per bot)
+        // The periodic inventory pass runs inside the global Lua tick, across all zones.
+        ::lua.set_function("BotInventoryProgress", [](bool active)
+                           {
+                               if (active)
+                               {
+                                   map_progress::mark(map_progress::Step::BotInventory);
+                               }
+                               else
+                               {
+                                   map_progress::mark(map_progress::Step::BotLua);
+                               }
+                           });
+
         ::lua.set_function("BotIsOnline", [](uint32 charId) -> bool
                            {
                                Bot* b = botOf(charId);
@@ -5342,6 +5356,8 @@ class BotsModule : public CPPModule
         // all bots, every 200 ms, after a zone has finished its own tick
         const auto now = timer::now();
 
+        // This callback can run on any zone tick. Its global work has no single zone.
+        map_progress::mark(map_progress::Step::BotGifts);
         // (2026-11-21) gift trades (see g_gifts)
         for (auto it = g_gifts.begin(); it != g_gifts.end();)
         {
@@ -5417,7 +5433,14 @@ class BotsModule : public CPPModule
         {
             if (Scheduler* scheduler = findScheduler())
             {
-                g_moveTimer = new Scheduler::Token(scheduler->intervalOnMainThread(MoveInterval, []() { stepWalkingBots(); }));
+                g_moveTimer = new Scheduler::Token(scheduler->intervalOnMainThread(
+                    MoveInterval,
+                    []()
+                    {
+                        map_progress::mark(map_progress::Step::BotWalking);
+                        stepWalkingBots();
+                        map_progress::mark(map_progress::Step::ScheduledDone);
+                    }));
             }
         }
 
@@ -5426,6 +5449,7 @@ class BotsModule : public CPPModule
             return;
         }
 
+        map_progress::mark(map_progress::Step::BotSessions);
         g_lastGlobalTick = now;
 
         if (findScheduler() != nullptr)
@@ -5454,6 +5478,7 @@ class BotsModule : public CPPModule
         // (2026-11-21, delukard) bot players in a party with a real player pass every drop at once, so your loot comes
         // to you without waiting out the lot timer. The launcher's "Bots pass all loot" (bots_config.lua pass_loot, on by
         // default; bots_life.lua sets BOTS_PASS_LOOT).
+        map_progress::mark(map_progress::Step::BotLoot);
         if (!nobody && ::lua["BOTS_PASS_LOOT"].get_or(true))
         {
             for (auto& [id, b] : g_bots)
@@ -5496,6 +5521,7 @@ class BotsModule : public CPPModule
         if (!nobody && now - g_lastLuaTick >= std::chrono::seconds(1) && findScheduler() != nullptr)
         {
             g_lastLuaTick = now;
+            map_progress::mark(map_progress::Step::BotLua);
             callLuaPlain("onTick");
         }
 
@@ -5503,6 +5529,7 @@ class BotsModule : public CPPModule
         if (!nobody && now - g_lastFriendSweep >= std::chrono::seconds(10))
         {
             g_lastFriendSweep = now;
+            map_progress::mark(map_progress::Step::BotFriends);
             sweepFriendRequests();
         }
     }

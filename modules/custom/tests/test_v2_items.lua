@@ -209,8 +209,12 @@ check(IT.unlocked(owner, 4202) and body.bag[4202] == 0, 'Daedalus Wing: unlocked
 check(IT.unlocked(owner, 4112) and body.bag[4112] == 2, 'Potion: unlocked, 2 of 3 stay in its bag')
 check(not IT.unlocked(owner, 16535) and body.bag[16535] == 1, 'a sword: no unlock, it stays')
 check(#gifts == 1, 'the bots module still gets the gift (the wrap calls it)')
+local rest = gifts[1].info.items
+check(#rest == 2 and rest[1].id == 4112 and rest[1].qty == 2 and rest[2].id == 16535 and rest[2].qty == 1,
+    'the gift record excludes the spent single and the one spent from a stack')
 xi.bots.onGift(body, { from = OWNER, items = { { id = 4112, qty = 2 } } })
 check(body.bag[4112] == 2, 'unlocked already: nothing more taken')
+check(gifts[2].info.items[1].qty == 2, 'previously unlocked: both are still gifts')
 local stray = character(OTHER_BOT, 'Stray')
 stray.bag[4151] = 1
 xi.bots.onGift(stray, { from = OWNER, items = { { id = 4151, qty = 1 } } })

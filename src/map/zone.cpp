@@ -19,6 +19,7 @@
 ===========================================================================
 */
 
+#include "map_progress.h"
 #include "packets/s2c/0x057_weather.h"
 
 #include "data/datasets/zones/mobs/dataset.h"
@@ -964,16 +965,21 @@ auto CZone::ZoneServer(timer::time_point tick) -> Task<void>
     TracyZoneScopedN("CZone::ZoneServer");
 
     co_await m_zoneEntities->ZoneServer(tick);
+    const auto zoneNumber = static_cast<std::uint16_t>(GetID());
 
     if (m_BattlefieldHandler != nullptr)
     {
+        map_progress::mark(map_progress::Step::ZoneBattlefield, zoneNumber);
         m_BattlefieldHandler->HandleBattlefields(tick);
     }
 
     if (conflict_)
     {
+        map_progress::mark(map_progress::Step::ZoneConflict, zoneNumber);
         conflict_->Tick(tick);
     }
+
+    map_progress::mark(map_progress::Step::ZoneDone, zoneNumber);
 
     co_return;
 }
@@ -1079,7 +1085,10 @@ void CZone::createZoneTimers()
         kSpawnHandlerInterval,
         [this]() -> Task<void>
         {
+            const auto zoneNumber = static_cast<std::uint16_t>(GetID());
+            map_progress::mark(map_progress::Step::ZoneSpawn, zoneNumber);
             this->spawnHandler().Tick(timer::now());
+            map_progress::mark(map_progress::Step::ZoneDone, zoneNumber);
             co_return;
         });
 
@@ -1094,7 +1103,10 @@ void CZone::createZoneTimers()
         kTriggerAreaInterval,
         [this]() -> Task<void>
         {
+            const auto zoneNumber = static_cast<std::uint16_t>(GetID());
+            map_progress::mark(map_progress::Step::ZoneTriggers, zoneNumber);
             co_await this->CheckTriggerAreas();
+            map_progress::mark(map_progress::Step::ZoneDone, zoneNumber);
         });
 }
 

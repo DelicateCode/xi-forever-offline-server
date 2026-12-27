@@ -5092,8 +5092,11 @@ void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScr
     {
         exp = (uint32)(exp * hardcoreutils::rate(PChar, "map.EXP_RATE")); // XI: Forever Offline: a hardcore mode has its own rate
     }
-    uint16 currentExp  = PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())];
-    bool   onLimitMode = false;
+    // A boosted kill can pay more than a full 16-bit bar. Keep the total wide
+    // through the level check, including any carry into the next level.
+    const auto currentExp  = PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())];
+    const auto totalExp    = static_cast<uint64>(currentExp) + exp;
+    bool       onLimitMode = false;
 
     // Incase player de-levels to 74 on the field
     if (PChar->MeritMode && PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] > 74 && !expFromRaise)
@@ -5168,7 +5171,7 @@ void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScr
     else
     {
         // add normal exp
-        PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] += exp;
+        PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] = static_cast<uint16>(std::min<uint64>(totalExp, std::numeric_limits<uint16>::max()));
     }
 
     if (!expFromRaise && !fromScripts && awardRegionPoints)
@@ -5233,7 +5236,7 @@ void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScr
     }
 
     // Player levels up
-    if ((currentExp + exp) >= GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]) && !onLimitMode)
+    if (totalExp >= GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]) && !onLimitMode)
     {
         if (PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] >= PChar->jobs.genkai)
         {
@@ -5245,11 +5248,12 @@ void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScr
         }
         else
         {
-            PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] -= GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]);
-            if (PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] >= GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] + 1))
-            {
-                PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] = GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] + 1) - 1;
-            }
+            const auto job       = static_cast<uint8>(PChar->GetMJob());
+            const auto level     = PChar->jobs.job[job];
+            const auto remainder = totalExp - GetExpNEXTLevelForChar(PChar, level);
+            const auto nextLevel = GetExpNEXTLevelForChar(PChar, level + 1);
+            const auto cap       = std::max<uint32>(1, nextLevel) - 1;
+            PChar->jobs.exp[job] = static_cast<uint16>(std::min<uint64>(remainder, cap));
             PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] += 1;
             if (PChar->m_PMonstrosity)
             {

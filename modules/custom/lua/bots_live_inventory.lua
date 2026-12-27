@@ -110,7 +110,12 @@ end
 local last = {} -- ['town:botId'] / ['loot:botId'] = os.time()
 local TOWN_SPREAD = 60
 
-local function run(bot, reason, gap, spread)
+-- A periodic tidy can scan several bags and write many items synchronously.
+-- Queue only IDs and recheck eligibility on the main thread before touching a bag.
+local TIDIES_PER_TICK = 2
+local waiting, queued, first, tail = {}, {}, 1, 0
+
+local function run(bot, reason, gap, spread, background)
     local mode = L.mode('inventory')
     if mode == 'off' then
         return
@@ -128,6 +133,17 @@ local function run(bot, reason, gap, spread)
         return
     end
 
+    if background then
+        local id = bot:getID()
+        if not queued[id] then
+            tail = tail + 1
+            waiting[tail] = id
+            queued[id] = reason
+        end
+
+        return
+    end
+
     last[key] = now + (spread and math.random(0, math.floor(gap / 4)) or 0)
 
     INV.DRY = mode ~= 'on'
@@ -136,6 +152,47 @@ local function run(bot, reason, gap, spread)
     INV.DRY = false
     if ok and reason == 'town' and free < INV.RESERVE then
         L.log('inventory', string.format('%s: %d free after tidying (reserve %d)%s', bot:getName(), free, INV.RESERVE, mode ~= 'on' and ' [watch: nothing changed]' or ''))
+    end
+end
+
+local function runPending(id, reason)
+    if not BotIsOnline(id) then
+        return
+    end
+
+    local bot = GetPlayerByID(id)
+    if not bot or bot:isEngaged() or bot:isDead() then
+        return
+    end
+
+    local town = INV.inTown(bot)
+    if town and reason == 'town' then
+        run(bot, 'town', TOWN_GAP, true)
+    elseif not town and reason == 'loot' and bot:getFreeSlotsCount() < INV.RESERVE then
+        run(bot, 'loot', LOOT_GAP)
+    end
+end
+
+local function drainTidies()
+    if L.mode('inventory') == 'off' then
+        waiting, queued, first, tail = {}, {}, 1, 0
+        return
+    end
+
+    for _ = 1, TIDIES_PER_TICK do
+        if first > tail then
+            break
+        end
+
+        local id = waiting[first]
+        local reason = queued[id]
+        waiting[first], queued[id] = nil, nil
+        first = first + 1
+        pcall(runPending, id, reason)
+    end
+
+    if first > tail then
+        first, tail = 1, 0
     end
 end
 
@@ -293,7 +350,7 @@ local function fieldTick()
 
                 -- (review 3) in town: the full tidy (a bot in a party never runs the town gear check it hangs on)
                 if INV.inTown(bot) then
-                    run(bot, 'town', TOWN_GAP, true)
+                    run(bot, 'town', TOWN_GAP, true, true)
                     -- (2026-12-02, the user: party bots shop in town too - also while they wait there after a death or a
                     -- trip to change jobs) upstream's gear check runs only for bots on their own: a bot in a real
                     -- player's party runs it here, at most every SHOP_GAP seconds (supplies first, then gear)
@@ -325,7 +382,7 @@ local function fieldTick()
                         end
                     end
                 elseif bot:getFreeSlotsCount() < INV.RESERVE then
-                    run(bot, 'loot', LOOT_GAP)
+                    run(bot, 'loot', LOOT_GAP, false, true)
                 end
             end)
         end
@@ -356,7 +413,16 @@ end
 
 if xi.bots and type(xi.bots.onTick) == 'function' then
     L.extend(xi.bots, 'onTick', 'inventory', function(onTick, ...)
+        if type(BotInventoryProgress) == 'function' then
+            BotInventoryProgress(true)
+        end
+
         pcall(fieldTick)
+        pcall(drainTidies)
+        if type(BotInventoryProgress) == 'function' then
+            BotInventoryProgress(false)
+        end
+
         if next(INV.learning or {}) and type(INV.checkLearning) == 'function' then
             pcall(INV.checkLearning)
         end

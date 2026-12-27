@@ -1652,7 +1652,14 @@ local function syncRecord(bot, owner, e, cache, why)
     end
 
     if why == 'leave' then
-        -- (Squadmates V2 step 3) nothing to write back: the row is the home of its levels and exp, and its settings
+        -- The host body does not travel. On dismissal return only a visitor's unused, marked
+        -- juice and medicine to the matched card's counters while its owner is still online.
+        if owner and owner:getID() == e.owner and owner:getCharVar('COOP_GUEST') == 1 and
+            R.kit and R.kit.supplyMoveBack and not R.kit.levelThree()
+        then
+            R.kit.supplyMoveBack(bot, owner, mate.id)
+        end
+
         return false
     end
 

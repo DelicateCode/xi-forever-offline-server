@@ -613,9 +613,12 @@ function IT.onBodyGift(bot, info)
     for _, row in ipairs(info.items) do
         local id = tonumber(row.id)
         if id and IT.why(id) == nil and suppliesOn(bot:getID()) and not IT.unlocked(owner, id) then
-            IT.offer(giver, owner, id, function()
+            local result = IT.offer(giver, owner, id, function()
                 return takeOne(bot, id)
             end)
+            if result == 'unlocked' then
+                row.qty = (tonumber(row.qty) or 1) - 1
+            end
         elseif id and not IT.levelThree() and isGear(id) and party and type(party.gearTaken) == 'function' and
             not GetSquadUnlocks(owner:getID())[id]
         then

@@ -76,6 +76,7 @@ K.AMMO_LOW    = 50                 -- issued ammunition is filled up again below
 K.FOOD_PREFIX = '[RF]'             -- (2026-12-11) bot var [RF]<item id> = how many of that food were issued
 K.FOOD_KEEP   = 2                  -- issued food is filled up again to this many
 K.NOT_MATE    = { SQUAD_FOODU_ = true, SQUAD_FOODX_ = true, SQUAD_FOODD_ = true, SQUAD_BLUB_ = true, -- (not mate ids)
+    SQUAD_ITEMU_ = true, -- V2 unlocks are keyed by item id on the owner (launcher_passport.py uses the same rule).
     -- the mate's merit record (squad_recruit_merits.lua M.carry): the mate's own, never copied to its character's id
     SQUAD_RM_ = true, SQUAD_RMS_ = true, SQUAD_RMP_ = true }
 K.RANGED, K.AMMO = 2, 3
@@ -1439,6 +1440,7 @@ K.SUPPLY_KEEP   = 2       -- free items are filled up again to this many
 K.SUPPLY_ROOM   = K.RESERVE -- (2026-12-15) your traded supplies and its food take a new place only while more than
                             -- this many are free: they never take the last K.RESERVE places (room for loot)
 K.SUPPLY_STACK  = 12      -- items are added at most this many at a time
+K.SUPPLY_BATCH  = 20      -- the same upper bound in both directions
 K.MEDS_BASE     = { 4148, 4150, 4154 } -- Antidote, Eye Drops, Holy Water
 K.ECHO_DROPS    = 4151                 -- for a character with MP
 
@@ -1485,7 +1487,7 @@ end
 -- n copies out of its bags (not worn ones first): how many went
 local function remove(bot, id, n)
     local gone = 0
-    for _ = 1, 40 do
+    for _ = 1, math.min(n, K.SUPPLY_BATCH * K.SUPPLY_STACK) do
         local loc = gone < n and whereIs(bot, id)
         if not loc then
             break
@@ -1507,7 +1509,7 @@ end
 local function add(bot, id, n, room)
     local before = carried(bot, id)
     local left = n
-    for _ = 1, 20 do
+    for _ = 1, K.SUPPLY_BATCH do
         if left <= 0 then
             break
         end
@@ -1645,9 +1647,9 @@ K.supplyFreeBack = function(bot, keep)
     local moved, changed = marks(bot, K.MOVED_PREFIX), false
     for id, n in pairs(marks(bot, K.SUPPLY_PREFIX)) do
         if not (keep and keep[id]) then
-            remove(bot, id, math.min(n, math.max(0, carried(bot, id) - (moved[id] or 0))))
-            mark(bot, K.SUPPLY_PREFIX, id, 0)
-            changed = true
+            local gone = remove(bot, id, math.min(n, math.max(0, carried(bot, id) - (moved[id] or 0))))
+            mark(bot, K.SUPPLY_PREFIX, id, n - gone)
+            changed = changed or gone > 0
         end
     end
 
@@ -1703,7 +1705,8 @@ K.supplyMoveBack = function(bot, owner, mateId)
             changed = true
         end
 
-        mark(bot, K.MOVED_PREFIX, id, 0)
+        -- A partial or failed removal must leave the balance marked for a retry.
+        mark(bot, K.MOVED_PREFIX, id, n - gone)
     end
 
     return changed

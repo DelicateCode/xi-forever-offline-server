@@ -2169,6 +2169,8 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     map_progress::mark(map_progress::Step::ZoneYield, zoneNumber);
     co_await scheduler_.yield();
 
+    map_progress::mark(map_progress::Step::ZoneTransfer, zoneNumber);
+
     //
     // Process players waiting to zone.
     // If lazy loading a zone, the players may get processed on the next tick.
@@ -2212,6 +2214,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         else if (PChar->requestedWarp != WarpRequest::None)
         {
             const bool ready = co_await zoneutils::IsZoneReady(scheduler_, config_, PChar->profile.home_point.destination);
+            map_progress::mark(map_progress::Step::ZoneTransfer, zoneNumber);
             if (!m_charsToChangeZone.contains(PChar))
             {
                 continue; // left while we waited for the zone
@@ -2231,6 +2234,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         else if (PChar->loc.destination != ZONE_NO_DESTINATION)
         {
             const bool ready = co_await zoneutils::IsZoneReady(scheduler_, config_, PChar->loc.destination);
+            map_progress::mark(map_progress::Step::ZoneTransfer, zoneNumber);
             if (!m_charsToChangeZone.contains(PChar))
             {
                 continue; // left while we waited for the zone
@@ -2256,13 +2260,17 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         // we don't starve the main thread during huge spikes of player zoning.
         if (++processedCount % 16 == 0)
         {
+            map_progress::mark(map_progress::Step::ZoneYield, zoneNumber);
             co_await scheduler_.yield();
+            map_progress::mark(map_progress::Step::ZoneTransfer, zoneNumber);
         }
     }
 
     // Forcibly insert a yield here, so we allow other tasks (other zone ticks, etc.) to be
     // progressed while we deal with this non-client facing work when we can.
+    map_progress::mark(map_progress::Step::ZoneYield, zoneNumber);
     co_await scheduler_.yield();
+    map_progress::mark(map_progress::Step::ZoneOffsets, zoneNumber);
 
     //
     // Processing offsets
@@ -2309,7 +2317,9 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     // Module hooks
     //
 
+    map_progress::mark(map_progress::Step::ZoneModules, zoneNumber);
     moduleutils::OnZoneTick(m_zone);
+    map_progress::mark(map_progress::Step::ZoneCleanup, zoneNumber);
 
     //
     // Clear intermediate containers

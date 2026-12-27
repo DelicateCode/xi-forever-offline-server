@@ -253,13 +253,39 @@ auto MapEngine::init() -> Task<void>
             kTransportTickInterval,
             []()
             {
+                map_progress::mark(map_progress::Step::Ships);
                 ShipHandler::getInstance()->tick();
+                map_progress::mark(map_progress::Step::Elevators);
                 ElevatorHandler::getInstance()->tick();
+                map_progress::mark(map_progress::Step::ScheduledDone);
             });
 
-        persistVolatileServerVarsToken_ = scheduler_.intervalOnMainThread(kPersistVolatileServerVarsInterval, serverutils::PersistVolatileServerVars);
-        pumpIPCToken_                   = scheduler_.intervalOnMainThread(kIPCPumpInterval, message::handle_incoming);
-        flushStatisticsToken_           = scheduler_.intervalOnMainThread(kTimeServerTickInterval, std::bind(&MapNetworking::flushStatistics, networking_.get()));
+        persistVolatileServerVarsToken_ = scheduler_.intervalOnMainThread(
+            kPersistVolatileServerVarsInterval,
+            []()
+            {
+                map_progress::mark(map_progress::Step::SaveVars);
+                serverutils::PersistVolatileServerVars();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
+
+        pumpIPCToken_ = scheduler_.intervalOnMainThread(
+            kIPCPumpInterval,
+            []()
+            {
+                map_progress::mark(map_progress::Step::IPC);
+                message::handle_incoming();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
+
+        flushStatisticsToken_ = scheduler_.intervalOnMainThread(
+            kTimeServerTickInterval,
+            [this]()
+            {
+                map_progress::mark(map_progress::Step::NetworkStats);
+                networking().flushStatistics();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
 
         persistSweepToken_ = scheduler_.intervalOnMainThread(
             kPersistSweepInterval,
