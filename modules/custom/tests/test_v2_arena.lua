@@ -207,6 +207,8 @@ end
 
 -- A bot does not send the event-end packet that moves a player's pet.
 do
+    xi.objType = { MOB = 4, PET = 8 }
+    xi.petId = { FIRE_SPIRIT = 0, DARK_SPIRIT = 7, CARBUNCLE = 8, ALEXANDER = 17, ODIN = 18, ATOMOS = 19, WYVERN = 48, LUOPAN = 75 }
     local owner = char(76, 'Leader')
     local mate  = char(16000031, 'Beastmaster', true)
     local function jug(bst)
@@ -218,6 +220,18 @@ do
         end
         function pet:isAlive()
             return not self.dead
+        end
+        function pet:getObjType()
+            return self.objType or xi.objType.PET
+        end
+        function pet:getPetID()
+            return self.kind or xi.petId.LUOPAN
+        end
+        function pet:isAutomaton()
+            return self.automaton == true
+        end
+        function pet:isAvatar()
+            return self.avatar == true
         end
         function pet:isJugPet()
             return not self.other
@@ -290,6 +304,34 @@ do
         check(pet.x == 0 and pet.clears == clears, string.format('must leave the pet alone with mismatched %s', key))
         pet[key] = old
     end
+    pet.other = true
+    for _, test in ipairs({
+        { 'Wyvern', xi.petId.WYVERN },
+        { 'Puppet', nil, 'puppet' },
+        { 'Avatar', xi.petId.CARBUNCLE, 'avatar' },
+        { 'Fire spirit', xi.petId.FIRE_SPIRIT },
+        { 'Dark spirit', xi.petId.DARK_SPIRIT },
+    }) do
+        pet.kind, pet.automaton, pet.avatar = test[2], test[3] == 'puppet', test[3] == 'avatar'
+        AR.tick(mate, {}, owner)
+        check(pet.x == mate.x and pet.clears == clears + 1, string.format('%s moves with its owner', test[1]))
+        pet.x, clears, pet.engaged = 0, pet.clears, true
+        AR.tick(mate, {}, owner)
+        check(pet.x == 0 and pet.clears == clears, string.format('%s keeps its fight', test[1]))
+        pet.engaged = false
+    end
+
+    pet.avatar = true
+    for _, id in ipairs({ xi.petId.ALEXANDER, xi.petId.ODIN, xi.petId.ATOMOS }) do
+        pet.kind = id
+        AR.tick(mate, {}, owner)
+        check(pet.x == 0 and pet.clears == clears, 'one-action summon stays in place')
+    end
+
+    pet.objType, pet.kind, pet.avatar = xi.objType.MOB, xi.petId.FIRE_SPIRIT, nil
+    AR.tick(mate, {}, owner)
+    check(pet.x == 0 and pet.clears == clears, 'a charmed mob has a zero pet id but is not a spirit')
+    pet.objType, pet.kind, pet.other = nil, nil, nil
     AR.tick(mate, { markHold = true }, owner)
     check(pet.x == 0 and pet.clears == clears, 'a held mark does not relocate the pet on resume')
     owner:leaveBattlefield(1)

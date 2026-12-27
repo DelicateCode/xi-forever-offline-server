@@ -1206,6 +1206,25 @@ do
     run(12)
     check(lina.calls == 0 and not heard(': ok'), 'a delayed request does not follow a member to another leader')
     team()
+    local gate = now + 2.5
+    BotCanAct = function(id)
+        return id == lina:getID() and now > gate
+    end
+    say('Lina call beast')
+    say('Lina call beast')
+    run(2)
+    check(lina.packets == 0 and lina:getLocalVar('BOT_BEAST_ORDER') == 0, 'controller lock does not arm or send')
+    check(Q.waiting[lina:getID()] == 1, 'one pending order during lock')
+    run(3)
+    check(lina.packets == 1 and lina.calls == 1 and Q.waiting[lina:getID()] == 0, 'one packet after unlock')
+    team()
+    gate = now + 50
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 0 and Q.waiting[lina:getID()] == 0, 'unavailable controller eventually releases waiting')
+    check(lina:getLocalVar('BOT_BEAST_PENDING') == 0 and lina:getLocalVar('BOT_BEAST_ORDER') == 0, 'timeout clears both markers')
+    BotCanAct = nil
+    team()
     you.job = xi.job.BST
     you:setLocalVar('BOT_BEAST_ORDER', you:getID())
     Q.waiting[you:getID()] = 1

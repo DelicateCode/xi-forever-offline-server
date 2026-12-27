@@ -7506,6 +7506,11 @@ local function abilityRequest(player, read)
                     return refused(b)
                 end
 
+                -- Poll only the controller gate. Never send a second ability packet.
+                if type(BotCanAct) == 'function' and not BotCanAct(b:getID()) then
+                    return false
+                end
+
                 if
                     originalLeader == playerId and b:getMainJob() == xi.job.BST and
                     b:getLocalVar('SQUAD_FREE_SUPPLIES') == 1 and b:getEquippedItem(xi.slot.AMMO) == nil

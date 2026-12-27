@@ -51,6 +51,7 @@
 
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
+#include "map/ai/controllers/player_controller.h"
 #include "map/ai/helpers/squad_alliance_on.h"
 #include "map/alliance.h"
 #include "map/autotranslate.h"
@@ -3320,6 +3321,21 @@ class BotsModule : public CPPModule
 
         ::lua.set_function("BotWeaponSkill", [](uint32 charId, uint32 wsId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill, targetOf(target), wsId); });
+
+        // A controller can still be locked after login or casting even when
+        // the character looks idle. Packet acceptance does not check this.
+        ::lua.set_function("BotCanAct", [](uint32 charId) -> bool
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!b || !b->online || b->zoning || !PChar || !PChar->PAI || !PChar->PAI->CanChangeState())
+                               {
+                                   return false;
+                               }
+
+                               auto* controller = dynamic_cast<CPlayerController*>(PChar->PAI->GetController());
+                               return controller && controller->canAct();
+                           });
 
         // (2026-12-12) does this ability only go on an enemy (BotAbility then needs the bot to fight one)?
         ::lua.set_function("BotAbilityNeedsEnemy", [](uint32 abilityId) -> bool
