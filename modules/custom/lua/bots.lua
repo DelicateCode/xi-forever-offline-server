@@ -7183,7 +7183,14 @@ local function spellRequest(player, read)
         tele.priceForSpell ~= nil
     then
         local fee, crag = tele.priceForSpell(spellId)
-        if fee ~= nil then
+        -- A body handing its gains to this owner would immediately refund the
+        -- fare as loot. Keep normal rates for independent casters and Era.
+        local member = xi.v2.member
+        local returnsFare =
+            fee ~= nil and member and member.heldBy and member.perk and
+            member.heldBy(caster) == player:getID() and member.perk(caster, 'noShare') and
+            not (xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(player) == xi.hardcore.ERA)
+        if fee ~= nil and not returnsFare then
             if player:getGil() < fee then
                 caster:timer(math.random(800, 1600), function(b)
                     answer(b, 4, 'Teleport-' .. crag .. ' is ' .. fee .. ' gil from me, you need that first')

@@ -138,6 +138,10 @@ local function bodyOf(player, mateId)
                 return nil
             end
 
+            if player.getZoneID and one:getZoneID() ~= player:getZoneID() then
+                return nil
+            end
+
             return member.cardOf(one)
         end)
         if okC and id == mateId and owner == player:getID() then
@@ -146,6 +150,21 @@ local function bodyOf(player, mateId)
     end
 
     return nil
+end
+
+-- A card can name the next job while the character waits for town. Level Sync
+-- can also lower either job. Use the same character as the learned spell rows.
+local function currentJobs(body, job, level, sub, subLevel)
+    if body then
+        local ok, liveJob, liveLevel, liveSub, liveSubLevel = pcall(function()
+            return body:getMainJob(), body:getMainLvl(), body:getSubJob() or 0, body:getSubLvl() or 0
+        end)
+        if ok and liveJob and liveJob > 0 and liveLevel and liveLevel > 0 then
+            return liveJob, liveLevel, liveSub, liveSubLevel
+        end
+    end
+
+    return job, level, sub, subLevel
 end
 
 -- (2026-12-18) a body knows its spells itself (body:hasSpell, as the profile's "learned"): such a spell is not locked
@@ -166,13 +185,15 @@ local function jobsInSquad(player, squad, levelsFor)
         local ok, main, sub, subLevel = pcall(levelsFor, mate, nil, player)
         if ok then
             local body = bodyOf(player, mate.id) or false
-            if mate.mjob and mate.mjob > 0 then
-                if (jobs[mate.mjob] or 0) < main then
-                    jobs[mate.mjob] = main
+            local job
+            job, main, sub, subLevel = currentJobs(body, mate.mjob, main, sub, subLevel)
+            if job and job > 0 then
+                if (jobs[job] or 0) < main then
+                    jobs[job] = main
                 end
 
-                holders[mate.mjob] = holders[mate.mjob] or {}
-                table.insert(holders[mate.mjob], { main or 0, body })
+                holders[job] = holders[job] or {}
+                table.insert(holders[job], { main or 0, body })
             end
 
             if sub and sub > 0 then
@@ -350,9 +371,11 @@ local function sheet(player, mate, main, sub, subLevel, unlocks, ctx)
         return
     end
 
-    local jobs = {}
-    if mate.mjob and mate.mjob > 0 then
-        jobs[mate.mjob] = main or 0
+    local body = bodyOf(player, mate.id)
+    local jobs, job = {}, nil
+    job, main, sub, subLevel = currentJobs(body, mate.mjob, main, sub, subLevel)
+    if job and job > 0 then
+        jobs[job] = main or 0
     end
 
     if sub and sub > 0 and (jobs[sub] or 0) < (subLevel or 0) then
@@ -361,7 +384,6 @@ local function sheet(player, mate, main, sub, subLevel, unlocks, ctx)
 
     -- (2026-12-18, Discord Kupo Nut) out as a New body: what the character knows is learned, not locked
     local holders = nil
-    local body = bodyOf(player, mate.id)
     if body ~= nil then
         holders = {}
         for job, level in pairs(jobs) do

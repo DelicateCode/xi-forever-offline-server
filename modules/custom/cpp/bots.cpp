@@ -2702,6 +2702,62 @@ auto createSquadBot(const std::string& name, uint8 race, uint8 face, uint8 job, 
     return { charId, "created", "" };
 }
 
+// A new bot starts beside its caller. With the opening cutscene disabled,
+// charCreate binds that spot as its Home Point, even inside a Spire. None
+// of these four lobbies has a Home Point. Use the nation's starting position
+// from New_Character_Cutscenes.lua for affected bots, including old recruits.
+void repairSpireHomePoint(CCharEntity* PChar)
+{
+    if (!PChar)
+    {
+        return;
+    }
+
+    auto& home = PChar->profile.home_point;
+    switch (home.destination)
+    {
+        case xi::ZoneId::SpireOfHolla:
+        case xi::ZoneId::SpireOfDem:
+        case xi::ZoneId::SpireOfMea:
+        case xi::ZoneId::SpireOfVahzl:
+            break;
+        default:
+            return;
+    }
+
+    xi::ZoneId zone;
+    position_t pos;
+    switch (PChar->profile.nation)
+    {
+        case xi::Nation::Sandoria:
+            zone = xi::ZoneId::PortSanDoria;
+            pos  = { -100, -8, -125, 0, 224 };
+            break;
+        case xi::Nation::Bastok:
+            zone = xi::ZoneId::BastokMines;
+            pos  = { -45, 0, 25, 0, 192 };
+            break;
+        case xi::Nation::Windurst:
+            zone = xi::ZoneId::WindurstWoods;
+            pos  = { 30, 2, -40, 0, 128 };
+            break;
+        default:
+            return;
+    }
+
+    const auto result = db::preparedStmt("UPDATE chars SET home_zone = ?, home_rot = ?, home_x = ?, home_y = ?, home_z = ? "
+                                         "WHERE charid = ? AND home_zone = ?",
+                                         zone, pos.rotation, pos.x, pos.y, pos.z, PChar->id, home.destination);
+    if (!result || result->rowsAffected() != 1)
+    {
+        ShowWarningFmt("[bots] Could not update Spire Home Point for {}", PChar->getName());
+        return;
+    }
+
+    home.destination = zone;
+    home.p           = pos;
+}
+
 } // namespace
 
 class BotsModule : public CPPModule
@@ -2856,6 +2912,7 @@ class BotsModule : public CPPModule
                                }
 
                                callLua("onLogin", charOf(b), sol::lua_nil);
+                               repairSpireHomePoint(charOf(b));
                                return { true, "logged in" };
                            });
 
