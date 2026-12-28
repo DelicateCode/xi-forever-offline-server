@@ -150,16 +150,44 @@ end
 -- when it moved the bot itself (the caller then skips its BotFollow).
 local thiefSpots = {}
 
--- where a thief stands: 1 = right behind the target (Sneak Attack), 2 = behind the one the target fights (Trick Attack:
+-- Physical Trick Attack only. Prefer an assigned tank in the thief's party
+-- when one is in position. Keep the original anchor if no such tank exists.
+xi.bots.trickAnchor = function(bot, target, current)
+    if not current or current:getID() == bot:getID() or not bot.getPartyWithTrusts then
+        return current
+    end
+
+    local best, nearest
+    for _, member in pairs(bot:getPartyWithTrusts() or {}) do
+        if member:getID() ~= bot:getID() and member:isAlive() and member:getZoneID() == bot:getZoneID() then
+            if xi.bots.campTank(member) then
+                local d = target:checkDistance(member)
+                if d >= 0.5 and d <= 3.5 then
+                    if member:getID() == current:getID() then
+                        return current
+                    end
+
+                    if not best or d < nearest or (d == nearest and member:getID() < best:getID()) then
+                        best, nearest = member, d
+                    end
+                end
+            end
+        end
+    end
+
+    return best or current
+end
+
+-- where a thief stands: 1 = right behind the target (Sneak Attack), 2 = behind the designated tank or the current target (Trick Attack:
 -- that one between it and the target), 3 = your Trick Attack partner (between the target and you). nil when there is none.
-local function thiefSpot(bot, target, kind, leader)
+local function thiefSpot(bot, target, kind, leader, receiver)
     local tp = target:getPos()
     if kind == 1 then
         local rad = (tp.rot / 256) * 2 * math.pi + math.pi
         return { x = tp.x + math.cos(2 * math.pi - rad) * 1.2, y = tp.y, z = tp.z + math.sin(2 * math.pi - rad) * 1.2 }
     end
 
-    local anchor = kind == 2 and target:getTarget() or leader
+    local anchor = kind == 2 and (receiver or target:getTarget()) or leader
     if
         anchor == nil or not anchor:isAlive() or anchor:getID() == bot:getID() or anchor:getZoneID() ~= bot:getZoneID()
     then
@@ -416,12 +444,17 @@ xi.bots.thiefTurn = function(bot, target, leader)
             end
         end
 
-        local okF, flank = false, 0
-        if okJ and type(J) == 'table' and type(J.thiefManaged) == 'function' then
-            okF, flank = pcall(J.thiefManaged, bot, lvl, target, os.time())
+        local receiver
+        if not free and (req == xi.jobAbility.TRICK_ATTACK or bot:hasStatusEffect(xi.effect.TRICK_ATTACK)) then
+            receiver = xi.bots.trickAnchor(bot, target, tank)
         end
 
-        local spot = okF and flank ~= 0 and thiefSpot(bot, target, flank, leader) or nil
+        local okF, flank = false, 0
+        if okJ and type(J) == 'table' and type(J.thiefManaged) == 'function' then
+            okF, flank = pcall(J.thiefManaged, bot, lvl, target, os.time(), receiver)
+        end
+
+        local spot = okF and flank ~= 0 and thiefSpot(bot, target, flank, leader, receiver) or nil
         -- (2026-12-17, plans) nothing is being prepared: it stands where its Position says: your Trick Attack partner here, a direction
         -- by alliance_stand.lua (below in its turn). A Position was never read with such a rule in the set
         local pos = bot:getLocalVar('SQUAD_POSITION')
@@ -485,7 +518,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             spot = thiefSpot(bot, target, 1, leader)
         end
     elseif other and (bot:hasStatusEffect(xi.effect.TRICK_ATTACK) or taReady) then
-        local want = (not free) and thiefSpot(bot, target, 2, leader) or nil
+        local want = (not free) and thiefSpot(bot, target, 2, leader, xi.bots.trickAnchor(bot, target, tank)) or nil
         local bp   = bot:getPos()
         if want == nil and not free then
             return placed() -- (the tank is not next to it: just fight)
@@ -977,11 +1010,22 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
     local dist = math.sqrt((me.x - fp.x) ^ 2 + (me.z - fp.z) ^ 2) - edge
 
     -- a White Mage in cure reach of the one the monster is on
+    local cureTarget
     if job == 3 and not stands then
         local tgt = target:getTarget()
-        if tgt ~= nil and tgt:isAlive() and tgt:getID() ~= id and sp.want > sp.low then
+        if tgt ~= nil and tgt:isAlive() and tgt:getID() ~= id then
             local tp = tgt:getPos()
-            if math.sqrt((me.x - tp.x) ^ 2 + (me.z - tp.z) ^ 2) > C.cure then
+            local apart = (me.x - tp.x) ^ 2 + (me.z - tp.z) ^ 2
+            -- Far is a radius, so try a new angle before shortening it. A squad
+            -- healer has 26 yalms of spell reach and can often stay where it is.
+            local farChoice = keep == 20 and not place
+            local squad = farChoice and type(bot.playsBySquadRules) == 'function' and bot:playsBySquadRules()
+            local comfort = squad and 23 or C.cure
+            if not place and (not keep or farChoice) and apart > (squad and 26 or 20.4) ^ 2 then
+                cureTarget = { x = tp.x, z = tp.z, limit = comfort }
+            end
+
+            if sp.want > sp.low and apart > comfort ^ 2 and not (farChoice and cureTarget) then
                 sp.want, sp.at, sp.got = math.max(sp.low, sp.want - 2), now, nil
             end
         end
@@ -1027,7 +1071,11 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         end
     end
 
-    if (outside or far or blockedZone) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
+    -- The monster can be in range while its target is too far away.
+    -- Leave plans, formations, sight recovery and boss boundaries in control.
+    local onFarRing = keep == 20 and math.abs(dist - keep) <= C.tolerance
+    local cure = not center and (not far or onFarRing) and not blockedZone and cureTarget or nil
+    if (outside or far or blockedZone or cure) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
         st.casterMoveAt = now + C.every
         -- the spot it walked to last time: got nowhere, though it is still out of place -> skipped from now on
         local last = sp.order
@@ -1037,8 +1085,14 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         end
 
         sp.order = nil
-        if xi.bots.casterSpot(bot, sp, target, fp, me, center, blockedZone) then
+        if xi.bots.casterSpot(bot, sp, target, fp, me, center, blockedZone, cure) then
             sp.walking = true
+        elseif cure and keep == 20 then
+            -- No safe arc at this radius. Try the existing two-yalm step
+            -- on the next movement turn, never below the Far minimum.
+            if sp.want > sp.low then
+                sp.want, sp.at, sp.got = math.max(sp.low, sp.want - 2), now, nil
+            end
         elseif far then
             sp.got = nil
             xi.bots.goNearer(bot, st, target, 0, true)
@@ -1050,7 +1104,7 @@ end
 
 -- (casterTurn) walks to the free spot nearest to its distance (CASTER, above). No answer from the navmesh (an area without
 -- one, a monster off it): its own line, as before. -> true when it walks (or stands there)
-xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone)
+xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone, cure)
     local C, id = xi.bots.CASTER, bot:getID()
     local move = BotCombatMoveTo or BotMoveTo
     local dx, dz = me.x - fp.x, me.z - fp.z
@@ -1076,6 +1130,10 @@ xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone)
                 local key = string.format('%d', (math.floor(math.deg(math.atan2(pz, px)) / 30 + 0.5) * 30) % 360)
                 -- A blocked ray may stop at Wreaker's feet. Keep the caster back.
                 local safe = not center or (reach >= sp.low and (p.x - center.x) ^ 2 + (p.z - center.z) ^ 2 <= 18.8 ^ 2)
+                if cure then
+                    safe = safe and reach >= sp.low and (p.x - cure.x) ^ 2 + (p.z - cure.z) ^ 2 <= (cure.limit or C.cure) ^ 2
+                end
+
                 if safe and not sp.skip[key] and (not blockedZone or (reach >= sp.low and blockedZone:lineOfSight(p, fp))) then
                     local off = math.abs((math.atan2(pz, px) - (sp.dir or own) + math.pi) % (2 * math.pi) - math.pi)
                     spots[#spots + 1] = { x = p.x, y = p.y or me.y, z = p.z, reach = reach, off = off, key = key }
@@ -1086,7 +1144,7 @@ xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone)
 
     -- (no navmesh in this area, or the monster stands off it: the query has no answer)
     if #spots == 0 then
-        if center or blockedZone then
+        if center or blockedZone or cure then
             return false -- The original line is unsafe or blocked.
         end
 
@@ -2158,7 +2216,7 @@ end
 -- by itself keeps to it for some seconds, as long as it is awake and on the party. Not asked for your own target, an attack order or
 -- the kill order
 xi.bots.CHOICE = 5
-xi.bots.keepChoice = function(bot, st, leader, target)
+xi.bots.keepChoice = function(bot, st, leader, target, camp)
     local pick = st.pick
     if pick ~= nil and pick.id == target:getID() then
         return target
@@ -2171,7 +2229,7 @@ xi.bots.keepChoice = function(bot, st, leader, target)
         mob:getZoneID() == bot:getZoneID() and
         mob:getTarget() ~= nil and
         leader:checkDistance(mob) <= xi.bots.ORDER_LEASH and
-        xi.bots.awakeFoe(bot, leader, mob):getID() == pick.id
+        xi.bots.awakeFoe(bot, leader, mob, true, camp, true):getID() == pick.id
     then
         return mob
     end
@@ -2186,14 +2244,13 @@ end
 -- group with a sleeper, ALLY_PARTY / ALLY_SLEEP) for an awake one another member fights. When every monster
 -- on the group sleeps it keeps the one it was given: somebody has to wake the next. Not asked for your own target, an
 -- attack order or the kill order: those say which monster, asleep or not.
-xi.bots.awakeFoe = function(bot, leader, target)
+xi.bots.awakeFoe = function(bot, leader, target, guard, camp, planned)
     local function sleeps(mob)
         return mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY)
     end
 
-    -- A duty mark protects the original target. When looking for an awake
-    -- replacement, never pick a different sleeper just because it lacks a mark.
-    if target:getLocalVar('ALLY_SLEPT') == 0 or not sleeps(target) then
+    -- Manually cast Sleep and Lullaby do not always have a duty mark.
+    if (not guard and target:getLocalVar('ALLY_SLEPT') == 0) or not target.hasStatusEffect or not sleeps(target) then
         return target
     end
 
@@ -2208,6 +2265,14 @@ xi.bots.awakeFoe = function(bot, leader, target)
         then
             return other
         end
+    end
+
+    -- A plan or camp can retain a sleeper after a kill. Find an awake
+    -- attacker within the same leash even before the party has engaged it.
+    if camp or planned then
+        local place = xi.bots.placeOf(bot, leader, camp)
+        local reach = planned and xi.bots.engageDistance(bot, leader) or camp.fight or CAMP_FIGHT
+        return xi.bots.awakeDefense(bot, leader, target, place, reach, camp)
     end
 
     return target
@@ -2347,6 +2412,46 @@ xi.bots.groupFoe = function(bot, leader, fits)
     return best
 end
 
+xi.bots.awakeDefense = function(bot, leader, mob, pos, radius, camp)
+    -- After a kill nobody may have drawn on the other attacker yet. The
+    -- nearest foe can be a sleeping add. Stay inside the same fight radius.
+    if
+        mob and mob:isAlive() and mob.hasStatusEffect and
+        (mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY))
+    then
+        local best, distance
+        for _, member in pairs(leader:getPartyWithTrusts() or {}) do
+            if member:isAlive() and member:getZoneID() == leader:getZoneID() then
+                for _, other in pairs(member:getNotorietyList() or {}) do
+                    local victim = other:getTarget()
+                    if
+                        victim and victim:getID() == member:getID() and other:getObjType() == xi.objType.MOB and
+                        other:isAlive() and leader:hasClaim(other) and other:getZoneID() == leader:getZoneID() and not other:getUntargetable() and
+                        not other:hasStatusEffect(xi.effect.SLEEP_I) and not other:hasStatusEffect(xi.effect.SLEEP_II) and
+                        not other:hasStatusEffect(xi.effect.LULLABY) and xi.bots.foeIsFree(bot, leader, other) and
+                        (not camp or not xi.bots.linkWaits(camp, other))
+                    then
+                        local p = other:getPos()
+                        local d = (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2
+                        if
+                            d <= radius * radius and math.abs(p.y - (pos.y or leader:getYPos())) <= 5 and
+                            (not best or d < distance or (d == distance and other:getID() < best:getID()))
+                        then
+                            best, distance = other, d
+                        end
+                    end
+                end
+            end
+        end
+
+        if best then
+            return best
+        end
+    end
+
+    return mob
+end
+
 xi.bots.fightOnTarget = function(bot, leader, place, back)
     local f = rawget(_G, 'SquadPartyFoes')
     local fallen = not leader:isAlive()
@@ -2394,39 +2499,8 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
     end
 
     local mob = type(targ) == 'number' and targ > 0 and xi.bots.mobByTargid(leader, targ) or nil
-    -- After a kill nobody may have drawn on the other attacker yet. The
-    -- nearest foe can be a sleeping add. Stay inside the same fight radius.
-    if
-        n > 1 and mob and mob:isAlive() and mob:getLocalVar('ALLY_SLEPT') ~= 0 and
-        (mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY))
-    then
-        local best, distance
-        for _, member in pairs(leader:getPartyWithTrusts() or {}) do
-            if member:isAlive() and member:getZoneID() == leader:getZoneID() then
-                for _, other in pairs(member:getNotorietyList() or {}) do
-                    local victim = other:getTarget()
-                    if
-                        victim and victim:getID() == member:getID() and other:getObjType() == xi.objType.MOB and
-                        other:isAlive() and leader:hasClaim(other) and other:getZoneID() == leader:getZoneID() and not other:getUntargetable() and
-                        not other:hasStatusEffect(xi.effect.SLEEP_I) and not other:hasStatusEffect(xi.effect.SLEEP_II) and
-                        not other:hasStatusEffect(xi.effect.LULLABY) and xi.bots.foeIsFree(bot, leader, other)
-                    then
-                        local p = other:getPos()
-                        local d = (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2
-                        if
-                            d <= radius * radius and math.abs(p.y - pos.y) <= 5 and
-                            (not best or d < distance or (d == distance and other:getID() < best:getID()))
-                        then
-                            best, distance = other, d
-                        end
-                    end
-                end
-            end
-        end
-
-        if best then
-            return best
-        end
+    if n > 1 then
+        mob = xi.bots.awakeDefense(bot, leader, mob, pos, radius, nil)
     end
 
     return (mob and mob:isAlive()) and mob or nil
@@ -2461,7 +2535,7 @@ xi.bots.switchFoe = function(bot, st, leader, camp, target, held, assist)
     end
 
     -- Leave a slept add alone while the party fights an awake foe. Let the normal turn choose its replacement.
-    if xi.bots.awakeFoe(bot, leader, foe):getID() ~= foe:getID() then
+    if xi.bots.awakeFoe(bot, leader, foe, true):getID() ~= foe:getID() then
         return false
     end
 
@@ -3332,6 +3406,13 @@ local function campPullTurn(bot, st, leader, c)
         -- Use the same temporary skip as a blocked route before the camp picks again.
         local skipped = false
         if mob and mob:isAlive() and not gone and p.phase == 'go' and not mob:isEngaged() then
+            -- A swing that never landed still leaves the puller engaged.
+            -- campNextPull waits for every member, even after we skip this mob.
+            local target = bot:isEngaged() and bot:getTarget() or nil
+            if target and target:getID() == p.mob then
+                BotAttackOff(id)
+            end
+
             local ok, stop = pcall(xi.v2.party.campPullStop, leader, bot, mob, true)
             skipped = ok and stop == 'stuck'
             if not skipped then
@@ -4274,8 +4355,8 @@ think = function(bot, token)
             if first ~= nil then
                 target = first
             elseif not yours then
-                target = xi.bots.awakeFoe(bot, leader, target)
-                target = planned and xi.bots.keepChoice(bot, st, leader, target) or target
+                target = xi.bots.awakeFoe(bot, leader, target, planned or camp ~= nil, camp, planned)
+                target = planned and xi.bots.keepChoice(bot, st, leader, target, camp) or target
             end
         end
 

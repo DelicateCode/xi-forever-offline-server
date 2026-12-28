@@ -599,6 +599,32 @@ body.restrict = 30
 lr.lvlCap = 30
 check(R.levelLimit(body, owner, lr) == true and restricted[#restricted] == 0 and lr.lvlCap == nil, 'the perk off: ours is taken off')
 check(R.levelLimit(stranger, owner, {}) == false, 'an invited bot: never')
+-- A returning character may briefly have a higher job level than its card.
+-- The restriction must still apply, but its login level is not the recruit's.
+do
+    local prior = xi.alliance
+    local card = { id = 7, mjob = 5, jobs = { [5] = { level = 55 } } }
+    local cache = { [21] = { card } }
+    local notice = {}
+    xi.alliance = { notice = function(_, key) notice[#notice + 1] = key end }
+    owner.level, body.jobs[5].level, body.restrict = 66, 75, nil
+    serverVars[M.PERK_VAR .. 'levelLimit'] = 1
+    local state = {}
+    check(R.levelLimit(body, owner, state, e, cache) and body:getMainLvl() == 66, 'cap protects a high login body')
+    check(#notice == 0, 'level 55 card must not be announced as playing at 66')
+    body.jobs[5].level = 55
+    check(R.levelLimit(body, owner, state, e, cache) and body:getMainLvl() == 55 and #notice == 0, 'after the card applies it stays at 55')
+    body.jobs[5].level, card.jobs[5].level = 75, 75
+    check(R.levelLimit(body, owner, state, e, cache) and #notice == 1 and notice[1] == 'lvlcap:66', 'an actual 75 to 66 cap is announced once')
+    check(not R.levelLimit(body, owner, state, e, cache) and #notice == 1, 'no second notice')
+    xi.alliance = nil
+    told = {}
+    card.jobs[5].level, body.restrict = 53, nil
+    R.levelLimit(body, owner, {}, e, cache)
+    check(not toldAbout('plays at your level (66)'), 'the single recruit fallback also respects a level 53 card')
+    xi.alliance, owner.level, body.restrict = prior, 30, nil
+    serverVars[M.PERK_VAR .. 'levelLimit'] = 0
+end
 body.jobs[5].level = 34
 
 -- ------------------------------------------------------------ 10. (step 5b) "Merits: yours replace its own"

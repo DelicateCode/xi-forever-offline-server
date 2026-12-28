@@ -204,6 +204,12 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
         if (!transaction->split(fromContainer, this->ItemIndex1, toContainer, this->ItemNum) || !transaction->commit())
         {
             ShowErrorFmt("GP_CLI_COMMAND_ITEM_MOVE: {} could not split item {}", PChar->getName(), PItem->getID());
+            if (toContainer == xi::Container::Storage)
+            {
+                // Restore the source stack before reporting capacity and completing the inventory update.
+                transaction.reset();
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_MAX>(PChar);
+            }
         }
     }
     else // move stack / combine items into stack

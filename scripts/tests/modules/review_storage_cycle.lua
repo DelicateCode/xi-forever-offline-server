@@ -69,4 +69,26 @@ describe('Furnished Storage round trip', function()
         move(xi.item.EARTH_CRYSTAL, inv, store, 1)
         assert(player:getFreeSlotsCount(store) == 0)
     end)
+
+    it('restores a refused split and reuses the slot after a withdrawal', function()
+        local free = player:getFreeSlotsCount(store)
+        for _ = 1, free do
+            player:addItem(crystal, 12)
+            move(crystal, inv, store, 12)
+        end
+
+        local other = xi.item.EARTH_CRYSTAL
+        player:addItem(other, 12)
+        for _ = 1, 3 do
+            local slot = player:findItem(other, inv):getSlotID()
+            player.actions:moveItem(inv, slot, store, 3)
+            assert(player:findItem(other, inv):getQuantity() == 12)
+            assert(not player:findItem(other, store))
+        end
+
+        move(crystal, store, inv, 12)
+        move(other, inv, store, 3)
+        assert(player:findItem(other, inv):getQuantity() == 9)
+        assert(player:getFreeSlotsCount(store) == 0)
+    end)
 end)

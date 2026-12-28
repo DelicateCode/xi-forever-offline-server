@@ -1296,6 +1296,24 @@ end
 
 -- (Gambits v2, 2026-11-20) read-only access for the Squad Rule Set editor (gambits_squad.lua): the same levels a call uses
 xi.squad.levelsFor = levelsFor
+
+-- A summoned member can be below its earned level through Level Sync.
+-- Keep the job record untouched for EXP and equipment eligibility.
+xi.squad.panelLevels = function(player, mate, live)
+    local main, sub, subLevel = levelsFor(mate, nil, player)
+    if live ~= nil and live:getMainJob() == mate.mjob then
+        local effective = live:getMainLvl()
+        if effective > 0 and effective < main then
+            main, sub, subLevel = levelsFor(mate, effective, player)
+            if sub ~= 0 and live:getSubJob() == sub then
+                subLevel = live:getSubLvl()
+            end
+        end
+    end
+
+    return main, sub, subLevel
+end
+
 -- (F12) the gear rules !squad equip uses, for squad_wsset.lua: gear must be given to the squad first (unless all gear)
 xi.squad.requireUnlock = REQUIRE_UNLOCK
 
@@ -8843,10 +8861,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'squadpanel:chan|' .. tostring(xi.addonChannel.version))
         end
         for _, mate in ipairs(squad) do
-            local main, sub, subLevel = levelsFor(mate, nil, player)
+            local live = summonedMate(player, mate.id) or mateBody(player, mate.id)
+            local main, sub, subLevel = xi.squad.panelLevels(player, mate, live)
             local role, mode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
             -- (2026-12-10, recruits) an enlisted mate is out as a character, not as a Trust (squad_recruits.lua)
-            local isOut = isSummoned(player, mate.id) or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))
+            local isOut = live ~= nil or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))
             local whole = paged.has[mate.slot] == true and not slim
             local jobLines = whole or slim -- (the job lists: the plans menu's job picker reads them for every mate)
             say(player, string.format('squadpanel:%d|%s|%s|%d|%s|%d|%s|%s|%d|%d', mate.slot, mate.name, jobNames[mate.mjob] or '???', main,
@@ -8883,7 +8902,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
                 local rsMod = require('modules/custom/lua/squad_rulesets')
                 rsCache.store = rsCache.store or rsMod.load()
-                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, summonedMate(player, mate.id) or mateBody(player, mate.id), rsCache.store,
+                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, live, rsCache.store,
                     function(job) return jobNames[job] end)))
             end)
         end
@@ -9272,10 +9291,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        local main, sub, subLevel = levelsFor(mate, nil, player)
-        local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-        -- (V2, Discord bug reports 12-11) a mate out as a character (New) has live stats too
         local live               = summonedMate(player, mate.id) or mateBody(player, mate.id)
+        local main, sub, subLevel = xi.squad.panelLevels(player, mate, live)
+        local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
         local liveBody           = live ~= nil and live:getObjType() ~= xi.objType.TRUST
         local clean              = function(text) return tostring(text or '?'):gsub('|', '/') end
         -- (2026-12-03) a Randomized squad mate's sheet shows its rolled race, not the placeholder Hume male

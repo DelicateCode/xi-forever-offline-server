@@ -580,6 +580,23 @@ do
     check(not turn(p, war, st) and c.skip == nil, 'no skip on a return trip')
 end
 
+section('a timed out pull with a stale attack')
+do
+    local p, c, war, _, st = out()
+    st.pull.since = os.time() - 121
+    war.target = pullable
+    local original = BotAttackOff
+    BotAttackOff = function(id)
+        war.target = nil
+        return original(id)
+    end
+    check(not turn(p, war, st) and did('BotAttackOff'), 'stop attacking only the abandoned target')
+    BotAttackOff = original
+    p:getZone().mobs[2] = monster(100, 'Goblin', 20)
+    c.nextPull = 0
+    check(turn(p, war, st) and st.pull.mob == 100, 'the next pull can start instead of waiting for an engaged member')
+end
+
 section('a puller that stands still on its way out (2026-12-13, Discord blitz)')
 do
     local clock, realTime = os.time(), os.time

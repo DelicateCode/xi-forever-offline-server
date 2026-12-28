@@ -21,7 +21,7 @@ describe('Gambits report checks on PC bodies', function()
         end
     end
 
-    local function setup(job, spells, level)
+    local function setup(job, spells, level, opponent)
         player = xi.test.world:spawnPlayer({ zone = xi.zone.WEST_RONFAURE, job = job, level = level or 35 })
         player:setUnkillable(true)
         for _, id in ipairs(spells) do
@@ -34,23 +34,33 @@ describe('Gambits report checks on PC bodies', function()
             [xi.job.RDM] = 'Forest_Hare',
             [xi.job.WHM] = 'Wild_Sheep',
         }
-        local target = targets[job]
-        if spells[1] == xi.magic.spell.SLOW then
-            target = 'Orcish_Fodder'
-        elseif spells[1] == xi.magic.spell.PARALYZE then
-            target = 'Orcish_Mesmerizer'
+        -- Only use above-ground rabbits for offensive checks. The neighboring
+        -- Tunnel Worms can burrow during a cast.
+        local target = opponent or targets[job]
+        -- Consecutive Cure controls must not reuse the previous character's claim.
+        if level == 44 then
+            target = 'Carrion_Worm'
         end
 
         mob = player.entities:moveTo(target)
         mob:respawn()
+        advance(7)
+        -- Configure the combatant after its spawn reset. Keep the caster
+        -- outside melee range so the rule is independent of weapon swings.
+        mob:setMaxHP(6000)
+        mob:setHP(6000)
         mob:setMobMod(xi.mobMod.NO_MOVE, 1)
         mob:setUnkillable(true)
         mob:setAutoAttackEnabled(false)
         mob:setMagicCastingEnabled(false)
         mob:setMobAbilityEnabled(false)
-        advance(5)
-        player:setPos(mob:getXPos() + 2, mob:getYPos(), mob:getZPos())
+        advance(7)
+        player.actions:move(mob:getXPos() + 6, mob:getYPos(), mob:getZPos())
         player:lookAt(mob:getPos())
+        -- Settle the move before the spell state samples movement.
+        local pos = player:getPos()
+        player.actions:move(pos.x, pos.y, pos.z, pos.rot)
+        xi.test.world:tick()
         local log = {}
         casts = log
         player:addListener('MAGIC_USE', 'TEST_GAMBIT_REPORT_CAST', function(_, target, spell)
@@ -62,7 +72,7 @@ describe('Gambits report checks on PC bodies', function()
         player:setMP(player:getMaxMP())
         player:setGambitsEnabled(true)
         player:removeAllGambits()
-        for _ = 1, 5 do
+        for _ = 1, 8 do
             player:engage(mob:getTargID())
             xi.test.world:tick()
             if player:isEngaged() then
@@ -91,7 +101,7 @@ describe('Gambits report checks on PC bodies', function()
 
     for _, job in ipairs({ xi.job.BLM, xi.job.RDM }) do
         it(string.format('job %d skips the least resistant element if absorbed', job), function()
-            setup(job, { xi.magic.spell.BLIZZARD, xi.magic.spell.FIRE })
+            setup(job, { xi.magic.spell.BLIZZARD, xi.magic.spell.FIRE }, nil, job == xi.job.BLM and 17186825 or 17186826)
             mob:setMod(xi.mod.ICE_RES_RANK, -3)
             mob:setMod(xi.mod.ICE_ABSORB, 100)
             player:addGambit(ai.t.TARGET, { ai.c.ALWAYS, 0 }, { ai.r.MA, ai.s.BEST_AGAINST_TARGET, 0 })
@@ -105,7 +115,7 @@ describe('Gambits report checks on PC bodies', function()
 
     for _, job in ipairs({ xi.job.BLM, xi.job.RDM }) do
         it(string.format('job %d rejects absorbed Ice on a tie with Fire', job), function()
-            setup(job, { xi.magic.spell.BLIZZARD, xi.magic.spell.FIRE })
+            setup(job, { xi.magic.spell.BLIZZARD, xi.magic.spell.FIRE }, nil, job == xi.job.BLM and 17186827 or 17186828)
             mob:setMod(xi.mod.ICE_RES_RANK, -3)
             mob:setMod(xi.mod.FIRE_RES_RANK, -3)
             mob:setMod(xi.mod.ICE_ABSORB, 100)
@@ -174,14 +184,20 @@ describe('Gambits report checks on PC bodies', function()
 
     for _, pair in ipairs({ { xi.magic.spell.PARALYZE, xi.effect.PARALYSIS }, { xi.magic.spell.SLOW, xi.effect.SLOW } }) do
         it(string.format('spell %d with NOT_STATUS waits for its effect to wear off', pair[1]), function()
-            setup(xi.job.WHM, { pair[1] })
+            setup(xi.job.WHM, { pair[1] }, nil, pair[1] == xi.magic.spell.SLOW and 17186829 or 17186830)
             mob:addStatusEffect(pair[2], { power = 30, duration = 60, origin = player })
             assert(mob:hasStatusEffect(pair[2]), 'missing effect')
             player:addGambit(ai.t.TARGET, { ai.c.NOT_STATUS, pair[2] }, { ai.r.MA, ai.s.SPECIFIC, pair[1] })
             advance(12)
             assert(#casts == 0, 'premature cast')
             mob:delStatusEffect(pair[2])
-            advance(12)
+            assert(not mob:hasStatusEffect(pair[2]))
+            for _ = 1, 16 do
+                advance(1)
+                if #casts > 0 then
+                    break
+                end
+            end
             expectCast(pair[1])
         end)
     end

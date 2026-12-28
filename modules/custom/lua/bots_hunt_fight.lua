@@ -975,6 +975,27 @@ end
 
 H.backLineTurn = function(...) return backLineTurn(...) end
 
+-- Between camps the leader checks for attackers around itself. A follower
+-- already beside it can assist there without pulling anyone away from camp.
+local function besideAttackedLeader(bot, h, target)
+    if h.phase ~= 'member' or d2(bot:getPos(), h.camp) <= LEASH * LEASH then
+        return false
+    end
+
+    local leader = bot:getPartyLeader()
+    local victim = target:getTarget()
+    if not leader or not victim or victim:getID() ~= leader:getID() or leader:getZoneID() ~= bot:getZoneID() then
+        return false
+    end
+
+    local entry = state and state[leader:getID()]
+    local hunt = entry and entry.hunt
+    return hunt and hunt.leaderOf and hunt.phase == 'fight' and not hunt.pullPhase and
+        hunt.target == target:getID() and d2(leader:getPos(), h.camp) > 30 * 30 and
+        d2(bot:getPos(), target:getPos()) <= P.PULL_IN * P.PULL_IN and
+        d2(leader:getPos(), target:getPos()) <= P.PULL_IN * P.PULL_IN
+end
+
 local function fightTurn(bot, h, target)
     local id = bot:getID()
     -- (2026-12-05) H.chainWatch: the monster is on it, a linking one close: it walks it to the new spot first
@@ -1031,7 +1052,7 @@ local function fightTurn(bot, h, target)
                 local t = target:getTarget()
                 return t ~= nil and t:getID() == id
             end)
-            leashed = not (okT and onMe)
+            leashed = not (okT and onMe) and not besideAttackedLeader(bot, h, target)
         end
 
         if leashed then

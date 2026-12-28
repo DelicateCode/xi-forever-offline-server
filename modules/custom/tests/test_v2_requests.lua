@@ -217,6 +217,10 @@ for _, line in ipairs({ 'sneak and invis', 'sneak invis', 'stealth', 'invis and 
     check(#c == 2 and c[1].who == c[2].who and c[1].id ~= c[2].id and you.effects[71] and you.effects[69], '"' .. line .. '": both, one caster')
     check(c[2] and c[2].at - c[1].at < 6, '"' .. line .. '": the second follows the pause, not the first one\'s recast')
 end
+for _, line in ipairs({ 'sneak', 'snk', 'sneaky' }) do
+    world() you.effects[71] = true say(line) run(5)
+    check(#casts == 0 and heard('you already have sneak') and not heard('you already has'), line .. ': second-person reply and no duplicate cast')
+end
 world() say('we should sneak past the undead') run(5)
 check(#casts == 0 and talked == 1, 'conversation stays conversation')
 world() say('cure') run(5)

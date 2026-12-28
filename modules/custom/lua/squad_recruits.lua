@@ -2444,7 +2444,7 @@ end
 -- again, and the next pass lays the limit over again). A level the game restricts itself (a battlefield's cap, Level
 -- Sync: the effects LEVEL_RESTRICTION and LEVEL_SYNC) is the game's: never touched.
 -- -> true when its level was changed
-R.levelLimit = function(bot, owner, r)
+R.levelLimit = function(bot, owner, r, entry, cache)
     if type(bot.levelRestriction) ~= 'function' or type(bot.getJobLevel) ~= 'function' then
         return false
     end
@@ -2474,7 +2474,17 @@ R.levelLimit = function(bot, owner, r)
     end
 
     limitLevel(bot, want)
-    if want > 0 and r.lvlCap == nil then
+    -- A returning body can still have its old job level before syncRecord
+    -- applies the card. Enforce the cap immediately, but only announce a
+    -- reduction that is true for this recruit's own job and actual level.
+    local announce = want > 0 and r.lvlCap == nil and bot:getMainLvl() == want
+    if announce and entry and (entry.mate or 0) ~= 0 then
+        local card = mateRow(entry.owner, entry.mate, cache)
+        local job = card and card.mjob == bot:getMainJob() and card.jobs and card.jobs[card.mjob]
+        announce = job and (tonumber(job.level) or 0) > want
+    end
+
+    if announce then
         -- (alliances, fix 5) many capped at one moment (a battlefield with a level cap) are said in one line, a second
         -- later (alliance.lua A.notice); one alone reads as before
         local alliance = rawget(xi, 'alliance')
@@ -2858,7 +2868,7 @@ local function step(id, e, list, t, cache)
         r.poolZone = tonumber(bot:getZoneID()) -- (2026-12-15: the area whose pool it passed on; zoneWatch)
         R.bagKeep(bot, owner, e, r) -- (2026-12-15) its bag, levels 1 and 2 (squad_recruit_kit.lua K.bagKeep)
         -- (step 5b) never above your level; your merits (both laid over in memory, design 3.3)
-        local okL, whyL = pcall(R.levelLimit, bot, owner, r)
+        local okL, whyL = pcall(R.levelLimit, bot, owner, r, e, cache)
         if not okL then
             print('[recruits] level limit: ' .. tostring(whyL))
         end

@@ -9,13 +9,13 @@ describe('V2 camp pull timeout', function()
         return text
     end
 
-    local function timeout(phase, engaged, alive)
+    local function timeout(phase, engaged, alive, attacking, expectStop)
         local camp = { state = 'pulling', pullerBot = 2, x = 8, y = 0, z = 12 }
         local leader = {}
         local bot = {}
         local mob = {}
         local now = 1000
-        local moved = false
+        local moved, stopped = false, false
 
         function leader:getID()
             return 1
@@ -27,6 +27,14 @@ describe('V2 camp pull timeout', function()
 
         function bot:getPos()
             return { x = 30, y = 0, z = 25 }
+        end
+
+        function bot:isEngaged()
+            return attacking ~= nil
+        end
+
+        function bot:getTarget()
+            return { getID = function() return attacking end }
         end
 
         function bot:getName()
@@ -66,6 +74,11 @@ describe('V2 camp pull timeout', function()
             return mob
         end
 
+        function env.BotAttackOff(id)
+            assert(id == bot:getID())
+            stopped = true
+        end
+
         function env.BotMoveTo(id, x, y, z)
             assert(id == bot:getID() and x == camp.x and y == camp.y and z == camp.z)
             moved = true
@@ -95,11 +108,18 @@ describe('V2 camp pull timeout', function()
         local state = { pull = { phase = phase, mob = mob:getID(), since = now - limit - 1 } }
         assert(not pull(bot, state, leader, camp))
         assert(moved and state.pull == nil and camp.state == 'idle')
+        assert(stopped == (expectStop == true), 'unexpected attack state after timeout')
         return camp.skip and camp.skip[mob:getID()] - now or nil
     end
 
     it('skips a timed out outbound target for two minutes', function()
         assert(timeout('go', false, true) == 120)
+    end)
+
+    it('drops a stale Pugil attack but keeps a separate live fight', function()
+        assert(timeout('go', false, true, 99, true) == 120)
+        assert(timeout('go', false, true, 100, false) == 120)
+        assert(timeout('go', true, true, 99, false) == nil)
     end)
 
     it('does not skip a target on the way home', function()

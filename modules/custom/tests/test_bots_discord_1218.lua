@@ -110,6 +110,7 @@ function leader:getAlliance()
     return { bot, mage, ally }
 end
 check(xi.bots.awakeFoe(bot, leader, next1) == awake, 'skip the unmarked sleeper when replacing a marked one')
+check(xi.bots.awakeFoe(bot, leader, sleeping, true) == awake, 'unmarked sleep is still sleep')
 function leader:getAlliance()
     return { bot, ally }
 end
@@ -129,6 +130,20 @@ check(xi.bots.fightOnTarget(bot, leader, place, false) == awake, 'nobody engaged
 check(xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and SENT[#SENT] == awake:getID(),
     'quick switch chooses the awake attacker before allies engage')
 SENT = {}
+next1.vars.ALLY_SLEPT = 0
+bot.vars.SQUAD_ROLE = 1
+for _, effect in ipairs({ xi.effect.SLEEP_I, xi.effect.SLEEP_II, xi.effect.LULLABY }) do
+    next1.effect = effect
+    check(xi.bots.fightOnTarget(bot, leader, place, false) == awake, 'tank after a kill skips an unmarked sleeper ' .. effect)
+end
+
+if xi.bots.awakeDefense then
+    check(xi.bots.awakeDefense(bot, leader, next1, place, 25, nil) == awake, 'defense before allies engage')
+    check(xi.bots.awakeDefense(bot, leader, next1, place, 5, nil) == next1, 'plan reach still limits the tank')
+    xi.bots.linkWaits = function() return true end
+    check(xi.bots.awakeDefense(bot, leader, next1, place, 25, place) == next1, 'waiting links stay out of the fight')
+end
+bot.vars.SQUAD_ROLE, next1.vars.ALLY_SLEPT = 0, ally:getID()
 awake.effect = xi.effect.SLEEP_I
 check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'all asleep, keep the original choice')
 awake.effect, awake.foreign = nil, true

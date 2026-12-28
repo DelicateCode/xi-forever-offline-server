@@ -879,9 +879,9 @@ end
 -- (SQUAD_SATA_READY), keeps the position until the hit or weapon skill used the effect, and cancels a request that cannot
 -- be served (no target, target changed or dead, the thief took the enemy's attention, no tank for Trick Attack, too long).
 -- Returns the flank (0 none, 1 behind the target, 2 behind the tank).
-function J.thiefManaged(mob, lvl, target, now)
+function J.thiefManaged(mob, lvl, target, now, receiver)
     local req, ready, flank = mob:getLocalVar('SQUAD_SATA_REQ'), 0, 0
-    local tank      = target and target:getTarget() or nil
+    local tank      = receiver or (target and target:getTarget()) or nil
     local tanking   = tank ~= nil and tank:getID() == mob:getID()
     local otherTank = tank ~= nil and not tanking and tank:isAlive()
     -- (main.SQUAD_POSITION_FREE_ABILITIES) Sneak Attack works from any side and Trick Attack finds its receiver by role
