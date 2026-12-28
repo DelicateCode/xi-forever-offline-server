@@ -39,9 +39,21 @@ local function say(player, text)
     player:printToPlayer(text, xi.msg.channel.SYSTEM_3)
 end
 
+-- (2026-12-27, Hurami: "make sure era + characters can play the new sch dnc run and geo additions") An Era+ character
+-- can take these jobs like any other; a plain Era character keeps the era's 18, also in a world with the switch on.
+xi.optionalUnlock.closedTo = function(player)
+    local hc = rawget(xi, 'hardcore')
+    return type(hc) == 'table' and hc.mode ~= nil and hc.ERA ~= nil and
+        hc.mode(player) == hc.ERA and not (hc.eraPlus ~= nil and hc.eraPlus(player))
+end
+
 -- What a player can still become here: lines for !af
 xi.optionalUnlock.lines = function(player)
     local lines = {}
+    if xi.optionalUnlock.closedTo(player) then
+        return lines
+    end
+
     for _, row in ipairs(xi.optionalUnlock.JOBS) do
         if optionalJobs.open(row.job) and not player:hasJob(row.job) then
             lines[#lines + 1] = string.format('To become a %s: from level %d, trade Guslam in Upper Jeuno %s.', row.title, xi.optionalUnlock.LEVEL, row.words)
@@ -100,6 +112,11 @@ xi.optionalUnlock.onTrade = function(player, npc, trade)
             return true
         end
     end
+
+    if xi.optionalUnlock.closedTo(player) then
+        return false
+    end
+
     for _, row in ipairs(xi.optionalUnlock.JOBS) do
         if optionalJobs.open(row.job) and npcUtil.tradeHasExactly(trade, row.trade) then
             if player:hasJob(row.job) then
