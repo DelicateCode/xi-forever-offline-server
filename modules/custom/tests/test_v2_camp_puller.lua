@@ -321,6 +321,29 @@ do
     check(hold ~= nil and hold < cpp:find('BeginHostTick', at, true), 'the engine reads it before any rule, the wake pass and a walk-in')
 end
 
+section('a large monster stops the puller outside three yalms')
+do
+    local nin = character(WARP, 'Nin', 13)
+    local p, c = world({ nin }, WARP)
+    local st = {}
+    local reach = 5.2
+    function nin:getMeleeRange(target)
+        assert(target == pullable)
+        return reach
+    end
+    check(turn(p, nin, st), 'the pull starts')
+    for _, row in ipairs({
+        { 5.3, 5.2, false, 'out of reach' },
+        { 4.5, 5.2, true, 'the Desert Dhalmel melee ring' },
+        { 4.5, 3, false, 'the same distance from a small monster' },
+        { 4.5, 0, false, 'no usable engine range' },
+        { 2.9, 0, true, 'legacy three-yalm fallback' },
+    }) do
+        nin.x, reach, DID = pullable.x - row[1], row[2], {}
+        check(turn(p, nin, st) and did('BotAttack') == row[3] and did('BotFollow') ~= row[3], row[4])
+    end
+end
+
 section('a pull from start to end')
 do
     local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
@@ -538,6 +561,60 @@ do
     check(not turn(p, war, st), 'that monster is left alone')
     c.skip[99], c.nextPull = os.time() - 1, 0
     check(turn(p, war, st), 'for two minutes')
+end
+
+section('an outbound pull that times out cannot immediately pick the same unreachable target')
+do
+    local p, c, war, _, st = out()
+    st.pull.since = os.time() - 121
+    check(not turn(p, war, st) and not st.pull and c.state == 'idle', 'timed out pull ends')
+    check(did('BotMoveTo'), 'the puller heads home')
+    check(c.skip and c.skip[99] and c.skip[99] > os.time(), 'temporarily skip the failed pull')
+    c.nextPull, war.x = 0, 0
+    check(not turn(p, war, st), 'do not repeat the same route after timeout')
+    c.skip = { [99] = os.time() - 1 }
+    c.nextPull = 0
+    check(turn(p, war, st), 'the monster is eligible again after the skip')
+    st.pull.since, st.pull.phase = os.time() - 121, 'back'
+    c.skip = nil
+    check(not turn(p, war, st) and c.skip == nil, 'no skip on a return trip')
+end
+
+section('another party gets to the Pugil first')
+do
+    local p, c, war, brd, st = out()
+    function p:hasClaim() return false end
+    pullable.target, war.target = character(INVITED, 'Other', 1), pullable
+    local original = BotAttackOff
+    BotAttackOff = function(id)
+        war.target = nil
+        return original(id)
+    end
+    check(not turn(p, war, st) and did('BotAttackOff'), 'stop a pending attack on the other party fight')
+    BotAttackOff = original
+    p:getZone().mobs[2] = monster(100, 'Goblin', 20)
+    c.nextPull = 0
+    check(turn(p, war, st) and st.pull.mob == 100, 'the stale attack does not block a new pull')
+    p, c, war, brd, st = out()
+    pullable.target, war.target = brd, pullable
+    check(not turn(p, war, st) and not did('BotAttackOff'), 'keep a fight the party already holds')
+end
+
+section('a timed out pull with a stale attack')
+do
+    local p, c, war, _, st = out()
+    st.pull.since = os.time() - 121
+    war.target = pullable
+    local original = BotAttackOff
+    BotAttackOff = function(id)
+        war.target = nil
+        return original(id)
+    end
+    check(not turn(p, war, st) and did('BotAttackOff'), 'stop attacking only the abandoned target')
+    BotAttackOff = original
+    p:getZone().mobs[2] = monster(100, 'Goblin', 20)
+    c.nextPull = 0
+    check(turn(p, war, st) and st.pull.mob == 100, 'the next pull can start instead of waiting for an engaged member')
 end
 
 section('a puller that stands still on its way out (2026-12-13, Discord blitz)')

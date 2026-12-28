@@ -103,6 +103,19 @@ do
     check(#xi.squad.bodies(p) == 0, 'not a fallen one, not one in another area')
 end
 
+section('A level-synced V2 body reports its current level separately from earned EXP')
+do
+    local war = character(WARP, 'Wara', WAR, 25)
+    local p = world({ war })
+    check(has(run(p, 'panel'), 'squadpanel:1|War|WAR|25|'), 'card shows the synced level')
+    check(has(run(p, 'sheet', '1', 'exp'), 'squadexp:1|WAR|25|-|0|60|'), 'exp retains the earned level in its own field')
+    check(has(run(p, 'panel'), 'squadpanel:2|Blu|BLU|60|'), 'a different absent card keeps its earned level')
+    war.level = 60
+    check(has(run(p, 'panel'), 'squadpanel:1|War|WAR|60|'), 'sync released, display restored')
+    war.level, war.zone = 25, 117
+    check(has(run(p, 'panel'), 'squadpanel:1|War|WAR|60|'), 'an out-of-zone body cannot overwrite the card')
+end
+
 section('U7, U8: the menu shows the rules and the Wake to act count')
 do
     local war = character(WARP, 'Wara', WAR)

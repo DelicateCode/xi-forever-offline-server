@@ -217,6 +217,10 @@ for _, line in ipairs({ 'sneak and invis', 'sneak invis', 'stealth', 'invis and 
     check(#c == 2 and c[1].who == c[2].who and c[1].id ~= c[2].id and you.effects[71] and you.effects[69], '"' .. line .. '": both, one caster')
     check(c[2] and c[2].at - c[1].at < 6, '"' .. line .. '": the second follows the pause, not the first one\'s recast')
 end
+for _, line in ipairs({ 'sneak', 'snk', 'sneaky' }) do
+    world() you.effects[71] = true say(line) run(5)
+    check(#casts == 0 and heard('you already have sneak') and not heard('you already has'), line .. ': second-person reply and no duplicate cast')
+end
 world() say('we should sneak past the undead') run(5)
 check(#casts == 0 and talked == 1, 'conversation stays conversation')
 world() say('cure') run(5)
@@ -618,6 +622,49 @@ thief(2) lina.recast['2:41'] = now + 100 say('steal') run(3)
 check(#lina.used == 0 and #said == 1 and heard("steal isn't ready yet"), 'on recast: says so')
 thief(2) you.target = nil say('steal') run(3)
 check(#lina.used == 0 and #said == 1 and heard('no enemy targeted'), 'nothing to steal from: says so')
+-- An incoming hit can precede the leader and the thief selecting a target.
+do
+    local function incoming(distance)
+        thief(distance)
+        you.target = nil
+        ouryu.fights = mira
+        function you:hasClaim(mob) return not mob.foreign end
+    end
+
+    incoming(20) say('steal') walk(2)
+    check(lina.follows and lina.follows[1] == 'Ouryu', 'approaches the only attacker without a cursor target')
+    walk(6)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu', 'steals exactly once from the attacker')
+    incoming(2) say('Lina steal') run(3)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu', 'an addressed Steal uses the attacker')
+    incoming(2) crab.fights = mira say('steal') run(3)
+    check(#lina.used == 0 and heard('no enemy targeted'), 'two attackers require a target')
+    incoming(2) crab.fights = mira say('steal Tiny Crab') run(3)
+    check(#lina.used == 1 and lina.used[1].on == 'Tiny_Crab', 'an explicit target still wins')
+    incoming(2) ouryu.effects[xi.effect.SLEEP_I] = true say('steal') run(3)
+    check(#lina.used == 0, 'never guesses a sleeping target')
+    incoming(2) ouryu.foreign = true say('steal') run(3)
+    check(#lina.used == 0 and heard('no enemy targeted'), 'never guesses a foreign or unclaimed enemy')
+    incoming(20) say('steal') walk(2)
+    ouryu.foreign = true
+    walk(10)
+    check(#lina.used == 0, 'claim loss cancels the walk before any ability')
+    incoming(2) ouryu.untargetable = true say('steal') run(3)
+    check(#lina.used == 0, 'never guesses an untargetable enemy')
+    incoming(2) ouryu.zone = 2 say('steal') run(3)
+    check(#lina.used == 0, 'never searches a different zone')
+    incoming(2) you.dist = 55 say('steal') run(3)
+    check(#lina.used == 0, 'does not exceed request range')
+    incoming(20) say('steal') walk(2)
+    ouryu.fights, crab.fights = nil, mira
+    walk(10)
+    check(#lina.used == 0, 'does not transfer a pending Steal to another attacker')
+    incoming(20) state[3].mode = 'stay' say('steal') run(5)
+    check(#lina.used == 0 and lina.follows == nil, 'inferred target obeys Stay')
+    incoming(2) say('stone') run(3)
+    check(#asked() == 0, 'no automatic spell target')
+end
+
 -- The master orders Poison Nails from 20 yalms. Its short hit range belongs to Carbuncle.
 thief(17) lina.job = 15 say('Lina poison nails') run(3)
 check(#lina.used == 1 and lina.used[1].on == 'Ouryu' and lina.follows == nil, 'the Summoner orders a pact from casting distance')
@@ -1205,6 +1252,25 @@ do
     lina:setLocalVar('GAMBIT_LEADER', 55)
     run(12)
     check(lina.calls == 0 and not heard(': ok'), 'a delayed request does not follow a member to another leader')
+    team()
+    local gate = now + 2.5
+    BotCanAct = function(id)
+        return id == lina:getID() and now > gate
+    end
+    say('Lina call beast')
+    say('Lina call beast')
+    run(2)
+    check(lina.packets == 0 and lina:getLocalVar('BOT_BEAST_ORDER') == 0, 'controller lock does not arm or send')
+    check(Q.waiting[lina:getID()] == 1, 'one pending order during lock')
+    run(3)
+    check(lina.packets == 1 and lina.calls == 1 and Q.waiting[lina:getID()] == 0, 'one packet after unlock')
+    team()
+    gate = now + 50
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 0 and Q.waiting[lina:getID()] == 0, 'unavailable controller eventually releases waiting')
+    check(lina:getLocalVar('BOT_BEAST_PENDING') == 0 and lina:getLocalVar('BOT_BEAST_ORDER') == 0, 'timeout clears both markers')
+    BotCanAct = nil
     team()
     you.job = xi.job.BST
     you:setLocalVar('BOT_BEAST_ORDER', you:getID())

@@ -41,7 +41,25 @@ local jobIds =
     WAR = 1, MNK = 2, WHM = 3, BLM = 4, RDM = 5, THF = 6, PLD = 7, DRK = 8,
     BST = 9, BRD = 10, RNG = 11, SAM = 12, NIN = 13, DRG = 14, SMN = 15,
     BLU = 16, COR = 17, PUP = 18, -- v1.17 (Treasures of Aht Urhgan jobs; your character must have unlocked them)
+    -- (2026-12-25) optional jobs: known by name always (a mate may still stand as one), chosen only while their launcher
+    -- switch is on (squad_optional_jobs.lua; parseJob below asks it)
+    DNC = 19, SCH = 20, GEO = 21, RUN = 22,
 }
+
+-- (2026-12-26) asked for by name, and done without where the file cannot be found (the kit's Gambits tests load this
+-- file by itself): then the optional jobs are simply closed
+local okOptionalJobs, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+if not okOptionalJobs or type(optionalJobs) ~= 'table' then
+    optionalJobs =
+    {
+        LAST           = 22,
+        open           = function(job) return (tonumber(job) or 0) >= 1 and (tonumber(job) or 0) <= 18 end, -- (the era's jobs stay open)
+        openNames      = function() return '' end,
+        patchAbilities = function(data) return data end,
+        patchSpells    = function(data) return data end,
+    }
+end
+local JOB_LAST     = optionalJobs.LAST -- every loop over job ids goes this far; a closed job simply has no levels
 
 local jobNames = {}
 for name, id in pairs(jobIds) do
@@ -55,6 +73,7 @@ local jobTitles =
     [6] = 'Thief', [7] = 'Paladin', [8] = 'Dark Knight', [9] = 'Beastmaster', [10] = 'Bard',
     [11] = 'Ranger', [12] = 'Samurai', [13] = 'Ninja', [14] = 'Dragoon', [15] = 'Summoner',
     [16] = 'Blue Mage', [17] = 'Corsair', [18] = 'Puppetmaster',
+    [19] = 'Dancer', [20] = 'Scholar', [21] = 'Geomancer', [22] = 'Rune Fencer',
 }
 
 local raceIds =
@@ -494,7 +513,12 @@ local function speakFromMob(mob, event, vars)
     end
 end
 
-local jobList = 'WAR MNK WHM BLM RDM THF PLD DRK BST BRD RNG SAM NIN DRG SMN BLU COR PUP'
+local ERA_JOB_LIST = 'WAR MNK WHM BLM RDM THF PLD DRK BST BRD RNG SAM NIN DRG SMN BLU COR PUP'
+
+-- the jobs a mate can be in this world: the era's 18, and the optional jobs whose switch is on (2026-12-25)
+local function jobListNow()
+    return ERA_JOB_LIST .. optionalJobs.openNames()
+end
 
 local function usage(player)
     say(player, '!squad - list your squad mates')
@@ -559,7 +583,7 @@ local function usage(player)
     say(player, '!squad words   - what you can ask your squad for in party chat (/p): spells, abilities, orders, items')
     say(player, 'Party chat: /p !note <text>   - add a memory to their adventure journal')
     say(player, '!startergear   - basic level 1 gear for you and every squad mate   (!startergear me | !startergear squad)')
-    say(player, 'Jobs: ' .. jobList)
+    say(player, 'Jobs: ' .. jobListNow())
 end
 
 local function parseJob(text)
@@ -567,7 +591,13 @@ local function parseJob(text)
         return nil
     end
 
-    return jobIds[string.upper(text)]
+    -- (2026-12-25) an optional job whose switch is off is not a job here: "Unknown job", as before
+    local job = jobIds[string.upper(text)]
+    if job ~= nil and not optionalJobs.open(job) then
+        return nil
+    end
+
+    return job
 end
 
 -- Food: squad mates eat free, modest food once they are level 11 or higher (see squad_food.lua)
@@ -1266,6 +1296,24 @@ end
 
 -- (Gambits v2, 2026-11-20) read-only access for the Squad Rule Set editor (gambits_squad.lua): the same levels a call uses
 xi.squad.levelsFor = levelsFor
+
+-- A summoned member can be below its earned level through Level Sync.
+-- Keep the job record untouched for EXP and equipment eligibility.
+xi.squad.panelLevels = function(player, mate, live)
+    local main, sub, subLevel = levelsFor(mate, nil, player)
+    if live ~= nil and live:getMainJob() == mate.mjob then
+        local effective = live:getMainLvl()
+        if effective > 0 and effective < main then
+            main, sub, subLevel = levelsFor(mate, effective, player)
+            if sub ~= 0 and live:getSubJob() == sub then
+                subLevel = live:getSubLvl()
+            end
+        end
+    end
+
+    return main, sub, subLevel
+end
+
 -- (F12) the gear rules !squad equip uses, for squad_wsset.lua: gear must be given to the squad first (unless all gear)
 xi.squad.requireUnlock = REQUIRE_UNLOCK
 
@@ -2936,7 +2984,8 @@ SQUAD_CAMPX.say = campSay -- (2026-12-03: SQUAD_CAMPX.wait, above, names what th
 -- The opener calls it in party chat, so you can close it yourself. Mages magic burst (their job rules).
 -----------------------------------
 local SC_MELEE    = { [1] = true, [2] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [12] = true, [13] = true,
-                      [14] = true, [16] = true, [17] = true, [18] = true }
+                      [14] = true, [16] = true, [17] = true, [18] = true,
+                      [19] = true, [22] = true } -- (2026-12-25) Dancer and Rune Fencer fight in melee too
 local wsNames     = nil
 
 local function wsName(id)
@@ -5167,6 +5216,10 @@ end
 
 function squadAutoPoolFits(info, race, job)
     local skill = info.skill or 0
+    if xi.skill and xi.skill.FISHING and skill == xi.skill.FISHING then
+        return false
+    end
+
     if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0 and not squadAutoIsGrip(info)) then
         return false
     end
@@ -5235,6 +5288,16 @@ function squadContentOn(tag)
 end
 
 function squadGearEraFits(itemId)
+    -- (2026-12-26) the optional jobs' own gear follows its job's switch (squad_optional_jobs.lua O.GEAR): its sources are
+    -- this world's own and the era table does not know them
+    local okJobs, jobsModule = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+    if okJobs and type(jobsModule) == 'table' and type(jobsModule.gearOpen) == 'function' then
+        local open = jobsModule.gearOpen(itemId) -- (nil: not a piece of these jobs)
+        if open ~= nil then
+            return open
+        end
+    end
+
     local era = squadGearEraTable()
     if era == nil then
         return true -- (no table: as before)
@@ -5376,6 +5439,11 @@ function squadAutoEquip(player, mate, sync)
     -- Judge's set) count for given gear too, not only for "Squad gets all gear": a given Cassie Earring is skipped now
     local never = type(squadAutoNeverIds) == 'function' and squadAutoNeverIds(player) or {}
     local function blocked(itemId, info)
+        -- A given rod is for manual use. Picking it would displace stat ammunition.
+        if xi.skill and xi.skill.FISHING and info.skill == xi.skill.FISHING then
+            return true
+        end
+
         return never[itemId] == true or (type(squadAutoSkips) == 'function' and squadAutoSkips(info.name))
     end
 
@@ -5510,7 +5578,7 @@ function squadAutoEquip(player, mate, sync)
                 break -- (sorted: everything from here on would make this job worse)
             end
 
-            if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info)) then
+            if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info, c.id)) then
                 use(c.id)
                 return c.id, c.info
             end
@@ -5625,6 +5693,14 @@ function squadAutoEquip(player, mate, sync)
         end
     end
 
+    -- GetSquadGearPool omits subskill. Look up only shortlisted Marksmanship
+    -- pieces in the existing item cache so a gun is not mistaken for a crossbow.
+    local function ammoType(info, id)
+        if info.skill == 26 and info.subskill == nil then
+            info = infoOf(id) or info
+        end
+        return info.subskill or 0
+    end
     local rangeId, rangeInfo
     if locked(2) then
         rangeId = saved[2]
@@ -5640,8 +5716,8 @@ function squadAutoEquip(player, mate, sync)
         local ammoSkill = ammoLock and (ammoLock.skill or 0) or 0
         if ammoLock and xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate) then
             local ammoKind = ammoLock.subskill or 0
-            rangeId, rangeInfo = best(2, function(i)
-                return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or (i.subskill or 0) == ammoKind)
+            rangeId, rangeInfo = best(2, function(i, id)
+                return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or ammoType(i, id) == ammoKind)
             end)
             pick[2] = rangeId or (ammoSkill ~= 25 and ammoSkill ~= 26 and 0 or nil)
         elseif ammoSkill == 25 or ammoSkill == 26 then
@@ -5656,7 +5732,12 @@ function squadAutoEquip(player, mate, sync)
     if rangeId and not locked(3) then
         local rs = rangeInfo.skill or 0
         if rs == 25 or rs == 26 then
-            pick[3] = best(3, function(i) return (i.skill or 0) == rs end) or 0
+            -- EquipArmor removes the ranged weapon if a bullet goes on beside a crossbow
+            -- or a bolt beside a gun. Only bows share arrows across weapon subtypes.
+            local kind = ammoType(rangeInfo, rangeId)
+            pick[3] = best(3, function(i, id)
+                return (i.skill or 0) == rs and (rs == 25 or ammoType(i, id) == kind)
+            end) or 0
         elseif pick[2] ~= nil then
             -- (2026-12-06, R19) Ranged changed to something that shoots nothing (a throwing weapon): arrows or bolts left
             -- in Ammo would have no bow to go with, so they come off
@@ -7940,12 +8021,28 @@ xi.squad.giveAF = function(player, mate, arg2, arg3)
     local result = -1
     if (xi.squad.bags and xi.squad.bags.worldOn()) or (xi.squad.bagGear and xi.squad.bagGear.on(player)) then
         say(player, 'Use the Bag window for that mate, or Rewards for an eligible quest copy.')
-    elseif mate.mjob >= jobIds.WAR and mate.mjob <= jobIds.PUP then
+    elseif
+        mate.mjob >= jobIds.WAR and
+        (mate.mjob <= jobIds.PUP or (okOptionalJobs and optionalJobs.open(mate.mjob)))
+    then
         local list = arg3 == nil or arg3 == ''
         local selected = tonumber(arg3)
         local unlocked = GetSquadUnlocks(charId)
         local slip = require('scripts/globals/porter_slip_items')[xi.item.MOOGLE_STORAGE_SLIP_04]
+        -- (2026-12-28) the optional jobs: the Dancer's and Scholar's artifact gear is on that slip; the Geomancer's and
+        -- Rune Fencer's pieces and Guslam's gifts are this world's own and on no slip (squad_copy_items.lua has them)
+        local pieces = {}
         for _, id in ipairs(slip) do
+            pieces[#pieces + 1] = id
+        end
+
+        if mate.mjob > jobIds.PUP then
+            for _, id in ipairs({ 24348, 24349, 24350, 24351, 24352, 24363, 24364, 24365, 24366, 24367, 20776, 21124, 21460, 21461 }) do
+                pieces[#pieces + 1] = id
+            end
+        end
+
+        for _, id in ipairs(pieces) do
             if (list or selected == id) and isRareItem(id) and not unlocked[id] and player:hasItem(id) then
                 local info = GetSquadItemInfo(id)
                 if info and info.valid and hasBit(info.slot, eq) and hasBit(info.jobs, mate.mjob - 1) and squadRaceFits(info, mate.race) then
@@ -8764,10 +8861,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'squadpanel:chan|' .. tostring(xi.addonChannel.version))
         end
         for _, mate in ipairs(squad) do
-            local main, sub, subLevel = levelsFor(mate, nil, player)
+            local live = summonedMate(player, mate.id) or mateBody(player, mate.id)
+            local main, sub, subLevel = xi.squad.panelLevels(player, mate, live)
             local role, mode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
             -- (2026-12-10, recruits) an enlisted mate is out as a character, not as a Trust (squad_recruits.lua)
-            local isOut = isSummoned(player, mate.id) or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))
+            local isOut = live ~= nil or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))
             local whole = paged.has[mate.slot] == true and not slim
             local jobLines = whole or slim -- (the job lists: the plans menu's job picker reads them for every mate)
             say(player, string.format('squadpanel:%d|%s|%s|%d|%s|%d|%s|%s|%d|%d', mate.slot, mate.name, jobNames[mate.mjob] or '???', main,
@@ -8804,7 +8902,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
                 local rsMod = require('modules/custom/lua/squad_rulesets')
                 rsCache.store = rsCache.store or rsMod.load()
-                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, summonedMate(player, mate.id) or mateBody(player, mate.id), rsCache.store,
+                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, live, rsCache.store,
                     function(job) return jobNames[job] end)))
             end)
         end
@@ -9114,6 +9212,24 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, string.format('squadpanel:cap4|%s', table.concat(allianceWords, ',')))
         end
 
+        -- (optional jobs, 2026-12-26) jobs_sch_dnc / jobs_geo_run = this server has switched the pair on
+        -- (main.ENABLE_SCH_DNC, main.ENABLE_GEO_RUN): the menu offers Dancer and Scholar, Geomancer and Rune Fencer in its
+        -- Job and Sub lists only then. A cap4 line of its own (the menu adds the words of every cap line up).
+        -- (required here: the function is at Lua's limit of 60 outer variables; 19 = Dancer, 21 = Geomancer)
+        local jobWords = {}
+        local okJobs, jobsModule = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+        local openJob = (okJobs and type(jobsModule) == 'table') and jobsModule.open or function() return false end
+        if openJob(19) then
+            jobWords[#jobWords + 1] = 'jobs_sch_dnc'
+        end
+
+        if openJob(21) then
+            jobWords[#jobWords + 1] = 'jobs_geo_run'
+        end
+
+        if #jobWords > 0 then
+            say(player, string.format('squadpanel:cap4|%s', table.concat(jobWords, ',')))
+        end
         pcall(function()
             require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
         end)
@@ -9175,10 +9291,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        local main, sub, subLevel = levelsFor(mate, nil, player)
-        local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-        -- (V2, Discord bug reports 12-11) a mate out as a character (New) has live stats too
         local live               = summonedMate(player, mate.id) or mateBody(player, mate.id)
+        local main, sub, subLevel = xi.squad.panelLevels(player, mate, live)
+        local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
         local liveBody           = live ~= nil and live:getObjType() ~= xi.objType.TRUST
         local clean              = function(text) return tostring(text or '?'):gsub('|', '/') end
         -- (2026-12-03) a Randomized squad mate's sheet shows its rolled race, not the placeholder Hume male
@@ -9285,7 +9400,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             sub ~= 0 and jobNames[sub] or ((mate.sjob ~= 0 and mate.sjob ~= mate.mjob) and jobNames[mate.sjob] or '-'), subLevel, role, mode, raceNames[sheetRace] or '?', switchesOf(player, mate.id))) -- (a support job set but not active yet: level 0)
 
         local jobs = {}
-        for job = 1, 18 do
+        for job = 1, JOB_LAST do
             if mate.jobs[job] ~= nil then
                 jobs[#jobs + 1] = { job, mate.jobs[job].level }
             end
@@ -9474,7 +9589,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'Name must be 3-15 letters. Example: !squad new Bob WAR')
             return
         elseif job == nil then
-            say(player, 'Unknown job. Jobs: ' .. jobList)
+            say(player, 'Unknown job. Jobs: ' .. jobListNow())
             return
         elseif not jobUnlocked(player, job) then
             say(player, lockedMessage(player, job))
@@ -11369,7 +11484,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     elseif action == 'levels' then
         say(player, string.format('%s - job levels (unlisted jobs are level 1):', mate.name))
-        for id = 1, 18 do
+        for id = 1, JOB_LAST do
             local info = mate.jobs[id]
             if info ~= nil then
                 say(player, string.format('  %s %d  (%d exp)', jobNames[id], info.level, info.exp))
@@ -11400,7 +11515,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     elseif action == 'job' then
         local job = parseJob(arg2)
         if job == nil then
-            say(player, 'Unknown job. Jobs: ' .. jobList)
+            say(player, 'Unknown job. Jobs: ' .. jobListNow())
             return
         elseif not jobUnlocked(player, job, mate) and job ~= mate.mjob and job ~= mate.sjob then
             say(player, lockedMessage(player, job))
@@ -12623,6 +12738,27 @@ jobs[jobIds.PUP] =
     end,
 }
 
+-- (2026-12-25) Optional jobs (squad_optional_jobs.lua). Without an entry here a mate of the job runs no Rule Set at
+-- all (squadSpawn returns early). What they do is in their Stock Rule Sets; this is only where they stand.
+-- Dancer: melee, like a Thief. Scholar and Geomancer: stand back, like a White Mage. Rune Fencer: melee, like a Paladin.
+jobs[jobIds.DNC] = {}
+
+jobs[jobIds.SCH] =
+{
+    stance = function(mob)
+        mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.NO_MOVE)
+    end,
+}
+
+jobs[jobIds.GEO] =
+{
+    stance = function(mob)
+        mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.NO_MOVE)
+    end,
+}
+
+jobs[jobIds.RUN] = {}
+
 -----------------------------------
 -- Editable job rules (v1.5)
 --
@@ -12926,6 +13062,19 @@ local function ruleAction(spec, early)
         end
 
         return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(kind == 'curefit' and smart.KIND.CUREFIT or smart.KIND.CLEANSE, mask) }
+    elseif kind == 'rune' then
+        -- (2026-12-27, the optional jobs) Rune to fit: the rune against the element the enemy last cast, else against the
+        -- element of the day (the engine's RUNE_DAY, which reads "[Gambit]CastElement")
+        -- (2026-12-27, played on DEV: the rule never fired) the engine looks the action's ability up before it reads the
+        -- select, and skips the action when there is none: the argument must be a real ability. Ignis stands for all eight
+        -- (they share one recast, which is the one the rule status asks about); the engine picks the rune.
+        local ignis = (xi.jobAbility or xi.ja or {}).IGNIS
+        if ai.s.RUNE_DAY == nil or ignis == nil then
+            print('[squad] rune needs the map server with the rune pick - rule skipped')
+            return nil
+        end
+
+        return { ai.r.JA, ai.s.RUNE_DAY, ignis }
     elseif kind == 'enweak' then
         -- (2026-12-03, Discord Tetsu; S8) the Enspell of the element the mate's enemy is weakest to, cast on itself (the engine's
         -- EN_MOB_WEAKNESS: EnSpellAgainstTargetWeakness)

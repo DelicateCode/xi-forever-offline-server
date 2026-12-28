@@ -239,7 +239,11 @@ function entry.admit(member, entryZone, info, run)
         -- whatever it is handed next: the wrap around xi.dynamis.onGlassDrop lets these go)
         entry.tidying = member:getID()
         for _, at in ipairs(old) do
-            member:delItemAt(xi.item.PERPETUAL_HOURGLASS, 1, at[1], at[2])
+            local ok, removed = pcall(member.delItemAt, member, xi.item.PERPETUAL_HOURGLASS, 1, at[1], at[2])
+            if not ok or not removed then
+                entry.tidying = nil
+                return 'could not remove an earlier hourglass'
+            end
         end
 
         entry.tidying = nil

@@ -111,6 +111,25 @@ local function beside(bot, leader)
     bot:setPos(x, y, z, pos.rot)
 end
 
+-- Move only mobile, persistent player pets. A charmed enemy, a Luopan
+-- or a one-action summon must not be carried between rooms.
+local function followsOwner(pet)
+    if pet:getObjType() ~= xi.objType.PET then
+        return false
+    end
+
+    if pet:isJugPet() or pet:isAutomaton() then
+        return true
+    end
+
+    local id = pet:getPetID()
+    if id == xi.petId.WYVERN or (id >= xi.petId.FIRE_SPIRIT and id <= xi.petId.DARK_SPIRIT) then
+        return true
+    end
+
+    return pet:isAvatar() and id ~= xi.petId.ALEXANDER and id ~= xi.petId.ODIN and id ~= xi.petId.ATOMOS
+end
+
 local function still(bot)
     if bot:isEngaged() then
         BotAttackOff(bot:getID())
@@ -197,7 +216,7 @@ function AR.tick(bot, st, leader)
         if move or st.arenaPlace or (st.arenaPetCheck and not st.markHold) then
             local pet = bot:getPet()
             if
-                pet and pet:isJugPet() and pet:isAlive() and not pet:isEngaged() and
+                pet and followsOwner(pet) and pet:isAlive() and not pet:isEngaged() and
                 pet:getZoneID() == bot:getZoneID() and pet:checkDistance(bot) > AR.BESIDE
             then
                 local master = pet:getMaster()

@@ -51,6 +51,7 @@
 
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
+#include "map/ai/controllers/player_controller.h"
 #include "map/ai/helpers/squad_alliance_on.h"
 #include "map/alliance.h"
 #include "map/autotranslate.h"
@@ -2701,6 +2702,62 @@ auto createSquadBot(const std::string& name, uint8 race, uint8 face, uint8 job, 
     return { charId, "created", "" };
 }
 
+// A new bot starts beside its caller. With the opening cutscene disabled,
+// charCreate binds that spot as its Home Point, even inside a Spire. None
+// of these four lobbies has a Home Point. Use the nation's starting position
+// from New_Character_Cutscenes.lua for affected bots, including old recruits.
+void repairSpireHomePoint(CCharEntity* PChar)
+{
+    if (!PChar)
+    {
+        return;
+    }
+
+    auto& home = PChar->profile.home_point;
+    switch (home.destination)
+    {
+        case xi::ZoneId::SpireOfHolla:
+        case xi::ZoneId::SpireOfDem:
+        case xi::ZoneId::SpireOfMea:
+        case xi::ZoneId::SpireOfVahzl:
+            break;
+        default:
+            return;
+    }
+
+    xi::ZoneId zone;
+    position_t pos;
+    switch (PChar->profile.nation)
+    {
+        case xi::Nation::Sandoria:
+            zone = xi::ZoneId::PortSanDoria;
+            pos  = { -100, -8, -125, 0, 224 };
+            break;
+        case xi::Nation::Bastok:
+            zone = xi::ZoneId::BastokMines;
+            pos  = { -45, 0, 25, 0, 192 };
+            break;
+        case xi::Nation::Windurst:
+            zone = xi::ZoneId::WindurstWoods;
+            pos  = { 30, 2, -40, 0, 128 };
+            break;
+        default:
+            return;
+    }
+
+    const auto result = db::preparedStmt("UPDATE chars SET home_zone = ?, home_rot = ?, home_x = ?, home_y = ?, home_z = ? "
+                                         "WHERE charid = ? AND home_zone = ?",
+                                         zone, pos.rotation, pos.x, pos.y, pos.z, PChar->id, home.destination);
+    if (!result || result->rowsAffected() != 1)
+    {
+        ShowWarningFmt("[bots] Could not update Spire Home Point for {}", PChar->getName());
+        return;
+    }
+
+    home.destination = zone;
+    home.p           = pos;
+}
+
 } // namespace
 
 class BotsModule : public CPPModule
@@ -2855,6 +2912,7 @@ class BotsModule : public CPPModule
                                }
 
                                callLua("onLogin", charOf(b), sol::lua_nil);
+                               repairSpireHomePoint(charOf(b));
                                return { true, "logged in" };
                            });
 
@@ -3320,6 +3378,21 @@ class BotsModule : public CPPModule
 
         ::lua.set_function("BotWeaponSkill", [](uint32 charId, uint32 wsId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill, targetOf(target), wsId); });
+
+        // A controller can still be locked after login or casting even when
+        // the character looks idle. Packet acceptance does not check this.
+        ::lua.set_function("BotCanAct", [](uint32 charId) -> bool
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!b || !b->online || b->zoning || !PChar || !PChar->PAI || !PChar->PAI->CanChangeState())
+                               {
+                                   return false;
+                               }
+
+                               auto* controller = dynamic_cast<CPlayerController*>(PChar->PAI->GetController());
+                               return controller && controller->canAct();
+                           });
 
         // (2026-12-12) does this ability only go on an enemy (BotAbility then needs the bot to fight one)?
         ::lua.set_function("BotAbilityNeedsEnemy", [](uint32 abilityId) -> bool

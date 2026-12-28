@@ -841,8 +841,8 @@ R.ownerOf = function(id)
 end
 
 -- a character's recruits: bot character ids, oldest first (not the kept characters of discharged mates)
-R.of = function(ownerId)
-    local st, ids = load(), {}
+R.of = function(ownerId, entries)
+    local st, ids = entries or load(), {}
     for id, e in pairs(st) do
         if e.owner == ownerId and ownerId ~= 0 and e.off ~= 1 then
             ids[#ids + 1] = id
@@ -1055,14 +1055,14 @@ R.mateRow = mateRow
 
 -- a character whose own card is gone: the card of its owner's squad that has its mate's name and look and that no
 -- character serves. Never for a recruited bot player (its card was made from it) or a visitor's. -> the row | nil
-local function cardAgain(e, cache)
+local function cardAgain(e, cache, entries)
     if (e.rec or 0) == 1 or (e.g or 0) == 1 or (e.mn or '') == '' or (e.mate or 0) == 0 or (e.owner or 0) == 0 then
         return nil
     end
 
     for _, mate in pairs(squadOf(e.owner, cache) or {}) do
         if type(mate) == 'table' and mate.id ~= e.mate and plainName(mate.name) == e.mn and
-            ((e.lk or 0) == 0 or e.lk == lookOf(mate)) and not ofMate(e.owner, mate.id, true)
+            ((e.lk or 0) == 0 or e.lk == lookOf(mate)) and not ofMate(e.owner, mate.id, true, entries)
         then
             return mate
         end
@@ -1335,7 +1335,9 @@ local function learnSpells(bot, owner)
                 local okS, scroll = pcall(SquadScrollSpell, 4608 + id)
                 if sp and okS and scroll ~= nil then
                     local a, b = at(sp, main), at(sp, sub)
-                    if not ((a and a <= mlvl and a < R.SCROLL_LEVEL) or (b and b <= slvl and b < R.SCROLL_LEVEL)) then
+                    -- (2026-12-27) a spell only an optional job casts has no scroll in this world: it stays (bots_party.lua ownSpell)
+                    local own = type(P.ownSpell) == 'function' and ((a and a <= mlvl and P.ownSpell(main, id)) or (b and b <= slvl and P.ownSpell(sub, id)))
+                    if not own and not ((a and a <= mlvl and a < R.SCROLL_LEVEL) or (b and b <= slvl and b < R.SCROLL_LEVEL)) then
                         bot:delSpell(id)
                         gone = gone + 1
                     end
@@ -1587,19 +1589,31 @@ local function jobsWait(bot, owner, e, mate)
     return true, moved
 end
 
--- A card can acquire a permanent look after its character has been created.
--- Mirror the explicit choice for SquadBodyLook without changing the character or its stats.
-local function cardModel(bot, owner, mate)
-    local race = tonumber(mate.race) or 0
-    local face = tonumber(mate.face) or -1
-    local model = 0
-    if owner and race >= 1 and race <= 8 and face >= 0 and face <= 15 and
-        owner:getCharVar(string.format('SQUAD_LOOK_%d', mate.id)) == 1
-    then
-        model = race * 256 + face
+local function validModel(race, face)
+    race, face = tonumber(race) or 0, tonumber(face) or -1
+    if race >= 1 and race <= 8 and face >= 0 and face <= 15 and race % 1 == 0 and face % 1 == 0 then
+        return race * 256 + face
     end
 
-    bot:setLocalVar('SQUAD_CARD_MODEL', model)
+    return nil
+end
+
+-- Follow the menu's valid Randomized roll. A missing or unusable roll can
+-- still show a confirmed manual choice. Neither changes the character's stats.
+local function cardModel(bot, owner, mate)
+    local model
+    if owner and type(xi.hardcore) == 'table' and type(xi.hardcore.randomSquadLook) == 'function' then
+        local ok, fateRace, fateFace = pcall(xi.hardcore.randomSquadLook, owner, mate)
+        if ok then
+            model = validModel(fateRace, fateFace)
+        end
+    end
+
+    if owner and not model and owner:getCharVar(string.format('SQUAD_LOOK_%d', mate.id)) == 1 then
+        model = validModel(mate.race, mate.face)
+    end
+
+    bot:setLocalVar('SQUAD_CARD_MODEL', model or 0)
 end
 
 -- the record of an enlisted recruit that is online: nil when it is not one, else true when the saved entry changed
@@ -2034,6 +2048,15 @@ local function freeBot(id, e, bot)
     if R.merits and R.merits.forget then
         pcall(R.merits.forget, id)
     end
+
+    -- (2026-12-27) free again while on an optional job whose switch is off: onto its best job of the era (bots_jobs.lua;
+    -- one that is offline gets the same at its next log in, bots.lua)
+    if bot then
+        local okJ, botJobs = pcall(require, 'modules/custom/lua/bots_jobs')
+        if okJ and type(botJobs) == 'table' and type(botJobs.leaveClosedJob) == 'function' then
+            pcall(botJobs.leaveClosedJob, bot)
+        end
+    end
 end
 
 -- Release of a recruited bot player with a row: its settings stay with its character (copied back), the row and every
@@ -2421,7 +2444,7 @@ end
 -- again, and the next pass lays the limit over again). A level the game restricts itself (a battlefield's cap, Level
 -- Sync: the effects LEVEL_RESTRICTION and LEVEL_SYNC) is the game's: never touched.
 -- -> true when its level was changed
-R.levelLimit = function(bot, owner, r)
+R.levelLimit = function(bot, owner, r, entry, cache)
     if type(bot.levelRestriction) ~= 'function' or type(bot.getJobLevel) ~= 'function' then
         return false
     end
@@ -2451,7 +2474,17 @@ R.levelLimit = function(bot, owner, r)
     end
 
     limitLevel(bot, want)
-    if want > 0 and r.lvlCap == nil then
+    -- A returning body can still have its old job level before syncRecord
+    -- applies the card. Enforce the cap immediately, but only announce a
+    -- reduction that is true for this recruit's own job and actual level.
+    local announce = want > 0 and r.lvlCap == nil and bot:getMainLvl() == want
+    if announce and entry and (entry.mate or 0) ~= 0 then
+        local card = mateRow(entry.owner, entry.mate, cache)
+        local job = card and card.mjob == bot:getMainJob() and card.jobs and card.jobs[card.mjob]
+        announce = job and (tonumber(job.level) or 0) > want
+    end
+
+    if announce then
         -- (alliances, fix 5) many capped at one moment (a battlefield with a level cap) are said in one line, a second
         -- later (alliance.lua A.notice); one alone reads as before
         local alliance = rawget(xi, 'alliance')
@@ -2518,7 +2551,11 @@ local function step(id, e, list, t, cache)
     -- (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) "Monsters don't notice it":
     -- while it is called and online, the map server's aggro check passes it over (V2BodyUnseen, v2_body.cpp: kept by
     -- id, so a change of area keeps it); dismissed, released, offline or the perk off: noticed again
-    local unseen = bot ~= nil and e.owner ~= 0 and e.out == 1 and e.off ~= 1 and perkOn(bot, 'unseen')
+    -- BotList includes zoning in online. Keep an existing flag across that gap
+    -- and recheck the perk by character ID so a changed setting still wins.
+    local called = e.owner ~= 0 and e.out == 1 and e.off ~= 1
+    local inTransit = row.online == true and bot == nil and r.unseen == true
+    local unseen = called and (bot ~= nil or inTransit) and perkOn(bot or id, 'unseen')
     if r.unseen ~= unseen and type(V2BodyUnseen) == 'function' then
         pcall(V2BodyUnseen, id, unseen)
         r.unseen = unseen
@@ -2526,7 +2563,6 @@ local function step(id, e, list, t, cache)
     -- (2026-12-15, Discord Syfin) "Gil and drops": while it is called, a treasure pool never gives it a drop (V2BodyNoShare,
     -- v2_body.cpp; treasure_pool.cpp), so a drop its owner has no room for is lost, as with a Classic mate. Kept while it
     -- is away between areas or logging in (no body at hand); dismissed, released or the perk off: cleared
-    local called = e.owner ~= 0 and e.out == 1 and e.off ~= 1
     local noShare = called and ((bot ~= nil and perkOn(bot, 'noShare')) or (bot == nil and r.noShare == true))
     if r.noShare ~= noShare and type(V2BodyNoShare) == 'function' then
         pcall(V2BodyNoShare, id, noShare)
@@ -2835,7 +2871,7 @@ local function step(id, e, list, t, cache)
         r.poolZone = tonumber(bot:getZoneID()) -- (2026-12-15: the area whose pool it passed on; zoneWatch)
         R.bagKeep(bot, owner, e, r) -- (2026-12-15) its bag, levels 1 and 2 (squad_recruit_kit.lua K.bagKeep)
         -- (step 5b) never above your level; your merits (both laid over in memory, design 3.3)
-        local okL, whyL = pcall(R.levelLimit, bot, owner, r)
+        local okL, whyL = pcall(R.levelLimit, bot, owner, r, e, cache)
         if not okL then
             print('[recruits] level limit: ' .. tostring(whyL))
         end
@@ -3672,6 +3708,19 @@ R.callMate = function(player, mate, timed)
         return true
     end
 
+    -- (2026-12-26, optional jobs: a switch turned off again) A mate kept as a Dancer, Scholar, Geomancer or Rune Fencer
+    -- came out as that job with none of its abilities and no Rule Set. It stays home, with the reason; its levels and
+    -- gear are kept for when the job is switched on again, or it is given another job.
+    do
+        local okJobs, jobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+        local main = tonumber(mate.mjob) or 0
+        if okJobs and type(jobs) == 'table' and main > 18 and not jobs.open(main) then
+            tell(player, string.format('%s is a %s, and that job is switched off in this world. Give it another job (Squads > Jobs), or switch the job on in the launcher (RULES > Content & quests > Optional jobs).',
+                tostring(mate.name), jobs.JOBS[main] and jobs.JOBS[main].title or 'job ' .. main))
+            return true
+        end
+    end
+
     local id, e = ofMate(player:getID(), mate.id, false)
     if id and not sameMate(e, mate, true) then
         tell(player, 'This squadmate no longer matches its character. Check the roster before calling it.')
@@ -3973,8 +4022,11 @@ end
 -- Count conservatively, but only call bodies with verified links. A failed or empty read
 -- cannot release a place or make a deleted card callable. Leave the records intact for
 -- explicit release and recovery, including characters that never reach online syncRecord.
-R.currentRoster = function(ownerId, list, squad)
-    local ids, entries = R.of(ownerId), load()
+R.currentRoster = function(ownerId, list, squad, entries)
+    -- A conversion preview must keep its read-only snapshot. A normal load can
+    -- import the legacy roster and mark it as migrated.
+    entries = entries or load()
+    local ids = R.of(ownerId, entries)
     local active, callable = {}, {}
     if #ids == 0 then
         return active, callable
@@ -3996,7 +4048,7 @@ R.currentRoster = function(ownerId, list, squad)
                 end
 
                 -- Use the same single winner as enlistment for competing old profiles.
-                local row, restored = list[id], cardAgain(e, cache)
+                local row, restored = list[id], cardAgain(e, cache, entries)
                 local chosen = restored and R.servedBefore(ownerId, restored, entries, list, cache)
                 if chosen == id then
                     allowed = true
@@ -4425,7 +4477,9 @@ R.conversionCheck = function(player, quiet)
     end
 
     local list = BotList()
-    local mine, n, would, clashes = #R.currentRoster(player:getID(), list, squad), 0, 0, {}
+    local ownerId, guest = player:getID(), isGuest(player)
+    local mine, n, would, clashes = #R.currentRoster(ownerId, list, squad, st), 0, 0, {}
+    local cache = { [ownerId] = squad }
 
     local lines = {}
     for _, mate in pairs(squad) do
@@ -4433,7 +4487,15 @@ R.conversionCheck = function(player, quiet)
             n = n + 1
             local name = tostring(mate.name)
             local text
-            local linkedId, le = ofMate(player:getID(), mate.id, true, st)
+            local linkedId, le = ofMate(ownerId, mate.id, true, st)
+            -- A backup can renumber every card. Use the same previous character
+            -- as enlistment, without changing its saved link during the check.
+            local restored
+            if not linkedId and not guest then
+                local _, previous = R.servedBefore(ownerId, mate, st, list, cache)
+                restored = previous
+            end
+
             if linkedId and not sameMate(le, mate, true) then
                 text = 'needs review because the saved character does not match this card'
             elseif linkedId and not list[linkedId] then
@@ -4458,8 +4520,13 @@ R.conversionCheck = function(player, quiet)
                             tostring(le.name), tostring(whyNot), back)
                     end
                 end
+            elseif restored and restored.off ~= 1 and mine <= R.MAX_OWNED then
+                text = 'keeps its previous character when called'
             elseif mine + would >= R.MAX_OWNED then
                 text = string.format('would stay as it is: you would have more than %d characters in your squad', R.MAX_OWNED)
+            elseif restored then
+                would = would + 1
+                text = 'returns to its previous character when called'
             else
                 would = would + 1
                 local notes = {}
