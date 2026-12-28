@@ -1087,7 +1087,7 @@ ops.bags = function(player, w, answer)
     if rescue then
         local okRescue, moved = pcall(rescue, player)
         if okRescue and type(moved) == 'table' and moved.ok == true and (tonumber(moved.stacks) or 0) > 0 then
-            emit(player, nil, string.format('XITrove: %d stack%s of a squad mate that is gone %s moved to your trove.', moved.stacks,
+            emit(player, nil, string.format('Trove: %d stack%s of a squad mate that is gone %s moved to your trove.', moved.stacks,
                 moved.stacks == 1 and '' or 's', moved.stacks == 1 and 'was' or 'were'))
         end
     end
@@ -1439,22 +1439,22 @@ X.mateIn = mateIn
 
 -- "!trove" typed by hand: one plain line, no internal data
 local function plain(player, out)
-    local text = 'XITrove is not available in this world.'
+    local text = 'Trove is not available in this world.'
     local fn = backend('XiTroveInfo')
     if fn then
         local ok, r = pcall(fn, player)
         if ok and type(r) == 'table' then
             if r.ok == true then
                 -- (2026-12-04) a hardcore character has its own trove, not the account's (xitrove.cpp HardcoreVar)
-                text = string.format('%s: %d of %d slots used. Open the XITrove addon with /trove to move items.',
-                    r.own and 'Your own trove (hardcore: not shared with your other characters)' or 'XITrove',
+                text = string.format('%s: %d of %d slots used. Open the Trove addon with /trove to move items.',
+                    r.own and 'Your own trove (hardcore: not shared with your other characters)' or 'Trove',
                     tonumber(r.used) or 0, tonumber(r.capacity) or 0)
             elseif r.code == 'visitor' then
                 text = 'Your trove stays in your home world while you are visiting.'
             elseif r.code == 'disabled' then
-                text = 'XITrove is not switched on in this world.'
+                text = 'Trove is not switched on in this world.'
             else
-                text = 'XITrove is not available right now.'
+                text = 'Trove is not available right now.'
             end
         end
     end
@@ -1466,7 +1466,7 @@ end
 function X.handle(player, line, out)
     line = tostring(line or '')
     if #line > X.MAX_LINE then
-        emit(player, out, 'XITrove: that request is too long.')
+        emit(player, out, 'Trove: that request is too long.')
         return
     end
 
@@ -1483,7 +1483,7 @@ function X.handle(player, line, out)
     local tag = w[2]
     if not string.match(w[1], '^%d+$') or #w[1] > 3 or type(tag) ~= 'string' or not string.match(tag, '^[a-z0-9]+$')
         or #tag < 4 or #tag > 10 or w[3] == nil then
-        emit(player, out, 'XITrove: use the XITrove addon (/trove) to move items.')
+        emit(player, out, 'Trove: use the Trove addon (/trove) to move items.')
         return
     end
 
