@@ -193,6 +193,31 @@ crab.vars.ALLY_SLEPT, crab.effects[xi.effect.SLEEP_I] = nil, nil
 check(fights(oriel) == orc, 'it wakes: no jump back')
 engage(me, crab)
 check(fights(oriel) == crab, 'I engage one: mine, at once')
+
+-- A PLD assigned Tank finishes the pull. No-one has engaged a new foe.
+-- The nearer Soldier Crawler is asleep, without an alliance duty mark.
+do
+    fresh()
+    local down = monster('Fallen', 2)
+    local asleep = monster('Soldier_Crawler', 4)
+    local awake = monster('Soldier_Crawler', 8)
+    down.alive = false
+    engage(oriel, down)
+    asleep.target, awake.target = me, me
+    onParty, hate[me] = { asleep, awake }, { asleep, awake }
+    oriel.vars.SQUAD_ROLE = 1
+    local prior = me.hasClaim
+    me.hasClaim = function(_, other) return other == awake end
+    asleep.effects[xi.effect.SLEEP_I] = true
+    check(fights(oriel) == awake, 'PLD after kill selects the awake claimed crawler before the owner draws')
+    engage(oriel, asleep)
+    states[oriel:getID()].pick = nil
+    check(fights(oriel) == awake, 'PLD leaves a sleeping crawler already selected')
+    attack(asleep, { oriel })
+    check(fights(oriel) == asleep, 'explicit attack order retains its named crawler')
+    me.hasClaim, oriel.vars.SQUAD_ROLE = prior, 0
+    fresh()
+end
 crab.target, orc.target = nil, nil
 
 -----------------------------------

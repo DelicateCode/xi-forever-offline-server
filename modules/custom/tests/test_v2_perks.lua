@@ -399,6 +399,18 @@ do
     body.getHP = function() return 0 end
     R.noteFall(body, owner, e, rr)
     check(owner.vars[fellKey] == nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted (2026-12-19: its trip starts as it heads home)')
+    local oldPos = body.getPos
+    local at = body:getPos()
+    body.dead = false
+    body.getHP = function() return 900 end
+    body.getPos = function() return { x = at.x, y = (at.y or 0) + 30, z = at.z } end
+    owner.vars[fellKey] = os.time() -- (its trip home began)
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] ~= nil, 'returning on a different floor is not a Raise at the fall site')
+    body.getPos = oldPos
+    rr.fell = { zone = body:getZoneID(), x = at.x, y = at.y, z = at.z }
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] == nil, '... up again where it fell: a Raise, its trip is over')
     R.chargeFall = charge
     owner.vars[fellKey], body.dead, body.getHP = nil, false, nil
     body.getZoneID, owner.getZoneID = bodyZone, ownerZone
@@ -595,6 +607,32 @@ body.restrict = 30
 lr.lvlCap = 30
 check(R.levelLimit(body, owner, lr) == true and restricted[#restricted] == 0 and lr.lvlCap == nil, 'the perk off: ours is taken off')
 check(R.levelLimit(stranger, owner, {}) == false, 'an invited bot: never')
+-- A returning character may briefly have a higher job level than its card.
+-- The restriction must still apply, but its login level is not the recruit's.
+do
+    local prior = xi.alliance
+    local card = { id = 7, mjob = 5, jobs = { [5] = { level = 55 } } }
+    local cache = { [21] = { card } }
+    local notice = {}
+    xi.alliance = { notice = function(_, key) notice[#notice + 1] = key end }
+    owner.level, body.jobs[5].level, body.restrict = 66, 75, nil
+    serverVars[M.PERK_VAR .. 'levelLimit'] = 1
+    local state = {}
+    check(R.levelLimit(body, owner, state, e, cache) and body:getMainLvl() == 66, 'cap protects a high login body')
+    check(#notice == 0, 'level 55 card must not be announced as playing at 66')
+    body.jobs[5].level = 55
+    check(R.levelLimit(body, owner, state, e, cache) and body:getMainLvl() == 55 and #notice == 0, 'after the card applies it stays at 55')
+    body.jobs[5].level, card.jobs[5].level = 75, 75
+    check(R.levelLimit(body, owner, state, e, cache) and #notice == 1 and notice[1] == 'lvlcap:66', 'an actual 75 to 66 cap is announced once')
+    check(not R.levelLimit(body, owner, state, e, cache) and #notice == 1, 'no second notice')
+    xi.alliance = nil
+    told = {}
+    card.jobs[5].level, body.restrict = 53, nil
+    R.levelLimit(body, owner, {}, e, cache)
+    check(not toldAbout('plays at your level (66)'), 'the single recruit fallback also respects a level 53 card')
+    xi.alliance, owner.level, body.restrict = prior, 30, nil
+    serverVars[M.PERK_VAR .. 'levelLimit'] = 0
+end
 body.jobs[5].level = 34
 
 -- ------------------------------------------------------------ 10. (step 5b) "Merits: yours replace its own"
@@ -740,8 +778,9 @@ check(M.PERKS.unseen == true and R.PERK_ORDER[#R.PERK_ORDER] == 'unseen', 'the p
 preset(nil)
 check(M.perk(body, 'unseen') == true and M.perk(stranger, 'unseen') == false, 'comforts: on for a squad mate, never for an invited bot')
 local realBotList = BotList
+local online = true
 BotList = function()
-    return { [16000020] = { online = true } }
+    return { [16000020] = { online = online } }
 end
 
 players[16000020] = body
@@ -756,6 +795,41 @@ preset(nil)
 clock = clock + 100
 R.tick(clock)
 check(unseenSet[16000020] == true, 'back on Squadmate comforts: not noticed again')
+-- BotList counts zoning as online even while GetPlayerByID returns nil.
+do
+    local function pass(label, want)
+        clock = clock + 100
+        R.tick(clock)
+        check(unseenSet[16000020] == want, label)
+    end
+
+    players[16000020] = nil
+    pass('unseen survives a missing character during zoning', true)
+    pass('unseen stays on through a second transit pass', true)
+    players[16000020] = body
+    pass('unseen still on when the character returns', true)
+    players[16000020] = nil
+    config({ preset = 'comforts', notice = true, perks = switches(true) })
+    pass('monsters notice switch clears unseen during transit', false)
+    config({ preset = 'comforts', notice = false, perks = switches(true) })
+    pass('a missing character does not acquire a new unseen flag', false)
+    players[16000020] = body
+    pass('called body reacquires unseen on its return', true)
+    players[16000020] = nil
+    e.out = 0
+    pass('dismissal during transit removes unseen', false)
+    e.out = 1
+    players[16000020] = body
+    pass('recall restores unseen', true)
+    players[16000020] = nil
+    online = false
+    pass('truly offline removes unseen', false)
+    online = true
+    players[16000020] = body
+    preset(nil)
+    pass('called body after login gets unseen', true)
+end
+
 e.out = 0
 clock = clock + 100
 R.tick(clock)

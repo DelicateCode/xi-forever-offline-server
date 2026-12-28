@@ -538,13 +538,17 @@ T.releaseOnCall = function(bot, player)
         return 'stays'
     end
 
+    -- (the server only notes the request here: the body still lies where it fell for what follows; refused, its wait stays)
+    if BotHomepoint(bot:getID()) == false then
+        return nil
+    end
+
     -- (as the dead branch does when it heads home: its wait is over)
     if st ~= nil then
         st.deadAt, st.deadWait, st.releaseNow, st.releaseBack, st.fellWithPlayer, st.raiseSeen = nil, nil, nil, nil, nil, nil
     end
 
     pcall(T.homeTrip, bot, player)
-    BotHomepoint(bot:getID())
     return 'sent'
 end
 

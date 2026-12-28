@@ -111,6 +111,25 @@ local function beside(bot, leader)
     bot:setPos(x, y, z, pos.rot)
 end
 
+-- Move only mobile, persistent player pets. A charmed enemy, a Luopan
+-- or a one-action summon must not be carried between rooms.
+local function followsOwner(pet)
+    if pet:getObjType() ~= xi.objType.PET then
+        return false
+    end
+
+    if pet:isJugPet() or pet:isAutomaton() then
+        return true
+    end
+
+    local id = pet:getPetID()
+    if id == xi.petId.WYVERN or (id >= xi.petId.FIRE_SPIRIT and id <= xi.petId.DARK_SPIRIT) then
+        return true
+    end
+
+    return pet:isAvatar() and id ~= xi.petId.ALEXANDER and id ~= xi.petId.ODIN and id ~= xi.petId.ATOMOS
+end
+
 local function still(bot)
     if bot:isEngaged() then
         BotAttackOff(bot:getID())
@@ -132,6 +151,16 @@ function AR.tick(bot, st, leader)
 
     local mine   = bot:getBattlefield()
     local yours  = leader and leader:getZoneID() == bot:getZoneID() and leader:getBattlefield() or nil
+    -- The member may already be inside when its brain starts. Remember this before
+    -- either the engine or the exit below removes it, so it can rejoin at the circle.
+    if mine then
+        if not st.inArena then
+            st.arenaPetCheck = true
+        end
+
+        st.inArena = true
+    end
+
     if mine and (not yours or not same(mine, yours)) then
         bot:leaveBattlefield(1)
         mine = nil
@@ -145,7 +174,7 @@ function AR.tick(bot, st, leader)
     end
 
     if not leader or leader:getZoneID() ~= bot:getZoneID() then
-        st.arenaPlace, st.arenaTold = nil, nil
+        st.arenaPlace, st.arenaTold, st.arenaPetCheck = nil, nil, nil
         return false
     end
 
@@ -178,11 +207,32 @@ function AR.tick(bot, st, leader)
         local far = bot:checkDistance(leader)
         -- (alliances) one that holds a mark, kites or brings a monster is where you sent it (alliance_marks.lua st.markHold);
         -- it is still put beside you when you have just entered or left
-        if far > (st.arenaPlace and AR.BESIDE or AR.LOST) and (st.arenaPlace or not st.markHold) then
+        local move = far > (st.arenaPlace and AR.BESIDE or AR.LOST) and (st.arenaPlace or not st.markHold)
+        if move then
             beside(bot, leader)
         end
 
-        st.arenaPlace = nil
+        -- A client moves its pet in 0x05C. A bot has no client and setPos only moves the bot.
+        if move or st.arenaPlace or (st.arenaPetCheck and not st.markHold) then
+            local pet = bot:getPet()
+            if
+                pet and followsOwner(pet) and pet:isAlive() and not pet:isEngaged() and
+                pet:getZoneID() == bot:getZoneID() and pet:checkDistance(bot) > AR.BESIDE
+            then
+                local master = pet:getMaster()
+                local field = pet:getBattlefield()
+                if
+                    master and master:getID() == bot:getID() and
+                    ((mine and field and same(mine, field)) or (not mine and not field))
+                then
+                    local pos = bot:getPos()
+                    pet:clearPath()
+                    pet:setPos(pos.x, pos.y, pos.z, pos.rot)
+                end
+            end
+        end
+
+        st.arenaPlace, st.arenaPetCheck = nil, nil
     end
 
     return false

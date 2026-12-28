@@ -33,6 +33,9 @@ local function char(id, name, bot)
     function c:getName() return self.name end
     function c:getZoneID() return self.zone end
     function c:getAlliance() return party end
+    function c:getPet()
+        return self.pet
+    end
     function c:getBattlefield() return self.bf end
     function c:isInEvent() return self.event == true end
     function c:isEngaged() return self.engaged == true end
@@ -60,6 +63,9 @@ local function char(id, name, bot)
         for _, b in ipairs(BFS) do
             if self.effect == b and b.registered[self.id] and b:getPlayerCount() < b.max then
                 b.inside[self.id], self.bf = true, b
+                if self.pet then
+                    self.pet.bf = b
+                end
                 return true
             end
         end
@@ -68,6 +74,9 @@ local function char(id, name, bot)
     function c:setEnteredBattlefield(v) self.entered = v end
     function c:leaveBattlefield()
         if self.bf then self.bf.inside[self.id] = nil end
+        if self.pet then
+            self.pet.bf = nil
+        end
         self.bf, self.effect, self.entered = nil, nil, nil
         return true
     end
@@ -173,6 +182,202 @@ check(AR.tick(a, sa, nil) == false and a.bf == nil, 'you log out: it leaves')
 bf = register(you, 7, 6)
 a.bf = bf
 check(AR.tick(a, { bf = {} }, nil) == false and a.bf == bf, 'a bot party\'s own run is left alone')
+
+-- The engine may still have the membership when a new brain starts.
+do
+    local owner, mate = char(75, 'Leader'), char(16000030, 'Mate', true)
+    party = { owner, mate }
+    register(owner, 7, 6)
+    owner.event, owner.x, mate.x = false, 200, 200
+    mate:enterBattlefield()
+    local state = {}
+    check(AR.tick(mate, state, owner) == false and mate.x == 200, 'resuming inside does not move a nearby member')
+    mate:leaveBattlefield(1)
+    owner:leaveBattlefield(1)
+    owner.event, owner.x = true, 0
+    check(AR.tick(mate, state, owner) == true and mate.x == 200, 'a resumed member waits through the exit cutscene')
+    owner.event = false
+    check(AR.tick(mate, state, owner) == false and mate.x == 1, 'after engine removal it rejoins at the circle')
+    register(owner, 7, 6)
+    mate:enterBattlefield()
+    mate.x, owner.event = 200, false
+    owner:leaveBattlefield(1)
+    check(AR.tick(mate, {}, owner) == false and mate.bf == nil and mate.x == 1, 'the first tick can itself be the exit')
+end
+
+-- A bot does not send the event-end packet that moves a player's pet.
+do
+    xi.objType = { MOB = 4, PET = 8 }
+    xi.petId = { FIRE_SPIRIT = 0, DARK_SPIRIT = 7, CARBUNCLE = 8, ALEXANDER = 17, ODIN = 18, ATOMOS = 19, WYVERN = 48, LUOPAN = 75 }
+    local owner = char(76, 'Leader')
+    local mate  = char(16000031, 'Beastmaster', true)
+    local function jug(bst)
+        local pet = char(bst.id + 100, 'TigerFamiliar')
+        bst.pet = pet
+        pet.master, pet.clears = bst, 0
+        function pet:getMaster()
+            return self.master
+        end
+        function pet:isAlive()
+            return not self.dead
+        end
+        function pet:getObjType()
+            return self.objType or xi.objType.PET
+        end
+        function pet:getPetID()
+            return self.kind or xi.petId.LUOPAN
+        end
+        function pet:isAutomaton()
+            return self.automaton == true
+        end
+        function pet:isAvatar()
+            return self.avatar == true
+        end
+        function pet:isJugPet()
+            return not self.other
+        end
+        function pet:clearPath()
+            self.clears = self.clears + 1
+        end
+
+        return pet
+    end
+    local pet = jug(mate)
+    party = { owner, mate }
+
+    local state = {}
+    local fight = register(owner, 7, 6)
+    owner.x = 200
+    check(AR.tick(mate, state, owner) and pet.bf == fight and pet.x == 0, 'the jug pet enters but waits for the scene')
+    owner.event = false
+    AR.tick(mate, state, owner)
+    check(mate.x == 201 and pet.x == mate.x and pet.clears == 1, 'the same jug pet moves off the circle with its master')
+    check(mate.pet == pet and fight:getPlayerCount() == 2, 'no new pet or extra place')
+    local clears = pet.clears
+    pet.x = 0
+    AR.tick(mate, state, owner)
+    check(pet.x == 0 and pet.clears == clears, 'ordinary combat ticks do not pull it back')
+    owner.event = true
+    state = {}
+    check(AR.tick(mate, state, owner) and pet.x == 0, 'a resumed brain also waits for the scene')
+    owner.event = false
+    AR.tick(mate, state, owner)
+    check(pet.x == mate.x and pet.clears == clears + 1, 'a late brain finds a stranded pet even when the member already arrived')
+    clears = pet.clears
+    local placed = pet.x
+    pet.x = placed - 2
+    AR.tick(mate, {}, owner)
+    check(pet.x == placed - 2 and pet.clears == clears, 'a nearby pet stays on its own path')
+
+    xi.v2.party = { alliancesOn = function() return true end }
+    owner.x = 400
+    AR.tick(mate, state, owner)
+    check(mate.x == 401 and pet.x == mate.x and pet.clears == clears + 1, 'alliance placement in a new room includes the idle pet')
+    clears = pet.clears
+    owner:leaveBattlefield(1)
+    owner.x = 0
+    AR.tick(mate, state, owner)
+    check(mate.x == 1 and pet.x == mate.x and not pet.bf and pet.clears == clears + 1, 'both return to the circle')
+    clears = pet.clears
+    local again = register(owner, 7, 6)
+    owner.x, owner.event = 200, false
+    AR.tick(mate, state, owner)
+    check(pet.bf == again and pet.x == 201 and pet.clears == clears + 1, 'a second entry puts it back inside')
+
+    clears = pet.clears
+    pet.x = 0
+    for _, blocked in ipairs({
+        { 'bf', battlefield(7, 2, 6, owner) },
+        { 'bf', battlefield(8, 1, 6, owner) },
+        { 'bf', nil },
+        { 'zone', 145 },
+        { 'master', owner },
+        { 'master', nil },
+        { 'dead', true },
+        { 'engaged', true },
+        { 'other', true },
+    }) do
+        local key = blocked[1]
+        local old = pet[key]
+        pet[key] = blocked[2]
+        AR.tick(mate, {}, owner)
+        check(pet.x == 0 and pet.clears == clears, string.format('must leave the pet alone with mismatched %s', key))
+        pet[key] = old
+    end
+    pet.other = true
+    for _, test in ipairs({
+        { 'Wyvern', xi.petId.WYVERN },
+        { 'Puppet', nil, 'puppet' },
+        { 'Avatar', xi.petId.CARBUNCLE, 'avatar' },
+        { 'Fire spirit', xi.petId.FIRE_SPIRIT },
+        { 'Dark spirit', xi.petId.DARK_SPIRIT },
+    }) do
+        pet.kind, pet.automaton, pet.avatar = test[2], test[3] == 'puppet', test[3] == 'avatar'
+        AR.tick(mate, {}, owner)
+        check(pet.x == mate.x and pet.clears == clears + 1, string.format('%s moves with its owner', test[1]))
+        pet.x, clears, pet.engaged = 0, pet.clears, true
+        AR.tick(mate, {}, owner)
+        check(pet.x == 0 and pet.clears == clears, string.format('%s keeps its fight', test[1]))
+        pet.engaged = false
+    end
+
+    pet.avatar = true
+    for _, id in ipairs({ xi.petId.ALEXANDER, xi.petId.ODIN, xi.petId.ATOMOS }) do
+        pet.kind = id
+        AR.tick(mate, {}, owner)
+        check(pet.x == 0 and pet.clears == clears, 'one-action summon stays in place')
+    end
+
+    pet.objType, pet.kind, pet.avatar = xi.objType.MOB, xi.petId.FIRE_SPIRIT, nil
+    AR.tick(mate, {}, owner)
+    check(pet.x == 0 and pet.clears == clears, 'a charmed mob has a zero pet id but is not a spirit')
+    pet.objType, pet.kind, pet.other = nil, nil, nil
+    AR.tick(mate, { markHold = true }, owner)
+    check(pet.x == 0 and pet.clears == clears, 'a held mark does not relocate the pet on resume')
+    owner:leaveBattlefield(1)
+    mate:leaveBattlefield(1)
+    local closed = register(owner, 7, 6)
+    begin(closed)
+    owner.event = false
+    check(AR.tick(mate, {}, owner) and not pet.bf and pet.x == 0 and pet.clears == clears, 'a closed arena admits neither')
+
+    -- A full party of five Beastmasters and a player, with a jug already out on each member.
+    local leader = char(77, 'Player')
+    local ids, brains = {}, {}
+    party = { leader }
+    for i = 2, 6 do
+        party[i] = char(16000040 + i, string.format('BST%d', i), true)
+        ids[i], brains[i] = jug(party[i]), {}
+    end
+
+    for run = 1, 2 do
+        local arena = register(leader, 7, 6)
+        for i = 2, 6 do
+            check(AR.tick(party[i], brains[i], leader) and ids[i].bf == arena, 'pet cleared with member during cutscene')
+        end
+        check(arena:getPlayerCount() == 6, 'five jug pets take no participant slots')
+        leader.event, leader.x = false, 200
+        for i = 2, 6 do
+            local member = party[i]
+            AR.tick(member, brains[i], leader)
+            check(member.x == 201 and member.pet == ids[i] and ids[i].x == member.x, 'every original pet follows its own member')
+        end
+        begin(arena)
+        for i = 2, 6 do
+            local before = ids[i].clears
+            for tick = 1, 36 do
+                AR.tick(party[i], brains[i], leader)
+            end
+            check(ids[i].clears == before, 'no repeated path resets during combat')
+        end
+        leader:leaveBattlefield(1)
+        leader.x = 0
+        for i = 2, 6 do
+            AR.tick(party[i], brains[i], leader)
+            check(ids[i].x == 1 and not ids[i].bf, 'each member keeps its original pet on exit')
+        end
+    end
+end
 
 print(string.format('test_v2_arena: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

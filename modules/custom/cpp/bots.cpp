@@ -51,6 +51,7 @@
 
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
+#include "map/ai/controllers/player_controller.h"
 #include "map/ai/helpers/squad_alliance_on.h"
 #include "map/alliance.h"
 #include "map/autotranslate.h"
@@ -61,6 +62,7 @@
 #include "map/entities/mob_entity.h"
 #include "map/items.h"
 #include "map/lua/lua_base_entity.h"
+#include "map/map_progress.h"
 #include "map/map_session.h"
 #include "map/map_constants.h"
 #include "map/navmesh/navmesh.h"
@@ -74,7 +76,6 @@
 #include "map/packets/c2s/0x033_trade_res.h"
 #include "map/packets/c2s/0x034_trade_list.h"
 #include "map/packets/s2c/0x023_item_trade_list.h"
-#include "map/utils/jailutils.h"
 #include "map/utils/hardcoreutils.h"
 #include "common/settings.h" // (2026-12-21) mateLotsRare: the squad bags level
 #include <functional>
@@ -476,7 +477,7 @@ auto readyForPearl(CCharEntity* character) -> bool
 {
     return character->loc.zone && character->status != xi::Status::Disappear && !character->requestedZoneChange &&
            !character->isDead() && !character->isInEvent() && !character->m_PMonstrosity && !character->m_moghouseID &&
-           !character->PInstance && !character->PBattlefield && !character->isInDynamis() && !jailutils::InPrison(character) &&
+           !character->PInstance && !character->PBattlefield && !character->isInDynamis() && !character->isJailed() &&
            character->PAI && !character->PAI->IsEngaged();
 }
 
@@ -2702,6 +2703,62 @@ auto createSquadBot(const std::string& name, uint8 race, uint8 face, uint8 job, 
     return { charId, "created", "" };
 }
 
+// A new bot starts beside its caller. With the opening cutscene disabled,
+// charCreate binds that spot as its Home Point, even inside a Spire. None
+// of these four lobbies has a Home Point. Use the nation's starting position
+// from New_Character_Cutscenes.lua for affected bots, including old recruits.
+void repairSpireHomePoint(CCharEntity* PChar)
+{
+    if (!PChar)
+    {
+        return;
+    }
+
+    auto& home = PChar->profile.home_point;
+    switch (home.destination)
+    {
+        case xi::ZoneId::SpireOfHolla:
+        case xi::ZoneId::SpireOfDem:
+        case xi::ZoneId::SpireOfMea:
+        case xi::ZoneId::SpireOfVahzl:
+            break;
+        default:
+            return;
+    }
+
+    xi::ZoneId zone;
+    position_t pos;
+    switch (PChar->profile.nation)
+    {
+        case xi::Nation::Sandoria:
+            zone = xi::ZoneId::PortSanDoria;
+            pos  = { -100, -8, -125, 0, 224 };
+            break;
+        case xi::Nation::Bastok:
+            zone = xi::ZoneId::BastokMines;
+            pos  = { -45, 0, 25, 0, 192 };
+            break;
+        case xi::Nation::Windurst:
+            zone = xi::ZoneId::WindurstWoods;
+            pos  = { 30, 2, -40, 0, 128 };
+            break;
+        default:
+            return;
+    }
+
+    const auto result = db::preparedStmt("UPDATE chars SET home_zone = ?, home_rot = ?, home_x = ?, home_y = ?, home_z = ? "
+                                         "WHERE charid = ? AND home_zone = ?",
+                                         zone, pos.rotation, pos.x, pos.y, pos.z, PChar->id, home.destination);
+    if (!result || result->rowsAffected() != 1)
+    {
+        ShowWarningFmt("[bots] Could not update Spire Home Point for {}", PChar->getName());
+        return;
+    }
+
+    home.destination = zone;
+    home.p           = pos;
+}
+
 } // namespace
 
 class BotsModule : public CPPModule
@@ -2856,6 +2913,7 @@ class BotsModule : public CPPModule
                                }
 
                                callLua("onLogin", charOf(b), sol::lua_nil);
+                               repairSpireHomePoint(charOf(b));
                                return { true, "logged in" };
                            });
 
@@ -3053,6 +3111,30 @@ class BotsModule : public CPPModule
                            });
 
         // cheap checks for the brains (called every second per bot)
+        // Elapsed seconds, including blocked time. Lua os.clock measures CPU time on Linux.
+        ::lua.set_function("BotElapsedSeconds", []() -> double
+                           {
+                               return std::chrono::duration<double>(timer::now().time_since_epoch()).count();
+                           });
+
+        ::lua.set_function("BotProgressSequence", []() -> uint32
+                           {
+                               return map_progress::read().sequence;
+                           });
+
+        // The periodic inventory pass runs inside the global Lua tick, across all zones.
+        ::lua.set_function("BotInventoryProgress", [](bool active)
+                           {
+                               if (active)
+                               {
+                                   map_progress::mark(map_progress::Step::BotInventory);
+                               }
+                               else
+                               {
+                                   map_progress::mark(map_progress::Step::BotLua);
+                               }
+                           });
+
         ::lua.set_function("BotIsOnline", [](uint32 charId) -> bool
                            {
                                Bot* b = botOf(charId);
@@ -3297,6 +3379,21 @@ class BotsModule : public CPPModule
 
         ::lua.set_function("BotWeaponSkill", [](uint32 charId, uint32 wsId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill, targetOf(target), wsId); });
+
+        // A controller can still be locked after login or casting even when
+        // the character looks idle. Packet acceptance does not check this.
+        ::lua.set_function("BotCanAct", [](uint32 charId) -> bool
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!b || !b->online || b->zoning || !PChar || !PChar->PAI || !PChar->PAI->CanChangeState())
+                               {
+                                   return false;
+                               }
+
+                               auto* controller = dynamic_cast<CPlayerController*>(PChar->PAI->GetController());
+                               return controller && controller->canAct();
+                           });
 
         // (2026-12-12) does this ability only go on an enemy (BotAbility then needs the bot to fight one)?
         ::lua.set_function("BotAbilityNeedsEnemy", [](uint32 abilityId) -> bool
@@ -4930,6 +5027,10 @@ class BotsModule : public CPPModule
                                return PChar->PParty->GetSyncTarget()->getName();
                            });
 
+        // the bot the Lua side works on now (0 = none), so the watchdog's last line names it if that work never ends
+        ::lua.set_function("BotWorkingOn", [](uint32 charId)
+                           { map_progress::about(charId); });
+
         // how fast the bots run at normal speed (yalms per second), set from bots.lua
         ::lua.set_function("BotSetRunSpeed", [](float yalmsPerSec) -> float
                            {
@@ -5402,6 +5503,8 @@ class BotsModule : public CPPModule
         // all bots, every 200 ms, after a zone has finished its own tick
         const auto now = timer::now();
 
+        // This callback can run on any zone tick. Its global work has no single zone.
+        map_progress::mark(map_progress::Step::BotGifts);
         // (2026-11-21) gift trades (see g_gifts)
         for (auto it = g_gifts.begin(); it != g_gifts.end();)
         {
@@ -5477,7 +5580,14 @@ class BotsModule : public CPPModule
         {
             if (Scheduler* scheduler = findScheduler())
             {
-                g_moveTimer = new Scheduler::Token(scheduler->intervalOnMainThread(MoveInterval, []() { stepWalkingBots(); }));
+                g_moveTimer = new Scheduler::Token(scheduler->intervalOnMainThread(
+                    MoveInterval,
+                    []()
+                    {
+                        map_progress::mark(map_progress::Step::BotWalking);
+                        stepWalkingBots();
+                        map_progress::mark(map_progress::Step::ScheduledDone);
+                    }));
             }
         }
 
@@ -5486,6 +5596,7 @@ class BotsModule : public CPPModule
             return;
         }
 
+        map_progress::mark(map_progress::Step::BotSessions);
         g_lastGlobalTick = now;
 
         if (findScheduler() != nullptr)
@@ -5508,12 +5619,15 @@ class BotsModule : public CPPModule
                 continue;
             }
 
+            map_progress::about(id);
             tickBot(b.get());
         }
+        map_progress::about(0);
 
         // (2026-11-21, delukard) bot players in a party with a real player pass every drop at once, so your loot comes
         // to you without waiting out the lot timer. The launcher's "Bots pass all loot" (bots_config.lua pass_loot, on by
         // default; bots_life.lua sets BOTS_PASS_LOOT).
+        map_progress::mark(map_progress::Step::BotLoot);
         if (!nobody && ::lua["BOTS_PASS_LOOT"].get_or(true))
         {
             for (auto& [id, b] : g_bots)
@@ -5556,6 +5670,7 @@ class BotsModule : public CPPModule
         if (!nobody && now - g_lastLuaTick >= std::chrono::seconds(1) && findScheduler() != nullptr)
         {
             g_lastLuaTick = now;
+            map_progress::mark(map_progress::Step::BotLua);
             callLuaPlain("onTick");
         }
 
@@ -5563,6 +5678,7 @@ class BotsModule : public CPPModule
         if (!nobody && now - g_lastFriendSweep >= std::chrono::seconds(10))
         {
             g_lastFriendSweep = now;
+            map_progress::mark(map_progress::Step::BotFriends);
             sweepFriendRequests();
         }
     }

@@ -8,6 +8,10 @@
 --   - only you and your party can open it, and it disappears after 3 minutes
 --   - no number-guessing lock (there is no lock window in these areas): touching it opens it, the items go to
 --     the treasure pool and the gil to whoever opened it.
+--   - (2026-12-24, Xombie in Palborough Mines; Hurami: yes) the launcher's RULES > Comforts "Blue caskets hold
+--     everyday items" covers these caskets too. Off (the era): a blue one holds temporary items, like the game's
+--     own blue caskets, and they go straight to whoever opens it (temporary items cannot wait in the treasure
+--     pool). Brown and golden caskets are the same either way.
 -- GM test: !extracasket   spawns one at your feet (in any area).
 -----------------------------------
 require('modules/module_utils')
@@ -28,6 +32,19 @@ local BLUE_GIL     = { 10, 20 }
 local BROWN_GIL    = { 15, 30 }
 local SUPER_GIL    = { 30, 60 }
 local GIL_SCALE    = 1.0
+
+-- "Blue caskets hold everyday items" off: the temporary items of a blue casket. These areas have no list of their
+-- own, so the list is the game's own (scripts/globals/casket_loot.lua) for an area of the monster's level.
+local TEMP_COUNTS  = { 1, 3, 1, 2, 1, 2, 1, 1, 3, 1, 2, 1 }   -- how many, as the game's own blue caskets
+local TEMP_BANDS   =                               -- up to this monster level: this area's temporary items
+{
+    {  14, 'WEST_RONFAURE' },                      -- Potion, Ether, Antidote, ...
+    {  24, 'VALKURM_DUNES' },
+    {  39, 'JUGNER_FOREST' },                      -- Potion +2 and +3, Hi-Potion, Super Ether, ...
+    {  49, 'QUFIM_ISLAND' },                       -- Hi-Potion +1 to +3, Hi-Ether, ...
+    {  59, 'EASTERN_ALTEPA_DESERT' },              -- X-Potion, Super Ether, ...
+    { 255, 'CAPE_TERIGGAN' },                      -- X-Potion +1, Super Ether +1, Hi-Elixir, ...
+}
 
 -- The areas (lower-case zone names) that have no caskets of their own
 local ZONES = {}
@@ -107,6 +124,53 @@ end
 
 local function rollGil(level, range)
     return math.max(1, math.floor((BASE_GIL + level * math.randomInt(range[1], range[2])) * GIL_SCALE))
+end
+
+-- the launcher's RULES > Comforts "Blue caskets hold everyday items" (main.BLUE_CASKET_ITEMS, as in casket_tweaks.lua)
+local function blueEveryday()
+    local main = xi.settings and xi.settings.main
+    return main ~= nil and (tonumber(main.BLUE_CASKET_ITEMS) or 0) == 1
+end
+
+-- the game's own list of temporary items for a monster of this level, or nil when there is none to take from
+local function tempPool(level)
+    local lists = xi.casket_loot and xi.casket_loot.casketItems
+    if type(lists) ~= 'table' or type(xi.zone) ~= 'table' then
+        return nil
+    end
+
+    for _, band in ipairs(TEMP_BANDS) do
+        if level <= band[1] then
+            local zoneId = xi.zone[band[2]]
+            local entry  = zoneId ~= nil and lists[zoneId] or nil
+            local pool   = entry and (entry.temps or (level > 50 and entry.tempsHi or entry.tempsLow)) or nil
+            return (type(pool) == 'table' and #pool > 0) and pool or nil
+        end
+    end
+
+    return nil
+end
+
+-- up to three different temporary items: { itemId, ... } ({} when there is no list)
+local function rollTemps(level)
+    local temps, seen = {}, {}
+    local pool = tempPool(level)
+    if pool == nil or not (xi.itemUtils and xi.itemUtils.pickItemRandom) then
+        return temps
+    end
+
+    for _ = 1, utils.randomEntry(TEMP_COUNTS) do
+        for _ = 1, 6 do
+            local itemId = xi.itemUtils.pickItemRandom(pool)
+            if type(itemId) == 'number' and itemId > 0 and not seen[itemId] then
+                seen[itemId] = true
+                temps[#temps + 1] = itemId
+                break
+            end
+        end
+    end
+
+    return temps
 end
 
 local function dropChance(player)
@@ -195,8 +259,48 @@ local function newCosmeticFor(players)
     return #fresh > 0 and utils.randomEntry(fresh) or nil
 end
 
+-- Keep a refused temporary item available until the original casket expires.
+local function takeTemps(player, npc)
+    local skipped = 0
+    for slot = 1, 3 do
+        local key = string.format('TEMP%d', slot)
+        local tempId = npc:getLocalVar(key)
+        if tempId > 0 then
+            local okHas, has = pcall(function()
+                return player:hasItem(tempId, xi.inv.TEMP_ITEMS)
+            end)
+            local given = false
+            if okHas and not has then
+                local okGive, result = pcall(npcUtil.giveTempItem, player, tempId, { silent = true })
+                given = okGive and result == true
+            end
+
+            if given then
+                npc:setLocalVar(key, 0)
+                pcall(function()
+                    player:messageSpecial(zones[player:getZoneID()].text.ITEM_OBTAINED, tempId)
+                end)
+            else
+                skipped = skipped + 1
+            end
+        end
+    end
+
+    if skipped > 0 then
+        npc:setLocalVar('TEMP_RETRY', 1)
+        player:printToPlayer(skipped == 1 and 'One temporary item stays behind. Your party can try again before the casket fades.'
+            or string.format('%d temporary items stay behind. Your party can try again before the casket fades.', skipped), channel())
+        return
+    end
+
+    npc:timer(4000, function(n)
+        removeCasket(n)
+    end)
+end
+
 local function onCasketTrigger(player, npc)
-    if npc:getLocalVar('GONE') == 1 or npc:getLocalVar('OPENED') == 1 then
+    local retry = npc:getLocalVar('TEMP_RETRY') == 1
+    if npc:getLocalVar('GONE') == 1 or (npc:getLocalVar('OPENED') == 1 and not retry) then
         return
     end
 
@@ -206,6 +310,12 @@ local function onCasketTrigger(player, npc)
     end
 
     player:delStatusEffect(xi.effect.INVISIBLE)
+    if retry then
+        npc:setLocalVar('TEMP_RETRY', 0)
+        takeTemps(player, npc)
+        return
+    end
+
     npc:setLocalVar('OPENED', 1)
     npc:setAnimationSub(1)
 
@@ -223,6 +333,8 @@ local function onCasketTrigger(player, npc)
         end
     end
 
+    takeTemps(player, npc)
+
     local gil = npc:getLocalVar('GIL')
     if gil > 0 then
         player:addGil(gil)
@@ -233,10 +345,6 @@ local function onCasketTrigger(player, npc)
     if xi.caskets and xi.caskets.givePotion then
         xi.caskets.givePotion(player, npc, npc:getLocalVar('POTION'))
     end
-
-    npc:timer(4000, function(n)
-        removeCasket(n)
-    end)
 end
 
 local function spawnCasket(player, x, y, z, rot, level)
@@ -247,13 +355,23 @@ local function spawnCasket(player, x, y, z, rot, level)
     end
 
     local model, items, gil
+    local temps = {}
     local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(openersOf(player))
     if cosmetic then
         model, items, gil = MODEL_SUPER, { cosmetic }, rollGil(level, SUPER_GIL)
     elseif math.randomFloat(0, 1) < BROWN_CHANCE then
         model, items, gil = MODEL_BROWN, rollItems(poolFor(loot.brown, level), BROWN_COUNTS), rollGil(level, BROWN_GIL)
     else
-        model, items, gil = MODEL_BLUE, rollItems(poolFor(loot.blue, level), BLUE_COUNTS), rollGil(level, BLUE_GIL)
+        model, items, gil = MODEL_BLUE, {}, rollGil(level, BLUE_GIL)
+        if not blueEveryday() then
+            -- (2026-12-24) the era: temporary items, as in the game's own blue caskets
+            temps = rollTemps(level)
+        end
+
+        if #temps == 0 then
+            -- the switch is on, or there is no list of temporary items to take from: everyday items, as before
+            items = rollItems(poolFor(loot.blue, level), BLUE_COUNTS)
+        end
     end
 
     local npc = zone:insertDynamicEntity({
@@ -284,6 +402,10 @@ local function spawnCasket(player, x, y, z, rot, level)
         npc:setLocalVar('ITEM' .. slot, items[slot] or 0)
     end
 
+    for slot = 1, 3 do
+        npc:setLocalVar('TEMP' .. slot, temps[slot] or 0)
+    end
+
     npc:setAnimationSub(4)
     npc:setStatus(xi.status.NORMAL)
     npc:entityAnimationPacket(xi.animationString.STATUS_VISIBLE)
@@ -295,7 +417,7 @@ local function spawnCasket(player, x, y, z, rot, level)
     end
 
     npc:timer(LIFETIME * 1000, function(n)
-        if n:getLocalVar('OPENED') == 0 or n:getLocalVar('[bots-caskets]SERIAL') > 0 then
+        if n:getLocalVar('OPENED') == 0 or n:getLocalVar('TEMP_RETRY') == 1 or n:getLocalVar('[bots-caskets]SERIAL') > 0 then
             removeCasket(n)
         end
     end)

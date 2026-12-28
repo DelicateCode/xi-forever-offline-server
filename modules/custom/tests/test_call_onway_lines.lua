@@ -570,7 +570,7 @@ check(select(2, recruitsSrc:gsub("T%.tellOnWay%(player, id, e%.name, { prefix = 
     recruitsSrc:find('noTime = not (rose or how ~= nil) })', 1, true) ~= nil,
     'squad_recruits.lua R.call: a call and a call of one on its way tell through T.tellOnWay (the game bringing it back: no time)')
 check(recruitsSrc:find('    T.batchBegin(player)\n    local n = each(player, word, function(id, e)', 1, true) ~= nil and
-    recruitsSrc:find('    end)\n\n    T.batchEnd(player)\n', 1, true) ~= nil, '(review) squad_recruits.lua R.call: "call all" makes one line')
+    recruitsSrc:find('    end, callable)\n\n    T.batchEnd(player)\n', 1, true) ~= nil, '(review) squad_recruits.lua R.call: "call all" makes one line')
 check(botsSrc:find('pcall(xi.callTimer.sayDue, bot)', 1, true) ~= nil, 'bots.lua: its brain says a waiting party line once it is with you')
 
 io.write(string.format('test_call_onway_lines: %d passed, %d failed\n', passed, failed))

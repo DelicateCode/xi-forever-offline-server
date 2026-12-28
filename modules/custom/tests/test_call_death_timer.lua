@@ -577,6 +577,12 @@ do
     xi.bots.callFallen(you, bot)
     check(#homes == 1 and brains[bot.id].raiseSeen == nil, '(review) released: a Raise it was about to take is forgotten with its wait')
     homes, bot.vars = {}, {}
+    local accepts = BotHomepoint
+    brains[bot.id] = { deadAt = clock - 20 }
+    BotHomepoint = function() return false end
+    check(xi.bots.callFallen(you, bot) == nil and next(bot.vars) == nil and brains[bot.id].deadAt == clock - 20,
+        'the server refuses the way home: no trip starts and its wait for a Raise stays')
+    BotHomepoint = accepts
     local allianceWas = xi.alliance
     xi.alliance = { playsWith = function(_, b) return b == bot and 'Visitor' or nil end }
     check(xi.bots.callFallen(you, bot) == nil and #homes == 0, '(review) co-op: one that plays with the other player is not yours to release')

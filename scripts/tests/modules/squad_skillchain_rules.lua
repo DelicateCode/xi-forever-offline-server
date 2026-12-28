@@ -78,6 +78,59 @@ describe('Squad skillchain conditions', function()
         assert(acts(mate, skillchainOpen), 'Combo closes liquefaction')
     end)
 
+    for _, opener in ipairs({ xi.weaponskill.TACHI_ENPI, xi.weaponskill.TACHI_GEKKO }) do
+        it('tests Dancing Edge as the only closer for opening skill ' .. opener, function()
+            player:setLevel(75)
+            -- Give each opener an independent target and claim.
+            mob = player.entities:moveTo(opener == xi.weaponskill.TACHI_ENPI and 17186866 or 17186867)
+            mob:spawn()
+            mob:setMobMod(xi.mobMod.NO_MOVE, 1)
+            mob:setUnkillable(true)
+            xi.test.world:skipTime(2)
+            xi.test.world:tick()
+            mob:setMaxHP(6000)
+            mob:setHP(6000)
+            mob:updateClaim(player)
+            player:setPos(mob:getXPos() + 1, mob:getYPos(), mob:getZPos())
+            mob:setMagicCastingEnabled(false)
+            mob:setMobAbilityEnabled(false)
+            mob:setAutoAttackEnabled(false)
+            player:lookAt(mob:getPos())
+            local mate = spawnMate(xi.job.SAM, 75, xi.item.UCHIGATANA)
+            local partner = spawnMate(xi.job.THF, 75, xi.item.BRONZE_KNIFE)
+            xi.test.world:skipTime(2)
+            xi.test.world:tick()
+            local closer = xi.weaponskill.DANCING_EDGE
+            assert(SquadPreferWeaponSkills(mate, { opener }) == 1, 'opening skill unavailable')
+            assert(SquadPreferWeaponSkills(partner, { closer }) == 1, 'closing skill unavailable')
+            local used = 0
+            mate:addListener('WEAPONSKILL_USE', 'TEST_DANCING_EDGE_OPEN', function(_, _, action)
+                used = action:getID()
+            end)
+
+            partner:addGambit(ai.t.SELF, { skillchainOpen, 0 }, { ai.r.WS, ai.s.SPECIFIC, closer })
+            mate:addGambit(ai.t.SELF, { ai.c.SC_PARTNER_READY, 0 }, { ai.r.WS, ai.s.SPECIFIC, opener })
+            mate:setTP(2000)
+            partner:setTP(2000)
+            player:setCharVar('TrustEngageType', 1)
+            mob:updateEnmity(player)
+            player:engage(mob:getTargID())
+            mate:engage(mob:getTargID())
+            partner:engage(mob:getTargID())
+            for _ = 1, 11 do
+                xi.test.world:skipTime(1)
+                xi.test.world:tick()
+            end
+
+            assert(mate:isEngaged() and partner:isEngaged())
+            mob:setAutoAttackEnabled(true)
+            mob:setMagicCastingEnabled(true)
+            mob:setMobAbilityEnabled(true)
+            local expected = opener == xi.weaponskill.TACHI_ENPI and opener or 0
+            assert(used == expected, string.format('opener %d expected %d used %d', opener, expected, used))
+        end)
+    end
+
     it('a partner whose weapon skill does not close this one is not ready', function()
         local mate    = spawnMate(xi.job.MNK, 5, xi.item.CESTI)
         local partner = spawnMate(xi.job.MNK, 5, xi.item.CESTI)

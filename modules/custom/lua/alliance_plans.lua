@@ -3485,7 +3485,7 @@ plans.use = function(player, plan, why)
     plans.campApply(player, plan)
     local members = rawget(xi.alliance, 'memberSettings')
     if type(members) == 'table' and type(members.apply) == 'function' then
-        local ok, err = pcall(members.apply, player, plan)
+        local ok, err = pcall(members.apply, player, plan, why)
         if not ok then
             print(string.format('[alliance] plans: the member settings of the plan %s: %s', tostring(plan.name), tostring(err)))
         end
@@ -5698,7 +5698,7 @@ plans.mateNamed = function(ownerId, name)
     local recruits = rawget(xi, 'recruits')
     if type(recruits) == 'table' and type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
         local okS, st = pcall(recruits.loadState)
-        for _, id in ipairs(okS and type(st) == 'table' and recruits.of(ownerId) or {}) do
+        for _, id in ipairs(okS and type(st) == 'table' and (recruits.callableIds or recruits.of)(ownerId) or {}) do
             if st[id] ~= nil and string.lower(tostring(st[id].mn or '')) == name then
                 return true, string.lower(tostring(st[id].name))
             end

@@ -39,7 +39,7 @@ package.loaded['modules/custom/lua/squad_jobs'] = J
 local clock, plans, moves, moving = 1000, true, {}, false
 os.time = function() return clock end
 xi = { bots = { isCasting = function() return false end, planned = function() return plans end, steppingIn = function() return false end },
-    job = { THF = 6 }, effect = { SNEAK_ATTACK = 65, TRICK_ATTACK = 87 }, recast = { ABILITY = 1 }, jobAbility = {}, settings = { main = {} } }
+    job = { THF = 6 }, effect = { SNEAK_ATTACK = 65, TRICK_ATTACK = 87 }, recast = { ABILITY = 1 }, jobAbility = { TRICK_ATTACK = 76 }, settings = { main = {} } }
 BotMoveTo = function(_, x, _, z) moves[#moves + 1] = { x = x, z = z } return true end
 BotCombatMoveTo = BotMoveTo
 BotAbility = function() end
@@ -49,6 +49,7 @@ BotFoesOn = function() return 0 end
 BotFollow = function() end
 GetAbility = function(id) return { getRecastID = function() return id end } end
 
+run(src:match('(xi%.bots%.campTank = function.-\nend\n)'))
 run(part('local thiefSpots = {}', 'local FLANK_ANGLES'))
 run(part('xi.bots.CASTER = {', '-- (2026-11-30, Discord SprinklesAK) a bot that died with you'))
 
@@ -111,6 +112,50 @@ plans = false
 moved, spot = turn()
 check(moved and spot ~= nil and spot.x < -1 and math.abs(spot.z) < 0.1, 'without plans: "behind" is a place behind the monster (test_bots_behind_arc.lua)')
 plans = true
+
+-- Physical TA. A Warrior has hate but the assigned tank is on the opposite side.
+do
+    local pld = entity(4, 7, -2, 0)
+    pld.vars.SQUAD_ROLE = 17
+    function thief:getPartyWithTrusts() return { tank, pld, self } end
+    local function ask()
+        thief.vars.SQUAD_SATA_REQ, thief.vars.SQUAD_SATA_REQ_AT = 76, clock + 5
+        return turn()
+    end
+
+    thief.x, thief.z = 2.7, 0
+    moved, spot = ask()
+    check(moved and spot and spot.x < -2, 'heads behind the designated tank, not the hate holder')
+    check(thief.vars.SQUAD_SATA_READY == 0, 'not ready while still behind the Warrior')
+    thief.x = -2.7
+    ask()
+    check(thief.vars.SQUAD_SATA_READY == 76, 'ready after reaching the designated tank')
+    pld.x = -5
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'out of reach, use the current front line')
+    pld.x, pld.vars.SQUAD_ROLE = -2, 18
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'a non-tank role is not a candidate')
+    pld.vars.SQUAD_ROLE = 1
+    function pld:isAlive() return false end
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'a fallen tank is not a candidate')
+    function pld:isAlive() return true end
+    function pld:getZoneID() return 2 end
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'a remote tank is not a candidate')
+    function pld:getZoneID() return 1 end
+    tank.vars.SQUAD_ROLE = 1
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'an active designated tank keeps precedence')
+    tank.vars.SQUAD_ROLE = 0
+    thief.vars.SQUAD_SATA_MANAGED, thief.vars.SQUAD_POSITION = 0, 0
+    thief.x = 2.7
+    function thief:hasRecast(_, id) return id == 64 end
+    moved, spot = turn()
+    check(moved and spot and spot.x < -2, 'without a rule the same tank is used')
+    thief.getPartyWithTrusts = nil
+end
 
 -----------------------------------
 -- Range of a White Mage

@@ -27,6 +27,7 @@
 #include "items.h"
 #include "items/transactions/item_claim.h"
 #include "packets/c2s/validation.h"
+#include "packets/s2c/0x01c_item_max.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "packets/s2c/0x020_item_attr.h"
 #include "utils/charutils.h"
@@ -203,6 +204,12 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
         if (!transaction->split(fromContainer, this->ItemIndex1, toContainer, this->ItemNum) || !transaction->commit())
         {
             ShowErrorFmt("GP_CLI_COMMAND_ITEM_MOVE: {} could not split item {}", PChar->getName(), PItem->getID());
+            if (toContainer == xi::Container::Storage)
+            {
+                // Restore the source stack before reporting capacity and completing the inventory update.
+                transaction.reset();
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_MAX>(PChar);
+            }
         }
     }
     else // move stack / combine items into stack
@@ -246,6 +253,13 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
                 }
             }
 
+            if (toContainer == xi::Container::Storage || fromContainer == xi::Container::Storage)
+            {
+                // Finish Storage merges just like moves to an empty slot.
+                // Release a failed claim before the client sees the final state.
+                transaction.reset();
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
+            }
             return;
         }
 
@@ -275,6 +289,11 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
         {
             // Client assumed the location was not full when it is
             // Resend the packets to inform the client of the storage sizes
+            if (toContainer == xi::Container::Storage)
+            {
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_MAX>(PChar);
+            }
+
             const uint8 size = PChar->getStorage(toContainer)->GetSize();
             for (uint8 slotID = 0; slotID <= size; ++slotID)
             {
