@@ -113,6 +113,34 @@ moved, spot = turn()
 check(moved and spot ~= nil and spot.x < -1 and math.abs(spot.z) < 0.1, 'without plans: "behind" is a place behind the monster (test_bots_behind_arc.lua)')
 plans = true
 
+-- The engine sets REQ and REQ_AT for a new rule. Lua owns the target of
+-- the request, so an earlier cancellation must release that target too.
+do
+    local oldAbility = GetAbility
+    xi.objType = { PC = 1 }
+    GetAbility = function(id) return { getRecastID = function() return id == 76 and 66 or 64 end } end
+    for _, id in ipairs({ 44, 76 }) do
+        local member = entity(9, 6, 2.7, 0)
+        local nextMob = entity(101, 1, 0, 0)
+        nextMob.target = tank
+        function member:getObjType() return xi.objType.PC end
+        function member:hasRecast(_, recast) return recast == self.cd end
+        local v = member.vars
+        v.SQUAD_SATA_MANAGED, v.SQUAD_SATA_REQ, v.SQUAD_SATA_REQ_AT = 1, id, clock
+        xi.bots.thiefTurn(member, crab, me)
+        check(v.SQUAD_SATA_TGT == crab.id, 'ability first targets the crab ' .. id)
+        member.cd = GetAbility(id):getRecastID()
+        xi.bots.thiefTurn(member, crab, me)
+        check(v.SQUAD_SATA_REQ == 0 and v.SQUAD_SATA_READY == 0 and v.SQUAD_SATA_TGT == 0,
+            'a cooldown clears the old target and readiness ' .. id)
+        member.cd, v.SQUAD_SATA_REQ, v.SQUAD_SATA_REQ_AT = nil, 76, clock
+        xi.bots.thiefTurn(member, nextMob, me)
+        check(v.SQUAD_SATA_READY == 76 and v.SQUAD_SATA_TGT == nextMob.id,
+            'the first valid Trick Attack on a new enemy is ready ' .. id)
+    end
+    xi.objType, GetAbility = nil, oldAbility
+end
+
 -- Physical TA. A Warrior has hate but the assigned tank is on the opposite side.
 do
     local pld = entity(4, 7, -2, 0)

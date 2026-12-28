@@ -334,12 +334,14 @@ xi.bots.behindTurn = function(bot, target, leader, radius)
         return false
     end
 
+    local reach
     if melee then
         -- (inside its swing's reach, and not inside a large monster)
-        local ok, reach = pcall(function() return bot:getMeleeRange(target) end)
+        local ok, range = pcall(function() return bot:getMeleeRange(target) end)
+        reach = ok and type(range) == 'number' and range or 3
         local okSize, size = pcall(function() return target:getHitboxSize() end)
         radius = math.max(B.melee, (okSize and type(size) == 'number' and size or 0) + 0.8)
-        radius = math.max(B.least, math.min(radius, (ok and type(reach) == 'number' and reach or 3) - B.margin))
+        radius = math.max(B.least, math.min(radius, reach - B.margin))
     end
 
     local back = (tp.rot / 256) * 2 * math.pi + math.pi
@@ -362,7 +364,8 @@ xi.bots.behindTurn = function(bot, target, leader, radius)
 
     local k = math.min(s.k or index, #arc)
     local mine, moving = spot(k), BotIsMoving(id)
-    if farApart(me, mine) <= (melee and B.slack or B.slackBack) then
+    -- Slot tolerance can extend past the edge of melee range.
+    if farApart(me, mine) <= (melee and B.slack or B.slackBack) and (not melee or bot:checkDistance(target) <= reach) then
         s.fails = 0
         return true
     elseif now - s.at < B.every then
@@ -432,18 +435,9 @@ xi.bots.thiefTurn = function(bot, target, leader)
     -- right (SQUAD_SATA_READY), and the weapon skill waits for it (the engine's HoldWeaponSkill). The bot module uses no
     -- Sneak / Trick Attack of its own then.
     if bot:getLocalVar('SQUAD_SATA_MANAGED') ~= 0 and bot:getGambitsEnabled() then
+        -- Let thiefManaged clear both the request and its target on recast.
+        -- The next rule supplies only the ability and timestamp.
         local req = bot:getLocalVar('SQUAD_SATA_REQ')
-        if req ~= 0 then
-            -- (a character's recasts are kept by recast id, a trust's by ability id: an ability on recast ends the request)
-            local okR, onRecast = pcall(function()
-                return bot:hasRecast(xi.recast.ABILITY, GetAbility(req):getRecastID())
-            end)
-
-            if okR and onRecast then
-                bot:setLocalVar('SQUAD_SATA_REQ', 0)
-            end
-        end
-
         local receiver
         if not free and (req == xi.jobAbility.TRICK_ATTACK or bot:hasStatusEffect(xi.effect.TRICK_ATTACK)) then
             receiver = xi.bots.trickAnchor(bot, target, tank)

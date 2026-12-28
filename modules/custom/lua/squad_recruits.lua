@@ -1510,7 +1510,6 @@ local function applyRecord(bot, owner, e, mate)
     end
 
     local changed = applyJobs(bot, mate, false)
-    learnSpells(bot, owner) -- (2026-12-14: at each log in, so a scroll the squad learned meanwhile reaches it)
     if changed then
         if perkOn(bot, 'maxSkills') then
             pcall(R.maxSkills, bot) -- (the caps of its new level, laid over in memory: R.maxSkills)
@@ -1524,6 +1523,9 @@ local function applyRecord(bot, owner, e, mate)
         end
     end
 
+    -- The party can be synced to this character. Check shared scrolls
+    -- against its effective level after the sync follows the new job level.
+    learnSpells(bot, owner)
     return remember(bot, e)
 end
 
@@ -2474,6 +2476,12 @@ R.levelLimit = function(bot, owner, r, entry, cache)
     end
 
     limitLevel(bot, want)
+    -- The owner can level up while the recruit's own job stays unchanged.
+    -- A raised or removed cap then unlocks spells without a record rebuild.
+    if entry and (entry.mate or 0) ~= 0 and entry.built == 1 and bot:getMainLvl() > now then
+        learnSpells(bot, owner)
+    end
+
     -- A returning body can still have its old job level before syncRecord
     -- applies the card. Enforce the cap immediately, but only announce a
     -- reduction that is true for this recruit's own job and actual level.

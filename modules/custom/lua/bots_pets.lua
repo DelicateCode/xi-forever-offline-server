@@ -1024,7 +1024,8 @@ end
 -- (2026-12-11, Gambits on bot bodies E) a Beastmaster bot's Reward is the real ability now, as a player's: Pet Food in the
 -- ammo slot (the best for its level from its bag is put there when none is), its recast, its own healing (MND, Reward gear).
 -- Before, the pet got 30 % of its HP for nothing. No Pet Food: no Reward (the rule waits; trade it Pet Food).
--- Returns done, and when not done why: 'recast' (Reward is recharging), or nil (it cannot use Reward at all).
+-- A recast or a failed equipment/action request waits. Only a bot without
+-- usable supplies or the ability qualifies for the existing fallback.
 function Pets.reward(bot)
     if bot:getMainLvl() < Pets.REWARD_LEVEL or type(BotAbility) ~= 'function' or not xi.jobAbility or not xi.jobAbility.REWARD then
         return false
@@ -1042,9 +1043,16 @@ function Pets.reward(bot)
     end
 
     local foods = xi.job_utils and xi.job_utils.beastmaster and xi.job_utils.beastmaster.petFoodData or {}
-    local okA, inAmmo = pcall(function()
+    local function usableAmmo()
+        -- Use the same level check as Beastmaster's checkReward after sync.
+        if xi.equipment and type(xi.equipment.getUsableEquipID) == 'function' then
+            return xi.equipment.getUsableEquipID(bot, xi.slot.AMMO)
+        end
+
         return bot:getEquipID(xi.slot.AMMO)
-    end)
+    end
+
+    local okA, inAmmo = pcall(usableAmmo)
 
     if not (okA and foods[inAmmo] ~= nil) then
         local food = petFoodFor(bot)
@@ -1052,16 +1060,22 @@ function Pets.reward(bot)
             return false
         end
 
-        local okE = pcall(function()
+        local okE, equipped = pcall(function()
             bot:equipItem(food, xi.inv.INVENTORY, xi.slot.AMMO)
+            -- equipItem is void even when the swap is refused.
+            return usableAmmo()
         end)
-        if not okE then
-            return false
+        if not okE or equipped ~= food then
+            return false, 'retry'
         end
     end
 
     -- (on itself: the ability's script feeds the pet)
-    return BotAbility(bot:getID(), xi.jobAbility.REWARD, bot) == true
+    if not BotAbility(bot:getID(), xi.jobAbility.REWARD, bot) then
+        return false, 'retry'
+    end
+
+    return true
 end
 
 -- (review of #88) a Beastmaster bot tends its pet: the real Reward when it carries Pet Food and has the level; else the
@@ -1076,7 +1090,7 @@ function Pets.tend(bot, pet)
     end
 
     local t = now()
-    if why == 'recast' or t < bot:getLocalVar('BOT_PET_TEND_AT') then
+    if why == 'recast' or why == 'retry' or t < bot:getLocalVar('BOT_PET_TEND_AT') then
         return false
     end
 

@@ -504,7 +504,17 @@ check(#added == 0, 'Spells off: not the scroll its squad learned (it learns as a
 check(next(memSkill) == nil, 'Skills off: not raised to the cap')
 serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'maxSkills'] = 1, 1
 jobs[7][5] = { level = 33, exp = 0 }
+-- A party synced to this recruit keeps its old cap until SquadSyncLevelled.
+-- The shared scroll becomes usable at the new level on this very pass.
+local oldSync = SquadSyncLevelled
+body:levelRestriction(32)
+GetSpell = function() return { getLevel = function(_, job) return job == 5 and 33 or 255 end } end
+SquadSyncLevelled = function(member, _, level) member:levelRestriction(level) end
 R.rebuild(body)
+check(body:getMainLvl() == 33 and added[1] == 23, 'newly usable shared scroll reaches the synced level-up')
+body:levelRestriction(0)
+SquadSyncLevelled = oldSync
+GetSpell = function() return { getLevel = function() return 1 end } end
 check(added[1] == 23 and next(memSkill) ~= nil, 'on: the squad\'s scroll, and the caps in memory')
 serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'maxSkills'] = 0, 0
 
@@ -599,6 +609,29 @@ body.restrict = 30
 lr.lvlCap = 30
 check(R.levelLimit(body, owner, lr) == true and restricted[#restricted] == 0 and lr.lvlCap == nil, 'the perk off: ours is taken off')
 check(R.levelLimit(stranger, owner, {}) == false, 'an invited bot: never')
+do
+    local priorAdded, priorSpell = added, GetSpell
+    serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'levelLimit'] = 1, 1
+    GetSpell = function() return { getLevel = function(_, job) return job == 5 and 31 or 255 end } end
+    added, owner.level = {}, 30
+    local state = {}
+    R.levelLimit(body, owner, state, e)
+    check(#added == 0, 'lowering the cap grants no shared spell above it')
+    owner.level = 31
+    R.levelLimit(body, owner, state, e)
+    check(added[1] == 23, 'an owner level gain unlocks the matching shared scroll without a job rebuild')
+    R.levelLimit(body, owner, state, e)
+    check(#added == 1, 'an unchanged cap does not refresh the spell book again')
+    serverVars[M.PERK_VAR .. 'spells'] = 0
+    owner.level = 32
+    R.levelLimit(body, owner, state, e)
+    check(#added == 1, 'an owner level gain respects disabled spell sharing')
+    serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'levelLimit'] = 1, 0
+    R.levelLimit(body, owner, state, e)
+    check(#added == 2, 'removing the level limit refreshes the shared scrolls')
+    serverVars[M.PERK_VAR .. 'spells'] = 0
+    owner.level, added, GetSpell = 30, priorAdded, priorSpell
+end
 -- A returning character may briefly have a higher job level than its card.
 -- The restriction must still apply, but its login level is not the recruit's.
 do
