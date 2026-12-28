@@ -3004,6 +3004,9 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
         // (2026-12-16, Discord mark devlin) the condition JA_READY: an ability whose recast is not running (gambits_container.h)
         ::lua.set_function("SquadJaReadyEngine", []() -> int32 { return 1; });
+        // (2026-12-27, the optional jobs) the conditions PET_FAR_FROM_ENEMY (a luopan left behind) and NO_RUNE_FOR_CAST
+        // (gambits_container.h)
+        ::lua.set_function("SquadOptionalJobsEngine", []() -> int32 { return 1; });
         // (2026-12-17) a member that rests runs its rules too (gambit_char_controller.cpp; bots.lua xi.bots.restRules)
         ::lua.set_function("SquadRestRulesEngine", []() -> int32 { return 1; });
         // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the

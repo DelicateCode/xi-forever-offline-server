@@ -38,6 +38,10 @@ xi.settings.main =
     ENABLE_TVR       = 1,
     ENABLE_VOIDWATCH = 1, -- Not an expansion, but has its own storyline. (Not Implemented)
     ENABLE_WOTG_NMS  = 0, -- (XI: Forever Offline) 1 = the recipes for the drops of the WotG-era NMs in older areas (content_tag WOTG_NMS). Keep it 1 whenever ENABLE_WOTG = 1 (the launcher does). The NMs: modules/init.txt custom/data/wotg_nms.
+    -- (XI: Forever Offline, 2026-12-25) Optional jobs, each pair without its expansion (content tags sch_dnc and geo_run;
+    -- modules/custom/data/optional_jobs). The launcher's switches write these. Keep them 0 for the 18 jobs of the era.
+    ENABLE_SCH_DNC   = 0, -- 1 = Scholar and Dancer: their abilities, traits and spells up to level 75, for players and squad mates
+    ENABLE_GEO_RUN   = 0, -- 1 = Geomancer and Rune Fencer: the same
 
     -- MOG HOUSE
     ENABLE_MOG_HOUSE_2F = 1, -- Enables Access to Mog House 2F / Mog Safe 2.

@@ -1205,8 +1205,8 @@ end
 -- 2 MP from its Bastokan Knuckles stood at 1 of 2, which resting never refills for those jobs: its party waited for
 -- 90% and sat for good.
 function H.usesMP(m)
-    -- WHM, BLM, RDM, PLD, DRK, SMN, BLU, SCH
-    local casters = { [3] = true, [4] = true, [5] = true, [7] = true, [8] = true, [15] = true, [16] = true, [20] = true }
+    -- WHM, BLM, RDM, PLD, DRK, SMN, BLU, SCH, GEO, RUN
+    local casters = { [3] = true, [4] = true, [5] = true, [7] = true, [8] = true, [15] = true, [16] = true, [20] = true, [21] = true, [22] = true }
     local ok, yes = pcall(function()
         local main = casters[m:getMainJob()]
         local sub  = casters[m:getSubJob()] and (m:getSubLvl() or 0) > 0
@@ -1308,7 +1308,8 @@ H.canProvoke = canProvoke
 -- weapon) first, then the jobs players pulled with, mages last. Lower is better.
 local SKILL_ARCHERY, SKILL_MARKSMANSHIP, SKILL_THROWING = 25, 26, 27
 local PULL_JOB = { THF = 1, RNG = 1, NIN = 1, WAR = 2, PLD = 2, COR = 2, DRK = 3, SAM = 3, MNK = 3, DRG = 3, BST = 3, BLU = 4, PUP = 4,
-                   RDM = 5, BRD = 5, SMN = 6, BLM = 6, WHM = 7 }
+                   RDM = 5, BRD = 5, SMN = 6, BLM = 6, WHM = 7,
+                   RUN = 2, DNC = 3, GEO = 6, SCH = 6 } -- (2026-12-27, the optional jobs)
 
 local function canShoot(bot)
     if not BotShoot or not xi.slot or xi.slot.RANGED == nil or xi.slot.AMMO == nil then

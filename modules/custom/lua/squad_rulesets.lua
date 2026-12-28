@@ -49,6 +49,9 @@ R.JOB_IDS =
 {
     WAR = 1, MNK = 2, WHM = 3, BLM = 4, RDM = 5, THF = 6, PLD = 7, DRK = 8, BST = 9, BRD = 10, RNG = 11, SAM = 12,
     NIN = 13, DRG = 14, SMN = 15, BLU = 16, COR = 17, PUP = 18,
+    -- (2026-12-25) optional jobs: a Rule Set may name them always; a mate can only be one while its launcher switch is
+    -- on (squad_optional_jobs.lua), and with the switch off none of the job's abilities or spells is loaded
+    DNC = 19, SCH = 20, GEO = 21, RUN = 22,
 }
 
 -- What squad.lua's ruleAction understands, and whether the action needs a name
@@ -77,6 +80,7 @@ local ACTION_KINDS = { sata = true, -- (2026-12-12) { 'sata', NAME }: Sneak + Tr
                        pact = true, enweak = false, item = true, pet = true, ws = true, curefit = false, cleanse = 'mask',
                        keepbuffs = 'smart', weaken = 'smart', -- (2026-12-26) { 'keepbuffs', ticks }, { 'weaken', ticks + 128 x resist choice } (squad_smart.lua)
                        regenfit = false, curagafit = 'hurt', -- (2026-12-26) { 'regenfit' }, { 'curagafit', how many members are hurt, 2-6 } (squad_smart.lua)
+                       rune = false, -- (2026-12-27, the optional jobs) { 'rune' }: Rune to fit - the rune against the element the enemy last cast, else against the day's (engine RUNE_DAY); target SELF
                        erase = 'emask' } -- (2026-12-10) erase = { 'erase', mask }: Erase for the ticked erasable effects (squad_smart.lua S.ERASABLES, 1-32767)
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
@@ -596,6 +600,10 @@ R.CONDITIONS =
     -- (2026-12-17, the owner: no hidden block; R.mainTankReady) the main tank is not on this monster: nobody the target MAIN_TANK means
     -- fights the enemy, or the member is the main tank itself. The Stock Alliance sets' Provoke, Flash and Shield Bash rows
     MAIN_TANK_NOT_ON = 'none',
+    -- (2026-12-27, the optional jobs; R.optJobsReady) the subject's pet - a Geomancer's luopan - stands farther than N yalms
+    -- from the enemy the subject fights: { 'PET_FAR_FROM_ENEMY', 15 } ("Self: luopan farther than 15 -> Full Circle"); false
+    -- without a pet or an enemy. The subject has no rune against the element its enemy last cast; false until it cast one.
+    PET_FAR_FROM_ENEMY = { 5, 30 }, NO_RUNE_FOR_CAST = 'none',
 }
 
 -----------------------------------
@@ -1008,6 +1016,12 @@ function R.allianceProblem(rule)
     end
 
     return nil
+end
+
+-- (2026-12-27) true when xi_map has PET_FAR_FROM_ENEMY and NO_RUNE_FOR_CAST (squad.cpp registers SquadOptionalJobsEngine)
+R.OPT_JOB_NAMES = { PET_FAR_FROM_ENEMY = true, NO_RUNE_FOR_CAST = true }
+function R.optJobsReady()
+    return type(rawget(_G, 'SquadOptionalJobsEngine')) == 'function'
 end
 
 -- (2026-12-16) true when xi_map has JA_READY (squad.cpp registers SquadJaReadyEngine)
@@ -1557,6 +1571,10 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, 2026-12-16)'
     end
 
+    if R.OPT_JOB_NAMES[name] and not R.optJobsReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-27)'
+    end
+
     if name == 'SC_PARTNER_READY' and not R.wsReady() then
         return name .. ' needs the updated map server (xi_map, Gambits-only plan: weapon skills)'
     end
@@ -2101,7 +2119,7 @@ ruleProblemsOf = function(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws|shot|sata, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects }, { keepbuffs, buffs }, { weaken, spells }, { curagafit, members } or { ranged|nuke|burst|gaweak|enweak|curefit|regenfit }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws|shot|sata, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects }, { keepbuffs, buffs }, { weaken, spells }, { curagafit, members } or { ranged|nuke|burst|gaweak|enweak|curefit|regenfit|rune }'
     elseif action[1] == 'pet' then
         problem = 'action pet needs a NAME'
         if isName(action[2]) then
@@ -2165,6 +2183,8 @@ ruleProblemsOf = function(rule)
         end
     elseif action[1] == 'gaweak' and not R.ecosystemReady() then
         out[#out + 1] = 'the -ga nuke against the weakness needs the updated map server (xi_map, 2026-11-29)'
+    elseif action[1] == 'rune' and rule.target ~= 'SELF' then
+        out[#out + 1] = 'Rune to fit is for the mate itself (target SELF)'
     elseif action[1] == 'enweak' and not R.healerReady() then
         out[#out + 1] = 'the Enspell against the weakness needs the updated map server (xi_map, 2026-12-03)'
     elseif named == 'tier' then

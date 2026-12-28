@@ -68,7 +68,7 @@ local DOING_MAX        = 40
 local PANEL_LINE       = 140               -- a whole panel line, prefix included (as the plans lines)
 -- usual play hours (local time, end may pass midnight: 27 = 3 am); on weekends they start 3 hours earlier
 local HOURS            = { { 18, 24 }, { 20, 27 }, { 9, 17 }, { 6, 13 }, { 12, 22 }, { 15, 23 } }
-local JOB_NAMES        = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES        = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 
 -- what they say: { casual, polite } (the polite one for bots whose dialogue pack personality is polite)
 local LINES = {

@@ -52,6 +52,12 @@ era/data/wotg
 # (modules/custom/tools/wotg_nms_list.txt). Off by default; the launcher's Rules > Expansions switch uncomments it
 # and sets main.ENABLE_WOTG_NMS for their recipes (custom/sql/wotg_nms_recipes.sql).
 # custom/data/wotg_nms
+# Optional jobs (2026-12-25): Scholar and Dancer (main.ENABLE_SCH_DNC), Geomancer and Rune Fencer (main.ENABLE_GEO_RUN).
+# The patch only moves their abilities, traits and spells to content tags of their own, so it is always listed: with
+# both settings 0 nothing of the four jobs loads, as before.
+custom/data/optional_jobs
+# their level 75 gear (Geomancer's and Rune Fencer's artifact, +1 and relic armour; modules/custom/tools/gen_optional_jobs_gear.py)
+custom/sql/optional_jobs_gear.sql
 
 # Sql
 phoenix/sql
