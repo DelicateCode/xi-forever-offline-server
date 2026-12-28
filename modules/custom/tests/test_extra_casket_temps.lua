@@ -82,6 +82,9 @@ local function world(setting, level, lists)
         npc.getLocalVar = function(_, k) return npc.vars[k] or 0 end
         npc.setLocalVar = function(_, k, v) npc.vars[k] = v end
         npc.getZoneID = function() return 143 end
+        npc.getID = function() return 100 end
+        npc.getPos = function() return { x = def.x, y = def.y, z = def.z } end
+        npc.clearTimerQueue = function() npc.timers = {} end
         for _, f in ipairs({ 'setModelId', 'setAnimationSub', 'setStatus', 'entityAnimationPacket', 'timer', 'setUntargetable' }) do
             npc[f] = function() end
         end
@@ -317,6 +320,54 @@ do
     local stranger = person(9, 12)
     npc.def.onTrigger(stranger, npc)
     check(#stranger.temps == 0 and npc.vars.OPENED ~= 1, 'off: another party gets nothing and the casket stays shut')
+end
+
+-- Let the real bot controller open the dynamic casket and pay the rewards.
+for _, setting in ipairs({ 0, 1 }) do
+    local p, commands, casket = world(setting, 12)
+    local clock = 100
+    GetSystemTime = function() return clock end
+    BotIsBot = function(id) return id == p:getID() end
+    BotStop = function() end
+    BotHeal = function() return true end
+    GetItemFlagsByID = function() return 0 end
+    xi.itemFlag = { RARE = 1, EXCLUSIVE = 2 }
+    p.getName = function() return 'Testbot' end
+    p.getNotorietyList = function() return {} end
+    p.getHP = function() return 100 end
+    p.getFreeSlotsCount = function() return 5 end
+    p.checkDistance = function() return 1 end
+    p.lookAt = function() end
+    p.isEngaged = function() return false end
+    p.isDead = p.isEngaged
+    p.hasPreventActionEffect = p.isEngaged
+    p.addTempItem = npcUtil.giveTempItem
+    p.addItem = function(_, item)
+        p.treasure[#p.treasure + 1] = item
+        return true
+    end
+
+    dofile('modules/custom/lua/bots_caskets.lua')
+    countPick = setting == 0 and 2 or 1
+    commands['extracasket'].onTrigger(p)
+    local npc = casket()
+    local expected = setting == 0 and temps(npc) or items(npc)
+    for _, seconds in ipairs({ 100, 104, 106, 120 }) do
+        clock = seconds
+        xi.bots.caskets.tick(p, {})
+    end
+
+    check(npc.vars.GONE == 1 and p.gil > 0 and p.gil == npc.vars.GIL, 'bot removes the chest and receives gil exactly once')
+    if setting == 0 then
+        check(#p.temps == 3 and #p.treasure == 0 and sum(temps(npc)) == 0, 'bot collects all three temporary slots once')
+        check(p.has[expected[1]] and p.has[expected[2]] and p.has[expected[3]], 'bot receives the rolled temporary items')
+    else
+        check(#p.temps == 0 and #p.treasure == 1 and p.treasure[1] == expected[1], 'bot keeps the everyday reward')
+    end
+
+    p.getAlliance = function() return { p, person(2, 12) } end
+    commands['extracasket'].onTrigger(p)
+    check(not casket().vars['[bots-caskets]SERIAL'], 'a party with a player keeps control of its casket')
 end
 
 print(('%d passed, %d failed'):format(pass, fail))

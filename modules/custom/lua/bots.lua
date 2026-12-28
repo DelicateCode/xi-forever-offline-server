@@ -2479,28 +2479,30 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
         return nil
     end
 
+    local mob
     if
         now and
         now:isAlive() and
         now:getObjType() == xi.objType.MOB and
         (place ~= nil or from:checkDistance(now) <= radius)
     then
-        return now
+        mob = now
+    else
+        -- Prefer a party target to the nearest attacker.
+        mob = xi.bots.groupFoe(bot, leader, function(candidate)
+            local p = candidate:getPos()
+            return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 <= radius * radius
+        end)
+        if not mob and type(targ) == 'number' and targ > 0 then
+            mob = xi.bots.mobByTargid(leader, targ)
+        end
     end
 
-    -- (2026-12-22) what its party fights already, before the nearest
-    local group = xi.bots.groupFoe(bot, leader, function(mob)
-        local p = mob:getPos()
-        return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 <= radius * radius
-    end)
-
-    if group ~= nil then
-        return group
-    end
-
-    local mob = type(targ) == 'number' and targ > 0 and xi.bots.mobByTargid(leader, targ) or nil
+    -- Manual Sleep can land after the party has picked an add. Check
+    -- retained targets and party votes as well as the nearest attacker.
     if n > 1 then
-        mob = xi.bots.awakeDefense(bot, leader, mob, pos, radius, nil)
+        local pulling = place and place.state == 'pulling' and place or nil
+        mob = xi.bots.awakeDefense(bot, leader, mob, pos, radius, pulling)
     end
 
     return (mob and mob:isAlive()) and mob or nil
@@ -3684,6 +3686,9 @@ local function noticeChanges(bot, st)
     -- not in an area yet): that is not a death, so no death line, no diary entry, no avoided hunting ground
     if bot:isDead() and bot:getHP() <= 0 and not st.diedNoted then
         st.diedNoted = true
+        -- An interrupted pull must go through the camp's readiness checks
+        -- again after Raise, even if the same monster is still there.
+        st.pull, st.pullMob, st.pullHere = nil, nil, nil
         -- (alliances, review B1) an "attack <t>" order ends with the member's death: after a Raise it would run to a monster
         -- that came back with the same id (xi.bots.memberOrder). The order is set only with alliances switched on
         if xi.v2.party.alliancesOn() and st.order ~= nil then
@@ -5033,6 +5038,7 @@ local function startBrain(bot, delay, hello)
     st.thoughtAt = os.time()
     -- (2026-12-12) what you had asked it for went with the old object's timers: it counted as busy for three minutes
     st.requestBusy, st.requestNext, st.requestUntil = nil, nil, nil
+    st.requestWalk, st.requestWalker = nil, nil
     xi.v2.requests.drop(bot:getID())
     state[bot:getID()] = st
     if botExtras then
@@ -7480,6 +7486,7 @@ local function abilityRequest(player, read)
     local oneHour = read.key == '2HR'
     local requester = player:getID()
     local foeId, whoId = read.foe and read.foe:getID() or nil, read.who and read.who:getID() or nil
+    local walkOrder = {}
 
     local okD, jaData = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
     local canUse = xi.v2.requests.canUseAbility
@@ -7498,6 +7505,7 @@ local function abilityRequest(player, read)
         if b:checkDistance(target) <= reach then
             if bst.requestWalk ~= nil then
                 bst.requestWalk, bst.requestUntil = nil, math.max(bst.requestUntil or 0, os.time() + 2) -- (it stands for it)
+                bst.requestWalker = nil
                 BotStop(b:getID())
             end
 
@@ -7512,6 +7520,7 @@ local function abilityRequest(player, read)
         end
 
         bst.requestWalk = os.time() + 3
+        bst.requestWalker = walkOrder
         bst.requestUntil = math.max(bst.requestUntil or 0, bst.requestWalk)
         BotFollow(b:getID(), target, math.max(0.5, reach - 1))
         return true
@@ -7524,9 +7533,29 @@ local function abilityRequest(player, read)
             -- It can take several seconds to walk in. Recheck the same attacker
             -- on each retry and never transfer this order to another enemy.
             local leader = GetPlayerByID(requester)
-            target = leader and xi.v2.words.stealAttacker(leader) or nil
+            local together = leader and b:getZoneID() == leader:getZoneID() and xi.bots.partyMember(requester, botId)
+            target = together and xi.v2.words.stealAttacker(leader) or nil
             if target == nil or target:getID() ~= foeId then
-                return false
+                -- Losing a guessed target ends the order, even if it becomes
+                -- eligible again. Leave a newer walk or spell request alone.
+                local bst = state[botId]
+                if bst and bst.requestWalker == walkOrder then
+                    if bst.requestWalk and bst.requestWalk > os.time() and not bst.requestBusy then
+                        BotStop(botId)
+                        if bst.requestUntil == bst.requestWalk then
+                            bst.requestUntil = nil
+                        end
+                    end
+
+                    bst.requestWalk, bst.requestWalker = nil, nil
+                end
+
+                walkOrder[botId] = true
+                if together then
+                    answer(b, 4, 'target changed, pick one for steal')
+                end
+
+                return 'stop'
             end
         elseif foeId ~= nil and (type(BotAbilityNeedsEnemy) ~= 'function' or BotAbilityNeedsEnemy(id)) then
             target = not read.named and b:getTarget() or xi.v2.requests.mob(b, foeId)
@@ -7709,7 +7738,9 @@ local function abilityRequest(player, read)
 
         local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, failed)
         row.bot:timer(math.random(300, 700), function(b)
-            answer(b, 4, waits and 'ok, right after this' or 'ok')
+            if not walkOrder[b:getID()] then
+                answer(b, 4, waits and 'ok, right after this' or 'ok')
+            end
         end)
     end
 

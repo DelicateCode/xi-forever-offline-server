@@ -21,7 +21,7 @@ return {
     ['Dapraugeant']       = { event = 532 },
     ['Daveille']          = { event = 584 },
     ['Emilia']            = { text = ID.text.EMILIA_DIALOG },
-    ['Eperdur']           = { event = 678 },
+    ['Eperdur']           = { event = 678, preferFallback = true },
     ['Esqualea']          = { event = 670 },
     ['Excenmille']        = { event =  29 },
     ['Fantarviont']       = { event = 671 },

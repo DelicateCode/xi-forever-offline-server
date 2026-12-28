@@ -174,6 +174,35 @@ local function turn(p, bot, st)
     return campPullTurn(bot, st, p, c)
 end
 
+section('a puller raised before its old pull times out')
+do
+    local rng = character(WARP, 'Ranger', 11)
+    function rng:isDead() return not self.alive end
+    function rng:getZone() return nil end
+    local p, c = world({ rng }, WARP)
+    altair(p)
+    local st = {}
+    check(turn(p, rng, st) and st.pull ~= nil, 'starts a normal pull')
+    local death = part('    if bot:isDead() and bot:getHP() <= 0 and not st.diedNoted then', '    if bot:getPartySize() > 1 and os.time()')
+    local record = assert((loadstring or load)('local function diary() end\nlocal botExtras = nil\nreturn function(bot, st)\n' ..
+        death .. '\nend', '=bots.lua death during a pull'))()
+    local original = xi.bots.deathLine
+    xi.bots.deathLine = function() end
+    rng.alive = false
+    record(rng, st)
+    check(st.pull ~= nil, 'a zone transition with HP does not end a pull')
+    rng.hpp = 0
+    record(rng, st)
+    rng.alive, rng.hpp = true, 15
+    record(rng, st)
+    xi.bots.deathLine = original
+    check(not turn(p, rng, st) and not st.pull, 'a raised puller stays at camp instead of resuming the old pull')
+    c.nextPull = 0
+    check(not turn(p, rng, st) and c.waitIds and c.waitIds[WARP], 'normal camp checks wait for the Ranger to recover')
+    c.nextPull, rng.hpp = 0, 100
+    check(turn(p, rng, st) and st.pull ~= nil, 'a fresh pull starts after recovery')
+end
+
 section('the review of 2026-12-12')
 do
     local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)

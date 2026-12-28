@@ -15,6 +15,7 @@ describe('Module: exp_penalties', function()
         local actual = { baseExp = 0, memberLevel = 75, calls = 0 }
         local testXi =
         {
+            settings      = { main = { EXP_CHAIN_TIME_MULTIPLIER = 1 } },
             effect        = xi.effect,
             zone          = xi.zone,
             region        = xi.region,

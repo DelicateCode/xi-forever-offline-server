@@ -135,13 +135,29 @@ bot.vars.SQUAD_ROLE = 1
 for _, effect in ipairs({ xi.effect.SLEEP_I, xi.effect.SLEEP_II, xi.effect.LULLABY }) do
     next1.effect = effect
     check(xi.bots.fightOnTarget(bot, leader, place, false) == awake, 'tank after a kill skips an unmarked sleeper ' .. effect)
+    bot.target = next1
+    check(xi.bots.fightOnTarget(bot, leader, nil, false) == awake, 'an existing target falls asleep ' .. effect)
+    bot.target = dead
+    bot.vars.SQUAD_ROLE, bot.party, mate.target, next1.target = 0, { bot, mate }, next1, leader
+    check(xi.bots.fightOnTarget(bot, leader, nil, false) == awake, 'a party vote follows a sleeping add ' .. effect)
+    bot.vars.SQUAD_ROLE, bot.party, mate.target, next1.target = 1, nil, nil, nil
 end
+
+bot.target = next1
+awake.foreign = true
+check(xi.bots.fightOnTarget(bot, leader, nil, false) == next1, 'foreign claim cannot replace an existing target')
+awake.foreign, next1.effect = nil, nil
+check(xi.bots.fightOnTarget(bot, leader, nil, false) == next1, 'retains an awake target')
+bot.target, next1.effect = dead, xi.effect.LULLABY
 
 if xi.bots.awakeDefense then
     check(xi.bots.awakeDefense(bot, leader, next1, place, 25, nil) == awake, 'defense before allies engage')
     check(xi.bots.awakeDefense(bot, leader, next1, place, 5, nil) == next1, 'plan reach still limits the tank')
     xi.bots.linkWaits = function() return true end
     check(xi.bots.awakeDefense(bot, leader, next1, place, 25, place) == next1, 'waiting links stay out of the fight')
+    place.state, bot.target = 'pulling', next1
+    check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'a waiting link never replaces a sleeping pull')
+    place.state, bot.target = nil, dead
 end
 bot.vars.SQUAD_ROLE, next1.vars.ALLY_SLEPT = 0, ally:getID()
 awake.effect = xi.effect.SLEEP_I

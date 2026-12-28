@@ -649,6 +649,42 @@ do
     ouryu.foreign = true
     walk(10)
     check(#lina.used == 0, 'claim loss cancels the walk before any ability')
+    check(not lina.follows and not state[3].requestWalk, 'claim loss also stops the approach')
+    for _, change in ipairs({ 'claim', 'sleep', 'second', 'party', 'zone' }) do
+        incoming(20)
+        local oldMember = xi.bots.partyMember
+        say('Lina steal')
+        walk(1)
+        if change == 'claim' then
+            ouryu.foreign = true
+        elseif change == 'sleep' then
+            ouryu.effects[xi.effect.SLEEP_II] = true
+        elseif change == 'second' then
+            crab.fights = mira
+        elseif change == 'party' then
+            xi.bots.partyMember = function() return nil end
+        else
+            lina.zone = 2
+        end
+
+        walk(1)
+        check(not lina.follows and not state[3].requestWalk and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0,
+            change .. ': a cancelled guess stops walking and releases its rules immediately')
+        xi.bots.partyMember = oldMember
+        ouryu.foreign, ouryu.effects[xi.effect.SLEEP_II], crab.fights, lina.zone = nil, nil, nil, nil
+        walk(10)
+        check(#lina.used == 0, change .. ': an old order cannot revive after the target is eligible again')
+    end
+    incoming(20)
+    say('Lina steal')
+    run(1)
+    say('Lina steal Tiny Crab')
+    ouryu.foreign = true
+    run(1)
+    check(lina.follows and lina.follows[1] == 'Tiny_Crab' and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') > os.time(),
+        'a cancelled inference leaves a newer named order in control')
+    walk(8)
+    check(#lina.used == 1 and lina.used[1].on == 'Tiny_Crab', 'only the newer named order goes through')
     incoming(2) ouryu.untargetable = true say('steal') run(3)
     check(#lina.used == 0, 'never guesses an untargetable enemy')
     incoming(2) ouryu.zone = 2 say('steal') run(3)

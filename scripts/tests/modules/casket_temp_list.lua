@@ -7,6 +7,7 @@ local reader = require('scripts.tests.helpers.packet_reader')
 describe('Blue casket temporary choices', function()
     local player
     local chest
+    local account
 
     local function tick()
         xi.test.world:skipTime(1)
@@ -66,10 +67,62 @@ describe('Blue casket temporary choices', function()
     end)
 
     after_each(function()
+        if account then
+            XiTroveTest.cleanAccount(account)
+            XiTroveTest.reset()
+            account = nil
+        end
+
         chest:clearTimerQueue()
         chest:resetLocalVars()
         chest:setStatus(xi.status.DISAPPEAR)
     end)
+
+    for _, auto in ipairs({ 0, 7 }) do
+        it('takes one Necropolis reward before sorting, XITrove drops = ' .. auto, function()
+            chest:resetLocalVars()
+            chest:setStatus(xi.status.DISAPPEAR)
+            player:gotoZone(xi.zone.THE_ELDIEME_NECROPOLIS)
+            XiTroveTest.reset()
+            XiTroveTest.setEnabled(true)
+            XiTroveTest.coopGuestTable(false)
+            assert(XiTroveInfo(player).ok)
+            account = XiTroveTest.accid(player)
+            XiTroveCraft(player, auto)
+            chest = assert(GetNPCByID(17576280))
+            chest:resetLocalVars()
+            chest:setPos(player:getPos())
+            chest:setStatus(xi.status.NORMAL)
+            chest:setLocalVar('[caskets]SPAWNSTATUS', 1)
+            chest:setLocalVar('[caskets]LOOT_TYPE', 1)
+            chest:setLocalVar('[caskets]PARTYID', player:getLeaderID())
+            chest:setLocalVar('[caskets]ITEMS_SET', 1)
+            chest:setLocalVar('[caskets]TEMP1', xi.item.DUSTY_ELIXIR)
+            chest:setLocalVar('[caskets]TEMP2', xi.item.LUCID_POTION_I)
+            chest:setLocalVar('[caskets]TEMP3', xi.item.DAEDALUS_WING)
+            local before = player:getFreeSlotsCount(xi.inv.TEMP_ITEMS)
+            player.packets:clear()
+            xi.caskets.onTrigger(player, chest)
+            tick()
+            choose('Choose')
+            assert(player:getFreeSlotsCount(xi.inv.TEMP_ITEMS) == before)
+            choose('Lucid potion i')
+            local slot = checkGrant(xi.item.LUCID_POTION_I)
+            assert(player:getFreeSlotsCount(xi.inv.TEMP_ITEMS) == before - 1)
+            assert(chest:getLocalVar('[caskets]TEMP1') == xi.item.DUSTY_ELIXIR)
+            assert(chest:getLocalVar('[caskets]TEMP3') == xi.item.DAEDALUS_WING)
+            assert(#XiTroveTest.troveRows(account) == 0)
+            choose('Leave the rest')
+            player:setHP(1)
+            player.actions:useItem(player, slot, xi.inv.TEMP_ITEMS)
+            for _ = 1, 7 do
+                tick()
+            end
+
+            assert(player:getHP() > 1, 'selected potion did not heal')
+            assert(not player:hasItem(xi.item.LUCID_POTION_I, xi.inv.TEMP_ITEMS))
+        end)
+    end
 
     it('sends each chosen temporary slot and a completion packet without sorting', function()
         player.packets:clear()

@@ -1314,6 +1314,33 @@ xi.squad.panelLevels = function(player, mate, live)
     return main, sub, subLevel
 end
 
+-- Characters add their effective merit value after applying the job cap.
+-- Trust skills use a different calculation. Never count gear toward the target.
+do
+    local skillMerits = {}
+    xi.squad.profileSkill = function(live, skill, value, cap)
+        if live ~= nil and cap > 0 and live:getObjType() == xi.objType.PC then
+            if not next(skillMerits) then
+                for name, id in pairs(xi.skill) do
+                    skillMerits[id] = xi.merit[name .. '_SKILL']
+                end
+
+                skillMerits[xi.skill.GUARD] = xi.merit.GUARDING_SKILL
+                skillMerits[xi.skill.PARRY] = xi.merit.PARRYING_SKILL
+            end
+
+            local merit = skillMerits[skill]
+            local bonus = merit and live:getMerit(merit) or 0
+            if bonus > 0 then
+                -- Older menus still read the first three fields.
+                return string.format('%d.%d.%d.%d', skill, value, cap + bonus, bonus)
+            end
+        end
+
+        return string.format('%d.%d.%d', skill, value, cap)
+    end
+end
+
 -- (F12) the gear rules !squad equip uses, for squad_wsset.lua: gear must be given to the squad first (unless all gear)
 xi.squad.requireUnlock = REQUIRE_UNLOCK
 
@@ -9325,7 +9352,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (servermenu 1.80, cap3 skills1), in three lines instead of the whole sheet:
         --   squadskills:<slot>|<called 1/0>|<main level>|<sub level>|<group c, d or m>|<skill id>.<value>.<cap>,...
         --   squadskills:<slot>|end
-        -- cap = the job's skill cap at its level (the main job's, else the support job's: trustutils.cpp does the same);
+        -- cap = the main or fallback support job cap plus the live character's effective skill merits.
+        -- If merits contributed, an optional fourth field gives the amount already included in the cap.
         -- value = the mate's own skill, gear included (getSkillLevel), while it is called. A mate that is not called
         -- reports its cap (times ALTER_EGO_SKILL_MULTIPLIER, what a Classic mate gets when called); the menu shows only
         -- the cap then, since a New mate (a character) has skills of its own that rise as it fights.
@@ -9367,7 +9395,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     end
 
                     if cap > 0 or value > 0 then
-                        parts[#parts + 1] = string.format('%d.%d.%d', skill, value, cap)
+                        parts[#parts + 1] = xi.squad.profileSkill(live, skill, value, cap)
                     end
                 end
 
