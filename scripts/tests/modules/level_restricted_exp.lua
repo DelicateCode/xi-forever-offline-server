@@ -24,6 +24,7 @@ describe('Module: exp_penalties', function()
             keyItem       = xi.keyItem,
             item          = xi.item,
             data          = { experiencePoints = { baseTable = {} } },
+            settings      = { main = { EXP_CHAIN_TIME_MULTIPLIER = 1 } }, -- (the era's chain time, whatever this world sets)
         }
 
         for difference = -44, 15 do
