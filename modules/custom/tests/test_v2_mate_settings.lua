@@ -228,7 +228,22 @@ do
     zoneIn(false, true)
     check(#CALLED == 0, 'a new login: nobody comes by itself')
 
+    -- realistic travel: neither choice is there; what was chosen stays saved
+    local timer = rawget(xi, 'callTimer')
+    xi.callTimer = { realistic = function() return {} end }
+    HOME = {}
+    zoneIn(true)
+    check(not xi.squad.townWait(p, war) and #HOME == 0, 'realistic travel: they come into the town')
+    said = run(p, 'town', 'off')
+    check(has(said, 'always comes into towns') and p.vars.SQUAD_TOWN_WAIT == 1, '... the command says so and saves nothing: ' .. said)
+    said = run(p, 'mount', 'wait')
+    check(has(said, 'always rides along') and p.vars.SQUAD_MOUNT_WAIT ~= 1, '... mounts too: ' .. said)
+    xi.callTimer = timer
+    check(xi.squad.townWait(p, war), 'another way of travel: the choice counts again')
+    xi.squad.townForget(p)
+
     -- off a mount in a town
+    HOME = {}
     members = { war, blu }
     p = world(members)
     p.vars.SQUAD_MOUNT_WAIT, p.vars.SQUAD_TOWN_WAIT = 1, 1

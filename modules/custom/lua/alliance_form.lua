@@ -842,8 +842,9 @@ local function leaderReleased(r, controller, t)
 
     local count = F.releaseFallen(controller)
     if count > 0 then
-        tell(controller, { string.format('%d fallen %s released with you: they come to you from their Home Points after the call/death timer.', count,
-            count == 1 and 'member' or 'members') })
+        local how = xi.callTimer.realistic() ~= nil and 'they make their way to you from their Home Points' or
+            'they come to you from their Home Points after the call/death timer'
+        tell(controller, { string.format('%d fallen %s released with you: %s.', count, count == 1 and 'member' or 'members', how) })
     end
 end
 
@@ -1157,8 +1158,12 @@ local function summon(controller, who)
     -- call/death timer ([Bot]BackAt, bots.lua zone follow). In a town it comes at once, as before. who.untimed: a member put
     -- back at a log in (the party kept over a log out): neither delayed nor charged, it comes as before. (review) In a town
     -- while your Hardcore floor after its fall runs it travels too, and arrives at the end of the floor
-    if not who.untimed and (not xi.callTimer.inTown(controller) or xi.callTimer.floor(controller, id) > 0) then
-        xi.callTimer.arrive(controller, id, bot ~= nil and bot:getZoneID() or row.zone)
+    if not who.untimed and (not xi.callTimer.atOnce(controller) or xi.callTimer.floor(controller, id) > 0) then
+        local how, why = xi.callTimer.arrive(controller, id, bot ~= nil and bot:getZoneID() or row.zone)
+        if how == 'refused' then
+            return false, string.format('%s %s', who.show, why)
+        end
+
         if not row.online then
             local ok, why = BotLogin(id)
             if not ok then
@@ -1670,7 +1675,8 @@ F.heldNow = function(controller, e)
         mounted = okM and on == true
     end
 
-    if mounted and controller:getCharVar('SQUAD_MOUNT_WAIT') == 1 then
+    local along = type(squad) == 'table' and type(squad.alwaysAlong) == 'function' and squad.alwaysAlong()
+    if mounted and not along and controller:getCharVar('SQUAD_MOUNT_WAIT') == 1 then
         return 'mount'
     end
 

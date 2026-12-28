@@ -1495,6 +1495,19 @@ function F.invite(player, word, tell, wake)
             tell(player, string.format('%s stays with you: it is in your plan again.', show))
             return true
         elseif withPlayer(bot, player) then
+            -- (realistic travel: one that fell too often on its way waits for this call: it sets off again)
+            local T = rawget(xi, 'callTimer')
+            local real = T ~= nil and T.realistic() or nil
+            if real ~= nil and real.waitsForCall(id) then
+                local how, no = T.arrive(player, id, bot:getZoneID())
+                if how == 'refused' then
+                    return refuse(player, tell, show, string.format('%s %s', show, no))
+                end
+
+                T.tellOnWay(player, id, show, { again = true })
+                return true
+            end
+
             return refuse(player, tell, show, string.format('%s is with you already.', show))
         end
     end
