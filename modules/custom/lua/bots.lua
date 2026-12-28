@@ -3292,12 +3292,22 @@ local function campPullTurn(bot, st, leader, c)
     -- (2026-12-26) one that gave up may be gone from the area before the puller is back at it: that pull is over
     local gone = mob ~= nil and p.again ~= nil and mob:isSpawned() == false
     if not mob or not mob:isAlive() or gone or t - p.since > CAMP_PULL_GIVE_UP then
-        if mob and mob:isAlive() and not gone and p.phase == 'go' then
-            chat(bot, 4, 'cant get to it, coming back')
+        -- A winding route can keep moving until timeout without tripping pullStill.
+        -- Use the same temporary skip as a blocked route before the camp picks again.
+        local skipped = false
+        if mob and mob:isAlive() and not gone and p.phase == 'go' and not mob:isEngaged() then
+            local ok, stop = pcall(xi.v2.party.campPullStop, leader, bot, mob, true)
+            skipped = ok and stop == 'stuck'
+            if not skipped then
+                chat(bot, 4, 'cant get to it, coming back')
+            end
         end
 
         st.pull = nil
-        campPullOver(leader, nil, 10)
+        if not skipped then
+            campPullOver(leader, nil, 10)
+        end
+
         BotMoveTo(id, c.x, c.y, c.z)
         return false
     end

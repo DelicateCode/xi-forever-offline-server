@@ -5198,6 +5198,10 @@ end
 
 function squadAutoPoolFits(info, race, job)
     local skill = info.skill or 0
+    if xi.skill and xi.skill.FISHING and skill == xi.skill.FISHING then
+        return false
+    end
+
     if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0 and not squadAutoIsGrip(info)) then
         return false
     end
@@ -5417,6 +5421,11 @@ function squadAutoEquip(player, mate, sync)
     -- Judge's set) count for given gear too, not only for "Squad gets all gear": a given Cassie Earring is skipped now
     local never = type(squadAutoNeverIds) == 'function' and squadAutoNeverIds(player) or {}
     local function blocked(itemId, info)
+        -- A given rod is for manual use. Picking it would displace stat ammunition.
+        if xi.skill and xi.skill.FISHING and info.skill == xi.skill.FISHING then
+            return true
+        end
+
         return never[itemId] == true or (type(squadAutoSkips) == 'function' and squadAutoSkips(info.name))
     end
 

@@ -27,6 +27,7 @@ local INV, W1, W2, CASE = 0, 8, 10, 7
 local RARE, EX, NOSALE = 0x8000, 0x4000, 0x1000
 -- item id = { name, flags, gear, shop price, base price }
 local ITEMS = {
+    [536]   = { 'Adventurer Coupon', RARE + NOSALE, false, 0, 0 },
     [880]   = { 'Bone Chip', 0, false, 20, 20 },
     [881]   = { 'Crab Shell', 0, false, 50, 50 },
     [882]   = { 'Goblin Mask', NOSALE, false, 0, 30 },
@@ -61,7 +62,7 @@ xi = {
     inv = { INVENTORY = INV, MOG_SAFE = 1, MOG_CASE = CASE, WARDROBE = W1, WARDROBE_2 = W2 },
     itemFlag = { RARE = RARE, EXCLUSIVE = EX, NO_SALE = NOSALE, LINKSHELL = 0x0100 },
     itemType = { USABLE = 0x02, ARMOR = 0x08, WEAPON = 0x10 },
-    item = { SHIHEI = 1179, PERPETUAL_HOURGLASS = 4237 }, bots = {},
+    item = { ADVENTURER_COUPON = 536, SHIHEI = 1179, PERPETUAL_HOURGLASS = 4237 }, bots = {},
     shop = { onSellPriceCheck = function(_, id) return ITEMS[id] and ITEMS[id][4] or 0 end },
 }
 GetReadOnlyItem = function(id)
@@ -672,6 +673,37 @@ mira:put(CASE, PSYCHO, 1); mira:setCharVar('[RC]' .. PSYCHO, 1)
 for s2 = 1, 5 do boss2.bags[INV][s2] = nil end
 K.caseBack(mira, boss2)
 check(boss2:countIn(INV, PSYCHO) == 0 and mira:countIn(CASE, PSYCHO) == 1, 'an Ex item in its Mog Case is not handed over either')
+
+-- The starting coupon is issued to the character. It is never loot.
+do
+    local coupon = xi.item.ADVENTURER_COUPON
+    local markCoupon = string.format('%s%d', K.CASE_PREFIX, coupon)
+    local player = character(15, 'Player', { [INV] = 30 })
+    local mate = character(21000015, 'Member', { [INV] = 30, [W1] = 80, [W2] = 80, [CASE] = 10 })
+    mates[mate:getID()] = 715
+    mate:put(INV, coupon)
+    mate:put(INV, JUNK, 2)
+    K.cleanOut(mate, player)
+    check(mate:countIn(INV, coupon) == 1 and player:getItemCount(coupon) == 0, 'new recruit keeps its starting coupon')
+    check(player:getItemCount(JUNK) == 2, 'regular loot still reaches the owner')
+    fillTo(mate, K.RESERVE)
+    clock = clock + K.DEEP_S
+    K.bagKeep(mate, player)
+    check(mate:countIn(INV, coupon) == 1 and mate:getCharVar(markCoupon) == 0, 'bag pressure keeps the coupon in place')
+    K.bagOut(mate, player)
+    clock = clock + K.DEEP_S
+    K.bagKeep(mate, player)
+    check(player:getItemCount(coupon) == 0 and mate:getItemCount(coupon) == 1, 'a second call still leaves it alone')
+
+    local returning = character(21000016, 'Other', { [INV] = 30, [CASE] = 10 })
+    local owner2 = character(16, 'Owner', { [INV] = 30 })
+    mates[returning:getID()] = 716
+    returning:put(CASE, coupon)
+    returning:setCharVar(markCoupon, 1)
+    K.bagOut(returning, owner2)
+    check(returning:countIn(CASE, coupon) == 1 and owner2:getItemCount(coupon) == 0, 'dismissal skips a legacy coupon')
+    check(returning:getCharVar(markCoupon) == 1, 'old coupon marker is left intact')
+end
 
 -- A Dynamis member's run glass is never loot, even under bag pressure or on dismissal.
 do

@@ -563,6 +563,23 @@ do
     check(turn(p, war, st), 'for two minutes')
 end
 
+section('an outbound pull that times out cannot immediately pick the same unreachable target')
+do
+    local p, c, war, _, st = out()
+    st.pull.since = os.time() - 121
+    check(not turn(p, war, st) and not st.pull and c.state == 'idle', 'timed out pull ends')
+    check(did('BotMoveTo'), 'the puller heads home')
+    check(c.skip and c.skip[99] and c.skip[99] > os.time(), 'temporarily skip the failed pull')
+    c.nextPull, war.x = 0, 0
+    check(not turn(p, war, st), 'do not repeat the same route after timeout')
+    c.skip = { [99] = os.time() - 1 }
+    c.nextPull = 0
+    check(turn(p, war, st), 'the monster is eligible again after the skip')
+    st.pull.since, st.pull.phase = os.time() - 121, 'back'
+    c.skip = nil
+    check(not turn(p, war, st) and c.skip == nil, 'no skip on a return trip')
+end
+
 section('a puller that stands still on its way out (2026-12-13, Discord blitz)')
 do
     local clock, realTime = os.time(), os.time

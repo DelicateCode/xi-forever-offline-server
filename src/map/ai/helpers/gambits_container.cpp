@@ -4426,9 +4426,22 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const bool onAdd = PEnemy != nullptr && PEnemy == triggerTarget && gambit.target_selector == G_TARGET::ENEMY_ADD && squad::alliance::SwitchedOn();
                 if (PMaster != nullptr && PEnemy != nullptr && !PEnemy->isDead())
                 {
-                    for (const auto* PFoe : Foes(PEnemy->loc.p, radius)) // (alliances: the monsters fighting any of its parties)
+                    // For an area sleep, count only enemies this particular spell can put to sleep.
+                    CSpell* PSample = nullptr;
+                    if (onAdd && !gambit.actions.empty())
+                    {
+                        PSample = RuleSpellSample(gambit.actions.front());
+                    }
+
+                    const bool areaSleep = IsRealAreaSpell(PSample) && IsSleepSpell(PSample);
+                    for (auto* PFoe : Foes(PEnemy->loc.p, radius))
                     {
                         if (onAdd && PFoe != PEnemy && (IsAsleep(PFoe) || SomebodyFights(PFoe)))
+                        {
+                            continue;
+                        }
+
+                        if (areaSleep && SleepNeverLands(PFoe, SleepKindOf(PSample)))
                         {
                             continue;
                         }
@@ -7920,14 +7933,17 @@ auto CGambitsContainer::AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* ta
     // (a Bard's string instrument widens an area song up to twice its radius, magic_aoe.lua: the worst case is checked)
     const bool  song    = PSpell->getSpellGroup() == xi::SpellGroup::Song && POwner->GetMJob() == xi::Job::BRD;
     const float radius  = PSpell->getRadius() * (song ? 2.0f : 1.0f);
-    const auto  closeTo = [&](const CBattleEntity* POther)
+    const auto  kind    = SleepKindOf(PSpell);
+    // Guard every active fight unless this kind of sleep cannot land there.
+    const auto closeTo = [&](CBattleEntity* POther)
     {
-        return POther != nullptr && POther != target && distance(target->loc.p, POther->loc.p) <= radius + POther->modelHitboxSize;
+        return POther != nullptr && POther != target && distance(target->loc.p, POther->loc.p) <= radius + POther->modelHitboxSize &&
+               !SleepNeverLands(POther, kind);
     };
 
-    const CBattleEntity* PFought = [&]() -> const CBattleEntity*
+    auto* PFought = [&]() -> CBattleEntity*
     {
-        if (const auto* PMine = POwner->GetBattleTarget(); PMine != nullptr)
+        if (auto* PMine = POwner->GetBattleTarget(); PMine != nullptr)
         {
             return PMine;
         }
@@ -7941,7 +7957,7 @@ auto CGambitsContainer::AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* ta
     }();
 
     const auto around = Foes(target->loc.p, radius + 5.0f);
-    const bool others = std::ranges::any_of(around, [&](const CBattleEntity* PFoe)
+    const bool others = std::ranges::any_of(around, [&](CBattleEntity* PFoe)
                                             {
                                                 return closeTo(PFoe) && SomebodyFights(PFoe);
                                             });
