@@ -2395,6 +2395,23 @@ local function pickLeader(r, c, n, t)
     return first
 end
 
+-- does this member lead a party of its own from before, with a bot in it that nobody lined up? It leaves that one, as a member
+-- that only follows in such a party does: BotAllianceJoin would take all of it into the alliance
+local function leadsOthers(r, controller, c, bot)
+    if allied(controller, bot:getID()) then
+        return false
+    end
+
+    for _, member in pairs(bot:getParty() or {}) do
+        local id = member:getID()
+        if id ~= bot:getID() and BotIsBot(id) and r.want[id] == nil and c.members[id] == nil then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- one member. -> true when it is in its party (or nothing is left to do for it)
 local function place(r, controller, c, id, t)
     local w = r.want[id]
@@ -2439,7 +2456,7 @@ local function place(r, controller, c, id, t)
     end
 
     local leader = bot:getPartyLeader()
-    if leader ~= nil and leader:getID() == headId then
+    if leader ~= nil and leader:getID() == headId and not (headId == id and leadsOthers(r, controller, c, bot)) then
         w.tries = 0
         return true
     end
@@ -2564,7 +2581,8 @@ local function ally(r, controller, c, n, t)
         return false
     end
 
-    if not poolFree(r, controller, t) then
+    -- (its friends from before are still with it: place() has it leave them first)
+    if leadsOthers(r, controller, c, bot) or not poolFree(r, controller, t) then
         return false
     end
 
