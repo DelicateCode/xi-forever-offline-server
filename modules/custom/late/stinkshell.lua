@@ -30,13 +30,13 @@ local function request(player, action)
     if id > 0 then
         for link, slot in ipairs({ xi.slot.LINK1, xi.slot.LINK2 }) do
             local item = player:getEquippedItem(slot)
-            if matches(item, id) and item:getLocationID() == xi.inv.INVENTORY then
+            if matches(item, id) then
                 if action == 'pearl' then
                     player:printToPlayer(string.format('Stinkshell is already equipped in Linkshell %d.', link), NOTICE)
                     player:printToPlayer(PUBLIC, NOTICE)
                 end
 
-                return id, link, item:getSlotID()
+                return id, link, item:getSlotID(), item:getLocationID()
             end
         end
 
@@ -139,8 +139,14 @@ command.onTrigger = function(player, action)
 
     -- An unequipped pearl still pins the world ID for later equipment packets.
     -- Sync is read-only. Only the requesting character receives this reply.
-    local id, link, index = request(player, action)
-    player:printToPlayer(string.format('stinkslot:%d|%d|%d', link or 0, index or 0, id), xi.msg.channel.SYSTEM_1)
+    local id, link, index, bag = request(player, action)
+    local reply = string.format('stinkslot:%d|%d|%d', link or 0, index or 0, id)
+    if bag and bag ~= xi.inv.INVENTORY then
+        -- A pearl can be worn from another bag (Mog Satchel): name the bag.
+        reply = string.format('%s|%d', reply, bag)
+    end
+
+    player:printToPlayer(reply, xi.msg.channel.SYSTEM_1)
 end
 
 xi.module.registerCommand('stinkshell', command)
