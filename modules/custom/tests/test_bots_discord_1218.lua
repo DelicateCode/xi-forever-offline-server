@@ -103,6 +103,42 @@ function leader:getAlliance()
 end
 ally.target = awake
 next1.vars.ALLY_SLEPT, next1.effect = ally:getID(), xi.effect.LULLABY
+-- A second sleeper with no duty mark must not become the replacement.
+local sleeping, mage = unit(22, 4), unit(23)
+sleeping.effect, mage.target = xi.effect.SLEEP_II, sleeping
+function leader:getAlliance()
+    return { bot, mage, ally }
+end
+check(xi.bots.awakeFoe(bot, leader, next1) == awake, 'skip the unmarked sleeper when replacing a marked one')
+function leader:getAlliance()
+    return { bot, ally }
+end
+function leader:hasClaim(target)
+    return target == awake and not target.foreign
+end
+function leader:getNotorietyList()
+    return self.foes or {}
+end
+function awake:getUntargetable()
+    return false
+end
+local place = { x = 0, y = 0, z = 0, fight = 25 }
+ally.target, awake.target, leader.foes = nil, leader, { awake }
+FOES = { next1, awake }
+check(xi.bots.fightOnTarget(bot, leader, place, false) == awake, 'nobody engaged yet, prefer an awake attacker')
+check(xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and SENT[#SENT] == awake:getID(),
+    'quick switch chooses the awake attacker before allies engage')
+SENT = {}
+awake.effect = xi.effect.SLEEP_I
+check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'all asleep, keep the original choice')
+awake.effect, awake.foreign = nil, true
+check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'a foreign claim cannot replace a sleeping target')
+awake.foreign, awake.x = false, 26
+check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'do not extend fight radius')
+awake.x, awake.target = 7, mage
+check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'old hate on the leader is insufficient')
+ally.target, awake.target, leader.foes = awake, nil, {}
+
 FOES = { next1, awake }
 check(not xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and #SENT == 0,
     'after a kill, leave the lulled add for the awake enemy a party member fights')

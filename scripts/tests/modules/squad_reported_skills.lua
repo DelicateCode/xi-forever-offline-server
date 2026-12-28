@@ -92,12 +92,50 @@ describe('Named Corsair and Samurai weapon skills', function()
         end)
     end
 
+    it('COR uses named Leaden Salute when it is the only preference', function()
+        corsair()
+        player:addLearnedWeaponskill(xi.wsUnlock.LEADEN_SALUTE)
+        assert(SquadPreferWeaponSkills(player, { ws.LEADEN_SALUTE }) == 1)
+        assert(fight(ws.LEADEN_SALUTE) == ws.LEADEN_SALUTE)
+    end)
+
+    it('WAR51 sees and uses Penta Thrust after crossing the skill requirement', function()
+        prepare(xi.job.WAR)
+        player:setLevel(51)
+        equip(xi.slot.MAIN, xi.item.SPEAR)
+        player:setSkillLevel(xi.skill.POLEARM, 1470)
+        local function offered()
+            for _, entry in pairs(GetSquadWeaponSkillIds(player)) do
+                if entry.id == ws.PENTA_THRUST then
+                    return true
+                end
+            end
+
+            return false
+        end
+
+        assert(not offered(), 'Penta Thrust visible below skill 150')
+        local rev = player:getLocalVar('SQUAD_WSP_REV')
+        xi.recruits.maxSkills(player)
+        assert(player:getSkillLevel(xi.skill.POLEARM) == 151, tostring(player:getSkillLevel(xi.skill.POLEARM)))
+        assert(player:getLocalVar('SQUAD_WSP_REV') > rev)
+        assert(offered(), 'Penta Thrust still absent at skill 151')
+        assert(SquadPreferWeaponSkills(player, { ws.PENTA_THRUST }) == 1)
+        assert(fight(ws.PENTA_THRUST) == ws.PENTA_THRUST)
+    end)
+
     local function samurai(skill)
         prepare(xi.job.SAM)
         player:setSkillLevel(xi.skill.GREAT_KATANA, skill * 10)
         equip(xi.slot.MAIN, xi.item.UCHIGATANA)
         assert(player:getSkillLevel(xi.skill.GREAT_KATANA) == skill)
     end
+
+    it('SAM uses named Gekko when it is the only preference', function()
+        samurai(225)
+        assert(SquadPreferWeaponSkills(player, { ws.TACHI_GEKKO }) == 1)
+        assert(fight(ws.TACHI_GEKKO) == ws.TACHI_GEKKO)
+    end)
 
     it('SAM cannot use Tachi Gekko at skill 224', function()
         samurai(224)

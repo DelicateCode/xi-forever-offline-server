@@ -49,6 +49,9 @@ assert(next(items[slops].avatar) == nil)
 assert(score.rate(items[spats], summoner, 75) < score.rate(items[slops], summoner, 75))
 
 -- Use the same isolated auto-equip function as test_squad_covered_slots.
+items[spats].avatarAccuracy = items[spats].avatar[xi.mod.ACC]
+assert(score.rate(items[spats], summoner, 75) > score.rate(items[slops], summoner, 75))
+
 local file = assert(io.open(string.format('%s/modules/custom/lua/squad.lua', root), 'rb'))
 local source = file:read('*a')
 file:close()
@@ -108,7 +111,7 @@ function SetSquadEquip(id, job, slot, item)
 end
 
 for _, row in ipairs({
-    { 52, 0, spats }, { 70, 0, spats }, { 71, 2 ^ legs, spats }, { 71, 0, slops }, { 75, 0, slops },
+    { 52, 0, spats }, { 70, 0, spats }, { 71, 2 ^ legs, spats }, { 71, 0, spats }, { 75, 0, spats },
 }) do
     level, locks = row[1], row[2]
     squadAutoEquip(owner, mate)

@@ -797,8 +797,8 @@ K.outfit = function(bot, mate, full, owner, outfit)
     -- (2026-12-15, Discord Syfin) what was issued before into its inventory goes to its wardrobes (K.tidyIssued)
     K.tidyIssued(bot, K.issued(bot))
 
-    local missing = 0
-    for id, n in pairs(need) do
+    local missing, triedRoom = 0, false
+    local function issue(id, n)
         local stack = want[K.AMMO] == id and usedUp(id)
         local count = tonumber(bot:getItemCount(id)) or 0
         local add = 0
@@ -816,6 +816,16 @@ K.outfit = function(bot, mate, full, owner, outfit)
                 takeBack(bot, id)
                 count = tonumber(bot:getItemCount(id)) or 0 -- compare the refill against what remained after takeBack
                 free, add = tonumber(bot:getFreeSlotsCount()) or 0, K.AMMO_STACK
+            end
+
+            -- At recall the recruit can have zero staging slots even with
+            -- empty wardrobes. Move at most one unworn piece, never sell or
+            -- hand over an item to make room here.
+            if free < 1 and not triedRoom then
+                triedRoom = true
+                if K.makeOutfitRoom(bot) then
+                    free = tonumber(bot:getFreeSlotsCount()) or 0
+                end
             end
 
             -- (2026-12-15, Discord Syfin) a piece goes in through its inventory (one free place) and on into a wardrobe
@@ -871,6 +881,19 @@ K.outfit = function(bot, mate, full, owner, outfit)
                 bot:setCharVar(K.OWN_PREFIX .. id, 1) -- (2026-12-15) its own for good: never handed out (K.bagKeep)
             end
         end
+    end
+
+    -- A new ammo stack stays in the inventory. Let the other pieces
+    -- pass through the last slot before filling it permanently.
+    local ammo = want[K.AMMO]
+    for id, n in pairs(need) do
+        if id ~= ammo then
+            issue(id, n)
+        end
+    end
+
+    if ammo and need[ammo] then
+        issue(ammo, need[ammo])
     end
 
     local moved, handled = K.restoreHands(bot, want)
@@ -2188,7 +2211,7 @@ end
 -- (2026-12-16) gear it carries that the kit did not issue (its starting gear, what it bought or won) goes from its inventory
 -- to its Mog Wardrobes, as issued pieces do; not arrows, bolts, bullets or anything thrown (they stack and are its job's).
 -- -> how many moved
-local function gearToWardrobes(bot, rows)
+local function gearToWardrobes(bot, rows, limit)
     if type(BotMoveItem) ~= 'function' then
         return 0
     end
@@ -2199,11 +2222,24 @@ local function gearToWardrobes(bot, rows)
             local info = itemInfo(r.id)
             if info.gear and not jobSupply(r.id, info) and K.toWardrobe(bot, r.id) then
                 n = n + 1
+                if limit and n >= limit then
+                    return n
+                end
             end
         end
     end
 
     return n
+end
+
+-- Only bags maintained by the shared kit may be reorganized. Free bots,
+-- personal bags, disabled gear sharing and cosmetic wardrobes are excluded.
+K.makeOutfitRoom = function(bot)
+    if not K.kitBag(bot) or not K.sharedGear(bot) or K.wardrobeRoom(bot) == 0 then
+        return false
+    end
+
+    return gearToWardrobes(bot, bagRows(bot, xi.inv.INVENTORY), 1) == 1
 end
 
 -- b) what carries no kit mark to its owner. rows: { row, ... } -> names handed

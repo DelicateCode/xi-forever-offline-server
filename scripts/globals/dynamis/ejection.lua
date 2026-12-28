@@ -53,10 +53,22 @@ xi.dynamis.performEjectActions = function(player, zoneId, cutsceneDelayMs)
 end
 
 -- Execute non-force eject with grace period
-xi.dynamis.executeGracePeriodEject = function(player, zoneId)
+xi.dynamis.executeGracePeriodEject = function(player, zoneId, recovered)
     local ejectGracePeriodMs = 30000 -- 30 seconds
     xi.dynamis.sendEjectWarning(player, zoneId, ejectWarningTimer, false)
     player:timer(ejectGracePeriodMs, function(playerArgTwo)
+        if playerArgTwo:getZoneID() ~= zoneId or playerArgTwo:getLocalVar(ejectWarningVar) ~= 1 then
+            return
+        end
+
+        if recovered then
+            local ok, cleared = pcall(recovered, playerArgTwo)
+            if ok and cleared then
+                xi.dynamis.resetEjectState(playerArgTwo)
+                return
+            end
+        end
+
         xi.dynamis.performEjectActions(playerArgTwo, zoneId, ejectWarningTimer)
     end)
 end

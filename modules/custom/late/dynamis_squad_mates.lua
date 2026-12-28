@@ -62,6 +62,22 @@ m:addOverride('xi.dynamis.hasHourglass', function(player, expectedStartTime, exp
     return super(player, expectedStartTime, expectedZoneId, zoneExpiration)
 end)
 
+-- A mate can get its owner's clearance back between the warning and the grace timer.
+-- Recheck that same run when the timer fires. Forced removal has no grace timer.
+m:addOverride('xi.dynamis.executeGracePeriodEject', function(player, zoneId)
+    local startKey = string.format('[DYNA]StartTime_%s', zoneId)
+    local startTime = GetServerVariable(startKey)
+
+    return super(player, zoneId, function(member)
+        if startTime == 0 or GetServerVariable(startKey) ~= startTime then
+            return false
+        end
+
+        local expiry = GetServerVariable(string.format('[DYNA]ExpirationTime_%s', zoneId))
+        return vouchingOwner(member, startTime, zoneId, expiry) ~= nil
+    end)
+end)
+
 -- (2026-12-19, Discord Albe: "if you dismiss all and call all without anybody dead in Dynamis they all come back with
 -- raise sickness") the era rule gives 10 minutes of Weakness to a character that comes back into a run it already
 -- entered (dynamis_system.lua onRunEntry, REENTRY_WEAKNESS): it stops a player leaving and coming back. A New squad

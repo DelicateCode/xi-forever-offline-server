@@ -2188,11 +2188,12 @@ end
 -- attack order or the kill order: those say which monster, asleep or not.
 xi.bots.awakeFoe = function(bot, leader, target)
     local function sleeps(mob)
-        return mob:getLocalVar('ALLY_SLEPT') ~= 0 and
-            (mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY))
+        return mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY)
     end
 
-    if not sleeps(target) then
+    -- A duty mark protects the original target. When looking for an awake
+    -- replacement, never pick a different sleeper just because it lacks a mark.
+    if target:getLocalVar('ALLY_SLEPT') == 0 or not sleeps(target) then
         return target
     end
 
@@ -2393,6 +2394,41 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
     end
 
     local mob = type(targ) == 'number' and targ > 0 and xi.bots.mobByTargid(leader, targ) or nil
+    -- After a kill nobody may have drawn on the other attacker yet. The
+    -- nearest foe can be a sleeping add. Stay inside the same fight radius.
+    if
+        n > 1 and mob and mob:isAlive() and mob:getLocalVar('ALLY_SLEPT') ~= 0 and
+        (mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY))
+    then
+        local best, distance
+        for _, member in pairs(leader:getPartyWithTrusts() or {}) do
+            if member:isAlive() and member:getZoneID() == leader:getZoneID() then
+                for _, other in pairs(member:getNotorietyList() or {}) do
+                    local victim = other:getTarget()
+                    if
+                        victim and victim:getID() == member:getID() and other:getObjType() == xi.objType.MOB and
+                        other:isAlive() and leader:hasClaim(other) and other:getZoneID() == leader:getZoneID() and not other:getUntargetable() and
+                        not other:hasStatusEffect(xi.effect.SLEEP_I) and not other:hasStatusEffect(xi.effect.SLEEP_II) and
+                        not other:hasStatusEffect(xi.effect.LULLABY) and xi.bots.foeIsFree(bot, leader, other)
+                    then
+                        local p = other:getPos()
+                        local d = (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2
+                        if
+                            d <= radius * radius and math.abs(p.y - pos.y) <= 5 and
+                            (not best or d < distance or (d == distance and other:getID() < best:getID()))
+                        then
+                            best, distance = other, d
+                        end
+                    end
+                end
+            end
+        end
+
+        if best then
+            return best
+        end
+    end
+
     return (mob and mob:isAlive()) and mob or nil
 end
 
@@ -7354,6 +7390,7 @@ local function abilityRequest(player, read)
     end
 
     local oneHour = read.key == '2HR'
+    local requester = player:getID()
     local foeId, whoId = read.foe and read.foe:getID() or nil, read.who and read.who:getID() or nil
 
     local okD, jaData = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
@@ -7395,7 +7432,15 @@ local function abilityRequest(player, read)
     -- on the monster or the member you named; a monster's own ability else on what the bot fights, or what you target
     local function use(botId, id, b)
         local target = b
-        if foeId ~= nil and (type(BotAbilityNeedsEnemy) ~= 'function' or BotAbilityNeedsEnemy(id)) then
+        if read.inferredSteal then
+            -- It can take several seconds to walk in. Recheck the same attacker
+            -- on each retry and never transfer this order to another enemy.
+            local leader = GetPlayerByID(requester)
+            target = leader and xi.v2.words.stealAttacker(leader) or nil
+            if target == nil or target:getID() ~= foeId then
+                return false
+            end
+        elseif foeId ~= nil and (type(BotAbilityNeedsEnemy) ~= 'function' or BotAbilityNeedsEnemy(id)) then
             target = not read.named and b:getTarget() or xi.v2.requests.mob(b, foeId)
             if target == nil or not target:isAlive() then
                 return false

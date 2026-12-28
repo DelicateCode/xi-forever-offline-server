@@ -1463,6 +1463,36 @@ auto squadBodyLook(CLuaBaseEntity* member, const sol::object& looks) -> bool
     return true;
 }
 
+// The avatar's accuracy belongs to the pet. Keep it separate from the wearer's stats.
+void includeAvatarAccuracy(sol::table& info, const uint32 itemId)
+{
+    if (itemId == 0 || itemId > 0xFFFF)
+    {
+        return;
+    }
+
+    const auto* item = xi::items::lookup<CItemEquipment>(static_cast<uint16>(itemId));
+    if (item == nullptr)
+    {
+        return;
+    }
+
+    int32 accuracy = 0;
+    for (const auto& modifier : item->petModList)
+    {
+        const auto type = modifier.getPetModType();
+        if ((type == PetModType::Avatar || type == PetModType::All) && modifier.getModID() == xi::Mod::ACC)
+        {
+            accuracy += modifier.getModAmount();
+        }
+    }
+
+    if (accuracy != 0)
+    {
+        info["avatarAccuracy"] = accuracy;
+    }
+}
+
 auto getSquadItemInfo(const uint32 itemId) -> sol::table
 {
     auto info     = ::lua.create_table();
@@ -1509,6 +1539,7 @@ auto getSquadItemInfo(const uint32 itemId) -> sol::table
     }
 
     info["mods"] = mods;
+    includeAvatarAccuracy(info, itemId);
 
     return info;
 }
@@ -1579,6 +1610,7 @@ auto getSquadGearPool(const uint32 job, const uint32 level) -> sol::table
         info["dmg"]       = 0;
         info["delay"]     = 0;
         info["mods"]      = ::lua.create_table();
+        includeAvatarAccuracy(info, itemId);
         pieces.emplace(itemId, info);
         pool[itemId] = info;
     }

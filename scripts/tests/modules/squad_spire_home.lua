@@ -69,8 +69,6 @@ describe('Squad members created at the Spire of Holla', function()
         assert(ok, tostring(reason))
         local bot   = assert(GetPlayerByID(id))
         local state = assert(xi.bots.state(id))
-        -- Drive only the requested action. A normal follow tick could recall a bot after a warp.
-        state.token, state.thoughtAt = nil, nil
         assert(bot:getZoneID() == zone, 'login changed the current zone')
         return bot, state
     end
@@ -105,12 +103,23 @@ describe('Squad members created at the Spire of Holla', function()
         return bot, state
     end
 
+    local function join(bot)
+        local id, owner = bot:getID(), leader:getID()
+        if not BotJoinParty(id, owner) then
+            error(string.format('join failed at party size %d (%s)', leader:getPartySize(), BotJoinPartyWhy(id, owner)))
+        end
+    end
+
     local function dieAndReturn(bot, town, x, z)
         local id = bot:getID()
+        join(bot)
         bot:setHP(0)
         xi.test.world:tick(xi.tick.ZONE)
         assert(bot:isDead(), 'the member must have fallen')
-        assert(BotHomepoint(id), 'death menu was not dispatched')
+        -- Drive the normal release path. Calling BotHomepoint directly skips
+        -- the fall record and return deadline, so a recruit can follow at once.
+        local state = assert(xi.bots.state(id))
+        state.releaseNow = true
         local lastZone
         for _ = 1, 15 do
             xi.test.world:skipTime(1)
@@ -158,7 +167,9 @@ describe('Squad members created at the Spire of Holla', function()
         local members = {}
         for i = 1, 5 do
             local bot, state = recruit()
-            assert(BotJoinParty(bot:getID(), leader:getID()))
+            -- Drive only the arena checks for the five live BSTs.
+            state.token, state.thoughtAt = nil, nil
+            join(bot)
             bot:spawnPet(xi.petId.TIGER_FAMILIAR)
             local pet = assert(bot:getPet())
             members[i] = { bot = bot, state = state, petId = pet:getID() }

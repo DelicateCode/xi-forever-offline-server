@@ -733,5 +733,45 @@ do
     check(player:getItemCount(JUNK) == 3 and mate:getItemCount(JUNK) == 0, 'dismissal still hands over ordinary loot')
 end
 
+-- A manually assigned outfit on a returning recruit, with all inventory slots occupied.
+do
+    local card = { id = 900, mjob = 11, equip = { [11] = { [0] = SWORD, [4] = HAT, [3] = BOLT } } }
+    local function fullBody(id)
+        local b = character(id, 'Recall', { [INV] = 4, [W1] = 12 })
+        mates[id] = card.id
+        b:put(INV, SPARE)
+        b:put(INV, RING)
+        b:equipItem(RING, INV, 13)
+        b:put(INV, SHIHEI)
+        b:put(INV, JUNK)
+        return b
+    end
+
+    local b = fullBody(21000311)
+    local e = { name = 'Recall', rec = 1 }
+    check(b:getFreeSlotsCount() == 0, 'the recall starts with a full inventory')
+    K.dress(b, owner, e, card, 'apply')
+    check(b:getEquipID(0) == SWORD and b:getEquipID(4) == HAT, 'the manual outfit is equipped on the first pass')
+    check(b:countIn(W1, SPARE) == 1 and b:countIn(INV, BOLT) == 99, 'the spare goes into a wardrobe before issuing ammo')
+    check(b:getEquipID(13) == RING and b:countIn(INV, SHIHEI) == 1 and b:countIn(INV, JUNK) == 1, 'no displaced ring or lost tools')
+    K.dress(b, owner, e, card, 'sync')
+    check(b:getItemCount(SWORD) == 1 and b:getItemCount(HAT) == 1 and b:getItemCount(SPARE) == 1, 'no duplicates on another pass')
+    K.strip(b)
+    check(b:getItemCount(SPARE) == 1 and b:getItemCount(SWORD) == 0, 'only issued pieces are reclaimed')
+    K.dress(b, owner, e, card, 'apply')
+    check(b:getEquipID(0) == SWORD and b:getEquipID(4) == HAT and b:getEquipID(3) == BOLT, 'same manual outfit after reissue')
+
+    local blocked = fullBody(21000312)
+    level3 = true
+    check(not K.makeOutfitRoom or not K.makeOutfitRoom(blocked), 'never move items in personal bag mode')
+    level3, perks.sharedGear = false, false
+    check(not K.makeOutfitRoom or not K.makeOutfitRoom(blocked), 'gear sharing off remains off')
+    perks.sharedGear = true
+    BotMoveItem = function() return false end
+    K.dress(blocked, owner, e, card, 'apply')
+    check(blocked:countIn(INV, SPARE) == 1 and blocked:getCharVar('[RG]' .. HAT) == 0, 'a denied transfer keeps items and marks intact')
+    BotMoveItem = moveItem
+end
+
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)
