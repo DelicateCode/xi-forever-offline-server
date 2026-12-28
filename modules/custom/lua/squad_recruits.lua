@@ -1335,7 +1335,9 @@ local function learnSpells(bot, owner)
                 local okS, scroll = pcall(SquadScrollSpell, 4608 + id)
                 if sp and okS and scroll ~= nil then
                     local a, b = at(sp, main), at(sp, sub)
-                    if not ((a and a <= mlvl and a < R.SCROLL_LEVEL) or (b and b <= slvl and b < R.SCROLL_LEVEL)) then
+                    -- (2026-12-27) a spell only an optional job casts has no scroll in this world: it stays (bots_party.lua ownSpell)
+                    local own = type(P.ownSpell) == 'function' and ((a and a <= mlvl and P.ownSpell(main, id)) or (b and b <= slvl and P.ownSpell(sub, id)))
+                    if not own and not ((a and a <= mlvl and a < R.SCROLL_LEVEL) or (b and b <= slvl and b < R.SCROLL_LEVEL)) then
                         bot:delSpell(id)
                         gone = gone + 1
                     end
@@ -2045,6 +2047,15 @@ local function freeBot(id, e, bot)
     noted = true
     if R.merits and R.merits.forget then
         pcall(R.merits.forget, id)
+    end
+
+    -- (2026-12-27) free again while on an optional job whose switch is off: onto its best job of the era (bots_jobs.lua;
+    -- one that is offline gets the same at its next log in, bots.lua)
+    if bot then
+        local okJ, botJobs = pcall(require, 'modules/custom/lua/bots_jobs')
+        if okJ and type(botJobs) == 'table' and type(botJobs.leaveClosedJob) == 'function' then
+            pcall(botJobs.leaveClosedJob, bot)
+        end
     end
 end
 
@@ -3682,6 +3693,19 @@ R.callMate = function(player, mate, timed)
     if onVenture(player, mate) then
         tell(player, string.format('%s is away on a venture.', tostring(mate.name)))
         return true
+    end
+
+    -- (2026-12-26, optional jobs: a switch turned off again) A mate kept as a Dancer, Scholar, Geomancer or Rune Fencer
+    -- came out as that job with none of its abilities and no Rule Set. It stays home, with the reason; its levels and
+    -- gear are kept for when the job is switched on again, or it is given another job.
+    do
+        local okJobs, jobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+        local main = tonumber(mate.mjob) or 0
+        if okJobs and type(jobs) == 'table' and main > 18 and not jobs.open(main) then
+            tell(player, string.format('%s is a %s, and that job is switched off in this world. Give it another job (Squads > Jobs), or switch the job on in the launcher (RULES > Content & quests > Optional jobs).',
+                tostring(mate.name), jobs.JOBS[main] and jobs.JOBS[main].title or 'job ' .. main))
+            return true
+        end
     end
 
     local id, e = ofMate(player:getID(), mate.id, false)

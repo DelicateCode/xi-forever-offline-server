@@ -3523,7 +3523,7 @@ xi.bots.diary = function(bot, text, public)
 end
 
 -- what changed since its last look: a level up, a new job, a death, the people in its party
-local DIARY_JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local DIARY_JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local function noticeChanges(bot, st)
     local lvl, job = bot:getMainLvl(), bot:getMainJob()
     if st.lastLvl and lvl > st.lastLvl then
@@ -4951,6 +4951,15 @@ xi.bots.onLogin = function(bot)
         pcall(craft.personality, bot) -- its personality (and starting gil) on its first day
     end
 
+    -- (2026-12-27) a free bot on an optional job whose switch is off goes onto its best job of the era; a character a
+    -- player holds (a squad mate's body, a bot they enlisted) is its owner's business: xi.v2.member is asked
+    if jobs and jobs.leaveClosedJob then
+        local okH, holder = pcall(xi.v2.member.heldBy, bot)
+        if okH and holder == nil then
+            pcall(jobs.leaveClosedJob, bot)
+        end
+    end
+
     if jobs and jobs.fixSub then
         pcall(jobs.fixSub, bot) -- (never WHM/WHM: older versions could leave a bot like that)
     end
@@ -5192,7 +5201,7 @@ end
 -- what a bot knows about itself (for conversations)
 local RACE_NAMES = { 'hume', 'hume', 'elvaan', 'elvaan', 'tarutaru', 'tarutaru', 'mithra', 'galka' }
 local NATION_NAMES = { [0] = "San d'Oria", [1] = 'Bastok', [2] = 'Windurst' }
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 
 local function facts(bot)
     local st = state[bot:getID()] or {}
@@ -5831,7 +5840,7 @@ end
 
 -- for squad.lua (squad chat): the bot players around you, your bot friends online, your bot linkshell, and the
 -- bots in your party. { near = { {name, job, level}... }, friends = {...}, party = {...}, ls = name or nil }
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 xi.bots.worldFor = function(player)
     local out = { near = {}, friends = {}, party = {} }
     local function row(e)

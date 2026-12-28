@@ -399,9 +399,9 @@ if not okK or type(CONSUME) ~= 'table' then
 end
 
 INV.STOCK = { food = 2, hp = 1, mp = 1, elixir = 1, reraise = 1, sneak = 1, invisible = 1, warp = 1, cure = 4 }
-local CASTERS = { [3] = 2, [4] = 2, [5] = 3, [10] = 2, [15] = 2 } -- WHM BLM SMN BRD casters, RDM both (role bits)
-local TANKS = { [7] = 5, [13] = 5 }                               -- PLD NIN: tank and melee
-local MP_JOBS = { [3] = true, [4] = true, [5] = true, [7] = true, [8] = true, [10] = true, [15] = true, [16] = true }
+local CASTERS = { [3] = 2, [4] = 2, [5] = 3, [10] = 2, [15] = 2, [20] = 2, [21] = 2 } -- WHM BLM SMN BRD SCH GEO casters, RDM both (role bits)
+local TANKS = { [7] = 5, [13] = 5, [22] = 5 }                     -- PLD NIN RUN: tank and melee
+local MP_JOBS = { [3] = true, [4] = true, [5] = true, [7] = true, [8] = true, [10] = true, [15] = true, [16] = true, [20] = true, [21] = true, [22] = true }
 local stockCache = {} -- [botId] = { at, set = { [itemId] = amount } }
 
 local function roleOf(job)

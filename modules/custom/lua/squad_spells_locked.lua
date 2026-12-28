@@ -231,6 +231,22 @@ local function knownByAll(holders, job, at, spellId)
     return any
 end
 
+-- (2026-12-28, optional jobs) the spells only the optional jobs learn (optional_jobs_spells_data.lua): taught at their
+-- level, never from a scroll (trustutils.cpp optionalOwn, bots_party.lua ownSpell)
+local optionalOwnSpells = nil
+local function optionalOwnSpell(id)
+    if optionalOwnSpells == nil then
+        optionalOwnSpells = {}
+        local okO, own = pcall(require, 'modules/custom/lua/optional_jobs_spells_data')
+        for _, list in pairs(okO and type(own) == 'table' and own or {}) do
+            for _, row in ipairs(list) do
+                optionalOwnSpells[row[2]] = true
+            end
+        end
+    end
+
+    return optionalOwnSpells[id] == true
+end
 -- the spells `jobs` ([job id] = level) could cast now but still need the scroll for: now[job] = { { at, name, key } },
 -- and how many more of those jobs' spells come at higher levels (up to the cap)
 -- (2026-12-18) holders (jobsInSquad): a spell every mate on the job already knows as a body is left out
@@ -242,7 +258,7 @@ local function scan(D, jobs, unlocks, spellKey, pretty, holders, personal)
             local anyNow, anyLater = false, false
             for job, level in pairs(jobs) do
                 local at = s.lv[job]
-                if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) then
+                if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) and not optionalOwnSpell(id) then
                     if at <= level and holders ~= nil and knownByAll(holders, job, at, id) then
                         anyNow = true -- (known already: neither locked now nor counted for later)
                         if personal then
@@ -350,7 +366,7 @@ local function levelUpShown(mate, names, scrollsOn, unlocks, spellKey)
         for _, name in ipairs(names) do
             local s = D.SPELL[string.upper(tostring(name))]
             local at = s and type(s.lv) == 'table' and s.lv[job]
-            if not (at and at >= AUTO_BELOW and at < 255) or (s.id and unlocks[(spellKey or 60000) + s.id]) then
+            if not (at and at >= AUTO_BELOW and at < 255) or (s.id and (optionalOwnSpell(s.id) or unlocks[(spellKey or 60000) + s.id])) then
                 out[#out + 1] = name
             end
         end

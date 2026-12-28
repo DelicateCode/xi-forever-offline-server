@@ -38,7 +38,7 @@ for nation, zones in pairs(HOME) do
     end
 end
 
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local RACE_WEIGHT = { 16, 14, 14, 10, 14, 12, 12, 8 }
 local KIND_WEIGHT = { rest = 40, ah = 25, idle = 35 }
 local EMOTES = { 'WAVE', 'LAUGH', 'THINK', 'YES', 'NO', 'BOW', 'CHEER', 'CLAP', 'SMILE', 'DOUBT', 'HUH', 'SIGH', 'STRETCH', 'GRIN', 'JOY' }

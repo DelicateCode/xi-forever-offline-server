@@ -40,8 +40,8 @@ local SCENE_SHARE  = 0.25 -- share of linkshell chatter that is a short scene be
 local SAVE_EVERY   = 300
 local KEEP         = 72 * 3600
 
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
-local MAGE = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
+local MAGE = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true, SCH = true, GEO = true }
 
 local data, byTag, scenesByTag
 local env = {}             -- from bots.lua: facts(bot)

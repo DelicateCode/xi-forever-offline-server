@@ -23,6 +23,7 @@ end
 L.FEATURES.keep = L.FEATURES.keep or 'on'
 
 local okG, GR = pcall(require, 'modules/custom/lua/bots_gear')
+pcall(require, 'modules/custom/lua/bots_gear_more') -- (2026-12-27) the optional jobs' lists and scores, laid over the tables
 local okD, DATA = pcall(require, 'modules/custom/lua/bots_gear_data')
 if
     not okG or
@@ -66,6 +67,23 @@ for i, j in ipairs(JOBS) do
     JOB_ID[j] = i
 end
 
+-- (2026-12-27) The optional jobs. JOBS stays the era's 18: the rules that look at "every job" (is this gear at all? how
+-- many copies?) go on asking those, so nothing a bot keeps or sells today changes. A bot that IS on one of the four,
+-- or has one while its switch is on, gets its own lists and scores (bots_gear_more.lua) through jobNameOf / OPTIONAL.
+local OPTIONAL = { [19] = 'DNC', [20] = 'SCH', [21] = 'GEO', [22] = 'RUN' }
+for id, name in pairs(OPTIONAL) do
+    JOB_ID[name] = id
+end
+
+local function optionalOpen(id)
+    local okB, botJobs = pcall(require, 'modules/custom/lua/bots_jobs')
+    return okB and type(botJobs) == 'table' and type(botJobs.open) == 'function' and botJobs.open(id) == true
+end
+
+local function jobNameOf(id)
+    return JOBS[id] or (OPTIONAL[id] ~= nil and optionalOpen(id) and OPTIONAL[id]) or nil
+end
+
 -- slot groups an item fits, by the game's equip slots: main 0, sub 1 (shields; katanas for a ninja), ranged 2, ammo 3,
 -- head 4 ... waist 10, ears 11 (two), rings 13 (two), back 15
 local GROUP_MASKS = { { 2, 4 }, { 3, 8 }, { 4, 16 }, { 5, 32 }, { 6, 64 }, { 7, 128 }, { 8, 256 }, { 9, 512 }, { 10, 1024 }, { 11, 6144 }, { 13, 24576 }, { 15, 32768 } }
@@ -93,7 +111,7 @@ end
 
 -- entriesFor(job, itemId) = { { slot, level, score }, ... } (an item can fit several slots); built on demand
 local fromLists = {}
-for _, job in ipairs(JOBS) do
+local function listsOf(job)
     fromLists[job] = {}
     for slot, list in pairs(DATA[job] or {}) do
         for _, e in ipairs(list) do
@@ -102,6 +120,14 @@ for _, job in ipairs(JOBS) do
             fromLists[job][e[1]] = t
         end
     end
+end
+
+for _, job in ipairs(JOBS) do
+    listsOf(job)
+end
+
+for _, job in pairs(OPTIONAL) do
+    listsOf(job)
 end
 
 local NONE = {}
@@ -193,8 +219,9 @@ local function playable(bot)
                 return bot:getJobLevel(id)
             end)
 
-            if JOBS[id] then
-                out[#out + 1] = { job = JOBS[id], id = id, level = (ok and tonumber(lvl)) or 1 }
+            local name = jobNameOf(id)
+            if name then
+                out[#out + 1] = { job = name, id = id, level = (ok and tonumber(lvl)) or 1 }
             end
         end
 
@@ -217,6 +244,21 @@ local function playable(bot)
             end)
 
             out[#out + 1] = { job = job, id = id, level = (ok and tonumber(lvl)) or 1 }
+        end
+    end
+
+    -- (2026-12-27) an optional job it has, while its switch is on
+    for id = 19, 22 do
+        local name = jobNameOf(id)
+        local okH, h = pcall(function()
+            return bot:hasJob(id)
+        end)
+        if name and okH and h then
+            local okL, lvl = pcall(function()
+                return bot:getJobLevel(id)
+            end)
+
+            out[#out + 1] = { job = name, id = id, level = (okL and tonumber(lvl)) or 1 }
         end
     end
 
@@ -681,7 +723,7 @@ function L.dress(bot)
         return 0
     end
 
-    local job = JOBS[bot:getMainJob()]
+    local job = jobNameOf(bot:getMainJob())
     local lvl = bot:getMainLvl()
     if not job then
         return 0
@@ -958,7 +1000,7 @@ do
                 return out
             end
 
-            local job = JOBS[bot:getMainJob()]
+            local job = jobNameOf(bot:getMainJob())
             if not job then
                 return out
             end
@@ -997,7 +1039,21 @@ end
 -- its wardrobes and Mog Case have room, the first gear sold when they run short.
 function L.levelingPiece(bot, id)
     local set = ownedSet(bot)
-    for job in pairs(JOB_ID) do
+    -- (2026-12-28) every job that exists in this world: the era's 18, and an optional job only while its switch is on
+    -- (JOB_ID names all 22, and their scores are in the index whatever the switches say)
+    local jobs = {}
+    for _, job in ipairs(JOBS) do
+        jobs[#jobs + 1] = job
+    end
+
+    for id19 = 19, 22 do
+        local name = jobNameOf(id19)
+        if name then
+            jobs[#jobs + 1] = name
+        end
+    end
+
+    for _, job in ipairs(jobs) do
         for _, mine in ipairs(entriesFor(job, id)) do
             local bracket = math.ceil(math.max(mine.level, 1) / 10)
             local better, enough = 0, PAIR[mine.slot] and 2 or 1
