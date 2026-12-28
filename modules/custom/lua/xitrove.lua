@@ -28,6 +28,8 @@
 --                                       invx|signature as hex or -|extra as hex or -
 --   put <scope> <reqid> <slot> <itemId> <qty> <fingerprint>
 --   take <scope> <reqid> <rowId> <itemId> <qty>   ok|op|reqid|rowId|slot|qty|left|rev|replay 0/1
+--   use <scope> <reqid> <rowId> <itemId>          ok|use|...  then  used|1 or 0   (2026-12-28) see ops.use
+--   toss <scope> <reqid> <rowId> <itemId> <qty> [200]   ok|toss|...               (2026-12-28) see ops.toss
 --   merge <scope> <reqid>               merge|reqid|slots freed|kinds of item|stacks before|stacks after|rev|replay 0/1
 --                                       (Merge Stacks, see ops.merge; "stat" reports a merge as op merge with
 --                                       rowId 0, slot 0, qty = slots freed, left = stacks after)
@@ -584,6 +586,39 @@ ops.take = function(player, w, answer)
     local r = call(answer, 'XiTroveTake', player, scope, id, row, itemId, qty)
     if r then
         transferred(answer, 'take', id, r)
+    end
+end
+
+-- (2026-12-28, Xombie) use one of an item straight from the trove: it comes into the inventory and the game's own item use
+-- begins at once (used|0: it could not begin; the item stays in the inventory). Allowed in a fight. Refusals besides a
+-- withdrawal's: nouse (not an item one uses on oneself), noeffect (the game's own check says no now), rareused (a Rare
+-- item already used in this fight). The request log names it 'take': "stat" answers that.
+ops.use = function(player, w, answer)
+    local scope, id, row, itemId = scopeWord(w[4]), reqid(w[5]), number(w[6], 1, 4294967295), number(w[7], 1, 65534)
+    if #w ~= 7 or scope == nil or id == nil or row == nil or itemId == nil or backend('XiTroveUse') == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local r = call(answer, 'XiTroveUse', player, scope, id, row, itemId, 1)
+    if r then
+        transferred(answer, 'use', id, r)
+        answer.add('used', bit01(r.started == true))
+    end
+end
+
+-- (2026-12-28, Pyke) throw away `qty` of a stored stack, for good; 200 as the last word: out of the craft storage (any part
+-- of the total). Not in a fight. The question to the player is the add-on's.
+ops.toss = function(player, w, answer)
+    local scope, id = scopeWord(w[4]), reqid(w[5])
+    local row, itemId, qty = number(w[6], 1, 4294967295), number(w[7], 1, 65534), number(w[8], 1, 4294967295)
+    local craft = #w == 9 and w[9] == tostring(X.CRAFT) and backend('XiTroveCraft') ~= nil
+    if (#w ~= 8 and not craft) or scope == nil or id == nil or row == nil or itemId == nil or qty == nil or backend('XiTroveDiscard') == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local r = call(answer, 'XiTroveDiscard', player, scope, id, row, itemId, qty, craft and X.CRAFT_ID or nil)
+    if r then
+        transferred(answer, 'toss', id, r)
     end
 end
 
