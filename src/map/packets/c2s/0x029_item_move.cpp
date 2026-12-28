@@ -253,6 +253,13 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
                 }
             }
 
+            if (toContainer == xi::Container::Storage || fromContainer == xi::Container::Storage)
+            {
+                // Finish Storage merges just like moves to an empty slot.
+                // Release a failed claim before the client sees the final state.
+                transaction.reset();
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
+            }
             return;
         }
 

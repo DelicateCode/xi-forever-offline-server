@@ -888,6 +888,17 @@ function J.thiefManaged(mob, lvl, target, now, receiver)
     -- (battleutils.cpp): the thief does not move for them and is ready as soon as it is in melee reach
     local free      = (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1
 
+    -- Characters store cooldowns by recast ID. Trusts store them by ability ID.
+    -- Trick Attack is ability 76, which is also Cover's character recast.
+    local function onRecast()
+        if mob.getObjType and mob:getObjType() == xi.objType.PC then
+            local ability = GetAbility(req)
+            return ability == nil or mob:hasRecast(xi.recast.ABILITY, ability:getRecastID())
+        end
+
+        return mob:hasRecast(xi.recast.ABILITY, req)
+    end
+
     local function cancel(backoff)
         req = 0
         mob:setLocalVar('SQUAD_SATA_REQ', 0)
@@ -905,7 +916,7 @@ function J.thiefManaged(mob, lvl, target, now, receiver)
     elseif mob:hasStatusEffect(xi.effect.TRICK_ATTACK) then
         flank = (not free and otherTank and mob:checkDistance(target) <= 4) and 2 or 0
         cancel(false)
-    elseif req ~= 0 and mob:hasRecast(xi.recast.ABILITY, req) then
+    elseif req ~= 0 and onRecast() then
         cancel(false) -- (used meanwhile, or on recast: nothing to prepare; trust recasts are kept by ability id)
     elseif req ~= 0 then
         local tgt = mob:getLocalVar('SQUAD_SATA_TGT')

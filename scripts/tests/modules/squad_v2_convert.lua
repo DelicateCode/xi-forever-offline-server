@@ -79,6 +79,7 @@ describe('V2 Red Mage Convert', function()
         bot:setHP(hp)
         bot:setMP(mp)
         assert(bot:getHP() == hp and bot:getMP() == mp)
+        leader.packets:clear()
         assert(BotAbility(id, xi.jobAbility.CONVERT, bot), 'Convert packet was refused')
         xi.test.world:tickEntity(bot)
         -- An injected action is accepted before the ability state has necessarily exited.
@@ -95,6 +96,16 @@ describe('V2 Red Mage Convert', function()
         check('after execution and tick')
         xi.test.world:skipTime(2)
         check('two seconds later')
+        -- Verify the last value sent to the owner's party UI as well as server state.
+        local reader = require('scripts.tests.helpers.packet_reader')
+        local sentHP, sentMP
+        for _, packet in ipairs(leader.packets:getIncoming()) do
+            if (packet.type == 0x0DD or packet.type == 0x0DF) and packet.size >= 16 and reader.readU32(packet.data, 4) == id then
+                sentHP, sentMP = reader.readU32(packet.data, 8), reader.readU32(packet.data, 12)
+            end
+        end
+
+        assert(sentHP == mp and sentMP == hp, string.format('owner received HP %s MP %s', tostring(sentHP), tostring(sentMP)))
         bot:removeListener('V2_CONVERT_EXIT')
         bot:removeListener('V2_CONVERT_CAST')
     end)

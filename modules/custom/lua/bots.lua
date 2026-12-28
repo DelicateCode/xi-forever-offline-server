@@ -3442,6 +3442,13 @@ local function campPullTurn(bot, st, leader, c)
         if
             mob:isEngaged() and not (mob:getTarget() and mob:getTarget():getID() == id)
         then
+            -- A rival reached it first. A pending attack still makes campNextPull
+            -- wait. Keep the attack if our own party drew hate or holds the claim.
+            local target = bot:isEngaged() and bot:getTarget() or nil
+            if target and target:getID() == p.mob and not onPartyOf(leader, mob) and not leader:hasClaim(mob) then
+                BotAttackOff(id)
+            end
+
             st.pull = nil -- (someone else got it)
             campPullOver(leader, nil, 5)
             return false

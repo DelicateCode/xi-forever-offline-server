@@ -770,8 +770,9 @@ check(M.PERKS.unseen == true and R.PERK_ORDER[#R.PERK_ORDER] == 'unseen', 'the p
 preset(nil)
 check(M.perk(body, 'unseen') == true and M.perk(stranger, 'unseen') == false, 'comforts: on for a squad mate, never for an invited bot')
 local realBotList = BotList
+local online = true
 BotList = function()
-    return { [16000020] = { online = true } }
+    return { [16000020] = { online = online } }
 end
 
 players[16000020] = body
@@ -786,6 +787,41 @@ preset(nil)
 clock = clock + 100
 R.tick(clock)
 check(unseenSet[16000020] == true, 'back on Squadmate comforts: not noticed again')
+-- BotList counts zoning as online even while GetPlayerByID returns nil.
+do
+    local function pass(label, want)
+        clock = clock + 100
+        R.tick(clock)
+        check(unseenSet[16000020] == want, label)
+    end
+
+    players[16000020] = nil
+    pass('unseen survives a missing character during zoning', true)
+    pass('unseen stays on through a second transit pass', true)
+    players[16000020] = body
+    pass('unseen still on when the character returns', true)
+    players[16000020] = nil
+    config({ preset = 'comforts', notice = true, perks = switches(true) })
+    pass('monsters notice switch clears unseen during transit', false)
+    config({ preset = 'comforts', notice = false, perks = switches(true) })
+    pass('a missing character does not acquire a new unseen flag', false)
+    players[16000020] = body
+    pass('called body reacquires unseen on its return', true)
+    players[16000020] = nil
+    e.out = 0
+    pass('dismissal during transit removes unseen', false)
+    e.out = 1
+    players[16000020] = body
+    pass('recall restores unseen', true)
+    players[16000020] = nil
+    online = false
+    pass('truly offline removes unseen', false)
+    online = true
+    players[16000020] = body
+    preset(nil)
+    pass('called body after login gets unseen', true)
+end
+
 e.out = 0
 clock = clock + 100
 R.tick(clock)

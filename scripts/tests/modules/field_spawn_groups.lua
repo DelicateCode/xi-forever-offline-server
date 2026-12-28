@@ -21,7 +21,7 @@ describe('Phoenix field spawn groups', function()
     end)
 
     it('spreads the twenty Crawler nest spawns across their two regions', function()
-        xi.test.world:spawnPlayer({ zone = xi.zone.CRAWLERS_NEST })
+        local p = xi.test.world:spawnPlayer({ zone = xi.zone.CRAWLERS_NEST })
         xi.test.world:skipTime(30)
         xi.test.world:tick(xi.tick.SPAWN)
         local regions =
@@ -30,21 +30,34 @@ describe('Phoenix field spawn groups', function()
             { 17584229, 17584230, 17584231, 17584232, 17584233, 17584234, 17584238, 17584300, 17584303, 17584304 },
         }
 
-        for _, group in ipairs(regions) do
-            local positions, distinct = {}, 0
-            for _, id in ipairs(group) do
-                local mob = assert(GetMobByID(id))
-                if mob:isSpawned() then
-                    local pos = mob:getSpawnPos()
-                    local key = string.format('%.1f/%.1f/%.1f', pos.x, pos.y, pos.z)
-                    if not positions[key] then
-                        distinct = distinct + 1
-                        positions[key] = true
+        for cycle = 1, 3 do
+            if cycle > 1 then
+                for _, group in ipairs(regions) do
+                    for _, id in ipairs(group) do
+                        p.entities:get(id):respawn()
                     end
                 end
+
+                xi.test.world:skipTime(10)
+                xi.test.world:tick(xi.tick.SPAWN)
             end
 
-            assert(distinct >= 5, string.format('group starting %d had just %d distinct spawn points', group[1], distinct))
+            for _, group in ipairs(regions) do
+                local positions, distinct = {}, 0
+                for _, id in ipairs(group) do
+                    local mob = assert(GetMobByID(id))
+                    if mob:isSpawned() then
+                        local pos = mob:getSpawnPos()
+                        local key = string.format('%.1f/%.1f/%.1f', pos.x, pos.y, pos.z)
+                        if not positions[key] then
+                            distinct = distinct + 1
+                            positions[key] = true
+                        end
+                    end
+                end
+
+                assert(distinct >= 5, string.format('group starting %d had just %d distinct spawn points', group[1], distinct))
+            end
         end
     end)
 end)

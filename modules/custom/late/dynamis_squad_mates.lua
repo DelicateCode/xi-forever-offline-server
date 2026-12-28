@@ -19,7 +19,7 @@ require('modules/module_utils')
 local m = Module:new('dynamis_squad_mates')
 
 -- the player holding this squad mate's body, when that player may pass for it in this run; nil otherwise
-local function vouchingOwner(player, expectedStartTime, expectedZoneId, zoneExpiration)
+local function vouchingOwner(player, expectedStartTime, expectedZoneId, zoneExpiration, recheckPersonalGlass)
     local members = xi.v2 ~= nil and xi.v2.member or nil
     if members == nil or type(members.heldBy) ~= 'function' then
         return nil
@@ -42,6 +42,13 @@ local function vouchingOwner(player, expectedStartTime, expectedZoneId, zoneExpi
     end
 
     if xi.dynamis.isGM ~= nil and xi.dynamis.isGM(owner) then
+        return owner
+    end
+
+    -- Admission may have restored the held body's own glass during grace.
+    -- The ordinary check already accepts it. Keep that check responsible for
+    -- refreshing its extension and only inspect the glass in the timer.
+    if recheckPersonalGlass and #xi.dynamis.getMatchingGlasses(player, expectedZoneId, expectedStartTime) > 0 then
         return owner
     end
 
@@ -74,7 +81,7 @@ m:addOverride('xi.dynamis.executeGracePeriodEject', function(player, zoneId)
         end
 
         local expiry = GetServerVariable(string.format('[DYNA]ExpirationTime_%s', zoneId))
-        return vouchingOwner(member, startTime, zoneId, expiry) ~= nil
+        return vouchingOwner(member, startTime, zoneId, expiry, true) ~= nil
     end)
 end)
 

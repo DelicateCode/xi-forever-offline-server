@@ -580,6 +580,26 @@ do
     check(not turn(p, war, st) and c.skip == nil, 'no skip on a return trip')
 end
 
+section('another party gets to the Pugil first')
+do
+    local p, c, war, brd, st = out()
+    function p:hasClaim() return false end
+    pullable.target, war.target = character(INVITED, 'Other', 1), pullable
+    local original = BotAttackOff
+    BotAttackOff = function(id)
+        war.target = nil
+        return original(id)
+    end
+    check(not turn(p, war, st) and did('BotAttackOff'), 'stop a pending attack on the other party fight')
+    BotAttackOff = original
+    p:getZone().mobs[2] = monster(100, 'Goblin', 20)
+    c.nextPull = 0
+    check(turn(p, war, st) and st.pull.mob == 100, 'the stale attack does not block a new pull')
+    p, c, war, brd, st = out()
+    pullable.target, war.target = brd, pullable
+    check(not turn(p, war, st) and not did('BotAttackOff'), 'keep a fight the party already holds')
+end
+
 section('a timed out pull with a stale attack')
 do
     local p, c, war, _, st = out()

@@ -4,6 +4,7 @@
 local ffi = require('ffi')
 local reader = require('scripts.tests.helpers.packet_reader')
 local chat = require('modules/custom/lua/ps2_chat')
+local rules = require('modules/custom/lua/squad_rulesets')
 
 describe('XI Forever console menus', function()
     local player
@@ -13,6 +14,12 @@ describe('XI Forever console menus', function()
     local saved
     local originalRoster
     local originalCommand
+    local originalApp
+    local originalGambits
+    local originalSquad
+    local originalLoad
+    local paired
+    local personal
     local card
     local state
     local sent
@@ -65,21 +72,27 @@ describe('XI Forever console menus', function()
 
     before_each(function()
         player = xi.test.world:spawnPlayer({ zone = xi.zone.GM_HOME })
-        roster = { { id = 1001, slot = 2, name = 'Mira' } }
+        roster = { { id = 1001, slot = 2, name = 'Mira', mjob = xi.job.WHM } }
         orders = {}
         sent = {}
         state = 'offline'
         originalRoster = rawget(_G, 'GetSquad')
         originalCommand = xi.squad.command
+        originalApp = xi.commands.app
+        originalGambits = xi.commands.gambits
+        originalSquad = xi.commands.squad
+        originalLoad = rules.load
+        paired = 0
+        personal = {}
         card = nil
         rawset(_G, 'GetSquad', function(id)
             assert(id == player:getID())
             return roster
         end)
 
-        xi.squad.command = function(p, action, argument)
+        xi.squad.command = function(p, action, argument, value, level)
             assert(p:getID() == player:getID())
-            table.insert(orders, string.format('%s %s', action, argument or ''))
+            table.insert(orders, table.concat({ action, argument or '', value, level }, ' '))
         end
 
         saved = { status = chat.status, join = chat.join, leave = chat.leave, submit = chat.submit }
@@ -103,6 +116,10 @@ describe('XI Forever console menus', function()
     after_each(function()
         rawset(_G, 'GetSquad', originalRoster)
         xi.squad.command = originalCommand
+        xi.commands.app = originalApp
+        xi.commands.gambits = originalGambits
+        xi.commands.squad = originalSquad
+        rules.load = originalLoad
         for key, value in pairs(saved) do
             chat[key] = value
         end
@@ -114,6 +131,131 @@ describe('XI Forever console menus', function()
                 end
             end
         end
+    end)
+
+    -- Replace these handlers only for tests that need them. Never issue a
+    -- real app pairing code, edit the global store or turn on combat AI.
+    local function fakeControls()
+        xi.commands.app =
+        {
+            cmdprops = { permission = 0 },
+            onTrigger = function(p)
+                assert(p:getID() == player:getID())
+                paired = paired + 1
+            end,
+        }
+
+        xi.commands.gambits =
+        {
+            cmdprops = { permission = 0 },
+            onTrigger = function(p, line)
+                assert(p:getID() == player:getID())
+                table.insert(personal, line)
+            end,
+        }
+
+        local job = rules.jobName(player:getMainJob())
+        local list =
+        {
+            { num = 1, id = 'global', name = 'Stock', job = job },
+            { num = 2, id = 'other', name = 'Private', job = job, owner = player:getID() + 1 },
+            { num = 3, id = 'mine', name = 'Focus', job = job, owner = player:getID() },
+            { num = 4, id = 'wrong', name = 'Mismatch', job = 'OTHER' },
+        }
+        roster[1].mjob = player:getMainJob()
+        rules.load = function()
+            return { list = list, byNum = list, problems = {} }
+        end
+
+        return list
+    end
+
+    it('pairs from home or a shortcut and respects current command permissions', function()
+        fakeControls()
+        say('!ps2', 'XI Forever')
+        pick('Pair companion app')
+        open('xifops2', 'app')
+        assert(paired == 2 and #sent == 0)
+        open('ps2', '', 'XI Forever')
+        xi.commands.app.cmdprops.permission = 1
+        pick('Pair companion app')
+        xi.commands.gambits.cmdprops.permission = 1
+        open('ps2', 'gambits on')
+        xi.commands.squad = { cmdprops = { permission = 1 }, onTrigger = originalSquad.onTrigger }
+        open('ps2', 'job 2 WAR')
+        assert(paired == 2 and #personal == 0 and #orders == 0)
+    end)
+
+    it('routes only whitelisted edits through the squad handler', function()
+        say('!ps2 new Mira whm 5')
+        open('ps2', 'job 2 war')
+        open('ps2', 'sub 2 none')
+        open('ps2', 'rename 2 Lio')
+        assert(orders[1] == 'new Mira WHM 5' and orders[2] == 'job 2 WAR')
+        assert(orders[3] == 'sub 2 none' and orders[4] == 'rename 2 Lio')
+        open('ps2', 'new M WHM')
+        open('ps2', 'new Mira WHM 13')
+        open('ps2', 'delete 2')
+        open('ps2', 'job 1 WAR')
+        open('ps2', 'job all WAR')
+        open('ps2', 'rename 2 M!ra')
+        open('ps2', 'sub 2 WAR extra')
+        open('ps2', 'apply all')
+        assert(#orders == 4)
+    end)
+
+    it('confirms self automation and limits choices to visible job sets', function()
+        local list = fakeControls()
+        player:setCharVar('GAMBITS_ON', 0)
+        open('ps2', '', 'XI Forever')
+        pick('Gambits', 'Gambits')
+        pick('Enable mine', 'Enable my gambits?')
+        assert(#personal == 0)
+        pick('Enable')
+        open('ps2', 'gambits', 'Gambits')
+        local prompt = string.format('%s rule sets', rules.jobName(player:getMainJob()))
+        local menu = pick('My rule set', prompt)
+        assert(menu:find('1 Stock') and menu:find('3 Focus'))
+        assert(not menu:find('Private') and not menu:find('Mismatch'))
+        pick('3 Focus')
+        open('ps2', 'gambits set 2')
+        open('ps2', 'gambits set 4')
+        open('ps2', 'gambits set 3 extra')
+        open('ps2', 'gambits', 'Gambits')
+        pick('My rule set', prompt)
+        list[3].id = 'replacement'
+        pick('3 Focus')
+        open('ps2', 'gambits set off')
+        open('ps2', 'gambits off')
+        assert(table.concat(personal, ',') == 'on,set 3,set off,off')
+    end)
+
+    it('routes mate choices and rejects replaced slots and revoked access', function()
+        local list = fakeControls()
+        local prompt = string.format('%s rule sets', rules.jobName(player:getMainJob()))
+        open('ps2', 'gambits', 'Gambits')
+        pick('Squad mates', 'Squad members')
+        pick('2 Mira', 'Mate gambits')
+        pick('Choose rule set', prompt)
+        pick('3 Focus')
+        assert(orders[1] == 'ruleset 2 3')
+        open('ps2', 'ruleset 2 2')
+        open('ps2', 'ruleset 2 off')
+        assert(orders[2] == 'ruleset 2 off')
+        open('ps2', 'squad', 'Squad')
+        pick('Members', 'Squad members')
+        pick('2 Mira', '2 Mira')
+        pick('Gambits', 'Mate gambits')
+        pick('Choose rule set', prompt)
+        list[3].owner = player:getID() + 1
+        pick('3 Focus')
+        open('ps2', 'gambits', 'Gambits')
+        pick('Squad mates', 'Squad members')
+        pick('2 Mira', 'Mate gambits')
+        pick('Apply now', 'Reapply gambits?')
+        roster[1].id = 9999
+        pick('Apply now')
+        assert(#orders == 2 and #personal == 0)
     end)
 
     it('opens all aliases, navigates offline and exits', function()

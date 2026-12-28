@@ -49,4 +49,33 @@ describe('Bastok opening cutscenes', function()
         player.events:expect({ eventId = 1, finishOption = 0 })
         completed(player)
     end)
+
+    it('leaves the Mog House twice after completing the Markets opening', function()
+        local ffi = require('ffi')
+        local p = newCitizen(xi.zone.BASTOK_MARKETS)
+        p.events:expect({ eventId = 0, finishOption = 0 })
+        p.events:expect({ eventId = 7, finishOption = 0 })
+        completed(p)
+        p:gotoZone(xi.zone.BASTOK_MINES)
+        for _ = 1, 2 do
+            p:gotoMogHouse(xi.zone.BASTOK_MINES)
+            if p:isInEvent() then
+                p.events:finish()
+            end
+
+            assert(p:inMogHouse(xi.mogHouse.OWN))
+            local packet = ffi.new('uint8_t[24]')
+            ffi.copy(packet + 4, 'zmrq', 4)
+            p.packets:send(0x05E, packet, assert(ffi.sizeof(packet)))
+            for _ = 1, 4 do
+                xi.test.world:skipTime(1)
+            end
+
+            assert(p:getZoneID() == xi.zone.BASTOK_MINES and not p:inMogHouse())
+            assert(math.abs(p:getXPos() - 117) < 0.1 and math.abs(p:getYPos() - 0.99) < 0.1)
+            assert(p:getZPos() >= -77 and p:getZPos() <= -67)
+            completed(p)
+            assert(p:getItemCount(xi.item.ADVENTURER_COUPON) == 1)
+        end
+    end)
 end)

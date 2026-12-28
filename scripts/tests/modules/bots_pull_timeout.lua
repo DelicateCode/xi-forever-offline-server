@@ -9,7 +9,7 @@ describe('V2 camp pull timeout', function()
         return text
     end
 
-    local function timeout(phase, engaged, alive, attacking, expectStop)
+    local function timeout(phase, engaged, alive, attacking, expectStop, taker)
         local camp = { state = 'pulling', pullerBot = 2, x = 8, y = 0, z = 12 }
         local leader = {}
         local bot = {}
@@ -19,6 +19,22 @@ describe('V2 camp pull timeout', function()
 
         function leader:getID()
             return 1
+        end
+
+        function leader:getPartyWithTrusts()
+            return { self, bot }
+        end
+
+        function leader:hasClaim()
+            return taker == 3
+        end
+
+        function mob:getTarget()
+            return { getID = function() return taker end }
+        end
+
+        function mob:isSpawned()
+            return true
         end
 
         function bot:getID()
@@ -59,7 +75,7 @@ describe('V2 camp pull timeout', function()
 
         local env =
         {
-            xi    = { squad = {} },
+            xi    = { squad = {}, bots = { pullAgain = function() end } },
             os    = {},
             camps = { [leader:getID()] = camp },
         }
@@ -97,6 +113,7 @@ describe('V2 camp pull timeout', function()
         local parts =
         {
             assert(bots:match('local CAMP_PULL_GIVE_UP = %d+')),
+            assert(bots:match('local function onPartyOf%(.-\nend\n')),
             assert(bots:match('local function campPullOver%(.-\nend\n')),
             assert(squad:match('local function campDistance%(.-\nend\n')),
             assert(squad:match('xi%.squad%.campPullStop = function%(.-\nend\n')),
@@ -105,9 +122,9 @@ describe('V2 camp pull timeout', function()
             'return campPullTurn, CAMP_PULL_GIVE_UP',
         }
         local pull, limit = setfenv(assert(loadstring(table.concat(parts, '\n'))), env)()
-        local state = { pull = { phase = phase, mob = mob:getID(), since = now - limit - 1 } }
+        local state = { pull = { phase = phase, mob = mob:getID(), since = taker and now or now - limit - 1 } }
         assert(not pull(bot, state, leader, camp))
-        assert(moved and state.pull == nil and camp.state == 'idle')
+        assert((moved or taker) and state.pull == nil and camp.state == 'idle')
         assert(stopped == (expectStop == true), 'unexpected attack state after timeout')
         return camp.skip and camp.skip[mob:getID()] - now or nil
     end
@@ -120,6 +137,13 @@ describe('V2 camp pull timeout', function()
         assert(timeout('go', false, true, 99, true) == 120)
         assert(timeout('go', false, true, 100, false) == 120)
         assert(timeout('go', true, true, 99, false) == nil)
+    end)
+
+    it('ends only an abandoned attack when another party gets the mob', function()
+        assert(timeout('go', true, true, 99, true, 4) == nil)
+        assert(timeout('go', true, true, 99, false, 3) == nil)
+        assert(timeout('go', true, true, 99, false, 1) == nil)
+        assert(timeout('go', true, true, 100, false, 4) == nil)
     end)
 
     it('does not skip a target on the way home', function()

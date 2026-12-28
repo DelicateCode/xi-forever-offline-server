@@ -2551,7 +2551,11 @@ local function step(id, e, list, t, cache)
     -- (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) "Monsters don't notice it":
     -- while it is called and online, the map server's aggro check passes it over (V2BodyUnseen, v2_body.cpp: kept by
     -- id, so a change of area keeps it); dismissed, released, offline or the perk off: noticed again
-    local unseen = bot ~= nil and e.owner ~= 0 and e.out == 1 and e.off ~= 1 and perkOn(bot, 'unseen')
+    -- BotList includes zoning in online. Keep an existing flag across that gap
+    -- and recheck the perk by character ID so a changed setting still wins.
+    local called = e.owner ~= 0 and e.out == 1 and e.off ~= 1
+    local inTransit = row.online == true and bot == nil and r.unseen == true
+    local unseen = called and (bot ~= nil or inTransit) and perkOn(bot or id, 'unseen')
     if r.unseen ~= unseen and type(V2BodyUnseen) == 'function' then
         pcall(V2BodyUnseen, id, unseen)
         r.unseen = unseen
@@ -2559,7 +2563,6 @@ local function step(id, e, list, t, cache)
     -- (2026-12-15, Discord Syfin) "Gil and drops": while it is called, a treasure pool never gives it a drop (V2BodyNoShare,
     -- v2_body.cpp; treasure_pool.cpp), so a drop its owner has no room for is lost, as with a Classic mate. Kept while it
     -- is away between areas or logging in (no body at hand); dismissed, released or the perk off: cleared
-    local called = e.owner ~= 0 and e.out == 1 and e.off ~= 1
     local noShare = called and ((bot ~= nil and perkOn(bot, 'noShare')) or (bot == nil and r.noShare == true))
     if r.noShare ~= noShare and type(V2BodyNoShare) == 'function' then
         pcall(V2BodyNoShare, id, noShare)

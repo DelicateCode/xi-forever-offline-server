@@ -5,11 +5,26 @@ require('modules/module_utils')
 local chat = require('modules/custom/lua/ps2_chat')
 local squad = require('modules/custom/lua/ps2_squad')
 local m = Module:new('xifo_ps2_menu')
-local ui = {}
+local ui = { gambits = require('modules/custom/lua/ps2_gambits') }
 local generation = 'XifoMenuPage'
 
 function ui.say(player, text)
     player:printToPlayer(string.format('[XIFO] %s', text), xi.msg.channel.SYSTEM_3)
+end
+
+-- Check again on selection in case a command changed after opening the prompt.
+function ui.command(name)
+    local cmd = xi.commands and xi.commands[name]
+    if
+        type(cmd) == 'table' and
+        type(cmd.cmdprops) == 'table' and
+        cmd.cmdprops.permission == 0 and
+        type(cmd.onTrigger) == 'function'
+    then
+        return cmd.onTrigger
+    end
+
+    return nil
 end
 
 local function dispatch(player, action, ...)
@@ -96,6 +111,21 @@ local function openSquad(player)
     squad.open(player, ui)
 end
 
+local function openGambits(player)
+    ui.gambits.open(player, ui)
+end
+
+local function pairApp(player)
+    local pair = ui.command('app')
+    if not pair then
+        ui.say(player, 'App pairing is unavailable on this world.')
+        return
+    end
+
+    ui.say(player, 'In the XIFO companion app open Me, enter your code and choose Pair. Keep the code private.')
+    pair(player)
+end
+
 local function publicNotice(player)
     ui.say(player, 'Public across worlds, the app, web and Discord. Send only what you want everyone to see.')
 end
@@ -155,6 +185,8 @@ end
 
 local function help(player)
     ui.say(player, 'Save /say !ps2 as a macro. Shortcuts: !ps2 squad and !ps2 chat. For text orders use !squad.')
+    ui.say(player, 'Pair the companion app with !ps2 app. Open !ps2 gambits for your own settings or a squad mate.')
+    squad.hints(player, ui)
     publicNotice(player)
     ui.say(player, 'Join with !ps2 join public. Once connected use !sl message, !sl who or !sl leave.')
 end
@@ -164,6 +196,8 @@ function ui.home(player)
     {
         { 'StinkShell', ui.chat },
         { 'Squad management', openSquad },
+        { 'Gambits', openGambits },
+        { 'Pair companion app', pairApp },
         { 'Help', help },
     })
 end
@@ -194,10 +228,31 @@ local function handle(player, line, short)
         ui.chat(player)
     elseif key == 'squad' then
         openSquad(player)
+    elseif key == 'gambits' then
+        openGambits(player)
+    elseif key == 'app' then
+        pairApp(player)
     elseif key:sub(1, 4) == 'say ' then
         chat.submit(player, line:sub(5))
     else
-        help(player)
+        local words = {}
+        for word in line:gmatch('%S+') do
+            table.insert(words, word)
+        end
+
+        local action = (words[1] or ''):lower()
+        if action == 'gambits' or action == 'ruleset' or action == 'apply' then
+            ui.gambits.shortcut(player, ui, action, words)
+        elseif
+            action == 'new' or
+            action == 'job' or
+            action == 'sub' or
+            action == 'rename'
+        then
+            squad.edit(player, ui, action, words)
+        else
+            help(player)
+        end
     end
 end
 

@@ -179,6 +179,42 @@ describe('Xarcabard mate hourglass recovery', function()
         end
     end)
 
+    it('retains one replacement on a held member across repeated admissions during grace', function()
+        local party = run()
+        local member = party.member
+        local entry = party.entry
+        party:warn()
+        party.owner.items = {}
+        member.addItem = party.owner.addItem
+        function entry.refusal()
+            return nil
+        end
+
+        function party.dyna.getParticipants()
+            return { [member:getID()] = true }
+        end
+
+        local current = { zone = party.zone, start = party.started, finish = party.finish, instance = party.zone }
+        for _ = 1, 4 do
+            assert(not entry.admit(member, xi.zone.XARCABARD, { enteredVar = 'entered' }, current))
+            assert(party:check() and #member.items == 1 and member.vars.entered == 1)
+        end
+
+        member.timers[30000](member)
+        assert(not member.removed, 'the active personal glass was ignored by the grace timer')
+        assert(#member.items == 1 and member:getLocalVar('Received_Eject_Warning') == 0)
+    end)
+
+    it('rejects old personal glasses when the owner also has no current glass', function()
+        local party = run()
+        party:warn()
+        party.owner.items = {}
+        party.member.addItem = party.owner.addItem
+        party.dyna.makeGlass(party.member, party.zone, party.started - 1, party.finish)
+        party.member.timers[30000](party.member)
+        assert(party.member.removed)
+    end)
+
     it('does not undo a forced removal', function()
         local party = run()
         party.dyna.makeGlass(party.owner, party.zone, party.started, party.finish)
