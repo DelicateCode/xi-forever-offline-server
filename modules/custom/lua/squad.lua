@@ -13209,8 +13209,13 @@ local function applyRules(mob, rules, isSub)
                 end
 
                 if rule.wake == true and ai.c.WAKE ~= nil and okRs and Rs.subjectReady and Rs.subjectReady() then
+                    local inFight = true
+                    for _, part in ipairs(parts) do
+                        inFight = inFight and (type(part) ~= 'table' or part[1] ~= ai.c.OUT_OF_COMBAT)
+                    end
+
                     parts[#parts + 1] = { ai.c.WAKE, 0 }
-                    if not broken then
+                    if not broken and inFight then
                         -- (F18) how many rules may run while it rests in a fight: the Squads menu warns when there are none
                         mob:setLocalVar('SQUAD_WAKE_RULES', mob:getLocalVar('SQUAD_WAKE_RULES') + 1)
                     end
