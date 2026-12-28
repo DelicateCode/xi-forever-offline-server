@@ -246,6 +246,20 @@ package.preload['modules/custom/lua/squad_bags'] = function() return {} end
 local U = require('modules/custom/lua/squad_item_rule')
 check(U.itemId('ECHO_DROPS') == 4151, 'the Classic names stay')
 check(U.itemId('BOTTLE_OF_PSYCHOANIMA') == 5261, 'any item that can be unlocked, by its xi.item name')
+do
+    local R = require('modules/custom/lua/squad_rulesets')
+    local saved = SquadItemEngine
+    SquadItemEngine = function() end
+    local name = 'BOTTLE_OF_PSYCHOANIMA'
+    check(R.itemProblem(name, 'TARGET') == nil, 'an enemy is a valid Anima target')
+    for _, target in ipairs({ 'TANK', 'SELF' }) do
+        local msg = R.itemProblem(name, target) or ''
+        check(msg:find('target Enemy', 1, true) and not msg:find('SELF', 1, true),
+            'an invalid ' .. target .. ' target recommends Enemy only')
+    end
+    check(R.itemProblem('ECHO_DROPS', 'TARGET') ~= nil, 'an enemy is still refused for Echo Drops')
+    SquadItemEngine = saved
+end
 check(U.itemId('SCROLL_OF_INSTANT_WARP') == nil and U.itemId('BRONZE_SWORD') == nil, 'a warp item or gear: no')
 
 -- ---------------------------------------------------------------- "/p X <item> [Y]"

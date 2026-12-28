@@ -972,10 +972,14 @@ do
     function war:getZone() return nil end
     local spot = campSpot(war, st, camp)
     check(spot.x == 0 and spot.z == 0, 'after the fight the tank\'s camp spot is the middle')
+    camp.y = 30
+    check(campSpot(war, st, camp).y == 30, 'a camp moved straight upstairs takes its tank with it')
     war.vars.SQUAD_ROLE = 0
     spot = campSpot(war, st, camp)
     local r = math.sqrt(spot.x ^ 2 + spot.z ^ 2)
     check(not spot.tank and r >= 2 and r <= 4, 'no longer the Tank: a spot of its own round the middle again')
+    camp.y = 0
+    check(campSpot(war, st, camp).y == 0, 'a member changes floors with camp at the same map coordinates')
     check(src:find('elseif xi.bots.campTankTurn(bot, st, camp, target) then', 1, true) ~= nil, 'think lets the tank walk before it follows the monster')
     os.time = realTime
 end
@@ -1079,6 +1083,46 @@ do
 end
 
 section('a far monster is still incoming when the puller reaches camp')
+do
+    -- The route can pass directly above camp before reaching its floor.
+    local p, c, war, _, st = out()
+    local pos = pullable.getPos
+    local floor = 30
+    function war:getPos() return { x = self.x, y = floor, z = 0 } end
+    function pullable:getPos() return { x = self.x, y = floor, z = 0 } end
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    war.x, pullable.x = 2, 8
+    check(turn(p, war, st) and c.state == 'pulling' and not c.focusEnt, 'directly above camp is still on the way home')
+    check(not campTarget(p, c, {}, war), 'another floor cannot start the camp fight')
+    floor = 0
+    check(not turn(p, war, st) and c.focusEnt == pullable, 'arrival on the same floor hands off the pull')
+    pullable.getPos = pos
+end
+
+do
+    local p, c, war, _, st = out()
+    local pos = pullable.getPos
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    function pullable:getPos() return { x = self.x, y = 30, z = 0 } end
+    st.pull.backAt = os.time() - 10
+    check(not turn(p, war, st) and st.pullHere and not c.focusEnt, 'a stuck puller defends itself without ordering a floor change')
+    pullable.getPos = pos
+end
+
+do
+    local p, c, war, _, st = out()
+    local pos = pullable.getPos
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    war.x, pullable.x = 2, 8
+    function pullable:getPos() return { x = self.x, y = 30, z = 0 } end
+    check(turn(p, war, st) and not c.focusEnt, 'the puller is home but the enemy is still upstairs')
+    pullable.getPos = pos
+    check(not turn(p, war, st) and c.focusEnt == pullable, 'a straggler that reaches this floor enters combat')
+end
+
 do
     local p, c, war, _, st = out()
     war.x, pullable.target = 25, war

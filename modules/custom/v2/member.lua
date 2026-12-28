@@ -319,6 +319,16 @@ M.visitorController = function(bot)
     return true, nil
 end
 
+-- is this the one the camp sends out to pull? camp.pullerBot: a character's id, camp.puller: the card id of a Classic
+-- squad mate. A camp that names nobody: yes, whoever has the monster on it
+M.isCampPuller = function(camp, entity)
+    if camp.pullerBot then
+        return camp.pullerBot == entity:getID()
+    end
+
+    return (camp.puller or 0) == 0 or entity:getLocalVar('SQUAD_ID') == camp.puller
+end
+
 M.settingsId = function(entity, leader)
     local mateId, ownerId = M.cardOf(entity)
     if mateId and (leader == nil or leader:getID() == ownerId) then

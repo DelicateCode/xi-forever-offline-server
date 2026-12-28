@@ -787,10 +787,28 @@ K.outfit = function(bot, mate, full, owner, outfit)
 
     local changed = false
     local have = K.issued(bot)
-    for id in pairs(have) do
+    -- A recruit's own armor frees no bag space when taken off. Keep it
+    -- through a failed issue or equip, then retire its mark on success.
+    -- Hands and ammunition have separate swap and refill rules.
+    local function stillWorn(id)
+        for slot, replacement in pairs(want) do
+            if slot > K.AMMO and replacement > 0 and bot:getEquipID(slot) == id then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local pending = {}
+    for id, kind in pairs(have) do
         if not need[id] then
-            takeBack(bot, id)
-            changed = true
+            if kind == 3 and bot:getCharVar(K.COUNT_PREFIX .. id) == 0 and stillWorn(id) then
+                pending[id] = true
+            else
+                takeBack(bot, id)
+                changed = true
+            end
         end
     end
 
@@ -912,6 +930,12 @@ K.outfit = function(bot, mate, full, owner, outfit)
                     end
                 end
             end
+        end
+    end
+
+    for old in pairs(pending) do
+        if not stillWorn(old) then
+            takeBack(bot, old)
         end
     end
 

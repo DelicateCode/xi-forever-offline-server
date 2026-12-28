@@ -1833,9 +1833,15 @@ local function campOf(leader)
     return ok and c or nil
 end
 
+-- Use the same floor limit as the camp's pull picker. A plan without a
+-- camp uses the leader's position and keeps its usual range checks.
+local function campFloor(c, p)
+    return c.zone == nil or c.y == nil or p.y == nil or math.abs(p.y - c.y) <= (CAMP_MAX_DY or 14)
+end
+
 local function nearCamp(c, ent, range)
     local p = ent:getPos()
-    return (p.x - c.x) ^ 2 + (p.z - c.z) ^ 2 <= range * range
+    return campFloor(c, p) and (p.x - c.x) ^ 2 + (p.z - c.z) ^ 2 <= range * range
 end
 
 -- (2026-12-18, Discord Tetsu "Mates disengaging combat" / "Puller disengages BLM mobs") your own target, the camp's focus and the
@@ -2077,10 +2083,11 @@ xi.bots.planTarget = function(bot, leader, camp)
 
     local place, far = xi.bots.placeOf(bot, leader, camp), xi.bots.engageDistance(bot, leader)
     local yours = leader:isAlive() and leader:isEngaged() and leader:getTarget() or nil
-    local pulled = camp ~= nil and camp.state == 'pulling' and camp.targetEnt or nil
+    local anchor = camp and (camp.pullCamp or camp)
+    local pulled = anchor ~= nil and anchor.state == 'pulling' and anchor.targetEnt or nil
     local function fits(mob, reach)
         return mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB and nearCamp(place, mob, reach) and
-            not (pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(camp, mob, CAMP_PULL_NEAR))
+            not (pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(anchor, mob, CAMP_PULL_NEAR))
     end
 
     local isYours = function(mob)
@@ -2125,7 +2132,7 @@ xi.bots.planTarget = function(bot, leader, camp)
     end
 
     local group = xi.bots.groupFoe(bot, leader, function(mob)
-        return fits(mob, far)
+        return fits(mob, far) and not xi.bots.linkWaits(camp, mob)
     end)
 
     if group ~= nil then
@@ -2339,6 +2346,8 @@ end
 -- (alliances, 2026-12-14) Auto-assist on at a mark: the nearest monster you or a member of your party or alliance fights, within
 -- the leash (xi.bots.ORDER_LEASH, 60 yalms, the reach of an attack order) of the mark; nil when there is none
 xi.bots.allyFight = function(leader, place)
+    local anchor = place.pullCamp
+    local pulled = anchor and anchor.state == 'pulling' and anchor.targetEnt or nil
     local okA, members = pcall(function()
         return leader:getAlliance() or leader:getParty() or {}
     end)
@@ -2346,7 +2355,11 @@ xi.bots.allyFight = function(leader, place)
     local best, bestD = nil, nil
     for _, member in pairs(okA and members or {}) do
         local mob = member:isEngaged() and member:getTarget() or nil
-        if mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB then
+        if
+            mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB and
+            not (pulled and pulled:getID() == mob:getID() and not nearCamp(anchor, mob, CAMP_PULL_NEAR)) and
+            not (pulled and xi.bots.linkWaits(anchor, mob))
+        then
             local p = mob:getPos()
             local d = math.sqrt((p.x - place.x) ^ 2 + (p.z - place.z) ^ 2)
             if d <= xi.bots.ORDER_LEASH and (bestD == nil or d < bestD) then
@@ -2494,9 +2507,24 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
 
     -- Manual Sleep can land after the party has picked an add. Check
     -- retained targets and party votes as well as the nearest attacker.
+    local anchor = place and (place.pullCamp or place)
+    local pulling = anchor and anchor.state == 'pulling' and anchor or nil
     if n > 1 then
-        local pulling = place and place.state == 'pulling' and place or nil
         mob = xi.bots.awakeDefense(bot, leader, mob, pos, radius, pulling)
+    end
+
+    -- With Auto-assist off, do not turn a nearby link into an early
+    -- handoff. A separate attacker on someone at camp still needs help.
+    if pulling and pulling.targetEnt and mob and (not now or mob:getID() ~= now:getID()) then
+        local incoming = pulling.targetEnt
+        local function ready(candidate)
+            return candidate:isAlive() and nearCamp(place, candidate, radius) and
+                (candidate:getID() ~= incoming:getID() or nearCamp(pulling, candidate, CAMP_PULL_NEAR))
+        end
+
+        if not ready(mob) or xi.bots.linkWaits(pulling, mob) then
+            mob = xi.bots.foeNotWaiting(leader, pulling, ready)
+        end
     end
 
     return (mob and mob:isAlive()) and mob or nil
@@ -2893,7 +2921,8 @@ local function campTarget(leader, c, st, bot)
     local reach = c.fight or CAMP_FIGHT -- (2026-12-12, Discord blitz) your Fight radius, as the mates
     -- (2026-12-12) the monster being pulled is nobody's yet until it is at camp (10 yalms: SQUAD_DRAG.near), as campTick holds
     -- the mates: they ran out to it, and it stopped there
-    local pulled = c.state == 'pulling' and c.targetEnt or nil
+    local anchor = c.pullCamp or c
+    local pulled = anchor.state == 'pulling' and anchor.targetEnt or nil
     -- (2026-12-16, Discord Jaymz "squad resets on tank death": the healer ran, the monster followed it out of the Fight radius and
     -- everyone sat down) a monster fighting a party member (or a member's pet) at its side, or one that has left the Fight radius
     -- with it, is still the camp's fight, out to CAMP_LEASH times the Fight radius. One that stopped short of camp (it casts or
@@ -2930,7 +2959,7 @@ local function campTarget(leader, c, st, bot)
     end
 
     local function ours(mob)
-        if pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(c, mob, CAMP_PULL_NEAR) then
+        if pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(anchor, mob, CAMP_PULL_NEAR) then
             return false
         end
 
@@ -2945,7 +2974,7 @@ local function campTarget(leader, c, st, bot)
     local function owned(mob)
         if ours(mob) then
             return true
-        elseif pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(c, mob, CAMP_PULL_NEAR) then
+        elseif pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(anchor, mob, CAMP_PULL_NEAR) then
             return false
         end
 
@@ -2972,7 +3001,7 @@ local function campTarget(leader, c, st, bot)
 
     if
         yours and yours:isAlive() and yours:getObjType() == xi.objType.MOB and
-        not (pulled ~= nil and pulled:getID() == yours:getID() and not nearCamp(c, yours, CAMP_PULL_NEAR)) and
+        not (pulled ~= nil and pulled:getID() == yours:getID() and not nearCamp(anchor, yours, CAMP_PULL_NEAR)) and
         nearCamp(c, yours, CAMP_OWN_LEASH) and onPartyOf(leader, yours)
     then
         return yours
@@ -3001,7 +3030,7 @@ local function campTarget(leader, c, st, bot)
     for _, m in pairs(leader:getPartyWithTrusts() or {}) do
         if m:isEngaged() then
             local t = m:getTarget()
-            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and owned(t) then
+            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and owned(t) and not xi.bots.linkWaits(c, t) then
                 if not tank or leader:hasClaim(t) then
                     return t
                 end
@@ -3055,6 +3084,7 @@ end
 -- on a puller too hurt to go on, is fought at once.
 xi.bots.PULL_LINK_WAIT = 8
 xi.bots.linkWaits = function(c, mob)
+    c = c and (c.pullCamp or c)
     local pulled = c ~= nil and c.state == 'pulling' and c.targetEnt or nil
     if pulled == nil or mob == nil or not pulled:isAlive() or not pulled:isEngaged() or pulled:getID() == mob:getID() then
         return false
@@ -3062,6 +3092,12 @@ xi.bots.linkWaits = function(c, mob)
 
     local puller, on = pulled:getTarget(), mob:getTarget()
     if puller == nil or on == nil or puller:getID() ~= on:getID() or puller:getHPP() < CAMP_PULL_FLEE_HP then
+        return false
+    end
+
+    -- A cure can turn both monsters on the same healer. Only defer a
+    -- link still following the camp's designated puller.
+    if not xi.v2.member.isCampPuller(c, puller) then
         return false
     end
 
@@ -3093,12 +3129,12 @@ local function campSpot(bot, st, c)
     -- (2026-12-16, the owner) the Tank of Gambits' Party roles stands in the middle of the camp, where it holds the monsters
     local tank = xi.bots.campTank(bot)
     local s = st.campSpot
-    if tank and not (s and s.tank and s.zone == c.zone and s.cx == c.x and s.cz == c.z) then
-        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = c.x, y = c.y, z = c.z, tank = true }
+    -- campKeep can move a camp vertically without changing its map coordinates.
+    local sameCamp = s and s.zone == c.zone and s.cx == c.x and s.cy == c.y and s.cz == c.z
+    if tank and not (sameCamp and s.tank) then
+        st.campSpot = { zone = c.zone, cx = c.x, cy = c.y, cz = c.z, x = c.x, y = c.y, z = c.z, tank = true }
         st.campNear, st.campStuck = nil, 0
-    end
-
-    if not st.campSpot or st.campSpot.zone ~= c.zone or st.campSpot.cx ~= c.x or st.campSpot.cz ~= c.z or (st.campSpot.tank and not tank) then
+    elseif not sameCamp or (s.tank and not tank) then
         -- (2026-11-19, Impending Descent: still no rest at camp) a random spot could be inside a rock or off the
         -- navmesh; the bot then walked at it for ever and never counted as there, so it never sat. Only walkable spots
         -- now (else the camp spot itself), and campStuck() below settles a bot that can't get any closer.
@@ -3114,7 +3150,7 @@ local function campSpot(bot, st, c)
         end
 
         spot = spot or { x = c.x, y = c.y, z = c.z }
-        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = spot.x, y = spot.y, z = spot.z }
+        st.campSpot = { zone = c.zone, cx = c.x, cy = c.y, cz = c.z, x = spot.x, y = spot.y, z = spot.z }
         st.campNear, st.campStuck = nil, 0
     end
 
@@ -3555,7 +3591,9 @@ local function campPullTurn(bot, st, leader, c)
             at.x, at.y, at.z, math.sqrt((at.x - c.x) ^ 2 + (at.z - c.z) ^ 2), mob:getName()))
         chat(bot, 4, 'stuck, fighting it here')
         st.pullMob, st.pullHere, st.pull = p.mob, p.mob, nil
-        campPullOver(leader, mob, 5)
+        -- A stuck puller still defends itself, but does not send the camp
+        -- after an enemy on a different floor.
+        campPullOver(leader, campFloor(c, mob:getPos()) and mob or nil, 5)
         return false
     end
 
@@ -4592,7 +4630,9 @@ think = function(bot, token)
                 -- holding camp: back to its spot, then rest there when low (the camp rest switch)
                 local spot = campSpot(bot, st, camp)
                 local bp = bot:getPos()
-                local d2 = (bp.x - spot.x) ^ 2 + (bp.z - spot.z) ^ 2
+                -- (a spot keeps the camp's own height: up to 4 yalms up or down is the same slope, more is another floor)
+                local dy = math.max(0, math.abs(bp.y - spot.y) - 4)
+                local d2 = (bp.x - spot.x) ^ 2 + dy ^ 2 + (bp.z - spot.z) ^ 2
                 if d2 > 2.5 * 2.5 and not campStuck(bot, st, d2) then
                     if st.resting then
                         st.resting = nil
@@ -4627,7 +4667,7 @@ think = function(bot, token)
                         end
 
                         BotHeal(id, true)
-                    elseif st.resting and full and not leaderRests then
+                    elseif st.resting and (not restOn or (full and not leaderRests)) then
                         st.resting = nil
                         BotHeal(id, false)
                     end
