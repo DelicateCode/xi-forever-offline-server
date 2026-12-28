@@ -5727,6 +5727,13 @@ function squadAutoEquip(player, mate, sync)
             rangeId, rangeInfo = best(2)
             pick[2] = rangeId
         end
+
+        -- (2026-12-28, Discord Yurial) a fishing rod put on before auto-equip stopped choosing them comes off: it kept Ranged
+        -- taken, so no stat ammunition was chosen either. A rod in a locked slot stays.
+        local wornInfo = pick[2] == nil and infoOf(saved[2]) or nil
+        if wornInfo and xi.skill and xi.skill.FISHING and wornInfo.skill == xi.skill.FISHING then
+            pick[2] = 0
+        end
     end
 
     if rangeId and not locked(3) then
