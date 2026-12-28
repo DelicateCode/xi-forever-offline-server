@@ -220,6 +220,7 @@ xi.settings.main =
     NM_LOTTERY_COOLDOWN = 1.0,
     NM_TIMED_RESPAWN = 1.0, -- (XI: Forever Offline) a notorious monster's own respawn wait times this: 1 = retail (the era), 0.1 = a tenth (never under a minute). lua_base_entity.cpp setRespawnTime
     MOB_RESPAWN_RATE = 1.0, -- (XI: Forever Offline) a regular monster's respawn wait times this: 1 = the era, 0.5 = half (never under 30 seconds). Notorious monsters use NM_TIMED_RESPAWN. src/map/spawn_handler.cpp
+    BOUNTY_HUNTERS = 1, -- (XI: Forever Offline) 1 = on (the era, 2007), 0 = no Goblin Bounty Hunters in the world. !bountyhunters changes it in game; the last change wins. modules/custom/lua/bounty_hunters.lua
 
     -- XI: Forever Offline, Tetra Master (modules/custom/lua/tetramaster.lua): multipliers on the chances and prices in
     -- modules/custom/lua/tetramaster_data.lua. 1.0 = as that file says, 0 = none. Set from the launcher (Rules > Tetra Master).
