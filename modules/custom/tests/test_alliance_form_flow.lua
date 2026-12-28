@@ -940,6 +940,29 @@ for _, e in pairs(world) do
     e.zone = 101
 end
 
+-- (realistic travel) the leader alone is between two areas, on its way to you: its party is not taken apart, nor when it is back
+ticks(F.ZONE_GRACE + F.REPAIR_FOR + 1)
+do
+    local lead, online, leave, leaves = ulli.party.leader, BotIsOnline, BotLeaveParty, 0
+    before = partyNames(ulli)
+    BotLeaveParty = function(id)
+        leaves = leaves + 1
+        return leave(id)
+    end
+
+    BotIsOnline = function(id)
+        return id ~= lead.id and online(id)
+    end
+
+    ulli.party.leader, world[lead.id] = nil, nil
+    ticks(3)
+    BotIsOnline = online
+    ulli.party.leader, world[lead.id] = lead, lead
+    ticks(5)
+    BotLeaveParty = leave
+    check(leaves == 0 and partyNames(ulli) == before, string.format('a leader that crosses a zone line on its way: nobody leaves (%d left)', leaves))
+end
+
 local transient
 -- (fix 4, item 11) a party out of the alliance for a moment of the repair ("three parties already" right after a change
 -- of area) is not news; said once it lasts F.ISSUE_HOLD seconds
@@ -2948,6 +2971,36 @@ review.onWay = function()
 end
 
 review.onWay()
+
+-- (co-op, 2026-12-26) the player gives the lead of pt1 to the other player in it: his members stay where they are
+function review.leadPassed()
+    local p, friend = character(2001, 'Leadone', false), character(2002, 'Leadtwo', false)
+    bot('Qx1', true)
+    recruitOf(p, 'Qx2', true)
+    bot('Qx3', true)
+    bot('Qx4', true)
+    A.plan(p).lineup = { { 'qx1', 'qx2' }, { 'qx3', 'qx4' }, {} }
+    F.command(p, { 'form' })
+    ticks(20)
+    friend.party = p.party
+    table.insert(p.party.members, friend)
+    ticks(5)
+    local kept, leave, leaves = partyNames(p), BotLeaveParty, 0
+    BotLeaveParty = function(id)
+        leaves = leaves + 1
+        return leave(id)
+    end
+
+    p.party.leader = friend
+    ticks(60)
+    BotLeaveParty = leave
+    check(leaves == 0 and partyNames(p) == kept and kept:find('Qx1', 1, true) ~= nil and kept:find('Qx2', 1, true) ~= nil,
+        string.format('(co-op) the other player leads pt1 now: nobody leaves (%d left): %s', leaves, partyNames(p)))
+    F.command(p, { 'breakup' })
+    told(p)
+end
+
+review.leadPassed()
 
 io.write(string.format('test_alliance_form_flow: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

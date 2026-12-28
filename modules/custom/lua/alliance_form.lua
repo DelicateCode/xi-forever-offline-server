@@ -2418,7 +2418,8 @@ end
 local function pickLeader(r, c, n, t)
     local lead = c.leaders[n]
     local w = lead and r.want[lead] or nil
-    if w ~= nil and w.party == n and BotIsOnline(lead) then
+    -- (BotList counts one between two areas as online, BotIsOnline does not: the game gives it the lead back when it arrives)
+    if w ~= nil and w.party == n and (BotIsOnline(lead) or (BotList()[lead] or {}).online) then
         return lead
     end
 
@@ -2477,7 +2478,12 @@ local function place(r, controller, c, id, t)
     end
 
     local n = w.party
-    local headId = n == 1 and r.id or c.leaders[n]
+    -- (co-op: your party is yours too while the other player in it leads)
+    local headId = c.leaders[n]
+    if n == 1 then
+        headId = (controller:getPartyLeader() or controller):getID()
+    end
+
     if headId == nil then
         return false
     end
