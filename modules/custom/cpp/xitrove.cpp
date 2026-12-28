@@ -8661,6 +8661,10 @@ void registerTestApi()
         recruitsAvailable = bagsAvailable && checkEngines(RecruitTables, problem);
         craftAvailable    = moduleEnabled && ensureCraftTable() && checkEngines({ "warehouse_craft" }, problem);
         loadCraftItems();
+        if (craftAvailable && synthTable.empty()) // (a world that started with the setting off has not read the recipes)
+        {
+            loadSynthTable();
+        }
         stockCache.clear();
         dropFull.clear();
     };

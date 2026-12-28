@@ -595,7 +595,14 @@ end
 -- item already used in this fight). The request log names it 'take': "stat" answers that.
 ops.use = function(player, w, answer)
     local scope, id, row, itemId = scopeWord(w[4]), reqid(w[5]), number(w[6], 1, 4294967295), number(w[7], 1, 65534)
-    if #w ~= 7 or scope == nil or id == nil or row == nil or itemId == nil or backend('XiTroveUse') == nil then
+    if
+        #w ~= 7 or
+        scope == nil or
+        id == nil or
+        row == nil or
+        itemId == nil or
+        backend('XiTroveUse') == nil
+    then
         return answer.add('err', 'badreq', '-')
     end
 
@@ -612,7 +619,15 @@ ops.toss = function(player, w, answer)
     local scope, id = scopeWord(w[4]), reqid(w[5])
     local row, itemId, qty = number(w[6], 1, 4294967295), number(w[7], 1, 65534), number(w[8], 1, 4294967295)
     local craft = #w == 9 and w[9] == tostring(X.CRAFT) and backend('XiTroveCraft') ~= nil
-    if (#w ~= 8 and not craft) or scope == nil or id == nil or row == nil or itemId == nil or qty == nil or backend('XiTroveDiscard') == nil then
+    if
+        (#w ~= 8 and not craft) or
+        scope == nil or
+        id == nil or
+        row == nil or
+        itemId == nil or
+        qty == nil or
+        backend('XiTroveDiscard') == nil
+    then
         return answer.add('err', 'badreq', '-')
     end
 
@@ -1435,7 +1450,6 @@ end
 X.ops = ops
 X.bagMode = bagMode
 X.mateIn = mateIn
-
 
 -- "!trove" typed by hand: one plain line, no internal data
 local function plain(player, out)
