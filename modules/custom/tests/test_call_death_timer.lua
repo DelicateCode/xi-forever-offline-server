@@ -694,7 +694,9 @@ check(#placed == 0, 'Iron, in a town, its floor runs: an offline friend logs in 
 T.setBotVar(RECRUIT, '[Bot]FellAt', 0)
 you.zone, you.vars['[HC]Mode'] = FIELD, 0
 check(botsSrc:find('pcall(xi.callTimer.walkInWait, bot, leader)', 1, true) ~= nil, 'bots.lua: the same-area follow asks T.walkInWait')
-check(botsSrc:find('local okF, foe = pcall(xi.bots.attackerOf, bot)\n                if okF and foe ~= nil then\n                    BotAttack(id, foe)', 1, true) ~= nil,
+-- (the hold is bots.lua holdAndFightBack, shared with realistic travel)
+check(botsSrc:find('local okF, foe = pcall(xi.bots.attackerOf, bot)\n        foe = okF and foe or', 1, true) ~= nil and
+    botsSrc:find('if okW and waits == true then\n            holdAndFightBack(bot, id)', 1, true) ~= nil,
     '(review 2) bots.lua: held and attacked, it fights back where it stands')
 assert(loadstring(cut(botsSrc, 'xi.bots.attackerOf = function(bot)', '\nend\n', 'attackerOf')))()
 xi.bots.ATTACKER_RANGE = 15
@@ -715,11 +717,11 @@ check(xi.bots.attackerOf(body) == mobs[4], 'attackerOf: the monster on it within
 body.hasEnmity = function() return false end
 check(xi.bots.attackerOf(body) == nil, '(review 3) attackerOf: nothing hates it, so no area scan')
 body.getZone, body.checkDistance, body.hasEnmity = bodyZone, nil, bodyHated
-check(botsSrc:find('pcall(xi.callTimer.arrive, leader, id, bot:getZoneID())', 1, true) ~= nil, 'bots.lua joinAskedParty: the joined bot travels by the timer')
+check(botsSrc:find('pcall(xi.callTimer.arrive, leader, id, bot:getZoneID(), true)', 1, true) ~= nil, 'bots.lua joinAskedParty: the joined bot travels by the timer')
 local formSrc = readAll(string.format('%s/modules/custom/lua/alliance_form.lua', SERVER))
 check(formSrc:find('xi.callTimer.arrive(controller, id, bot ~= nil and bot:getZoneID() or row.zone)', 1, true) ~= nil,
     'alliance_form.lua summon: a line-up\'s bot player in the field travels the same way')
-check(formSrc:find('if not who.untimed and (not xi.callTimer.inTown(controller) or xi.callTimer.floor(controller, id) > 0) then', 1, true) ~= nil,
+check(formSrc:find('if not who.untimed and (not xi.callTimer.atOnce(controller) or xi.callTimer.floor(controller, id) > 0) then', 1, true) ~= nil,
     'alliance_form.lua summon: a member put back at a log in (who.untimed) is neither delayed nor charged; in a town under a Hardcore floor it travels')
 check(formSrc:find('waits for its call/death timer', 1, true) == nil, 'alliance_form.lua summon: no squadmate is refused for a timer')
 

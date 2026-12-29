@@ -37,6 +37,7 @@ local function char(id, name, bot)
         return self.pet
     end
     function c:getBattlefield() return self.bf end
+    function c:getInstance() return self.instance end
     function c:isInEvent() return self.event == true end
     function c:isEngaged() return self.engaged == true end
     function c:checkDistance(o) return math.abs(self.x - o.x) end
@@ -132,6 +133,23 @@ check(AR.tick(a, sa, you) == false and a.x == 1, 'and is put beside you at the c
 b1:leaveBattlefield(1) -- (the server took it out: won, lost, time up)
 check(AR.tick(b1, sb, you) == false and b1.x == 1, 'taken out by the server: beside you too')
 check(#you.said == 0, 'nothing to tell')
+do
+    -- it fell in there, and you both rose at Home Points in one other area
+    local function risen(real)
+        xi.callTimer = { realistic = function() return real and {} or nil end }
+        local st = { inArena = true, arenaZone = 144 }
+        a.zone, you.zone, a.x, you.x = 33, 33, 30, 0
+        AR.tick(a, st, you)
+        local x = a.x
+        a.zone, you.zone = 144, 144
+        xi.callTimer = nil
+        return x
+    end
+
+    check(risen(true) == 30, 'realistic travel: it is not put beside you, it walks')
+    check(risen(false) == 1, 'the other modes: beside you, as before')
+end
+
 
 -- ---------------------------------------------------------------- no room, a real player first
 local friend = char(6, 'Friend')
@@ -154,6 +172,20 @@ for _, m in ipairs({ you, friend }) do m:leaveBattlefield(1) end
 you.x = 0
 check(AR.tick(b1, sb, you) == false and sb.arenaTold == nil, 'you are out: it is with you again')
 AR.tick(a, sa, you)
+
+local kept = {}
+you.instance =
+{
+    getLocalVar = function(_, k) return kept[k] or 0 end,
+    setLocalVar = function(_, k, v) kept[k] = v end,
+}
+check(AR.closed(you) == 'instance' and AR.WHY.instance ~= nil, 'you are in an Assault: nobody can come in after you')
+b1.instance = you.instance
+AR.tick(b1, sb, you)
+b1.instance = nil
+check(AR.closed(you, b1:getID()) == nil and AR.closed(you, a:getID()) == 'instance', '... but one that was in it (it logged out or fell)')
+you.instance = nil
+check(AR.closed(you) == nil, '... out of it: they can')
 
 -- ---------------------------------------------------------------- left-over clearance; late; other ways out
 party = { you, a }

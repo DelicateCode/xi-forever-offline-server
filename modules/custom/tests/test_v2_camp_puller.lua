@@ -267,6 +267,16 @@ do
     check(SQUAD_CAMPX.returning(p, whm, now + 100), 'the Hardcore wait still applies')
     p.vars['[HC]Mode'] = 0
     timer.baseSeconds = seconds
+    -- realistic travel: ten minutes of way back do not keep the camp waiting for ten minutes
+    local realistic, base, seenAt = timer.realistic, timer.baseSeconds(), SQUAD_CAMPX.returnSeen[WHMB]
+    timer.realistic = function()
+        return {}
+    end
+
+    trip[timer.BOT_BACK] = now + 600
+    check(SQUAD_CAMPX.returning(p, whm, now + base - 10), 'realistic: the camp waits as long as the timer')
+    check(not SQUAD_CAMPX.returning(p, whm, now + base + 10), '... then it goes on without the one still on its way')
+    timer.realistic, SQUAD_CAMPX.returnSeen[WHMB] = realistic, seenAt
     -- (the zone follow ends the trip, [Bot]BackAt 0, just before it moves the character: bots.lua backReady)
     trip[timer.BOT_BACK], c.nextPull = 0, 0
     check(not turn(p, war, {}), 'its trip just ended and it is not here yet: leave time for the zone follow')

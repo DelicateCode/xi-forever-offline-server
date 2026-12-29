@@ -1396,9 +1396,9 @@ end
 
 -- `leader`: the player its zone follow goes after (co-op: not always the first player of its party)
 -- (2026-12-19, the owner's travel-time decisions) a member on its way (its trip, [Bot]BackAt: a call or an invite in the
--- field, its Home Point after a fall, a job change) comes once its trip is over, and never into a fight: not while its
--- keeper, the player it follows, their party or their alliance fight (call_timer.lua T.fighting), called or fallen, at
--- timer 0 too. A trip due more than T.FIGHT_HOLD_S ago no longer waits for a fight. One with no trip (it was with you and
+-- field, its Home Point after a fall, a job change) comes once its trip is over, and never into a fight (but for realistic
+-- travel, which no fight holds: T.fightHolds): not while its keeper, the player it follows, their party or their alliance
+-- fight (call_timer.lua T.fighting), called or fallen, at timer 0 too. A trip due more than T.FIGHT_HOLD_S ago no longer waits for a fight. One with no trip (it was with you and
 -- follows you over a zone line) comes as before. The player it follows in a town: its trip ends there (the zone-in's town
 -- clear cannot see the bots of the party yet), apart from its keeper's Hardcore floor after a fall and a job-change trip
 xi.bots.backReady = function(bot, leader)
@@ -1409,7 +1409,7 @@ xi.bots.backReady = function(bot, leader)
     end
 
     local now = os.time()
-    if at - now > T.MAX_MIN * 60 then -- (a clock that went back: never stuck)
+    if at - now > T.maxTrip() then -- (a clock that went back: never stuck)
         pcall(function() bot:setCharVar(T.BOT_BACK, 0) end)
         return true
     end
@@ -1421,7 +1421,7 @@ xi.bots.backReady = function(bot, leader)
 
     local okT, town = false, false
     if follows ~= nil then
-        okT, town = pcall(T.inTown, follows)
+        okT, town = pcall(T.atOnce, follows)
     end
 
     if okT and town == true and bot:getCharVar(T.BOT_TRIP) ~= at then
@@ -1447,12 +1447,10 @@ xi.bots.backReady = function(bot, leader)
         return false
     end
 
-    if now - at < T.FIGHT_HOLD_S then
-        for _, asked in pairs({ keeper = keeper, follows = follows }) do
-            local okW, fights = pcall(T.fighting, asked)
-            if okW and fights == true then
-                return false
-            end
+    for _, asked in pairs({ keeper = keeper, follows = follows }) do
+        local okW, holds = pcall(T.fightHolds, asked, at)
+        if okW and holds == true then
+            return false
         end
     end
 
@@ -3847,6 +3845,49 @@ end
 
 local WAIT_FOR_LEADER = 45 -- (2026-11-30) seconds a bot in a party waits for its player to come back from a zone change
 
+-- A member held where it is on its way to you (a fight, its keeper's Hardcore floor, no way on) stands still and only fights
+-- back: attacked, it hits the foe; engaged, it steps into reach, never chasing beyond xi.bots.ATTACKER_RANGE
+local function holdAndFightBack(bot, id)
+    if not bot:isEngaged() then
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        local okF, foe = pcall(xi.bots.attackerOf, bot)
+        foe = okF and foe or (xi.callTimer.realistic() ~= nil and xi.botTravel.friendsFoe(bot) or nil)
+        if foe ~= nil then
+            BotAttack(id, foe)
+        end
+
+        return
+    end
+
+    local foe = bot:getTarget()
+    local away = foe ~= nil and bot:checkDistance(foe) or nil
+    if away == nil or away > xi.bots.ATTACKER_RANGE then
+        BotAttackOff(id)
+    elseif away > MELEE_STOP + 1 and not BotIsMoving(id) then -- (at 2.8 yalms its swings do not land)
+        local pos = foe:getPos()
+        BotMoveTo(id, pos.x, pos.y, pos.z)
+    end
+end
+
+-- Realistic travel, one turn on its way or waiting (T.turn answered `way`): attacked, it fights back with its own Rule Set. Else its
+-- rules are off: a buff or a cure on the way would stop it and end its Invisible
+xi.bots.onTheWay = function(bot, st, leader, way)
+    if way == 'holds' then
+        holdAndFightBack(bot, bot:getID())
+    end
+
+    if partyPlay == nil or leader == nil then
+        return
+    elseif bot:isEngaged() then
+        partyPlay.act(bot, st, leader, bot:getTarget())
+    elseif bot:getGambitsEnabled() then
+        partyPlay.engineStop(bot)
+    end
+end
+
 -- (2026-12-23, tealeah_'s v0.5.7 bundles: [map-progress] shows the main thread late by 2 to 2.5 s in the Characters
 -- step of areas where only bot players are, Tahrongi Canyon and Valkurm Dunes) one thought of one bot that takes half a
 -- second or more is written to the log with its name, so the next bundle says which bot it was and what it was doing
@@ -3976,10 +4017,15 @@ think = function(bot, token)
     end
 
     if not leader and st.leaderSeenAt and os.time() - st.leaderSeenAt < waitFor and bot:getPartySize() > 1 then
+        if xi.callTimer.turn(bot, nil, st) == 'holds' then -- (realistic travel: it waits hidden where it is, and fights back)
+            holdAndFightBack(bot, id)
+        end
+
         schedule(bot, token)
         return
     end
 
+    local fallenAlone = false -- (it lies fallen, wanted by a player whose party it is not in yet)
     -- (alliances, 2026-12-13) it has a place in its player's alliance and is outside it for a moment (on its way in, a
     -- change of area): alliance_form.lua puts it back in its own party. It waits; the rejoin below would put it in party 1.
     if
@@ -3988,9 +4034,25 @@ think = function(bot, token)
         type(xi.alliance.form) == 'table' and
         xi.alliance.form.wanted(bot)
     then
-        schedule(bot, token)
-        return
+        -- (realistic travel) its way to that player goes on meanwhile: a party of one never gets into the alliance. Fallen, it is
+        -- that player's as any other: raised, or sent home
+        local player = xi.callTimer.realistic() ~= nil and GetPlayerByID(xi.alliance.form.wantedBy[id]) or nil
+        fallenAlone = player ~= nil and bot:isDead() and bot:getHP() == 0
+        if not fallenAlone then
+            local way = player ~= nil and xi.callTimer.turn(bot, player, st) or nil
+            if way == 'ends' then
+                return
+            elseif way ~= nil then
+                xi.bots.onTheWay(bot, st, player, way)
+            end
+
+            schedule(bot, token)
+            return
+        end
+
+        leader = player
     end
+
     if not leader and partyPlay and partyPlay.dropIfLeft then
         pcall(partyPlay.dropIfLeft, bot) -- (the settings and Rule Set you gave it end with your party)
     end
@@ -4013,7 +4075,7 @@ think = function(bot, token)
     -- zoned, and never followed) remember who it plays with; if the party is gone right after either of them changed
     -- area (not a kick or a leave: those happen in one area, and BotLeaveParty below forgets the player first), join
     -- that player again and keep following.
-    if leader then
+    if leader and not fallenAlone then
         st.withName, st.withZone, st.myZone, st.withLostAt = leader:getName(), leader:getZoneID(), bot:getZoneID(), nil
         st.leaderSeenAt = os.time()
         -- (2026-12-20) called while offline or before it joined: it says now that it is on its way (call_timer.lua T.sayOnWay)
@@ -4023,7 +4085,7 @@ think = function(bot, token)
         if partyPlay and partyPlay.restore then
             pcall(partyPlay.restore, bot, leader)
         end
-    elseif st.withName and st.mode == 'follow' then
+    elseif not leader and st.withName and st.mode == 'follow' then
         st.withLostAt = st.withLostAt or os.time()
         local p = GetPlayerByName(st.withName)
         if p then
@@ -4045,6 +4107,16 @@ think = function(bot, token)
         end
     end
 
+    -- Realistic travel: on its way, its trip moves it and nothing else does (call_timer.lua T.turn)
+    local way = xi.callTimer.turn(bot, leader, st)
+    if way == 'ends' then
+        return -- (it changes area, a new brain starts there: xi.bots.onZoneIn; or it goes home)
+    elseif way ~= nil then
+        xi.bots.onTheWay(bot, st, leader, way)
+        schedule(bot, token)
+        return
+    end
+
     -- (2026-12-19, review: travel time) on its way and in your area already (its Home Point is here, or it was called here):
     -- it walks over, but not before its keeper's Hardcore floor after a fall, nor into a fight (call_timer.lua T.walkInWait).
     -- Till then it stays where it is. (review 2, soak) Attacked there, it fights back where it stands: the rest of its turn
@@ -4052,28 +4124,7 @@ think = function(bot, token)
     if leader and leader:getZoneID() == bot:getZoneID() and bot:isAlive() then
         local okW, waits = pcall(xi.callTimer.walkInWait, bot, leader)
         if okW and waits == true then
-            if not bot:isEngaged() then
-                if BotIsMoving(id) then
-                    BotStop(id)
-                end
-
-                local okF, foe = pcall(xi.bots.attackerOf, bot)
-                if okF and foe ~= nil then
-                    BotAttack(id, foe)
-                end
-            else
-                -- (soak) engaged, it steps into reach: at 2.8 yalms its swings did not land
-                -- (review 3) never chased beyond xi.bots.ATTACKER_RANGE from it: a foe that runs off is let go
-                local foe = bot:getTarget()
-                local away = foe ~= nil and bot:checkDistance(foe) or nil
-                if away == nil or away > xi.bots.ATTACKER_RANGE then
-                    BotAttackOff(id)
-                elseif away > MELEE_STOP + 1 and not BotIsMoving(id) then
-                    local pos = foe:getPos()
-                    BotMoveTo(id, pos.x, pos.y, pos.z)
-                end
-            end
-
+            holdAndFightBack(bot, id)
             schedule(bot, token)
             return
         end
@@ -4238,7 +4289,7 @@ think = function(bot, token)
             -- (2026-12-19, the owner's travel-time decisions) it heads home now: its trip back to its player starts now, and
             -- takes the call/death timer (Iron, Steel, Silver: 2 minutes at least; none in a town). A release with its player
             -- after a wipe or by "release all yes" (st.releaseBack, alliance_form.lua F.releaseFallen) is a trip too (Q2). A
-            -- town ends it (late/call_timer_town.lua); it never arrives while you fight (backReady). The trip is flagged for
+            -- town ends it (late/call_timer_town.lua); no arrival while you fight, but for realistic travel (backReady). The trip is flagged for
             -- the Dynamis rule (T.HOME_TRIP)
             if leader or st.fellWithPlayer then
                 pcall(xi.callTimer.homeTrip, bot, leader)
@@ -4885,7 +4936,7 @@ think = function(bot, token)
     -- the leader went to another area: follow a few seconds later (as if it ran after you)
     -- (after a Home Point it first waits out [Bot]BackAt: the squad call timer)
     -- (2026-12-12) not into a battlefield nobody can enter any more: it comes when you are out
-    if leader and leader:getZoneID() ~= bot:getZoneID() and st.mode == 'follow' and not xi.v2.arena.closed(leader) then
+    if leader and leader:getZoneID() ~= bot:getZoneID() and st.mode == 'follow' and not xi.v2.arena.closed(leader, id) then
         st.awaySince = st.awaySince or os.time()
         if os.time() - st.awaySince >= ZONE_FOLLOW_S and xi.bots.backReady(bot, leader) then
             st.awaySince = nil
@@ -5353,6 +5404,10 @@ xi.bots.onTick = function()
         print('[bots] wake: ' .. tostring(whyWake))
     end
 
+    if xi.callTimer.realistic() ~= nil then
+        xi.botTravel.sweep()
+    end
+
     for id in pairs(realPlayers) do
         local p = GetPlayerByID(id)
         if p then
@@ -5611,7 +5666,11 @@ end
 
 if linkshells then
     linkshells.setup(talk, tele)
-    xi.bots.deliveringPearl = linkshells.delivering
+    -- it brings a pearl, or is on an errand of its own (bot_travel.lua travel.go): whatever picks idle bots leaves it alone
+    xi.bots.deliveringPearl = function(id)
+        local errands = rawget(xi, 'botTravel')
+        return linkshells.delivering(id) or (errands ~= nil and errands.onErrand(id))
+    end
 end
 
 if dialogue then
@@ -5873,6 +5932,14 @@ local function joinAskedParty(bot, from, after)
         return true
     end
 
+    local refused = xi.callTimer.refusal(player, id, bot:getZoneID())
+    if refused ~= nil then
+        BotTell(id, from, 'sorry, I can\'t get to you from here')
+        tell(player, string.format('%s %s', bot:getName(), refused))
+        joinEnded(id, playerId, false, 'no way to you')
+        return true
+    end
+
     local function joined()
         local toldWay = false
         local st = state[id] or { mode = 'follow' }
@@ -5891,8 +5958,11 @@ local function joinAskedParty(bot, from, after)
             -- at once
             -- (2026-12-20) you are told how long, once per call (an invite that logged it in told you already), and it
             -- says so in your party instead of its answer by tell (call_timer.lua T.tellOnWay)
-            local okA, how = pcall(xi.callTimer.arrive, leader, id, bot:getZoneID())
-            if okA and how ~= nil then
+            local okA, how, why = pcall(xi.callTimer.arrive, leader, id, bot:getZoneID(), true)
+            if okA and how == 'refused' then -- (the way closed since it was asked: you entered a battlefield)
+                tell(leader, string.format('%s %s', bot:getName(), why))
+                toldWay = true
+            elseif okA and how ~= nil then
                 local okT, toldNow = pcall(xi.callTimer.tellOnWay, leader, id, bot:getName(),
                     { prefix = '[Bots] ', verb = 'joins your party and is on the way', again = after ~= nil })
                 toldWay = okT and toldNow == true
@@ -6199,6 +6269,14 @@ xi.bots.onInvite = function(bot, inviterName)
         return
     end
 
+    local asker = GetPlayerByName(inviterName)
+    local refused = asker ~= nil and not BotIsBot(asker:getID()) and xi.callTimer.refusal(asker, id, bot:getZoneID()) or nil
+    if refused ~= nil then
+        BotAnswerInvite(id, false)
+        tell(asker, string.format('%s %s', bot:getName(), refused))
+        return
+    end
+
     BotAnswerInvite(id, true)
     if tele then
         pcall(tele.onInvite, bot, inviterName)
@@ -6209,8 +6287,8 @@ xi.bots.onInvite = function(bot, inviterName)
     -- area follow can start before the join is seen
     local inviter = GetPlayerByName(inviterName)
     if inviter ~= nil and not BotIsBot(inviter:getID()) then
-        local okA, how = pcall(xi.callTimer.arrive, inviter, id, bot:getZoneID())
-        if okA and how ~= nil then
+        local okA, how = pcall(xi.callTimer.arrive, inviter, id, bot:getZoneID(), true)
+        if okA and how ~= nil and how ~= 'refused' then
             xi.callTimer.tellOnWay(inviter, id, bot:getName(), { prefix = '[Bots] ', verb = 'accepts and is on the way' })
         end
     end
@@ -6259,7 +6337,7 @@ local function wakeBeside(player, id)
     -- (2026-12-19, the owner's call/death timer decisions) in the field it logs in where it was and travels to you (the
     -- call/death timer, joinAskedParty); in a town beside you. (review) Not while your Hardcore floor after its fall runs: it
     -- travels then, as in the field
-    if xi.callTimer.inTown(player) and xi.callTimer.floor(player, id) == 0 then
+    if xi.callTimer.atOnce(player) and xi.callTimer.floor(player, id) == 0 then
         local zone, rot = player:getZoneID(), player:getPos().rot or 0
         local x, y, z = xi.v2.pace.beside(id, player)
         local entry = type(rawget(xi, 'alliance')) == 'table' and xi.alliance.entry or nil
@@ -6676,8 +6754,12 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
         end
 
         local pos = player:getPos()
+        local real = xi.callTimer.realistic() ~= nil and xi.callTimer.withPlayer(player, id)
         if bot:getZoneID() == player:getZoneID() then
-            BotMoveTo(id, pos.x, pos.y, pos.z)
+            if not real or not xi.botTravel.travelling(id) then -- (one on its way in keeps to its route)
+                BotMoveTo(id, pos.x, pos.y, pos.z)
+            end
+
             tell(player, bot:getName() .. ' is coming.')
         else
             -- (alliances) not into a running Dynamis that would remove it: it stays, you are told why (alliance_entry.lua)
@@ -6690,8 +6772,21 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
             -- (2026-12-20) one with you that is on its way already (a call, an invite, its Home Point after a fall) is not
             -- brought over the call/death timer: you are told how long, and its trip goes on (call_timer.lua T.tellOnWay).
             -- Without a trip (told to stay, left behind a zone line): brought over now, as before
-            if xi.callTimer.withPlayer(player, id) and xi.callTimer.left(player, id) > 0 then
+            local real = xi.callTimer.realistic()
+            local waits = real ~= nil and real.waitsForCall(id) -- (it fell too often on its way: this call sets it off again)
+            if not waits and xi.callTimer.withPlayer(player, id) and xi.callTimer.left(player, id) > 0 then
                 xi.callTimer.tellOnWay(player, id, bot:getName(), { prefix = '[Bots] ', again = true })
+                return
+            end
+
+            if real then -- (it makes the way: never put beside you)
+                local how, why = xi.callTimer.arrive(player, id, bot:getZoneID())
+                if how == 'refused' then
+                    tell(player, string.format('%s %s', bot:getName(), why))
+                else
+                    xi.callTimer.tellOnWay(player, id, bot:getName(), { prefix = '[Bots] ', again = true })
+                end
+
                 return
             end
 

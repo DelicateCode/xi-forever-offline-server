@@ -93,6 +93,7 @@ R.TICK_BUSY    = 1   -- ... while a recruit is on its way in or out (2 until ste
 R.OWNER_GONE_S = 60  -- its owner is not in the world this long: it logs out (a zone change is much shorter)
 R.JOIN_TRIES   = 12  -- passes a called recruit keeps trying to join before it gives up and goes home
 R.LOGIN_EVERY  = 20  -- seconds between two tries to log a called recruit in
+R.APART_S      = 5   -- (realistic travel) seconds in another area and not in its owner's party before it makes the way
 R.MOVE_EVERY   = 15  -- seconds between two tries to bring a called recruit to its owner's area
 R.SYNC_EVERY   = 60  -- seconds between two looks at the owner's level cap and weapon skills, and at the record
 -- (2026-12-18, Discord tealeah "Apply Not Working for Squad Mate") seconds before a job change that waits for the end of a
@@ -499,6 +500,10 @@ end
 
 -- a recruit never arrives inside a Mog House
 local function canArrive(owner)
+    if T.realistic() ~= nil then
+        return true -- (it comes to the door)
+    end
+
     local ok, inside = pcall(function()
         return owner:isInMogHouse()
     end)
@@ -507,13 +512,14 @@ local function canArrive(owner)
 end
 
 -- (2026-12-12, Discord blitz) its owner is in a battlefield nobody can enter any more (begun, or full). -> why, or nil
-local function arenaClosed(owner)
+-- (id: for this member)
+local function arenaClosed(owner, id)
     local arena = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'arena') or nil
     if type(arena) ~= 'table' then
         return nil
     end
 
-    local ok, why = pcall(arena.closed, owner)
+    local ok, why = pcall(arena.closed, owner, id)
     return ok and why and (arena.WHY[why] or why) or nil
 end
 
@@ -605,6 +611,10 @@ R.timerOf = timerOf
 local function onItsWay(id, owner)
     local back = T.botVar(id, T.BOT_BACK)
     if back > os.time() then
+        return true
+    end
+
+    if T.realistic() ~= nil and xi.botTravel.travelling(id) then
         return true
     end
 
@@ -2725,6 +2735,7 @@ local function step(id, e, list, t, cache)
     end
 
     -- dismissed: out of the party first, then off
+    local real = T.realistic()
     if e.out ~= 1 then
         if not row.online then
             r.leftAt = nil
@@ -2740,7 +2751,7 @@ local function step(id, e, list, t, cache)
             r.leftAt = t
             pcall(syncRecord, bot, owner, e, cache, 'leave')
             BotLeaveParty(id) -- (a packet: the log out waits a pass for it)
-        else
+        elseif real == nil or not real.logsOff(id, bot, owner, r, t) then
             retire(id, e, bot, cache)
             r.leftAt = nil
         end
@@ -2749,6 +2760,10 @@ local function step(id, e, list, t, cache)
     end
 
     -- called
+    if real ~= nil then
+        real.staysOn(id, r)
+    end
+
     -- (2026-12-24) on its way: its "when called" line (R.greets) counts from the end of its trip, not from the call
     if r.hello and onItsWay(id, owner) then
         r.hello = t
@@ -2758,7 +2773,12 @@ local function step(id, e, list, t, cache)
         busy = true
         -- (2026-12-22, review) a new squad mate's character is saved beside you: its first log in waits out your fight
         local waits = (e.mate or 0) ~= 0 and (e.built or 0) == 0 and select(2, T.left(owner, id)) == 'fight'
-        if t >= (r.loginAt or 0) and not waits and canArrive(owner) and not arenaClosed(owner) then
+        -- (realistic travel, its owner in a Mog House) with no trip and saved in another area it would be put into the room
+        if T.realistic() ~= nil and owner:inMogHouse() then
+            waits = waits or not onItsWay(id, owner) and tonumber(row.zone) ~= owner:getZoneID()
+        end
+
+        if t >= (r.loginAt or 0) and not waits and canArrive(owner) and not arenaClosed(owner, id) then
             r.loginAt = t + R.LOGIN_EVERY
             -- (2026-12-11, recruits' bags) world level 3: its squad bag into its own bags first (once per log in)
             if not r.filled then
@@ -2861,7 +2881,7 @@ local function step(id, e, list, t, cache)
     end
 
     if together then
-        r.loginRank = nil
+        r.loginRank, r.apartAt = nil, nil
         if (e.mate or 0) ~= 0 and e.built == 1 then
             chatOwners[e.owner] = true
         end
@@ -2944,12 +2964,23 @@ local function step(id, e, list, t, cache)
             return changed
         end
 
-        if canArrive(owner) and t >= (r.moveAt or 0) and not arenaClosed(owner) then
-            r.moveAt = t + R.MOVE_EVERY
-            bring(bot, owner)
+        if T.realistic() == nil then
+            if canArrive(owner) and t >= (r.moveAt or 0) and not arenaClosed(owner, id) then
+                r.moveAt = t + R.MOVE_EVERY
+                bring(bot, owner)
+            end
+
+            return changed
         end
 
-        return changed
+        -- realistic travel: never put beside its owner, it makes the way and joins the party where it is, as above. (While its
+        -- owner loads another area the two seem to be apart: a few seconds later it is known)
+        r.apartAt = r.apartAt or t
+        if t - r.apartAt < R.APART_S or arenaClosed(owner, id) then
+            return changed
+        end
+
+        T.arrive(owner, id, bot:getZoneID(), true)
     end
 
     -- (alliances, 2026-12-13) lined up in its owner's alliance: alliance_form.lua joins it to its own party there. It is
@@ -3456,13 +3487,15 @@ R.call = function(player, word, timed, quiet)
         return false, 'in a Mog House'
     end
 
+    -- (an instance lets those back in that were inside: asked for each)
     local shut = arenaClosed(player)
-    if shut then
+    if shut and not player:getInstance() then
         tell(player, string.format('Nobody can come to you now: %s.', shut))
         return false, tostring(shut)
     end
 
     local why = nil
+    local refusals = {} -- { reason, names }: one line for those refused for one reason
 
     local ok, list = pcall(BotList)
     if not ok or type(list) ~= 'table' then
@@ -3518,14 +3551,17 @@ R.call = function(player, word, timed, quiet)
             return false
         end
 
+        -- (realistic travel: one that fell too often on its way waits for this call: it sets off again)
+        local real = T.realistic()
+        local waits = timed and real ~= nil and real.waitsForCall(id)
         -- (2026-12-19, the owner's travel-time decisions) in your party and on its way in another area: its trip goes on
-        if bot and inParty(bot, player) and not rose and bot:getZoneID() ~= player:getZoneID() and onItsWay(id, player) then
+        if bot and inParty(bot, player) and not rose and not waits and bot:getZoneID() ~= player:getZoneID() and onItsWay(id, player) then
             e.out, e.away = 1, nil
             T.tellOnWay(player, id, e.name, { prefix = '[Recruit] ', plain = true, again = true, notice = true })
             return true
         end
 
-        if bot and inParty(bot, player) and not rose then
+        if bot and inParty(bot, player) and not rose and not waits then
             e.out, e.away = 1, nil
             -- (2026-12-16, plans, review) one the player had taken out, still here (a fight): called back, it stays and is in
             -- the plan again (alliance_form.lua F.calledBack)
@@ -3552,6 +3588,27 @@ R.call = function(player, word, timed, quiet)
         -- (call_timer.lua T.arrive: [Bot]BackAt; one that rose is on its trip home already); in your area it walks over; in
         -- a town it comes at once. A recruited bot player (mate 0) comes the same way (Q7)
         local how = nil
+        local refused = timed and not rose and T.refusal(player, id, bot ~= nil and bot:getZoneID() or row.zone) or nil
+        if refused == nil and not rose and shut and arenaClosed(player, id) then
+            refused = string.format("can't come to you now: %s.", shut)
+        end
+
+        if refused ~= nil then
+            local same = refusals[refused]
+            if same == nil then
+                same = { reason = refused, names = {} }
+                refusals[refused], refusals[#refusals + 1] = same, same
+            end
+
+            same.names[#same.names + 1] = e.name
+            why = 'no way to you'
+            return false
+        end
+
+        if real ~= nil then
+            real.staysOn(id, run[id] or {}) -- (called again on its walk to a safe place)
+        end
+
         if timed then
             T.noteCall(player, timerOf(id, e))
             if not rose then
@@ -3584,6 +3641,9 @@ R.call = function(player, word, timed, quiet)
     end, callable)
 
     T.batchEnd(player)
+    for _, refusal in ipairs(refusals) do
+        tell(player, string.format('%s %s', table.concat(refusal.names, ', '), refusal.reason))
+    end
 
     if n == nil then
         tell(player, plansOn(player) and 'Usage: !recruit call <Name|all>  (a squadmate you recruited: !recruit lists them)' or 'Usage: !recruit call <Name|all>  (one of your recruits: !recruit lists them)')
@@ -3616,6 +3676,12 @@ R.dismiss = function(player, word, quiet, why)
         end
 
         run[id] = run[id] or {}
+        local real = T.realistic()
+        if real ~= nil then
+            real.staysOn(id, run[id])
+            run[id].sent = (why == nil or why == 'player') and wasOut or nil
+        end
+
         local bot = row and row.online and GetPlayerByID(id) or nil
         local inParty = bot and bot:getPartyLeader() ~= nil
         local waiting = inParty and bot:isEngaged()

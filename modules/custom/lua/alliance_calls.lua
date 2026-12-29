@@ -4466,6 +4466,7 @@ local function partyLine(player, text, silent, front)
                 if
                     ctx.line == nil and
                     member:isAlive() and
+                    member:getZoneID() == player:getZoneID() and
                     not member:hasRecast(xi.recast.ABILITY, 0)
                 then
                     ctx.line = string.format('%s 2hr', member:getName())

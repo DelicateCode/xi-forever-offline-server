@@ -4,7 +4,8 @@
 --
 -- A player who enters a town (a zone of type city), by zoning or by logging in there, has every member on its way arrive:
 -- the squad rows' call and fall times, and the trips of the bots with the player and of the player's recruits end
--- (modules/custom/lua/call_timer.lua T.clearAll). Iron, Steel and Silver keep their floor after a fall.
+-- (modules/custom/lua/call_timer.lua T.clearAll). Not in realistic travel (T.atOnce).
+-- Iron, Steel and Silver keep their floor after a fall.
 -- At the zone-in the game has not put the party back yet, so the
 -- bots of the party are not seen here: bots.lua backReady ends their trip when their player is in a town (final soak,
 -- 2026-12-19).
@@ -27,7 +28,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             return
         end
 
-        if not T.inTown(player) then
+        if not T.atOnce(player) then
             return
         end
 

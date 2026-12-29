@@ -4,7 +4,9 @@
 -- The timer is the time a member takes to reach you: after you call or invite it, or after it fell. It is a delay before
 -- it arrives, never a wait before you may call. It holds for every member that comes to you as a character: a
 -- squadmate, a recruited bot player and a bot player you invited.
---   * The launcher's "Call/death timer" (squad_config.lua call_cooldown_min, 0-30 minutes, default 5) is the trip.
+--   * How they come to you (main.SQUAD_TRAVEL; the launcher's RULES > Squad > When you call): 0 no wait, 1 timed (the
+--     default), 2 realistic. Timed: the launcher's "Call/death timer" (squad_config.lua call_cooldown_min, 0-30 minutes,
+--     default 5) is the trip. Realistic: they make the trip for real, towns included (travel_party.lua, T.realistic).
 --   * A call or an invite in the field is accepted at once (T.arrive). A member in another area (or offline: it logs in
 --     where it was) joins your party where it is and arrives when its trip is over: bots.lua's zone follow brings it
 --     (xi.bots.backReady). One in your area walks over, no trip. A trip that runs is never restarted or made longer; a
@@ -12,7 +14,8 @@
 --   * A fallen member's trip starts when it heads home to its Home Point (T.homeTrip): after its wait for a Raise, or at
 --     once when you call it (T.releaseOnCall) or release it. A Raise brings it back where it fell, at once.
 --   * No member arrives while you, your party or your alliance fight, called or fallen, at timer 0 too: it arrives once
---     the fight is over. A trip due more than T.FIGHT_HOLD_S ago no longer waits for a fight.
+--     the fight is over. A trip due more than T.FIGHT_HOLD_S ago no longer waits for a fight. Realistic: no fight holds it,
+--     it arrives when it gets there (T.fightHolds).
 --   * Iron, Steel and Silver ([HC]Mode 1-3, and permadeath Randomized) travel T.HC_FALL_S at the least after a fall, in
 --     towns too (T.floor).
 --   * Towns (zones of type city): no trip, and entering one ends every trip (late/call_timer_town.lua T.clearAll, and
@@ -25,7 +28,8 @@
 --   SQUAD_CALLED_<mate id> and SQUAD_FELL_<mate id> (clock_guard.lua reads them too); for any other member on itself, [Bot]CalledAt and [Bot]FellAt. The fall gives the Hardcore floor.
 --
 -- A library: loaded with require('modules/custom/lua/call_timer') by the files that use it (one copy), not through
--- init.txt. Reads squad_config.lua at most every T.CONFIG_EVERY seconds.
+-- init.txt. Reads squad_config.lua at most every T.CONFIG_EVERY seconds, main.SQUAD_TRAVEL once (a change needs a map
+-- server restart).
 -----------------------------------
 xi = xi or {}
 xi.callTimer = xi.callTimer or {}
@@ -43,8 +47,29 @@ T.BOT_TRIP     = '[Bot]JobTrip'  -- (bot_job_request.lua) the [Bot]BackAt of a j
 T.DEAD_IN      = 'CT_DEAD_IN'     -- local var: 1 on a member that logged in dead (late/call_timer_town.lua)
 T.HOME_TRIP    = '[Bot]HomeTrip' -- 1 while a fallen member is on its way to its Home Point (Dynamis: late/dynamis_squad_mates.lua)
 T.FIGHT_HOLD_S = 1800
+T.REAL_MAX_S   = 3 * 3600 -- (realistic) the longest trip ahead a clock check keeps
 
 local cache = { at = nil, sec = nil }
+local mode, party = nil, nil -- (T.realistic) main.SQUAD_TRAVEL as first read, and travel_party.lua
+
+-- realistic travel: travel_party.lua, nil in the other two modes (its files load in this one only)
+T.realistic = function()
+    if mode == nil then
+        local main = xi.settings and xi.settings.main or {}
+        mode, party = tonumber(main.SQUAD_TRAVEL) or 1, nil
+        if mode == 2 then
+            local ok, file = pcall(require, 'modules/custom/lua/travel_party')
+            if ok then
+                party = file
+            else
+                mode = 1
+                print(string.format('[call_timer] realistic travel is off, timed instead: %s', tostring(file)))
+            end
+        end
+    end
+
+    return party
+end
 
 -- the launcher's call/death timer, in seconds, without the town rule (a bot's job trip is travel even from a town)
 T.baseSeconds = function()
@@ -58,13 +83,25 @@ T.baseSeconds = function()
         return require(T.CONFIG)
     end)
     local minutes = ok and type(c) == 'table' and tonumber(c.call_cooldown_min) or T.DEFAULT_MIN
+    -- (the launcher shows the timer in the timed mode only)
+    if T.realistic() ~= nil then
+        minutes = T.DEFAULT_MIN
+    elseif mode == 0 then
+        minutes = 0
+    end
+
     cache.at, cache.sec = now, math.max(0, math.min(T.MAX_MIN, minutes)) * 60
     return cache.sec
 end
 
--- (tests, or the launcher wrote a new value) read squad_config.lua again at the next look
+-- (tests, or the launcher wrote a new value) read squad_config.lua and the mode again at the next look
 T.forget = function()
-    cache.at, cache.sec = nil, nil
+    cache.at, cache.sec, mode, party = nil, nil, nil, nil
+end
+
+-- the longest trip ahead that is real (a clock check clears one further ahead)
+T.maxTrip = function()
+    return T.realistic() ~= nil and T.REAL_MAX_S or T.MAX_MIN * 60
 end
 
 -- is the player in a town (a zone of type city: the capitals, Jeuno, Selbina, Mhaura, Norg, Kazham, Rabao ...)?
@@ -81,9 +118,14 @@ T.inTown = function(player)
     return bit.band(mask, city) ~= 0
 end
 
+-- does a member come to this player at once, with no trip: in a town (realistic: it makes its way there as anywhere)
+T.atOnce = function(player)
+    return T.realistic() == nil and T.inTown(player)
+end
+
 -- the trip for this player: 0 in a town
 T.seconds = function(player)
-    if player ~= nil and T.inTown(player) then
+    if player ~= nil and T.atOnce(player) then
         return 0
     end
 
@@ -148,6 +190,15 @@ T.fighting = function(player)
     end
 
     return false
+end
+
+-- does a fight of this player hold back a member whose trip was over at `due`? Realistic: never
+T.fightHolds = function(player, due)
+    if T.realistic() ~= nil then
+        return false
+    end
+
+    return os.time() - due < T.FIGHT_HOLD_S and T.fighting(player)
 end
 
 -- an id of a character, from a character or an id
@@ -300,7 +351,7 @@ T.left = function(player, member)
         return at - now, 'travel'
     end
 
-    if now - at < T.FIGHT_HOLD_S and T.fighting(player) then
+    if T.fightHolds(player, at) then
         return 1, 'fight'
     end
 
@@ -364,6 +415,12 @@ end
 
 -- the player sent it home (dismissed it): its trip ends, the next call is a full trip (not a bot's job-change trip)
 T.dismissed = function(id)
+    local real = T.realistic()
+    if real ~= nil then
+        xi.botTravel.cancel(id, 'dismissed')
+        real.called(id)
+    end
+
     local back = botVar(id, T.BOT_BACK)
     if back ~= 0 and botVar(id, T.BOT_TRIP) ~= back then
         setBotVar(id, T.BOT_BACK, 0)
@@ -451,8 +508,13 @@ T.homeTrip = function(bot, leader)
     local now = os.time()
     local keeper, follows = T.keeperOf(bot, leader)
     local back = tonumber(bot:getCharVar(T.BOT_BACK)) or 0
-    local running = back > now and back - now <= T.MAX_MIN * 60 + T.HC_FALL_S
+    local running = back > now and back - now <= T.maxTrip() + T.HC_FALL_S
     local secs = follows ~= nil and T.seconds(follows) or T.baseSeconds()
+    local real = T.realistic()
+    if real ~= nil and follows ~= nil and not running then
+        secs = real.fromHome(follows, bot) or secs
+    end
+
     local hard = keeper ~= nil and T.hardcore(keeper)
     if hard then
         secs = math.max(secs, T.HC_FALL_S)
@@ -505,7 +567,7 @@ end
 --     xi.bots.reraiseHold): "/p <name> get up" brings it up where it lies.
 --   * 'rising': a Raise is offered and it takes it in a moment (the dead branch): it gets up where it lies.
 --   * 'stays': it lies inside a battlefield or an instance its player is in (T.shutIn): a Raise brings it.
--- -> 'sent', 'held', 'rising', 'stays', or nil (it is not lying fallen, or this server cannot send it home)
+-- -> 'sent', 'held', 'rising', 'stays', or nil (it is not lying fallen, or the server does not send it home)
 T.releaseOnCall = function(bot, player)
     local okD, down = pcall(function()
         return bot:isDead() and bot:getHP() == 0 -- (at 0 HP only: isDead() is also true while it changes areas)
@@ -546,6 +608,11 @@ T.releaseOnCall = function(bot, player)
     -- (as the dead branch does when it heads home: its wait is over)
     if st ~= nil then
         st.deadAt, st.deadWait, st.releaseNow, st.releaseBack, st.fellWithPlayer, st.raiseSeen = nil, nil, nil, nil, nil, nil
+    end
+
+    local real = T.realistic()
+    if real ~= nil then
+        real.called(bot:getID())
     end
 
     pcall(T.homeTrip, bot, player)
@@ -589,11 +656,9 @@ T.walkInWait = function(bot, leader)
         return true
     end
 
-    if now - math.min(back, now) < T.FIGHT_HOLD_S then
-        for _, asked in pairs({ keeper = keeper, follows = follows }) do
-            if T.fighting(asked) then
-                return true
-            end
+    for _, asked in pairs({ keeper = keeper, follows = follows }) do
+        if T.fightHolds(asked, back) then
+            return true
         end
     end
 
@@ -625,13 +690,31 @@ end
 -- walks over, no trip) or 'travel' (its trip, [Bot]BackAt: bots.lua's zone follow brings it when it is over).
 -- A trip that runs, or that is due and waits out a fight, goes on as it is: never restarted, never longer. botZone: its
 -- area (an offline bot: where it logged out, BotList's zone). Its call is noted.
-T.arrive = function(player, id, botZone)
+-- Realistic: 'refused' and why, in words that follow its name, when no route reaches the player: nothing is noted. joins: it is
+-- in the player's party all the same, so it counts as called: it waits where it is and looks for a way again
+T.arrive = function(player, id, botZone, joins)
     local now = os.time()
+    local real, way = T.realistic(), nil
+    if real ~= nil and not real.underWay(id) and tonumber(botZone) ~= player:getZoneID() then
+        way = real.wayTo(player, id, botZone)
+        if way ~= nil and not way.res.ok then
+            if joins then
+                setBotVar(id, T.BOT_BACK, now)
+            end
+
+            return 'refused', real.refusalText(way.res)
+        end
+    end
+
+    if real ~= nil then
+        real.called(id)
+    end
+
     T.noteCall(player, { bot = id }, now)
     local back = botVar(id, T.BOT_BACK)
     local job = back ~= 0 and botVar(id, T.BOT_TRIP) == back
     local floor = T.floor(player, id)
-    if T.inTown(player) then
+    if T.atOnce(player) then
         -- (review) at once, but Iron, Steel, Silver and permadeath keep their floor after a fall in towns too
         if back ~= floor and not job then
             setBotVar(id, T.BOT_BACK, floor)
@@ -651,7 +734,7 @@ T.arrive = function(player, id, botZone)
         local hold = 0
         if floor > 0 then
             hold = floor
-        elseif T.fighting(player) and not (back <= 0 and T.withPlayer(player, id)) then
+        elseif T.fightHolds(player, now) and not (back <= 0 and T.withPlayer(player, id)) then
             -- (review 3) a trip that ended long ago (past the fight hold's bound) is not kept: the hold counts from now
             hold = (back > 0 and now - back < T.FIGHT_HOLD_S) and back or now
         end
@@ -660,17 +743,53 @@ T.arrive = function(player, id, botZone)
             setBotVar(id, T.BOT_BACK, hold)
         end
 
+        if real ~= nil then
+            real.walkOver(player, id)
+        end
+
         return 'walk'
     end
 
     -- (review) a trip due already goes on only while the member is still with the player (in the party or the alliance,
     -- waiting out a fight or the next zone follow): one kicked or left long ago makes a full trip
-    if back > now or (back > 0 and now - back < T.FIGHT_HOLD_S and T.withPlayer(player, id)) then
+    -- (way: realistic, and it has no trip: a time still ahead is one that was dropped)
+    if (back > now and way == nil) or (back > 0 and back <= now and now - back < T.FIGHT_HOLD_S and T.withPlayer(player, id)) then
+        return 'travel'
+    end
+
+    if way ~= nil then
+        real.setOff(player, id, way)
         return 'travel'
     end
 
     setBotVar(id, T.BOT_BACK, math.max(now + T.seconds(player), floor))
     return 'travel'
+end
+
+-- (realistic) why a call of this member would not be accepted, in words that follow its name; nil: it would be
+T.refusal = function(player, id, botZone)
+    local real = T.realistic()
+    return real ~= nil and real.refusal(player, id, botZone) or nil
+end
+
+-- (realistic, bots.lua think, before anything else of its own) one turn of a bot's way: travel_party.lua P.turn
+T.turn = function(bot, leader, st)
+    local real = T.realistic()
+    if real == nil then
+        return nil
+    end
+
+    local ok, turn = pcall(real.turn, bot, leader, st)
+    if ok then
+        return turn
+    end
+
+    -- (a fault in its trip ends it: the timed trip, never stuck on its way)
+    if real.timedInstead(bot, leader, 'error') then
+        print(string.format('[bots-travel] %s', tostring(turn)))
+    end
+
+    return nil
 end
 
 -- the bots with this player now (its party and alliance) and its recruits (squadmates' bodies and recruited bot players)
@@ -799,19 +918,23 @@ T.forgetTold = function()
     told, saidFor, sayQueue, partySaid, batches = {}, {}, {}, {}, {}
 end
 
--- how a member asked to come is on its way, in a few words: 'about 2 min' (with its route in short in route mode,
--- T.wayAbout), 'once the fight is over', or nil when it comes now. short: without the route
+-- how a member asked to come is on its way, in a few words: 'about 2 min' (realistic: with its route in short),
+-- 'once the fight is over', or nil when it comes now. short: without the route
 T.onWayAbout = function(player, id, short)
     local left, why = T.left(player, id)
+    local real = T.realistic()
+    local held = real ~= nil and real.heldUp(id) or nil
     if why == 'fight' then
         return 'once the fight is over'
+    elseif held ~= nil then
+        return held
     elseif left <= 0 then
         return nil
-    elseif short or T.wayAbout == nil then
+    elseif short or real == nil then
         return T.about(left)
     end
 
-    return T.wayAbout(player, id, left)
+    return real.wayAbout(id, left)
 end
 
 -- a line for the player, now (with the session record's copy)

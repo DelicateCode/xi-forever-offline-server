@@ -290,9 +290,12 @@ end
 
 -- (2026-12-16, plans: the Squad tab's "Squad options") the state of In towns, Mounts and Squad chatter for the menu, sent with
 -- plans only (without them no such line exists): town|<0 come in (!squad town off), 1 wait outside (!squad town on), 2 never
--- chosen (New squadmates come in, Classic wait outside)>, mount|<0 ride along, 1 wait>, chat|<0 off, 1 on>
+-- chosen (New squadmates come in, Classic wait outside)>, mount|<0 ride along, 1 wait>, chat|<0 off, 1 on>. town and mount: 3,
+-- there is no choice (xi.squad.alwaysAlong)
 local function optionLine(player, which)
-    if which == 'town' then
+    if which ~= 'chat' and xi.squad.alwaysAlong() then
+        return string.format('squadpanel:%s|3', which)
+    elseif which == 'town' then
         local town = 2
         if player:getCharVar('SQUAD_TOWN_FOLLOW') == 1 then
             town = 0
@@ -306,6 +309,13 @@ local function optionLine(player, which)
     end
 
     return string.format('squadpanel:chat|%d', player:getCharVar('SQUAD_CHAT_OFF') == 1 and 0 or 1)
+end
+
+-- Realistic travel: squadmates always ride along and come into towns. Waiting (!squad mount wait, !squad town on) sends them
+-- home and brings them back at once, which is no trip. What the player chose stays saved for the other ways of travel
+xi.squad.alwaysAlong = function()
+    local timer = rawget(xi, 'callTimer')
+    return type(timer) == 'table' and timer.realistic() ~= nil
 end
 
 -- Older alliance modules still request setup advice if the recruit module is missing.
@@ -1935,6 +1945,12 @@ function SQUAD_CAMPX.returning(player, member, now)
     local id, seen = member:getID(), SQUAD_CAMPX.returnSeen
     local fell = timer.fell(player, key)
     if fell <= 0 or fell > now then
+        seen[id] = nil
+        return false
+    end
+
+    -- (realistic travel: a long way back does not stop the camp for longer than the timer of the other modes, or its Hardcore wait)
+    if timer.realistic() ~= nil and now - fell > timer.baseSeconds() and timer.floor(player, id) <= now then
         seen[id] = nil
         return false
     end
@@ -10233,6 +10249,18 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             or 'Idle rest: off. Your mates rest out of a fight only when you rest, or at a camp (!squad idlerest on).')
         -- (2026-12-03, Discord Frost / TheGreatCacnea) the menu's own Rest button, beside Idle (emotes and /sit)
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0))
+        return
+    end
+
+    if (action == 'mount' or action == 'town') and xi.squad.alwaysAlong() then
+        say(player, action == 'mount'
+            and 'Mount: with realistic travel your squad always rides along with you.'
+            or 'Town: with realistic travel your squad always comes into towns with you.')
+        say(player, 'To leave them behind, dismiss them. Call them again and they make their way to you.')
+        if xi.squad.plansOn(player) then
+            say(player, optionLine(player, action))
+        end
+
         return
     end
 
