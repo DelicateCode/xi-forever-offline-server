@@ -3404,6 +3404,8 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                     }
                 }
 
+                // (2026-12-29) or when a weaker one is on than the rule would cast
+                missing = missing || ReplacesWeakerBuff(triggerTarget, gambit, predicate.condition_arg);
                 predicateResults.push_back(missing);
                 continue;
             }
@@ -5526,6 +5528,46 @@ auto CGambitsContainer::RefreshEarlyWindow(const Gambit_t& gambit) -> std::optio
     return cast + 2s;
 }
 
+// XI: Forever Offline (2026-12-29, Discord Hasuko / the owner): "no Protect -> best of Protectra" left an old Protectra IV on for
+// its half hour once the mate had learned V. The effect a rule asks about (statusArg) counts as missing while every copy on
+// the target is of a lower tier than the rule's spell. Only between fights (in one its MP goes to other things), and an effect
+// without a tier (an item's) is left alone.
+auto CGambitsContainer::ReplacesWeakerBuff(const CBattleEntity* target, const Gambit_t& gambit, const uint32 statusArg) -> bool
+{
+    if (gambit.actions.empty() || Spells() == nullptr || (statusArg >> 16) != 0)
+    {
+        return false;
+    }
+
+    const auto& action = gambit.actions.front();
+    if (action.reaction != G_REACTION::MA || action.select != G_SELECT::HIGHEST)
+    {
+        return false;
+    }
+
+    const auto family = static_cast<xi::SpellFamily>(action.select_arg);
+    if (!CMobSpellContainer::IsLastingBuff(family))
+    {
+        return false;
+    }
+
+    const bool protect = family == xi::SpellFamily::Protect || family == xi::SpellFamily::Protectra;
+    const auto effect  = protect ? xi::StatusEffect::Protect : xi::StatusEffect::Shell;
+    if (static_cast<xi::StatusEffect>(statusArg & 0xFFFF) != effect)
+    {
+        return false;
+    }
+
+    const auto* PEffect = target->StatusEffectContainer->GetStatusEffect(effect);
+    if (PEffect == nullptr || PEffect->GetTier() == 0 || PartyFighting())
+    {
+        return false;
+    }
+
+    const auto best = Spells()->BestLastingBuff(family);
+    return best.has_value() && CMobSpellContainer::LastingBuffTier(best.value()) > PEffect->GetTier();
+}
+
 // XI: Forever Offline (owner, 2026-12-07): do the conditions of this rule hold now, for its own target? Self rules read the
 // member, Enemy rules its battle target; rules for other targets are not judged here (false).
 auto CGambitsContainer::GambitConditionsHold(Gambit_t& gambit) -> bool
@@ -5895,7 +5937,8 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const xi::Spell spellId) const -
             return;
         }
 
-        if (const auto best = PSpells->GetBestAvailable(family);
+        // (2026-12-29: the tier it waits for, on recast or short of MP too; LeaveAreaBuff ends the wait)
+        if (const auto best = PSpells->BestLastingBuff(family);
             best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId))
         {
             higher = true;

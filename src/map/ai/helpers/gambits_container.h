@@ -747,6 +747,8 @@ private:
     // it - the cast time of the rule's spell (the one it names, or the best of its family now) + 2 s; nothing for a rule
     // without the mark
     auto RefreshEarlyWindow(const Gambit_t& gambit) -> std::optional<timer::duration>;
+    // XI: Forever Offline (2026-12-29): a "best of Protect / Protectra / Shell / Shellra" rule may replace a weaker one between fights
+    auto ReplacesWeakerBuff(const CBattleEntity* target, const Gambit_t& gambit, uint32 statusArg) -> bool;
     auto RuleWeaponSkillNow(bool fire) -> bool;
     auto AbilityRuleHolds(uint16 abilityId) -> bool;
     auto TpRuleReady(timer::time_point tick) -> bool;                           // XI: Forever Offline (2026-12-04, squad_tp_rule.h)
