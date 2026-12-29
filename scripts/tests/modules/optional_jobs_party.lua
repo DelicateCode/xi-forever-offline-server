@@ -9,6 +9,7 @@
 -----------------------------------
 local M = require('modules/custom/tests/lib_optional_fight')
 local F = M.F
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 
 local SECONDS = 300
 local RUNS    = 2
@@ -46,7 +47,7 @@ local SETS =
     },
 }
 
-describe('Optional jobs fights: party support for a Thief', function()
+describe('Optional jobs fights: party support for a Thief #exhaustive', function()
     local player, sets
 
     before_each(function()
@@ -138,19 +139,19 @@ describe('Optional jobs fights: party support for a Thief', function()
         assert(r.dps > 0 and next(r.helper.cast) ~= nil, 'the Bard sang nothing' .. F.story())
     end)
 
-    it('with a Geomancer: Indi-Fury around itself, Geo-Frailty on the monster', function()
+    needs(it, 'GEO')('with a Geomancer: Indi-Fury around itself, Geo-Frailty on the monster', function()
         local r = measure('THF + GEO AF+1 (Indi-Fury, Geo-Frailty)', { job = xi.job.GEO, level = M.LEVEL, gear = M.wearing(M.AF1.GEO, BELL), set = sets[3] },
             xi.effect.GEO_ATTACK_BOOST, xi.effect.GEO_DEFENSE_DOWN)
         assert(r.dps > 0 and next(r.helper.cast) ~= nil, 'the Geomancer cast nothing' .. F.story())
     end)
 
-    it('with a Geomancer in relic: Geo-Fury on the Thief, Indi-Frailty', function()
+    needs(it, 'GEO')('with a Geomancer in relic: Geo-Fury on the Thief, Indi-Frailty', function()
         local r = measure('THF + GEO relic (Geo-Fury, Indi-Frailty)', { job = xi.job.GEO, level = M.LEVEL, gear = M.wearing(M.RELIC.GEO, BELL), set = sets[4] },
             xi.effect.GEO_ATTACK_BOOST, xi.effect.GEO_DEFENSE_DOWN)
         assert(r.dps > 0 and next(r.helper.cast) ~= nil, 'the Geomancer cast nothing' .. F.story())
     end)
 
-    it('with a Geomancer: Geo-Fury on the Thief, Indi-Frailty', function()
+    needs(it, 'GEO')('with a Geomancer: Geo-Fury on the Thief, Indi-Frailty', function()
         local r = measure('THF + GEO AF+1 (Geo-Fury, Indi-Frailty)', { job = xi.job.GEO, level = M.LEVEL, gear = M.wearing(M.AF1.GEO, BELL), set = sets[4] },
             xi.effect.GEO_ATTACK_BOOST, xi.effect.GEO_DEFENSE_DOWN)
         assert(r.dps > 0 and next(r.helper.cast) ~= nil, 'the Geomancer cast nothing' .. F.story())

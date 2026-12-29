@@ -1189,6 +1189,10 @@ function R.itemProblem(name, target)
     if target ~= 'SELF' then
         local kind = R.PACT_ENEMY_TARGETS[target] and 'enemy' or 'party'
         if type(IT) ~= 'table' or not IT.targets(id, kind) then
+            if type(IT) == 'table' and IT.targets(id, 'enemy') and not IT.targets(id, 'self') then
+                return string.format('%s is used on an enemy: use the target Enemy', name)
+            end
+
             return string.format('%s is used on %s: use the target SELF', name,
                 (type(IT) == 'table' and IT.targets(id, 'enemy')) and 'an enemy (target Enemy) or the mate itself' or 'the mate itself')
         end
@@ -1726,7 +1730,9 @@ local function conditionProblem(cond)
             return name .. ' needs a job ability name like PROVOKE'
         end
 
-        if known('ja', arg) == false then
+        -- Match the catalog and action validator on generated and legacy worlds.
+        local present = known('jobAbility', arg)
+        if present == false or (present == nil and known('ja', arg) == false) then
             return 'unknown job ability ' .. arg
         end
     elseif spec == 'mod' then

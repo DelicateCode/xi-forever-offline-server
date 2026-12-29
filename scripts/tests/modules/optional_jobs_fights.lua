@@ -10,6 +10,7 @@
 -----------------------------------
 local M = require('modules/custom/tests/lib_optional_fight')
 local F = M.F
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 
 local SECONDS = 300
 local RUNS    = 3
@@ -64,7 +65,7 @@ local SETS =
     },
 }
 
-describe('Optional jobs fights: damage against a level 75 monster', function()
+describe('Optional jobs fights: damage against a level 75 monster #exhaustive', function()
     local player, sets
 
     before_each(function()
@@ -152,7 +153,7 @@ describe('Optional jobs fights: damage against a level 75 monster', function()
         for _, case in ipairs(CASES) do
             local armour = (mode == 'AF+1' and M.AF1[NAMES[case[2]]]) or (mode == 'relic' and M.RELIC[NAMES[case[2]]]) or nil
             if mode == 'weapon' or armour then
-            it(mode .. ': ' .. case[1], function()
+            needs(it, NAMES[case[2]])(mode .. ': ' .. case[1], function()
                 local r = measure(string.format('%-7s ', mode) .. case[1], case[2], setOf(case[3]), case[4], armour)
                 assert(r.dps > 0, 'no damage' .. F.story())
                 if case.ability then

@@ -9,6 +9,7 @@
 -----------------------------------
 local GEAR = require('modules/custom/tests/optional_jobs_gear_data')
 local note = require('modules/custom/tests/lib_optional_fight').line
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 
 local JOB  = { GEO = xi.job.GEO, RUN = xi.job.RUN }
 local SLOT = { head = xi.slot.HEAD, body = xi.slot.BODY, hands = xi.slot.HANDS, legs = xi.slot.LEGS, feet = xi.slot.FEET }
@@ -100,7 +101,9 @@ describe('Optional jobs gear: every piece', function()
     end)
 end)
 
-describe('Optional jobs gear: the pieces that change an ability', function()
+describe('Optional jobs gear: the pieces that change an ability #exhaustive', function()
+    local it = needs(it, 'GEO', 'RUN')
+
     local function use(p, target, ability)
         p:resetRecasts()
         p.actions:useAbility(target, ability)

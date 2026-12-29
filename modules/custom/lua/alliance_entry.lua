@@ -203,10 +203,11 @@ function entry.refusal(member, info, run)
         end
     end
 
-    -- (an hourglass of an earlier run it still carries makes room: it is dropped for the new one)
+    -- A valid glass needs no replacement. Only an old glass in Inventory can free a slot there.
     if
-        #member:findItems(xi.item.PERPETUAL_HOURGLASS) == 0 and
-        member:getFreeSlotsCount() < 1
+        member:getFreeSlotsCount() < 1 and
+        #xi.dynamis.getMatchingGlasses(member, run.zone, run.start) == 0 and
+        #member:findItems(xi.item.PERPETUAL_HOURGLASS, xi.inv.INVENTORY) == 0
     then
         return 'no room in its bag for the hourglass'
     end

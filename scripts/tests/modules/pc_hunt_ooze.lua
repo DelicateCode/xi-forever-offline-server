@@ -88,7 +88,8 @@ describe('Bot-only hunt on a Beadeaux Ooze', function()
         local lead = head.state.hunt
         lead.leaderOf, lead.phase, lead.target = true, 'fight', ooze:getID()
         observer.packets:clear()
-        ooze:updateEnmity(head.entity)
+        -- Leave the first action and its claim to the hunt.
+        assert(not ooze:isEngaged() and not head.entity:hasClaim(ooze), 'hunt started in combat')
         local visible = false
         for _ = 1, 75 do
             hunt.fight(head.entity, lead, ooze)

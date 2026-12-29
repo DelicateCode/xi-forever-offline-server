@@ -9,6 +9,7 @@
 -----------------------------------
 local M = require('modules/custom/tests/lib_optional_fight')
 local F = M.F
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 
 local SECONDS = 240
 local RUNS    = 3
@@ -55,7 +56,7 @@ local SETS =
     },
 }
 
-describe('Optional jobs fights: tanking a level 75 monster', function()
+describe('Optional jobs fights: tanking a level 75 monster #exhaustive', function()
     local player, sets
 
     before_each(function()
@@ -160,7 +161,7 @@ describe('Optional jobs fights: tanking a level 75 monster', function()
 
     for _, magic in ipairs({ false, true }) do
         for _, case in ipairs(CASES) do
-            it(case[1] .. (magic and ', hits and Fire III' or ', hits only'), function()
+            needs(it, case[2] == xi.job.RUN and 'RUN' or 'PLD')(case[1] .. (magic and ', hits and Fire III' or ', hits only'), function()
                 local gear = M.wearing(case[5], unpack(case[4]))
                 local r = measure(string.format('%-24s %s', case[1], magic and 'magic' or 'hits '), case[2], sets[case[3]], gear, magic, case[5])
                 assert(r.held > 0, 'the tank never held the monster' .. F.story())

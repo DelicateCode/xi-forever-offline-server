@@ -153,6 +153,25 @@ e = run(shuriken, { [3] = 9 })
 check(e[3] == 9 and SET[3] == nil, 'shuriken worn in Ammo, nothing in Ranged: it stays, no tathlum over it')
 e = run({ [10] = weapon(1, AMMO, 0, 0), [11] = weapon(30, AMMO, 0, 0) }, { [3] = 10 })
 check(e[3] == 11, 'weaker stat ammunition worn: the better one')
+-- (2026-12-28, Discord Yurial) a fishing rod (skill 48) is never chosen, and one worn from before comes off
+do
+    local oldSkill = xi.skill
+    xi.skill = { FISHING = 48 }
+    local rods = { [2] = things[2], [12] = weapon(1, RANGED, 48, 0) }
+    e = run(rods, {})
+    check(e[2] == nil and e[3] == 2, 'a rod and a tathlum given: the tathlum')
+    e = run(rods, { [2] = 12 })
+    check(e[2] == nil and SET[2] == 0 and e[3] == 2, 'a rod worn from before: it comes off and the tathlum goes on')
+    e = run({ [12] = rods[12], [300] = item(30, HANDS, 0) }, { [2] = 12 })
+    check(e[2] == nil and SET[2] == 0 and e[3] == nil, 'a rod worn and nothing else for Ranged or Ammo: it still comes off')
+    e = run(rods, { [2] = 12 }, RANGED)
+    check(e[2] == 12 and SET[2] == nil and e[3] == nil, 'a rod in a locked Ranged stays, no tathlum beside it')
+    e = run({ [1] = things[1], [2] = things[2], [3] = things[3], [12] = rods[12] }, { [2] = 12 })
+    check(e[2] == 1 and e[3] == 3, 'a rod worn and a bow to wear: the bow and its arrows')
+    e = run({ [2] = things[2], [8] = harp[8] }, { [2] = 8 })
+    check(e[2] == 8 and e[3] == nil, 'an instrument in Ranged is no rod: it stays')
+    xi.skill = oldSkill
+end
 -- Use the full module so this check also exercises missing, 0 and 1 launcher values.
 package.preload['modules/module_utils'] = function()
     Module = { new = function(_, name) return setmetatable({ name = name }, { __index = function() return function() end end }) end }

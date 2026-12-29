@@ -673,6 +673,23 @@ local function chooseSpot(bot, zoneId)
     return i, spots[i]
 end
 
+-- (realistic travel) where a bot walks when its player sent it home: one spot in a town of its nation, the same one for as
+-- long as the server runs, so that members sent home together share the way (nil: no town known). Not one cut off from the
+-- town (a moored boat, a balcony)
+local homePlaces = {}
+function L.homePlace(bot)
+    local nation = bot:getNation()
+    for _ = 1, homePlaces[nation] == nil and 10 or 0 do
+        local zoneId, spot = homeSpot(nation)
+        if spot ~= nil and BotGroundLeadsOn(zoneId, spot.x, spot.y, spot.z) then
+            homePlaces[nation] = { zone = zoneId, x = spot.x, y = spot.y, z = spot.z, rot = spot.rot }
+            break
+        end
+    end
+
+    return homePlaces[nation]
+end
+
 function L.idle(bot, st)
     local id = bot:getID()
     local t = now()

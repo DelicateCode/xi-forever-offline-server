@@ -11,6 +11,7 @@
 -----------------------------------
 local M = require('modules/custom/tests/lib_optional_fight')
 local F = M.F
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 local SETS_OF = require('modules/custom/tests/job_gear_sets_data')
 
 local SECONDS = 300
@@ -67,7 +68,7 @@ local OWN =
     },
 }
 
-describe('Optional jobs reference: every job in its own gear', function()
+describe('Optional jobs reference: every job in its own gear #exhaustive', function()
     local player, sets
 
     before_each(function()
@@ -108,7 +109,7 @@ describe('Optional jobs reference: every job in its own gear', function()
         for _, kind in ipairs(KINDS) do
             local armour = row and row[kind[1]]
             if armour and row.weapon then
-                it(string.format('%s in %s', name, kind[2]), function()
+                needs(it, name)(string.format('%s in %s', name, kind[2]), function()
                     local weapon = { row.weapon.id, xi.slot.MAIN }
                     local extra = name == 'GEO' and { xi.item.MATRE_BELL, xi.slot.RANGED } or nil
                     local rates, swings, skills, abilities, spells, worn = {}, 0, 0, 0, 0, 5

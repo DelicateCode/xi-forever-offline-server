@@ -29,6 +29,8 @@
 #include "linkshell.h"
 #include "lua/luautils.h"
 #include "packets/c2s/validation.h"
+#include "packets/s2c/0x01d_item_same.h"
+#include "packets/s2c/0x020_item_attr.h"
 #include "utils/charutils.h"
 #include "utils/itemutils.h"
 
@@ -150,6 +152,9 @@ void GP_CLI_COMMAND_ITEM_DUMP::process(MapSession* PSession, CCharEntity* PChar)
         {
             // Do not evict a different item before a split that could fail.
             PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(PItem->getID(), MsgStd::UnableToThrowAway);
+            // Confirm the unchanged stack so the client can retry.
+            PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, xi::Container::Inventory, this->ItemIndex);
+            PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
             return;
         }
 

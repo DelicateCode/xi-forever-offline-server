@@ -19,6 +19,7 @@ xi.v2.arena = xi.v2.arena or {}
 local AR = xi.v2.arena
 
 AR.BESIDE = 10 -- yalms: just in or just out and further away than this, it is put beside you (your client was moved, it was not)
+AR.WAS_IN = '[Squad]In' -- the instance's local variable, with the bot's id: this one was inside
 AR.LOST   = 45 -- yalms: inside the same fight but this far away (a later phase in another room): put beside you
 
 local function isBot(id)
@@ -41,11 +42,13 @@ function AR.room(leader, battlefield)
     return battlefield:getMaxParticipants() - battlefield:getPlayerCount() - waiting
 end
 
--- why a bot cannot come to its leader now: 'begun', 'full', or nil (it can)
-function AR.closed(leader)
+-- why a bot cannot come to its leader now: 'begun', 'full', 'instance' (only who was at the entrance when it was made may enter;
+-- id: this one was in it, so the game lets it back in), or nil (it can)
+function AR.closed(leader, id)
     local battlefield = leader and leader:getBattlefield() or nil
     if not battlefield then
-        return nil
+        local instance = leader and leader:getInstance() or nil
+        return instance and (id == nil or instance:getLocalVar(AR.WAS_IN .. id) == 0) and 'instance' or nil
     elseif battlefield:getStatus() ~= xi.battlefield.status.OPEN then
         return 'begun'
     end
@@ -55,8 +58,9 @@ end
 
 AR.WHY =
 {
-    begun = 'the fight has begun, nobody can enter any more',
-    full  = 'there is no room for more in this battlefield',
+    begun    = 'the fight has begun, nobody can enter any more',
+    full     = 'there is no room for more in this battlefield',
+    instance = 'nobody can enter this area after its party did',
 }
 
 -- the calls the circle's own menu makes. -> true when it is inside
@@ -149,6 +153,11 @@ function AR.tick(bot, st, leader)
         return false -- (its own run: bots_bcnm.lua)
     end
 
+    local instance = bot:getInstance()
+    if instance then
+        instance:setLocalVar(AR.WAS_IN .. bot:getID(), 1)
+    end
+
     local mine   = bot:getBattlefield()
     local yours  = leader and leader:getZoneID() == bot:getZoneID() and leader:getBattlefield() or nil
     -- The member may already be inside when its brain starts. Remember this before
@@ -158,7 +167,7 @@ function AR.tick(bot, st, leader)
             st.arenaPetCheck = true
         end
 
-        st.inArena = true
+        st.inArena, st.arenaZone = true, bot:getZoneID()
     end
 
     if mine and (not yours or not same(mine, yours)) then
@@ -170,7 +179,9 @@ function AR.tick(bot, st, leader)
     end
 
     if st.inArena and not mine then
-        st.inArena, st.arenaPlace = nil, true -- (out: you were moved to the circle, it was not)
+        -- (out: you were moved to the circle, it was not. Realistic travel: one that fell and rose at its Home Point walks from there)
+        local real = xi.callTimer ~= nil and xi.callTimer.realistic() ~= nil
+        st.inArena, st.arenaPlace = nil, not real or (st.arenaZone or bot:getZoneID()) == bot:getZoneID() or nil
     end
 
     if not leader or leader:getZoneID() ~= bot:getZoneID() then

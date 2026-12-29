@@ -11,7 +11,7 @@ describe('Xarcabard mate hourglass recovery', function()
         local party = { held = true, finish = 1200, started = start, member = member, owner = owner }
         local env =
         {
-            xi = { dynamis = dyna, item = xi.item, effect = xi.effect, region = xi.region, alliance = {}, v2 = { member = {} } },
+            xi = { dynamis = dyna, item = xi.item, inv = xi.inv, effect = xi.effect, region = xi.region, alliance = {}, v2 = { member = {} } },
             Module = {},
         }
         setmetatable(env, { __index = _G })
@@ -213,6 +213,71 @@ describe('Xarcabard mate hourglass recovery', function()
         party.dyna.makeGlass(party.member, party.zone, party.started - 1, party.finish)
         party.member.timers[30000](party.member)
         assert(party.member.removed)
+    end)
+
+    it('does not revoke current clearance for discarding an obsolete glass', function()
+        local party = run()
+        party.held = false
+        party.dyna.isValidDynamisZone = function(zone) return zone == party.zone end
+        local member = party.member
+        member.addItem = party.owner.addItem
+        party.dyna.makeGlass(member, party.zone, party.started, party.finish)
+        for _, old in ipairs({ { party.zone, 99 }, { xi.zone.DYNAMIS_BASTOK, party.started }, { 0, 0 } }) do
+            local dropped = { getExData = function() return { zoneId = old[1], startTime = old[2] } end }
+            party.dyna.onGlassDrop(member, dropped)
+            assert(party:check())
+            assert(not member.timers[30000], 'discarding an unrelated glass started an ejection')
+        end
+
+        local valid = table.remove(member.items)
+        party.dyna.onGlassDrop(member, valid)
+        assert(member.timers[30000], 'discarding the last active glass must start the warning')
+    end)
+
+    it('invalidates a previous grace timer after re-entry into the same zone', function()
+        local party = run()
+        local member = party.member
+        party:warn()
+        local first = member.timers[30000]
+        party.dyna.resetEjectState(member)
+        party.owner.items = {}
+        assert(not party:check())
+        local second = member.timers[30000]
+        first(member)
+        assert(not member.removed, 'old timer shortened the new grace period')
+        second(member)
+        assert(member.removed, 'current timer did not eject')
+    end)
+
+    it('does not consume a stored glass when there is no room in Inventory', function()
+        local party = run()
+        local p = xi.test.world:spawnPlayer({ zone = xi.zone.XARCABARD, level = 75 })
+        p:changeContainerSize(xi.inv.MOG_CASE, 30)
+        party.dyna.makeGlass(p, party.zone, party.started - 1, party.finish)
+        local id = xi.item.PERPETUAL_HOURGLASS
+        p.actions:moveItem(xi.inv.INVENTORY, p:findItem(id):getSlotID(), xi.inv.MOG_CASE, 1)
+        xi.test.world:tick()
+        assert(#p:findItems(id, xi.inv.MOG_CASE) == 1)
+        for _ = 1, p:getFreeSlotsCount() do
+            assert(p:addItem(xi.item.BRONZE_DAGGER))
+        end
+
+        party.dyna.settings = { MIN_LEVEL = 65 }
+        function party.dyna.getParticipants()
+            return { [p:getID()] = true }
+        end
+
+        local current = { zone = party.zone, start = party.started, finish = party.finish, instance = party.zone }
+        local why = party.entry.admit(p, xi.zone.XARCABARD, { enteredVar = 'entered' }, current)
+        assert(#p:findItems(id, xi.inv.MOG_CASE) == 1, 'out-of-bag glass consumed for an impossible replacement')
+        assert(why == 'no room in its bag for the hourglass')
+        p.actions:dropItem(xi.inv.INVENTORY, p:getItemInvSlot(xi.item.BRONZE_DAGGER, 1), 1)
+        xi.test.world:tick()
+        function party.dyna.registerPlayer()
+        end
+
+        assert(not party.entry.admit(p, xi.zone.XARCABARD, { enteredVar = 'entered' }, current))
+        assert(#p:findItems(id) == 1 and #party.dyna.getMatchingGlasses(p, current.zone, current.start) == 1)
     end)
 
     it('does not undo a forced removal', function()
