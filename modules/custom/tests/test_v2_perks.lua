@@ -875,8 +875,9 @@ check(unseenSet[16000020] == false, 'dismissed: noticed again')
 do
     local oldLogin, oldPlace, oldPace = BotLogin, BotPlace, xi.v2.pace
     local id, attempts, allow = 16000020, 0, false
-    local oldPos = owner.getPos
+    local oldPos, oldZone = owner.getPos, owner.getZoneID
     owner.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
+    owner.getZoneID = function() return 100 end -- (a log in asks whether its saved place is in its owner's area)
     xi.v2.pace = { beside = function() return 1, 0, 1 end }
     BotPlace = function() return true end
     BotLogin = function(who)
@@ -894,7 +895,7 @@ do
     check(attempts == 2 and online, 'the second login returns a character on this pass')
     check(unseenSet[id], 'the first visible frame already has aggro protection')
     check(noShareSet[id], 'the first visible frame already has the correct pool flag')
-    owner.getPos = oldPos
+    owner.getPos, owner.getZoneID = oldPos, oldZone
     BotLogin, BotPlace, xi.v2.pace = oldLogin, oldPlace, oldPace
 end
 e.out = 1
