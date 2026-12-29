@@ -85,6 +85,9 @@ describe('Squad ranged recovery', function()
 
     it('rechecks a higher priority weapon skill before another shot', function()
         local player, mob = setup(18706, 17186830)
+        -- The simulation also counts real time. A longer free phase keeps a slow computer
+        -- from starting the second shot before the TP below has arrived.
+        world:setSetting('main.RANGED_ATTACK_FREE_PHASE_DELAY', 1900)
         local fired, released, skill = 0, false, nil
         player:addListener('RANGE_START', 'TEST_PRIORITY_START', function()
             fired = fired + 1
@@ -112,8 +115,9 @@ describe('Squad ranged recovery', function()
             world:tick()
         end
 
+        assert(fired == 1 and not skill, 'the second shot started before the TP arrived')
         player:setTP(3000)
-        for _ = 1, 10 do
+        for _ = 1, 20 do
             world:tick()
             if skill or fired > 1 then
                 break

@@ -288,6 +288,8 @@ xi.settings.main =
     EXPLORER_MOOGLE_LV              = 10, -- Enables Explorer Moogle teleports and sets required level. Zero to disable.
     HALLOWEEN_2005                  = 0,  -- Set to 1 to Enable the 2005 version of Harvest Festival, will start on Oct. 20 and end Nov. 1.
     HALLOWEEN_YEAR_ROUND            = 0,  -- Set to 1 to have Harvest Festival initialize outside of normal times.
+    NEW_YEAR_YEAR                   = 0,  -- Set to 2007 to run the 2007 New Year event from Jan. 1 00:00 JST to Jan. 15 17:00 JST. Requires the new_year_2007 module.
+    NEW_YEAR_YEAR_ROUND             = 0,  -- Set to 1 with NEW_YEAR_YEAR = 2007 to run the New Year event outside its dates.
     EGG_HUNT                        =
     {
         START                       = { DAY = 6,  MONTH = 4 },
@@ -370,8 +372,6 @@ xi.settings.main =
     GUILD_SHOP_HOLIDAYS          = false, -- true/false. Close each guild shop on its weekly holiday.
     ENABLE_COSMETIC_WARDROBE     = false, -- true/false. Mog Wardrobe 8 opens at 80 slots and only accepts the cosmetic item list. Requires the cosmetic_wardrobe modules.
     GUILD_SHOP_PERSISTENCE       = false, -- true/false. Guild shop stock and prices survive server restarts. Requires the guild_shop_persistence module.
-    NEW_YEAR_YEAR                = 0,     -- Set to 2007 to run the 2007 New Year event from Jan. 1 00:00 JST to Jan. 15 17:00 JST. Requires the new_year_2007 module.
-    NEW_YEAR_YEAR_ROUND          = 0,     -- Set to 1 with NEW_YEAR_YEAR = 2007 to run the New Year event outside its dates.
 
     -- XI: FOREVER OFFLINE COMFORTS (2026-11-22; off = the era; modules/custom/late/comforts.lua)
     CASKET_SHOW_CODE             = 0,     -- 1 = on, 0 = off (the era). A locked treasure casket tells you its combination when you examine it.
@@ -399,6 +399,7 @@ xi.settings.main =
     SQUAD_MATES_RAISABLE         = 1,     -- Legacy Trust setting. V2 uses character Raise rules.
     SQUAD_BODIES                 = 2,     -- Compatibility key. Every squadmate uses V2. Its character is created on the first successful call.
     SQUAD_ALLIANCES              = 0,     -- 1 = on, 0 = off (default). Test feature: alliances, up to three parties of squadmates and bot players led by one player (!squad alliance, raid calls in party chat, plans). Off = nothing of it loads and the squad plays as before it. Needs a map server restart. modules/custom/lua/squad.lua xi.squad.alliancesOn (Launcher: RULES > Squad > Alliances (test))
+    SQUAD_TRAVEL                 = 1,     -- How squadmates and bot players come when called, and after a fall. 0 = no wait, 1 = timed (default): after the launcher's call/death timer, at once in towns, 2 = realistic: they make the trip from where they are, on foot, by chocobo, boat, airship and the warps the player has. modules/custom/lua/call_timer.lua (Launcher: RULES > Squad > When you call)
     SQUAD_POSITION_FREE_ABILITIES = 1,    -- 1 = on (default), 0 = off (the era's positions). A squad mate's Sneak Attack works from any side, its Trick Attack gives the enmity to the party's tank (else the enemy's target, else the most enmity), and a squad mate Paladin's Cover protects its target while it is within 20 yalms of the enemy, wherever it stands. Players and ordinary trusts keep the positions. src/map/utils/squad_position_free.h, src/map/utils/battleutils.cpp
     BESIEGED                     = 0,     -- 1 = on, 0 = off (default). Besieged (Ranyxia): the beastman armies march on Al Zahbi, take prisoners and the Astral Candescence. Needs ENABLE_TOAU. Below a level cap of 99 the armies stay at the 75 era's strength. scripts/globals/siege.lua (Launcher: RULES > Content & quests > Besieged)
     MOUNTS                       = 1,     -- 1 = on (default), 0 = off. Mounts earned in classic content (drops, NMs, battlefields, milestones) and ridden with /mount; off = none earned and only chocobos can be ridden. modules/custom/lua/mounts.lua

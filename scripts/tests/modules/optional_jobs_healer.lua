@@ -8,6 +8,7 @@
 -----------------------------------
 local M = require('modules/custom/tests/lib_optional_fight')
 local F = M.F
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 
 local SECONDS = 240
 local RUNS    = 3
@@ -34,7 +35,7 @@ local SETS =
     },
 }
 
-describe('Optional jobs fights: healing a player under attack', function()
+describe('Optional jobs fights: healing a player under attack #exhaustive', function()
     local player, sets
 
     before_each(function()
@@ -153,7 +154,7 @@ describe('Optional jobs fights: healing a player under attack', function()
             assert(next(r.m.cast) ~= nil, 'the White Mage cast nothing' .. F.story())
         end)
 
-        it('Scholar, monster damage ' .. damage, function()
+        needs(it, 'SCH')('Scholar, monster damage ' .. damage, function()
             local r = measure('SCH Scholar\'s +1 (damage ' .. damage .. ')', xi.job.SCH, sets[2], damage, M.AF1.SCH)
             assert(next(r.m.cast) ~= nil, 'the Scholar cast nothing' .. F.story())
         end)

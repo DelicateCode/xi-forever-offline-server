@@ -11,6 +11,7 @@
 local ja, sp, fx = xi.jobAbility, xi.magic.spell, xi.effect
 
 local note = require('modules/custom/tests/lib_optional_fight').line
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 
 local function spawn(job, level, zone)
     local p = xi.test.world:spawnPlayer({ zone = zone or xi.zone.WEST_RONFAURE, job = job, level = level or 75, race = xi.race.HUME_M })
@@ -61,6 +62,7 @@ local function use(p, target, ability)
 end
 
 describe('Optional jobs balance: Scholar', function()
+    local it = needs(it, 'SCH')
     it('Regen III: a White Mage 20 for 60 s, a Scholar under Light Arts 26 for 72 s', function()
         local whm = spawn(xi.job.WHM)
         cast(whm, whm, sp.REGEN_III)
@@ -106,6 +108,7 @@ describe('Optional jobs balance: Scholar', function()
 end)
 
 describe('Optional jobs balance: Geomancer', function()
+    local it = needs(it, 'GEO')
     local geo
 
     before_each(function()
@@ -266,6 +269,7 @@ describe('Optional jobs balance: Geomancer', function()
 end)
 
 describe('Optional jobs balance: Rune Fencer', function()
+    local it = needs(it, 'RUN')
     local run
 
     before_each(function()
@@ -371,6 +375,7 @@ describe('Optional jobs balance: Rune Fencer', function()
 end)
 
 describe('Optional jobs balance: Dancer', function()
+    local it = needs(it, 'DNC')
     it('Curing Waltz III and IV on a hurt party member', function()
         local dnc = spawn(xi.job.DNC)
         local function waltz(ability)

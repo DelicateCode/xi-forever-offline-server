@@ -131,6 +131,76 @@ describe('Squad skillchain conditions', function()
         end)
     end
 
+    local function testPair(opener, closer, job, weapon, partnerJob, partnerWeapon)
+        player:setLevel(75)
+        -- Start both orders from the same respawned target, out of the spawn animation.
+        mob = player.entities:moveTo(17186868)
+        mob:respawn()
+        xi.test.world:skipTime(5)
+        mob:setMobMod(xi.mobMod.NO_MOVE, 1)
+        mob:setUnkillable(true)
+        xi.test.world:skipTime(2)
+        xi.test.world:tick()
+        mob:setMaxHP(6000)
+        mob:setHP(6000)
+        mob:updateClaim(player)
+        player:setPos(mob:getXPos() + 1, mob:getYPos(), mob:getZPos())
+        mob:setMagicCastingEnabled(false)
+        mob:setMobAbilityEnabled(false)
+        mob:setAutoAttackEnabled(false)
+        player:lookAt(mob:getPos())
+        local mate = spawnMate(job, 75, weapon)
+        local partner = spawnMate(partnerJob, 75, partnerWeapon)
+        xi.test.world:skipTime(2)
+        xi.test.world:tick()
+        -- Test rule selection, not Kaiten's miss roll or Atonement's zero-enmity damage.
+        stub('xi.weaponskills.getHitRate', 1)
+        local paladin = job == xi.job.PLD and mate or partner
+        mob:addEnmity(paladin, 3000, 0)
+        assert(SquadPreferWeaponSkills(mate, { opener }) == 1, 'opening skill unavailable')
+        assert(SquadPreferWeaponSkills(partner, { closer }) == 1, 'closing skill unavailable')
+        local used = 0
+        mate:addListener('WEAPONSKILL_USE', 'TEST_PARTNER_OPEN', function(_, _, action)
+            used = action:getID()
+        end)
+
+        local closed = 0
+        partner:addListener('WEAPONSKILL_USE', 'TEST_PARTNER_CLOSE', function(_, _, action)
+            closed = action:getID()
+        end)
+
+        partner:addGambit(ai.t.SELF, { skillchainOpen, 0 }, { ai.r.WS, ai.s.SPECIFIC, closer })
+        mate:addGambit(ai.t.SELF, { ai.c.SC_PARTNER_READY, 0 }, { ai.r.WS, ai.s.SPECIFIC, opener })
+        mate:setTP(2000)
+        partner:setTP(2000)
+        player:setCharVar('TrustEngageType', 1)
+        mob:updateEnmity(player)
+        player:engage(mob:getTargID())
+        mate:engage(mob:getTargID())
+        partner:engage(mob:getTargID())
+        for _ = 1, 11 do
+            xi.test.world:skipTime(1)
+            xi.test.world:tick()
+        end
+
+        assert(mate:isEngaged() and partner:isEngaged())
+        mob:setAutoAttackEnabled(true)
+        mob:setMagicCastingEnabled(true)
+        mob:setMobAbilityEnabled(true)
+        assert(closed == closer, string.format('expected close %d observed %d open %d', closer, closed, used))
+        assert(used == opener, 'expected opening weapon skill')
+    end
+
+    it('opens with Tachi Kaiten when a Paladin has Atonement ready to close', function()
+        testPair(xi.weaponskill.TACHI_KAITEN, xi.weaponskill.ATONEMENT,
+            xi.job.SAM, xi.item.AMANOMURAKUMO_75, xi.job.PLD, xi.item.BURTGANG_75)
+    end)
+
+    it('opens with Atonement when a Samurai has Tachi Kaiten ready to close', function()
+        testPair(xi.weaponskill.ATONEMENT, xi.weaponskill.TACHI_KAITEN,
+            xi.job.PLD, xi.item.BURTGANG_75, xi.job.SAM, xi.item.AMANOMURAKUMO_75)
+    end)
+
     it('a partner whose weapon skill does not close this one is not ready', function()
         local mate    = spawnMate(xi.job.MNK, 5, xi.item.CESTI)
         local partner = spawnMate(xi.job.MNK, 5, xi.item.CESTI)

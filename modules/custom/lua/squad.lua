@@ -290,9 +290,12 @@ end
 
 -- (2026-12-16, plans: the Squad tab's "Squad options") the state of In towns, Mounts and Squad chatter for the menu, sent with
 -- plans only (without them no such line exists): town|<0 come in (!squad town off), 1 wait outside (!squad town on), 2 never
--- chosen (New squadmates come in, Classic wait outside)>, mount|<0 ride along, 1 wait>, chat|<0 off, 1 on>
+-- chosen (New squadmates come in, Classic wait outside)>, mount|<0 ride along, 1 wait>, chat|<0 off, 1 on>. town and mount: 3,
+-- there is no choice (xi.squad.alwaysAlong)
 local function optionLine(player, which)
-    if which == 'town' then
+    if which ~= 'chat' and xi.squad.alwaysAlong() then
+        return string.format('squadpanel:%s|3', which)
+    elseif which == 'town' then
         local town = 2
         if player:getCharVar('SQUAD_TOWN_FOLLOW') == 1 then
             town = 0
@@ -306,6 +309,13 @@ local function optionLine(player, which)
     end
 
     return string.format('squadpanel:chat|%d', player:getCharVar('SQUAD_CHAT_OFF') == 1 and 0 or 1)
+end
+
+-- Realistic travel: squadmates always ride along and come into towns. Waiting (!squad mount wait, !squad town on) sends them
+-- home and brings them back at once, which is no trip. What the player chose stays saved for the other ways of travel
+xi.squad.alwaysAlong = function()
+    local timer = rawget(xi, 'callTimer')
+    return type(timer) == 'table' and timer.realistic() ~= nil
 end
 
 -- Older alliance modules still request setup advice if the recruit module is missing.
@@ -1314,6 +1324,33 @@ xi.squad.panelLevels = function(player, mate, live)
     return main, sub, subLevel
 end
 
+-- Characters add their effective merit value after applying the job cap.
+-- Trust skills use a different calculation. Never count gear toward the target.
+do
+    local skillMerits = {}
+    xi.squad.profileSkill = function(live, skill, value, cap)
+        if live ~= nil and cap > 0 and live:getObjType() == xi.objType.PC then
+            if not next(skillMerits) then
+                for name, id in pairs(xi.skill) do
+                    skillMerits[id] = xi.merit[name .. '_SKILL']
+                end
+
+                skillMerits[xi.skill.GUARD] = xi.merit.GUARDING_SKILL
+                skillMerits[xi.skill.PARRY] = xi.merit.PARRYING_SKILL
+            end
+
+            local merit = skillMerits[skill]
+            local bonus = merit and live:getMerit(merit) or 0
+            if bonus > 0 then
+                -- Older menus still read the first three fields.
+                return string.format('%d.%d.%d.%d', skill, value, cap + bonus, bonus)
+            end
+        end
+
+        return string.format('%d.%d.%d', skill, value, cap)
+    end
+end
+
 -- (F12) the gear rules !squad equip uses, for squad_wsset.lua: gear must be given to the squad first (unless all gear)
 xi.squad.requireUnlock = REQUIRE_UNLOCK
 
@@ -1891,8 +1928,9 @@ function SQUAD_CAMPX.healerSet(player, trusts)
 end
 
 -- A released mate cannot return during combat. Leave time for the zone follow
--- after the timer, without holding a camp indefinitely on a stale fall.
+-- after its trip, without holding a camp indefinitely on a stale fall.
 SQUAD_CAMPX.RETURN_GRACE = 15 -- seconds, including the five-second zone follow
+SQUAD_CAMPX.returnSeen = {} -- [member id] = when its trip last ran or waited out a fight (the zone follow ends the trip first)
 function SQUAD_CAMPX.returning(player, member, now)
     if member:getObjType() ~= xi.objType.PC or member:getZoneID() == player:getZoneID() then
         return false
@@ -1904,13 +1942,26 @@ function SQUAD_CAMPX.returning(player, member, now)
         return false
     end
 
+    local id, seen = member:getID(), SQUAD_CAMPX.returnSeen
     local fell = timer.fell(player, key)
     if fell <= 0 or fell > now then
+        seen[id] = nil
         return false
     end
 
-    local age = now - fell
-    return age < timer.fallSeconds(player) + SQUAD_CAMPX.RETURN_GRACE or (age < timer.FIGHT_HOLD_S and timer.fighting(player))
+    -- (realistic travel: a long way back does not stop the camp for longer than the timer of the other modes, or its Hardcore wait)
+    if timer.realistic() ~= nil and now - fell > timer.baseSeconds() and timer.floor(player, id) <= now then
+        seen[id] = nil
+        return false
+    end
+
+    local back = timer.botVar(id, timer.BOT_BACK)
+    if back > now or (back > 0 and select(2, timer.left(player, id)) == 'fight') then
+        seen[id] = now
+        return true
+    end
+
+    return now - math.max(back, seen[id] or 0) < SQUAD_CAMPX.RETURN_GRACE
 end
 
 -- everyone ready for a pull? nil when ready, else a reason (no side effects; the usual pull path says its own lines)
@@ -5727,6 +5778,13 @@ function squadAutoEquip(player, mate, sync)
             rangeId, rangeInfo = best(2)
             pick[2] = rangeId
         end
+
+        -- (2026-12-28, Discord Yurial) a fishing rod put on before auto-equip stopped choosing them comes off: it kept Ranged
+        -- taken, so no stat ammunition was chosen either. A rod in a locked slot stays.
+        local wornInfo = pick[2] == nil and infoOf(saved[2]) or nil
+        if wornInfo and xi.skill and xi.skill.FISHING and wornInfo.skill == xi.skill.FISHING then
+            pick[2] = 0
+        end
     end
 
     if rangeId and not locked(3) then
@@ -5868,7 +5926,7 @@ end
 -- (default 2) have passed since it fell. A Raise still brings it back at once. Kept in a char var, so logging out or
 -- zoning does not clear it. Returns the line to say while the mate must wait, or nil.
 -- (2026-12-19, the owner's call/death timer decisions) Classic squadmates only, with their own settings; New squadmates and
--- bot players wait by the call/death timer (call_timer.lua, squad_recruits.lua fallWait).
+-- bot players travel back by the call/death timer (call_timer.lua T.homeTrip).
 xi.squad.fallenWaitSeconds = function()
     local minutes = tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)
     if minutes == nil then
@@ -9020,15 +9078,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         for _, mate in ipairs(details) do
             say(player, string.format('squadpanel:delay|%d|%d', mate.slot, SQUAD_DELAY.secs(player, mate.id, mate.mjob)))
         end
-        -- (servermenu 1.12) cd|<slot>|<seconds before this mate can be called again>: a mate who is away waits that long; for a
-        -- mate who is out (1.13) it is how long before a dismiss and call works straight away
-        -- (2026-12-19, the owner's call/death timer decisions) a New squadmate: the call/death timer, its fall included
-        for _, mate in ipairs(squad) do
-            local left = xi.callTimer.left(player, { mate = mate.id })
-            if left > 0 then
-                say(player, string.format('squadpanel:cd|%d|%d', mate.slot, left))
-            end
-        end
+        -- (2026-12-19, the owner's travel-time decisions) a squadmate can always be called: its call/death timer is the time it
+        -- travels (call_timer.lua), never a wait before a call, so the menu gets no cd|<slot>|<seconds> line (servermenu 1.12)
         for _, mate in ipairs(details) do
             local wsList = '-'
             for _, trust in ipairs(squadTrusts(player)) do
@@ -9325,7 +9376,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (servermenu 1.80, cap3 skills1), in three lines instead of the whole sheet:
         --   squadskills:<slot>|<called 1/0>|<main level>|<sub level>|<group c, d or m>|<skill id>.<value>.<cap>,...
         --   squadskills:<slot>|end
-        -- cap = the job's skill cap at its level (the main job's, else the support job's: trustutils.cpp does the same);
+        -- cap = the main or fallback support job cap plus the live character's effective skill merits.
+        -- If merits contributed, an optional fourth field gives the amount already included in the cap.
         -- value = the mate's own skill, gear included (getSkillLevel), while it is called. A mate that is not called
         -- reports its cap (times ALTER_EGO_SKILL_MULTIPLIER, what a Classic mate gets when called); the menu shows only
         -- the cap then, since a New mate (a character) has skills of its own that rise as it fights.
@@ -9367,7 +9419,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     end
 
                     if cap > 0 or value > 0 then
-                        parts[#parts + 1] = string.format('%d.%d.%d', skill, value, cap)
+                        parts[#parts + 1] = xi.squad.profileSkill(live, skill, value, cap)
                     end
                 end
 
@@ -10204,6 +10256,18 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             or 'Idle rest: off. Your mates rest out of a fight only when you rest, or at a camp (!squad idlerest on).')
         -- (2026-12-03, Discord Frost / TheGreatCacnea) the menu's own Rest button, beside Idle (emotes and /sit)
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0))
+        return
+    end
+
+    if (action == 'mount' or action == 'town') and xi.squad.alwaysAlong() then
+        say(player, action == 'mount'
+            and 'Mount: with realistic travel your squad always rides along with you.'
+            or 'Town: with realistic travel your squad always comes into towns with you.')
+        say(player, 'To leave them behind, dismiss them. Call them again and they make their way to you.')
+        if xi.squad.plansOn(player) then
+            say(player, optionLine(player, action))
+        end
+
         return
     end
 
@@ -14335,11 +14399,6 @@ xi.squad = xi.squad or {}
 xi.squad.activeMates = activeMates
 -- (2026-11-30, Tetsu) for squad_mount.lua: the mates wait while you ride and come back when you get off
 xi.squad.callMate     = callMate
--- (player, { id = mate id }) -> seconds until this New squadmate can be called again: the call/death timer, its fall
--- included (2026-12-19, the owner's call/death timer decisions; alliance_form.lua).
-xi.squad.callTimerLeft = function(player, mate)
-    return (xi.callTimer.left(player, { mate = mate.id }))
-end
 xi.squad.isSummoned   = isSummoned
 xi.squad.orderedSquad = orderedSquad
 -- (2026-12-11) a squad row was removed elsewhere (squad_recruits.lua): its call order is read again

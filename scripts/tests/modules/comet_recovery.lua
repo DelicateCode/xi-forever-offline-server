@@ -48,13 +48,59 @@ describe('Little Comet with a full inventory', function()
             assert(p:getStorageItem(xi.inv.RECYCLE_BIN, i, 255))
         end
 
+        p.packets:clear()
         p.actions:dropItem(xi.inv.INVENTORY, slot, 1)
-        xi.test.world:tick()
+        local reader = require('scripts.tests.helpers.packet_reader')
+        local refreshed, completed
+        for _, packet in ipairs(p.packets:getIncoming()) do
+            local data = packet.data
+            if packet.type == 0x020 and data[14] == xi.inv.INVENTORY and data[15] == slot then
+                refreshed = reader.readU16(data, 12) == xi.item.LITTLE_COMET and reader.readU32(data, 4) == 3
+            elseif packet.type == 0x01D and refreshed then
+                completed = true
+            end
+        end
+
         assert(count(p, slot) == 3)
+        assert(completed, 'refused partial discard left the stack unconfirmed')
+        for i = 1, 10 do
+            assert(p:getStorageItem(xi.inv.RECYCLE_BIN, i, 255):getID() == xi.item.BRONZE_DAGGER)
+        end
         p.actions:moveItem(xi.inv.RECYCLE_BIN, 1, xi.inv.INVENTORY, 1)
         xi.test.world:tick()
         p.actions:dropItem(xi.inv.INVENTORY, slot, 1)
         xi.test.world:tick()
         assert(count(p, slot) == 2)
+    end)
+
+    it('can sell one remaining firework after a partial discard', function()
+        local p, slot = fireworks()
+        p.actions:dropItem(xi.inv.INVENTORY, slot, 1)
+        xi.test.world:tick()
+        assert(count(p, slot) == 2)
+        local before = p:getGil()
+        local ffi = require('ffi')
+        local reader = require('scripts.tests.helpers.packet_reader')
+        xi.shop.general(p, { { xi.item.POTION, 10 } })
+        p.packets:clear()
+        local request = ffi.new('uint8_t[12]')
+        request[4] = 1
+        request[8] = xi.item.LITTLE_COMET % 256
+        request[9] = math.floor(xi.item.LITTLE_COMET / 256)
+        request[10] = slot
+        p.packets:send(0x084, request, 12)
+        local price
+        for _, packet in ipairs(p.packets:getIncoming()) do
+            if packet.type == 0x03D and packet.data[8] == slot then
+                price = reader.readU32(packet.data, 4)
+            end
+        end
+
+        assert(price and price > 0, 'missing vendor quote')
+        local confirm = ffi.new('uint8_t[8]')
+        confirm[4] = 1
+        p.packets:send(0x085, confirm, 8)
+        assert(count(p, slot) == 1 and p:getGil() == before + price)
+        assert(p:getStorageItem(xi.inv.RECYCLE_BIN, 1, 255):getQuantity() == 1)
     end)
 end)

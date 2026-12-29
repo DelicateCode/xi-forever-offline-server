@@ -2153,8 +2153,12 @@ function P.pullOpen(bot, leader, mob, p)
     -- (2026-12-13) only an opener that really began counts as one of the 3 tries; refused: closer, then again
     local began = true
     if useProvoke then
-        p.provokes = (p.provokes or 0) + 1
-        BotAbility(id, xi.jobAbility.PROVOKE, mob)
+        -- BotAbility returns false when the action packet was rejected.
+        -- Only submitted attempts get a wait and count toward the fallback.
+        began = BotAbility(id, xi.jobAbility.PROVOKE, mob)
+        if began then
+            p.provokes = (p.provokes or 0) + 1
+        end
     elseif useSpell and away <= PULL_CAST_RANGE then
         -- (at most 3 at one monster, as shots: when none of them brought it, it walks in and swings, as before)
         BotCast(id, spell, mob)
