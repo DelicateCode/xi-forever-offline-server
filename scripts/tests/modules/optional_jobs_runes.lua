@@ -8,6 +8,7 @@
 -----------------------------------
 local M = require('modules/custom/tests/lib_optional_fight')
 local F = M.F
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 
 local ALGOL  = { 18385, xi.slot.MAIN } -- great sword, level 75
 local GEARED = M.AF1.RUN
@@ -43,7 +44,7 @@ describe('Optional jobs fights: Rune to fit', function()
         F.stopClock()
     end)
 
-    it('fills its runes, then answers Fire III with Unda and Stone III with Flabra', function()
+    needs(it, 'RUN')('fills its runes, then answers Fire III with Unda and Stone III with Flabra', function()
         local mob = M.monster(player, { level = M.LEVEL })
         local okMate, m = M.callMate(player, { job = xi.job.RUN, sub = xi.job.WAR, level = M.LEVEL, gear = M.wearing(GEARED, ALGOL), set = sets[1] })
         assert(okMate, tostring(m) .. F.story())

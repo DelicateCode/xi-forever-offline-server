@@ -12,6 +12,7 @@
 -----------------------------------
 local M = require('modules/custom/tests/lib_optional_fight')
 local F = M.F
+local needs = require('modules/custom/tests/lib_optional_switch').needs
 local GEAR = require('modules/custom/tests/job_gear_sets_data')
 local OWN = require('modules/custom/tests/optional_jobs_sets')
 
@@ -30,7 +31,7 @@ local PARTIES =
     { 'all four: RUN SCH GEO WAR DNC', { PLD = { 'RUN', 'tank', 'WAR' }, WHM = { 'SCH', 'healer' }, BRD = { 'GEO', 'support' }, THF = { 'DNC', 'damage' } } },
 }
 
-describe('Optional jobs: a party of six', function()
+describe('Optional jobs: a party of six #exhaustive', function()
     local player, sets
 
     before_each(function()
@@ -75,7 +76,12 @@ describe('Optional jobs: a party of six', function()
     end
 
     for _, party in ipairs(PARTIES) do
-        it(party[1], function()
+        local jobs = {}
+        for _, who in pairs(party[2]) do
+            jobs[#jobs + 1] = who[1]
+        end
+
+        needs(it, unpack(jobs))(party[1], function()
             local dps, tankTaken, healerLeft, falls, tankLow, onTank = {}, {}, {}, 0, 100, {}
             local share = {}
             for run = 1, RUNS do
