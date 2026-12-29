@@ -774,6 +774,12 @@ do
         lines = {}
         return xi.bots.onTradeOffer(body, { from = from or 'Wild', items = { { slot = 1, id = 4112, qty = 1 }, { slot = 2, id = id, qty = qty or 1 } } })
     end
+    local snapshot
+    xi.bots.onPearlOffer = function(b, info)
+        snapshot = b == body and info.from == 'Wild' and info.items[2].id
+    end
+    check(#offer(515) == 0 and snapshot == 515, 'trade OK records a pearl before transfer without retaining its slot')
+    xi.bots.onPearlOffer = nil
     local out = offer(COPY)
     check(#out == 1 and out[1] == 2 and unlocks[COPY] and lines[1] == 'Mira thanks', 'one of a kind: unlocked, its slot leaves the trade (you keep it), the potion stays in')
     out = offer(COPY)

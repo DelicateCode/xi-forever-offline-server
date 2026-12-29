@@ -373,6 +373,40 @@ do
     end
 end
 
+section('a silent pull ends for both camp and character')
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    local p, c = world({ war, whm }, WARP)
+    altair(p)
+    local st = {}
+    check(turn(p, war, st) and st.pull ~= nil, 'sets out with everyone ready')
+    c.beatAt, c.keepAt = os.time() - 11, 0
+    xi.squad.campKeep(p)
+    check(c.state == 'idle' and not c.targetEnt, 'camp ended the silent pull')
+    DID, whm.mpp = {}, 10
+    check(not turn(p, war, st) and not st.pull and not did('BotFollow'), 'on return it does not resume the expired chase')
+    check(did('BotStop'), 'it also stops the previous follow')
+    check(c.state == 'idle' and c.nextPull > os.time(), 'it respects the pause instead of reviving the pull')
+    c.nextPull = 0
+    check(not turn(p, war, st) and c.waitIds and c.waitIds[WHMB], 'checks healer MP before going again')
+    whm.mpp, c.nextPull = 100, 0
+    check(turn(p, war, st) and st.pull ~= nil, 'the next pull can go ahead after recovery')
+    c.beatAt, c.keepAt = os.time() - 11, 0
+    xi.squad.campKeep(p)
+    pullable.target, war.x, DID = war, 30, {}
+    check(turn(p, war, st) and st.pull.phase == 'back' and did('BotMoveTo'), 'it still brings home a live attacker')
+    local forward = { x = 45, y = 0, z = 0, fight = 20, pullCamp = c }
+    war.target, pullable.x = pullable, 45
+    check(c.targetEnt == pullable and not campTarget(p, forward, {}, whm), 'the resumed pull still owns the target')
+    c.beatAt, c.keepAt = os.time() - 11, 0
+    xi.squad.campKeep(p)
+    check(turn(p, war, st) and c.state == 'pulling', 'the puller still returns after another delay')
+    check(not campTarget(p, forward, {}, whm), 'the ally on a forward mark waits at 45 yalms')
+    pullable.x, war.x = 5, 3
+    check(not turn(p, war, st) and c.state == 'fighting' and c.focusEnt == pullable, 'camp takes over on arrival')
+    pullable.target, pullable.x = nil, 30
+end
+
 section('a pull from start to end')
 do
     local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)

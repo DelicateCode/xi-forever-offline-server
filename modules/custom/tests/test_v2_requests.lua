@@ -701,6 +701,46 @@ do
     check(#asked() == 0, 'no automatic spell target')
 end
 
+-- A Steal walk has already picked its enemy. A change of the thief's
+-- normal combat target must not send the order to another monster.
+do
+    thief(20)
+    say('Lina steal')
+    walk(1)
+    lina.fights = crab
+    walk(7)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu', 'a cursor Steal stays on the monster it walked to')
+    thief(2)
+    lina.fights = crab
+    say('Lina steal')
+    walk(3)
+    check(#lina.used == 1 and lina.used[1].on == 'Tiny_Crab', 'a thief already fighting still prefers its own target')
+
+    for _, change in ipairs({ 'party', 'zone', 'enemy zone', 'death', 'hidden' }) do
+        thief(20)
+        local oldMember = xi.bots.partyMember
+        say('Lina steal Ouryu')
+        walk(1)
+        if change == 'party' then
+            xi.bots.partyMember = function() return nil end
+        elseif change == 'zone' then
+            you.zone = 2
+        elseif change == 'enemy zone' then
+            ouryu.zone = 2
+        elseif change == 'death' then
+            ouryu.dead = true
+        else
+            ouryu.untargetable = true
+        end
+        walk(1)
+        check(not lina.follows and not state[3].requestWalk and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0,
+            change .. ': a named Steal stops walking on cancellation')
+        xi.bots.partyMember, you.zone, ouryu.zone, ouryu.dead, ouryu.untargetable = oldMember, nil, nil, nil, nil
+        walk(8)
+        check(#lina.used == 0, change .. ': the named order is gone on return')
+    end
+end
+
 -- The master orders Poison Nails from 20 yalms. Its short hit range belongs to Carbuncle.
 thief(17) lina.job = 15 say('Lina poison nails') run(3)
 check(#lina.used == 1 and lina.used[1].on == 'Ouryu' and lina.follows == nil, 'the Summoner orders a pact from casting distance')

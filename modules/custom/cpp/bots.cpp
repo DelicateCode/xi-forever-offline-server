@@ -1668,7 +1668,7 @@ void stepWalkingBots()
 
 }
 
-void upsertSessionRow(Bot* b, CZone* PZone)
+void upsertSessionRow(Bot* b, CZone* PZone, CCharEntity* PChar)
 {
     // Never delete-then-insert here. accounts_parties has a foreign key on accounts_sessions(charid) with
     // ON DELETE CASCADE, so deleting the session row on every zone change also deleted the bot's party row:
@@ -1681,10 +1681,20 @@ void upsertSessionRow(Bot* b, CZone* PZone)
     uint8        key[20]{};
     const uint32 ip   = PZone ? PZone->GetIP() : 0;
     const uint16 port = PZone ? PZone->GetPort() : 0;
-    db::preparedStmt("INSERT INTO accounts_sessions(accid,charid,session_key,server_addr,server_port,client_addr,version_mismatch) "
-                     "VALUES(?,?,?,?,?,?,?) "
-                     "ON DUPLICATE KEY UPDATE server_addr = VALUES(server_addr), server_port = VALUES(server_port), version_mismatch = 0",
-                     b->accId, b->charId, key, ip, port, 0, 0);
+
+    // LoadChar registers equipped pearls before a fresh login has a session
+    // row to update. Publish only accepted memberships, in their actual slots.
+    auto* first  = PChar->PLinkshell1 ? PChar->getLinkshell(SLOT_LINK1) : nullptr;
+    auto* second = PChar->PLinkshell2 ? PChar->getLinkshell(SLOT_LINK2) : nullptr;
+    db::preparedStmt("INSERT INTO accounts_sessions(accid,charid,session_key,server_addr,server_port,client_addr,version_mismatch,"
+                     "linkshellid1,linkshellrank1,linkshellid2,linkshellrank2) "
+                     "VALUES(?,?,?,?,?,?,?,?,?,?,?) "
+                     "ON DUPLICATE KEY UPDATE server_addr = VALUES(server_addr), server_port = VALUES(server_port), version_mismatch = 0, "
+                     "linkshellid1 = VALUES(linkshellid1), linkshellrank1 = VALUES(linkshellrank1), "
+                     "linkshellid2 = VALUES(linkshellid2), linkshellrank2 = VALUES(linkshellrank2)",
+                     b->accId, b->charId, key, ip, port, 0, 0,
+                     first ? PChar->PLinkshell1->getID() : 0u, first ? first->GetLSType() : 0,
+                     second ? PChar->PLinkshell2->getID() : 0u, second ? second->GetLSType() : 0);
 }
 
 // Log in / zone in: the same packets the test framework (and a real client) send.
@@ -1722,7 +1732,7 @@ auto zoneIn(Bot* b) -> bool
         return false;
     }
 
-    upsertSessionRow(b, zoneutils::GetZone(PChar->loc.destination));
+    upsertSessionRow(b, zoneutils::GetZone(PChar->loc.destination), PChar);
 
     GP_CLI_COMMAND_LOGIN login{};
     login.UniqueNo = b->charId;

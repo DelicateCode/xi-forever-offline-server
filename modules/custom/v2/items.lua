@@ -1479,6 +1479,11 @@ if type(rawget(xi, 'bots')) == 'table' and not IT._giftWrapped then
     end
 
     xi.bots.onTradeOffer = function(bot, info)
+        -- The recipient still has its pre-trade inventory at this point.
+        if type(xi.bots.onPearlOffer) == 'function' then
+            pcall(xi.bots.onPearlOffer, bot, info)
+        end
+
         local ok, slots = pcall(IT.onTradeOffer, bot, info)
         if not ok then
             print('[v2] gear offered to a squad mate: ' .. tostring(slots))

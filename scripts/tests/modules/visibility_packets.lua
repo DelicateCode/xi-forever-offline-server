@@ -1,7 +1,19 @@
 -----------------------------------
 -- Check the owner and the nearby observer independently.
 -----------------------------------
+local ffi = require('ffi')
 local reader = require('scripts.tests.helpers.packet_reader')
+
+-- A client position update registers the observer with the zone's spawn list.
+-- setPos leaves a pending server teleport until a client acknowledgment.
+
+local function sync(player, x)
+    local packet = ffi.new('float[8]')
+    packet[1] = x
+    packet[2] = 10
+    packet[3] = 0
+    player.packets:send(0x015, packet, ffi.sizeof(packet))
+end
 
 describe('Invisible status packets', function()
     local function step()
@@ -12,16 +24,22 @@ describe('Invisible status packets', function()
     end
 
     for _, method in ipairs({ 'expire', 'cancel', 'hide' }) do
-        it('sets the owner and requested observer visibility flags after ' .. method, function()
+        local function exercise(requested)
             local p = xi.test.world:spawnPlayer({ zone = xi.zone.WEST_RONFAURE })
             local q = xi.test.world:spawnPlayer({ zone = xi.zone.WEST_RONFAURE })
-            p:setPos(5, 0, 10, 0)
-            q:setPos(7, 0, 10, 0)
+            step()
+            sync(p, 5)
+            sync(q, 7)
+            assert(p:getXPos() == 5 and q:getXPos() == 7, 'position not accepted')
             step()
             step()
+            p.packets:clear()
+            q.packets:clear()
             local function check(hidden)
-                -- Ask for the actual update payload even when the simulator has no viewer spawn list.
-                q:sendEntityUpdateToPlayer(p, xi.entityUpdate.ENTITY_UPDATE, xi.updateType.UPDATE_HP)
+                if requested then
+                    q:sendEntityUpdateToPlayer(p, xi.entityUpdate.ENTITY_UPDATE, xi.updateType.UPDATE_HP)
+                end
+
                 local own, other
                 for _, packet in ipairs(p.packets:getIncoming()) do
                     if packet.type == 0x037 then
@@ -60,6 +78,14 @@ describe('Invisible status packets', function()
                 step()
                 check(false)
             end
+        end
+
+        it('sets the owner and requested observer visibility flags after ' .. method, function()
+            exercise(true)
+        end)
+
+        it('updates a nearby observer automatically after ' .. method, function()
+            exercise(false)
         end)
     end
 end)

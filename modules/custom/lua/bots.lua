@@ -2253,7 +2253,8 @@ xi.bots.keepChoice = function(bot, st, leader, target, camp)
         mob:getZoneID() == bot:getZoneID() and
         mob:getTarget() ~= nil and
         leader:checkDistance(mob) <= xi.bots.ORDER_LEASH and
-        xi.bots.awakeFoe(bot, leader, mob, true, camp, true):getID() == pick.id
+        (not camp or not xi.bots.linkWaits(camp, mob)) and
+        xi.bots.awakeFoe(bot, leader, mob, true, camp, true, target):getID() == pick.id
     then
         return mob
     end
@@ -2268,7 +2269,7 @@ end
 -- group with a sleeper, ALLY_PARTY / ALLY_SLEEP) for an awake one another member fights. When every monster
 -- on the group sleeps it keeps the one it was given: somebody has to wake the next. Not asked for your own target, an
 -- attack order or the kill order: those say which monster, asleep or not.
-xi.bots.awakeFoe = function(bot, leader, target, guard, camp, planned)
+xi.bots.awakeFoe = function(bot, leader, target, guard, camp, planned, selected)
     local function sleeps(mob)
         return mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY)
     end
@@ -2278,6 +2279,12 @@ xi.bots.awakeFoe = function(bot, leader, target, guard, camp, planned)
         return target
     end
 
+    -- A fresh plan choice already passed target selection. An older lock
+    -- cannot hide that choice just because nobody has engaged it yet.
+    if selected and not sleeps(selected) then
+        return selected
+    end
+
     for _, member in pairs(leader:getAlliance() or {}) do
         local other = member:getID() ~= bot:getID() and member:isEngaged() and member:getTarget() or nil
         if
@@ -2285,7 +2292,8 @@ xi.bots.awakeFoe = function(bot, leader, target, guard, camp, planned)
             other:getObjType() == xi.objType.MOB and
             other:isAlive() and
             not sleeps(other) and
-            leader:checkDistance(other) <= xi.bots.ORDER_LEASH
+            leader:checkDistance(other) <= xi.bots.ORDER_LEASH and
+            (not camp or not xi.bots.linkWaits(camp, other))
         then
             return other
         end
@@ -3411,6 +3419,26 @@ local function campPullTurn(bot, st, leader, c)
 
     local t = os.time()
     local p = st.pull
+    -- campKeep may have expired this outbound trip while the character could not act.
+    -- Do not restart it around the camp's pause or the party's readiness checks.
+    if p and c.state == 'idle' and c.targetEnt == nil then
+        local mob = GetMobByID(p.mob)
+        if mob and mob:isAlive() and mob:isEngaged() and mob:getTarget() and mob:getTarget():getID() == id then
+            -- Its attacker is still following. Keep the identity with the
+            -- resumed pull so forward marks wait for arrival at the camp.
+            c.targetEnt = mob
+        else
+            local target = bot:isEngaged() and bot:getTarget() or nil
+            if target and target:getID() == p.mob and not (mob and mob:isEngaged()) then
+                BotAttackOff(id)
+            end
+
+            st.pull = nil
+            BotStop(id)
+            return false
+        end
+    end
+
     -- (2026-12-17, plans) told to stop: it goes for no monster, and gives up one it has not reached
     if st.stopped ~= nil and p ~= nil and p.phase == 'go' then
         st.pull = nil
@@ -7543,7 +7571,7 @@ local function abilityRequest(player, read)
     local oneHour = read.key == '2HR'
     local requester = player:getID()
     local foeId, whoId = read.foe and read.foe:getID() or nil, read.who and read.who:getID() or nil
-    local walkOrder = {}
+    local walkOrder, stealTargets = {}, {}
 
     local okD, jaData = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
     local canUse = xi.v2.requests.canUseAbility
@@ -7586,15 +7614,26 @@ local function abilityRequest(player, read)
     -- on the monster or the member you named; a monster's own ability else on what the bot fights, or what you target
     local function use(botId, id, b)
         local target = b
-        if read.inferredSteal then
-            -- It can take several seconds to walk in. Recheck the same attacker
-            -- on each retry and never transfer this order to another enemy.
+        if id == xi.jobAbility.STEAL then
+            -- A plain order initially prefers the thief's fight. Once the
+            -- thief starts walking, keep that choice even if combat switches.
             local leader = GetPlayerByID(requester)
             local together = leader and b:getZoneID() == leader:getZoneID() and xi.bots.partyMember(requester, botId)
-            target = together and xi.v2.words.stealAttacker(leader) or nil
-            if target == nil or target:getID() ~= foeId then
-                -- Losing a guessed target ends the order, even if it becomes
-                -- eligible again. Leave a newer walk or spell request alone.
+            if not stealTargets[botId] then
+                local current = not read.named and not read.inferredSteal and b:getTarget()
+                stealTargets[botId] = current and current:getID() or foeId
+            end
+
+            local wanted = stealTargets[botId]
+            if read.inferredSteal then
+                target = together and xi.v2.words.stealAttacker(leader) or nil
+            else
+                target = together and wanted and xi.v2.requests.mob(b, wanted) or nil
+            end
+
+            if target == nil or target:getID() ~= wanted or not target:isAlive() or
+                target:getZoneID() ~= b:getZoneID() or target:getUntargetable() then
+                -- Losing the target ends this order. Leave a newer walk or spell request alone.
                 local bst = state[botId]
                 if bst and bst.requestWalker == walkOrder then
                     if bst.requestWalk and bst.requestWalk > os.time() and not bst.requestBusy then
