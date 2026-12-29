@@ -2813,6 +2813,38 @@ end
 
 review.taken()
 
+-- a bot that leads a hunting party of its own, added to pt2: it comes alone, its friend that nobody lined up does not come along
+review.ownParty = function()
+    local p = character(145, 'Sixthy', false)
+    local names = { 'Opone', 'Optwo', 'Opthree', 'Opfour' }
+    for _, name in ipairs(names) do
+        bot(name, true)
+    end
+
+    A.plan(p).lineup = { { 'opone' }, { 'optwo', 'opthree' }, {} }
+    F.command(p, { 'form' })
+    ticks(F.LEAVE_WAIT + 6)
+    check(A.formed(p) and #p:getAlliance() == 4, '(own party) an alliance of 4')
+    F.command(p, { 'kick', 'Optwo' })
+    F.command(p, { 'kick', 'Opthree' })
+    ticks(F.LEAVE_WAIT + 2)
+
+    local lead, friend = bot('Opleader', true), bot('Opfriend', true)
+    BotJoinParty(friend.id, lead.id)
+    F.command(p, { 'add', 'Opleader', 'pt2' })
+    ticks(F.LEAVE_WAIT + 6)
+    check(friend.party == nil or friend.party ~= lead.party, '(own party) it leaves its own party')
+    check(#p:getAlliance() == 2 and told(p):find('pt2 has only Opleader', 1, true) ~= nil, '(own party) alone in pt2: the player is told')
+    F.command(p, { 'add', 'Opfour', 'pt2' })
+    ticks(F.LEAVE_WAIT + 6)
+    check(partyNames(lead) == 'Opleader Opfour' and #p:getAlliance() == 4,
+        '(own party) pt2 is who was added: ' .. partyNames(lead))
+    F.command(p, { 'breakup' })
+    told(p)
+end
+
+review.ownParty()
+
 -- F3: the hidden leader of pt2 is let go in the pass (dismissed while still online) before its party has a second member:
 -- no error, the pass goes on
 review.leaderDropped = function()
