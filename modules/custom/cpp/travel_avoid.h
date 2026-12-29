@@ -244,31 +244,31 @@ inline auto around(const dtNavMeshQuery& query, const Ways& ways, const Point& f
     for (std::size_t i = 0; i + 1 < way.size();)
     {
         std::size_t next = i + 1;
-        for (std::size_t far = std::min(way.size() - 1, i + 12); far > i + 1; --far)
+        for (std::size_t ahead = std::min(way.size() - 1, i + 12); ahead > i + 1; --ahead)
         {
             float                     hit = 0.0f;
             float                     normal[3]{};
             std::array<dtPolyRef, 64> polys{};
             int                       count = 0;
-            if (dtStatusFailed(query.raycast(way[i].ref, way[i].at.data(), way[far].at.data(), &filter, &hit, normal, polys.data(), &count, static_cast<int>(polys.size()))) || hit <= 1.0f ||
+            if (dtStatusFailed(query.raycast(way[i].ref, way[i].at.data(), way[ahead].at.data(), &filter, &hit, normal, polys.data(), &count, static_cast<int>(polys.size()))) || hit <= 1.0f ||
                 ways.shuts(polys.data(), count))
             {
                 continue;
             }
 
-            const float length = flat(way[i].at, way[far].at);
+            const float length = flat(way[i].at, way[ahead].at);
             bool        clear  = true;
             Tread       tread(query, way[i]);
             for (float s = SampleStep; clear && s < length; s += SampleStep)
             {
                 Point at{};
-                dtVlerp(at.data(), way[i].at.data(), way[far].at.data(), s / length);
+                dtVlerp(at.data(), way[i].at.data(), way[ahead].at.data(), s / length);
                 clear = !bad(tread.to(at).at);
             }
 
             if (clear)
             {
-                next = far;
+                next = ahead;
                 break;
             }
         }

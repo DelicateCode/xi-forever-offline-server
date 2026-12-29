@@ -94,7 +94,7 @@ inline auto flat(const Point& a, const Point& b) -> float
     return dtVdist2D(a.data(), b.data());
 }
 
-inline auto near(const Point& a, const Point& b) -> bool
+inline auto closeTo(const Point& a, const Point& b) -> bool
 {
     return dtVdist(a.data(), b.data()) <= 0.3f;
 }
@@ -167,7 +167,7 @@ class Ways
         {
             return std::any_of(list.begin(), list.end(), [&](const auto& link)
                                {
-                                   return (near(link.first, a) && near(link.second, b)) || (near(link.first, b) && near(link.second, a));
+                                   return (closeTo(link.first, a) && closeTo(link.second, b)) || (closeTo(link.first, b) && closeTo(link.second, a));
                                });
         };
 
@@ -507,7 +507,7 @@ public:
     {
         for (auto& crossing : from_[from])
         {
-            if (crossing.to == to && near(crossing.from, at) && near(crossing.at, landing))
+            if (crossing.to == to && closeTo(crossing.from, at) && closeTo(crossing.at, landing))
             {
                 crossing.extra = length;
             }
