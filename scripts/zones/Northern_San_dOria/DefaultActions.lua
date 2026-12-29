@@ -4,7 +4,7 @@ return {
     ['_6fc']              = { messageSpecial = ID.text.ITS_LOCKED }, -- Door Papal Chambers
     ['Abeaule']           = { text = ID.text.ABEAULE_DIALOG_THANKS },
     ['Abioleget']         = { text = ID.text.ABIOLEGET_DIALOG },
-    ['Ailbeche']          = { event = 868 },
+    ['Ailbeche']          = { event = 868, preferFallback = true },
     ['Aivedoir']          = { text = ID.text.AIVEDOIR_DIALOG },
     ['Anieuvansand']      = { event = 665 },
     ['Arienh']            = { text = ID.text.ARIENH_DIALOG },
@@ -43,7 +43,7 @@ return {
     ['Maurinne']          = { text = ID.text.MAURINNE_DIALOG },
     ['Mevaloud']          = { event = 661 },
     ['Miageau']           = { event = 517 },
-    ['Morjean']           = { event = 601 },
+    ['Morjean']           = { event = 601, preferFallback = true },
     ['Morunaude']         = { event = 634 },
     ['Narcheral']         = { event = 688 },
     ['Narsaude']          = { event = 668 },
