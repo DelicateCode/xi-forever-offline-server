@@ -40,6 +40,8 @@ local ITEMS = {
     [4495]  = { 'piece_of_bubble_chocolate', CAN_USE, USABLE, 1 },
     [16535] = { 'bronze_sword', 0, WEAPON, 0 },
     [4609]  = { 'scroll_of_cure', CAN_USE + SCROLL, USABLE, 1 },
+    [4611]  = { 'scroll_of_cure_iii', CAN_USE + SCROLL, USABLE, 1 },
+    [4612]  = { 'scroll_of_cure_iv', CAN_USE + SCROLL, USABLE, 1 },
     [4112]  = { 'potion', CAN_USE, USABLE, 1 },
     [5264]  = { 'bottle_of_yellow_liquid', CAN_USE + RARE, USABLE, 4 },  -- (2026-12-15) food effect, used on a Mammet
     [4541]  = { 'bottle_of_goblin_drink', CAN_USE, USABLE, 1 },           -- a food without addMod (MP while resting)
@@ -957,6 +959,49 @@ do
     kept = offerScroll()
     check(#kept == 0 and asked == 0, 'its spells do not come from the squad: the trade goes on')
     perks.spells = nil
+
+    -- Exercise the real decision before the trade and after the first copy arrives.
+    local file = assert(io.open(ROOT .. '/modules/custom/lua/squad.lua', 'rb'))
+    local learn = assert(file:read('*a'):gsub('\r\n', '\n'):match('(function squadLearnScroll%(.-\nend\n)'))
+    file:close()
+    local book, unlocks, synced = {}, 0, 0
+    local env = setmetatable({
+        SQUAD_SPELL_KEY = 50000,
+        SquadScrollSpell = function(id) return { spell = id - 4608, name = 'cure', level = 21 } end,
+        squadScrollsOn = function() return true end,
+        GetSquadUnlocks = function() return book end,
+        UnlockSquadItem = function(id, key)
+            assert(id == OWNER)
+            book[key], unlocks = true, unlocks + 1
+        end,
+        xi = { recruits = { learnScrolls = function(p) assert(p == owner) synced = synced + 1 end } },
+    }, { __index = _G })
+    if setfenv then
+        setfenv(assert((loadstring or load)(learn)), env)()
+    else
+        assert(load(learn, '=squadLearnScroll', 't', env))()
+    end
+    squadLearnScroll = env.squadLearnScroll
+    local function offerPair()
+        return xi.bots.onTradeOffer(body, { from = 'Pal', items = {
+            { slot = 1, id = 4611, qty = 1 }, { slot = 2, id = 4612, qty = 1 },
+            { slot = 3, id = 4611, qty = 1 }, { slot = 5, id = 4611, qty = 1 },
+        } })
+    end
+    kept = offerPair()
+    check(#kept == 2 and kept[1] == 3 and kept[2] == 5, 'two extra copies stay with the giver, one of each new scroll goes through')
+    check(unlocks == 0 and synced == 0, 'previewing a scroll trade teaches nothing')
+    info = give(4611, 1, 'Pal')
+    check(#info.items == 0 and body.bag[4611] == 0 and book[50003] and unlocks == 1 and synced == 1,
+        'a new shared scroll still costs one and updates active recruits once')
+    kept = offerPair()
+    check(#kept == 3 and kept[1] == 1 and kept[2] == 3 and kept[3] == 5 and unlocks == 1,
+        'all copies stay with the giver on a later trade, leaving the other new spell')
+    perks.spells = false
+    check(#offerPair() == 0, 'personal scrolls all go to the mate')
+    perks.spells, level3 = nil, true
+    check(#offerPair() == 0, 'level three keeps its own trade rules')
+    level3 = false
 
     check(SquadBodyOwnerId(BODY) == OWNER and SquadBodyOwnerId(OTHER_BOT) == 0 and SquadBodyOwnerId(FRIEND) == 0,
         'whose squad mate a character is, for the Hardcore trade rule')

@@ -2027,6 +2027,12 @@ local function noShareOff(id)
     if type(V2BodyNoShare) == 'function' then
         pcall(V2BodyNoShare, id, false)
     end
+
+    -- The aggro exemption is also keyed by character id. A released bot
+    -- need not be online and may never have another recruit tick.
+    if type(V2BodyUnseen) == 'function' then
+        pcall(V2BodyUnseen, id, false)
+    end
 end
 
 local function freeBot(id, e, bot)
@@ -2531,6 +2537,31 @@ R.ownerMerits = function(id, bot, owner, r)
     return ok and changed == true
 end
 
+local function bodyFlags(id, e, r, bot, online)
+    -- (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) "Monsters don't notice it":
+    -- while it is called and online, the map server's aggro check passes it over (V2BodyUnseen, v2_body.cpp: kept by
+    -- id, so a change of area keeps it); dismissed, released, offline or the perk off: noticed again
+    -- BotList includes zoning in online. Keep an existing flag across that gap
+    -- and recheck the perk by character ID so a changed setting still wins.
+    local called = e.owner ~= 0 and e.out == 1 and e.off ~= 1
+    local inTransit = online == true and bot == nil and r.unseen == true
+    local unseen = called and (bot ~= nil or inTransit) and perkOn(bot or id, 'unseen')
+    if r.unseen ~= unseen and type(V2BodyUnseen) == 'function' then
+        pcall(V2BodyUnseen, id, unseen)
+        r.unseen = unseen
+    end
+    -- (2026-12-15, Discord Syfin) "Gil and drops": while it is called, a treasure pool never gives it a drop (V2BodyNoShare,
+    -- v2_body.cpp; treasure_pool.cpp), so a drop its owner has no room for is lost, as with a Classic mate. Kept while it
+    -- is away between areas or logging in (no body at hand); dismissed, released or the perk off: cleared
+    -- A change to the loot perk still applies during zoning. Only carry
+    -- forward an existing flag until the character becomes available.
+    local noShare = called and (bot ~= nil or r.noShare == true) and perkOn(bot or id, 'noShare')
+    if r.noShare ~= noShare and type(V2BodyNoShare) == 'function' then
+        pcall(V2BodyNoShare, id, noShare)
+        r.noShare = noShare
+    end
+end
+
 local function step(id, e, list, t, cache)
     local row = list[id]
     if not row then
@@ -2556,26 +2587,7 @@ local function step(id, e, list, t, cache)
     local gilSeen = r.gil
     r.gil = nil -- (kept only while it is in its owner's party, below)
     local bot = row.online and GetPlayerByID(id) or nil
-    -- (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) "Monsters don't notice it":
-    -- while it is called and online, the map server's aggro check passes it over (V2BodyUnseen, v2_body.cpp: kept by
-    -- id, so a change of area keeps it); dismissed, released, offline or the perk off: noticed again
-    -- BotList includes zoning in online. Keep an existing flag across that gap
-    -- and recheck the perk by character ID so a changed setting still wins.
-    local called = e.owner ~= 0 and e.out == 1 and e.off ~= 1
-    local inTransit = row.online == true and bot == nil and r.unseen == true
-    local unseen = called and (bot ~= nil or inTransit) and perkOn(bot or id, 'unseen')
-    if r.unseen ~= unseen and type(V2BodyUnseen) == 'function' then
-        pcall(V2BodyUnseen, id, unseen)
-        r.unseen = unseen
-    end
-    -- (2026-12-15, Discord Syfin) "Gil and drops": while it is called, a treasure pool never gives it a drop (V2BodyNoShare,
-    -- v2_body.cpp; treasure_pool.cpp), so a drop its owner has no room for is lost, as with a Classic mate. Kept while it
-    -- is away between areas or logging in (no body at hand); dismissed, released or the perk off: cleared
-    local noShare = called and ((bot ~= nil and perkOn(bot, 'noShare')) or (bot == nil and r.noShare == true))
-    if r.noShare ~= noShare and type(V2BodyNoShare) == 'function' then
-        pcall(V2BodyNoShare, id, noShare)
-        r.noShare = noShare
-    end
+    bodyFlags(id, e, r, bot, row.online)
 
     if not row.online then
         r.applied, r.onlineSince = nil, nil -- (the row is looked at again at its next log in)
@@ -2817,9 +2829,18 @@ local function step(id, e, list, t, cache)
             local ok, why = BotLogin(id)
             if not ok then
                 print(string.format('[recruits] %s could not log in: %s', tostring(e.name), tostring(why)))
-            elseif r.calledAt then
-                r.loginT = t
-                lastTick = 0 -- (step 5b: the next pass is at the next second, not after a whole wait)
+            else
+                -- BotLogin zones the character in synchronously. Apply perks
+                -- before the first aggro check or drop, not a tick later.
+                local joined = GetPlayerByID(id)
+                if joined then
+                    bodyFlags(id, e, r, joined, true)
+                end
+
+                if r.calledAt then
+                    r.loginT = t
+                    lastTick = 0 -- (step 5b: the next pass is at the next second)
+                end
             end
         end
 

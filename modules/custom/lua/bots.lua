@@ -178,6 +178,13 @@ xi.bots.trickAnchor = function(bot, target, current)
     return best or current
 end
 
+-- battleutils::getAvailableTrickAttackChar checks both bearings from the
+-- monster. A tank can still be nearby after stepping out of that line.
+local function trickLine(bot, target, receiver)
+    local delta = math.abs(target:getWorldAngle(bot) - target:getWorldAngle(receiver))
+    return math.min(delta, 256 - delta) <= 8
+end
+
 -- where a thief stands: 1 = right behind the target (Sneak Attack), 2 = behind the designated tank or the current target (Trick Attack:
 -- that one between it and the target), 3 = your Trick Attack partner (between the target and you). nil when there is none.
 local function thiefSpot(bot, target, kind, leader, receiver)
@@ -205,7 +212,10 @@ local function thiefSpot(bot, target, kind, leader, receiver)
             return nil -- (the tank is not next to it)
         end
 
-        return { x = kp.x + (kp.x - tp.x) * 0.7 / apart, y = kp.y, z = kp.z + (kp.z - tp.z) * 0.7 / apart }
+        -- The movement engine can stop 0.15 short of the requested spot.
+        local gap = math.min(0.7, 3.8 - apart)
+        local step = gap / apart
+        return { x = kp.x + (kp.x - tp.x) * step, y = kp.y, z = kp.z + (kp.z - tp.z) * step, trick = math.min(0.5, gap - 0.05) }
     end
 
     -- (!squad position <bot> ta) your partner: 1.2 yalms from the target towards you, so you stand behind it
@@ -216,10 +226,16 @@ end
 local function thiefMove(bot, spot, partner)
     local id = bot:getID()
     local last = thiefSpots[id]
-    local moved = not last or not last.x or (last.x - spot.x) ^ 2 + (last.z - spot.z) ^ 2 > 1
+    local moved = not last or not last.x or (last.x - spot.x) ^ 2 + (last.z - spot.z) ^ 2 > (spot.trick and 0.15 ^ 2 or 1)
     if moved or not BotIsMoving(id) then
         thiefSpots[id] = { x = spot.x, z = spot.z, ja = last and last.ja }
         if type(BotCombatMoveTo) == 'function' then
+            -- Normal melee spacing (1.25) can push this spot sideways.
+            -- Try the line with the smaller combat gap before searching nearby.
+            if spot.trick and BotCombatMoveTo(id, spot.x, spot.y, spot.z, false, spot.trick) then
+                return
+            end
+
             BotCombatMoveTo(id, spot.x, spot.y, spot.z, partner == true)
         else
             BotMoveTo(id, spot.x, spot.y, spot.z)
@@ -427,7 +443,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             return J.inSwingReach(bot, target)
         end
 
-        return bot:checkDistance(target) < 4
+        return bot:checkDistance(target) <= 4
     end
 
     -- (2026-12-06, parity audit gap 2) a Rule Set that uses Sneak / Trick Attack: the squad's managed thief (squad_jobs.lua
@@ -449,6 +465,11 @@ xi.bots.thiefTurn = function(bot, target, leader)
         end
 
         local spot = okF and flank ~= 0 and thiefSpot(bot, target, flank, leader, receiver) or nil
+        if flank == 2 and bot:getLocalVar('SQUAD_SATA_READY') == xi.jobAbility.TRICK_ATTACK and
+            (not spot or not trickLine(bot, target, receiver)) then
+            bot:setLocalVar('SQUAD_SATA_READY', 0)
+        end
+
         -- (2026-12-17, plans) nothing is being prepared: it stands where its Position says: your Trick Attack partner here, a direction
         -- by alliance_stand.lua (below in its turn). A Position was never read with such a rule in the set
         local pos = bot:getLocalVar('SQUAD_POSITION')
@@ -512,13 +533,15 @@ xi.bots.thiefTurn = function(bot, target, leader)
             spot = thiefSpot(bot, target, 1, leader)
         end
     elseif other and (bot:hasStatusEffect(xi.effect.TRICK_ATTACK) or taReady) then
-        local want = (not free) and thiefSpot(bot, target, 2, leader, xi.bots.trickAnchor(bot, target, tank)) or nil
+        local receiver = not free and xi.bots.trickAnchor(bot, target, tank) or nil
+        local want = receiver and thiefSpot(bot, target, 2, leader, receiver) or nil
         local bp   = bot:getPos()
         if want == nil and not free then
             return placed() -- (the tank is not next to it: just fight)
         end
 
-        if want and (bp.x - want.x) ^ 2 + (bp.z - want.z) ^ 2 > 0.6 * 0.6 then
+        if want and ((bp.x - want.x) ^ 2 + (bp.z - want.z) ^ 2 > 0.6 * 0.6 or not near() or
+            target:checkDistance(receiver) >= target:checkDistance(bot) or not trickLine(bot, target, receiver)) then
             spot = want
         elseif
             taReady and not bot:hasStatusEffect(xi.effect.TRICK_ATTACK) and near()

@@ -1730,7 +1730,9 @@ local function conditionProblem(cond)
             return name .. ' needs a job ability name like PROVOKE'
         end
 
-        if known('ja', arg) == false then
+        -- Match the catalog and action validator on generated and legacy worlds.
+        local present = known('jobAbility', arg)
+        if present == false or (present == nil and known('ja', arg) == false) then
             return 'unknown job ability ' .. arg
         end
     elseif spec == 'mod' then

@@ -358,6 +358,29 @@ check(#b.spawned == 0 and #b.attacked == 0, 'ruled: no pet called or sent by bot
 b = bot({ job = xi.job.BST, lvl = 30 })
 Pets.fight(b, {}, enemy)
 check(#b.spawned == 1 and #b.attacked == 1, 'not ruled: the pet is called and sent as before')
+do
+    local bst = bot({ job = xi.job.BST, lvl = 30, pet = pet({}), target = enemy })
+    local st, attempts, blocked = {}, 0, true
+    function bst:petAttack(target)
+        attempts = attempts + 1
+        if not blocked then self.pet.target = target end
+    end
+
+    Pets.fight(bst, st, enemy)
+    check(attempts == 1 and not bst.pet.target, 'a blocked petAttack returns normally without engaging')
+    blocked, clock = false, clock + 1
+    Pets.fight(bst, st, enemy)
+    check(attempts == 2 and bst.pet.target == enemy, 'the first free turn retries instead of waiting ten seconds')
+    clock = clock + 1
+    Pets.fight(bst, st, enemy)
+    check(attempts == 2, 'a successful order retains the ordinary resend interval')
+    blocked, bst.target = true, mob(5002)
+    check(not Pets.command(bst, C.FIGHT) and bst.pet.target == enemy, 'a blocked switch must not start a Gambit wait')
+    blocked = false
+    check(Pets.command(bst, C.FIGHT) and bst.pet.target == bst.target, 'the next Fight can switch to the requested target')
+    blocked, bst.pet.target = true, nil
+    check(not Pets.command(bst, C.FIGHT), 'a blocked first Fight must not count as done')
+end
 b = fed(bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 300 }) }))
 local mark = #abilities
 Pets.fight(b, {}, enemy)

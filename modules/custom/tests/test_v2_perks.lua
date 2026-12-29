@@ -793,7 +793,11 @@ end
 -- ------------------------------------------------------------ 14. (2026-12-11, Discord) "Monsters don't notice it"
 -- players want squad mates that monsters ignore, as trusts were: a perk of Squadmate comforts. The recruit pass keeps the
 -- map server's list (V2BodyUnseen, v2_body.cpp; mob_controller.cpp CanAggroTarget skips those characters)
-local unseenSet = {}
+local unseenSet, noShareSet = {}, {}
+V2BodyNoShare = function(id, on)
+    noShareSet[id] = on
+    return true
+end
 V2BodyUnseen = function(id, on)
     unseenSet[id] = on
     return true
@@ -830,9 +834,16 @@ do
 
     players[16000020] = nil
     pass('unseen survives a missing character during zoning', true)
+    check(noShareSet[16000020] == true, 'the loot flag also survives zoning with the perk active')
+    config({ preset = 'comforts', notice = false, perks = switches(true, 'noShare') })
+    pass('disabling only the loot flag leaves unseen in place', true)
+    check(noShareSet[16000020] == false, 'changing loot rules during transit clears the cached pass')
+    preset(nil)
     pass('unseen stays on through a second transit pass', true)
+    check(noShareSet[16000020] == false, 'the missing character does not acquire a fresh loot flag')
     players[16000020] = body
     pass('unseen still on when the character returns', true)
+    check(noShareSet[16000020] == true, 'a returning character picks up its loot setting')
     players[16000020] = nil
     config({ preset = 'comforts', notice = true, perks = switches(true) })
     pass('monsters notice switch clears unseen during transit', false)
@@ -859,6 +870,33 @@ e.out = 0
 clock = clock + 100
 R.tick(clock)
 check(unseenSet[16000020] == false, 'dismissed: noticed again')
+-- BotLogin zones in synchronously. The recruit is already a possible
+-- aggro target before the next pass through BotList.
+do
+    local oldLogin, oldPlace, oldPace = BotLogin, BotPlace, xi.v2.pace
+    local id, attempts, allow = 16000020, 0, false
+    local oldPos = owner.getPos
+    owner.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
+    xi.v2.pace = { beside = function() return 1, 0, 1 end }
+    BotPlace = function() return true end
+    BotLogin = function(who)
+        assert(who == id)
+        attempts = attempts + 1
+        if allow then players[id], online = body, true end
+        return allow
+    end
+    players[id], online, e.out = nil, false, 1
+    clock = clock + 100
+    R.tick(clock)
+    check(attempts == 1 and not unseenSet[id] and not noShareSet[id], 'a failed login grants no perks')
+    allow, clock = true, clock + 100
+    R.tick(clock)
+    check(attempts == 2 and online, 'the second login returns a character on this pass')
+    check(unseenSet[id], 'the first visible frame already has aggro protection')
+    check(noShareSet[id], 'the first visible frame already has the correct pool flag')
+    owner.getPos = oldPos
+    BotLogin, BotPlace, xi.v2.pace = oldLogin, oldPlace, oldPace
+end
 e.out = 1
 BotList = realBotList
 players[16000020] = nil
@@ -893,7 +931,24 @@ do
     serverVars[M.PERK_VAR .. 'callBack'] = 0
 end
 
+-- A bot released with its card deleted has no further recruit tick to clear the
+-- engine's id-based flags, including when it disappears during zoning.
 preset(nil)
+do
+    local id = 16000020
+    players[id], e.out, e.rec, e.ws = body, 1, 1, {}
+    DeleteSquadMate = function(charId, slot)
+        assert(charId == owner:getID() and slot == 2)
+        mates[7] = nil
+    end
+    BotList = function() return { [id] = { online = true } } end
+    R.tick(clock + 100)
+    check(unseenSet[id] and noShareSet[id], 'before release both switches are on')
+    players[id] = nil
+    check(R.release(owner, tostring(id)) and st[id] == nil and not mates[7], 'release forgets the row')
+    check(unseenSet[id] == false, 'a free bot may be detected again without another recruit tick')
+    check(noShareSet[id] == false, 'a free bot may win drops again without another recruit tick')
+end
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end
 io.write(string.format('test_v2_perks: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

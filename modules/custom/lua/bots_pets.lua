@@ -1104,6 +1104,16 @@ function Pets.tend(bot, pet)
     return ok
 end
 
+-- petAttack has no success result. petutils::AttackTarget silently ignores
+-- a pet that cannot act. Confirm the target before starting a rule wait.
+local function sendPet(bot, target)
+    local id = target:getID()
+    bot:petAttack(target)
+    local pet = petOf(bot)
+    local foe = pet and pet:getTarget()
+    return foe ~= nil and foe:getID() == id
+end
+
 -- (Gambits-only plan, unified gambits) a pet command rule of the bot's Rule Set (squad_pet_rule.lua for a squad mate): the
 -- engine asks through SQUAD_PET_REQUEST (gambits_member.lua). The same commands as a mate's, carried out the way this file
 -- handles a bot's pet. command: the engine's number (squad_pet_rule.lua P.split). Returns true when something was done.
@@ -1140,8 +1150,7 @@ function Pets.command(bot, command)
             return false
         end
 
-        bot:petAttack(target)
-        return true
+        return sendPet(bot, target)
     elseif command == commands.HEEL then
         if pet == nil or pet:getTarget() == nil then
             return false
@@ -1296,7 +1305,7 @@ function Pets.fight(bot, st, target)
         end
     end
 
-    -- (sent again every 10 s: a pet that was only just called may miss the first order)
+    -- Renew a confirmed order every 10 s. A refused one can retry next turn.
     -- (A) not with normal attacks turned off in its Summoner section: only its Blood Pacts reach the enemy
     if prefs ~= nil and not prefs.settings.engage then
         st.petTarget = tid
@@ -1312,10 +1321,8 @@ function Pets.fight(bot, st, target)
             end)
         end
     elseif st.petTarget ~= tid or t >= (st.petOrderAt or 0) then
-        st.petTarget, st.petOrderAt = tid, t + 10
-        pcall(function()
-            bot:petAttack(target)
-        end)
+        local ok, engaged = pcall(sendPet, bot, target)
+        st.petTarget, st.petOrderAt = tid, t + (ok and engaged and 10 or 1)
     end
 
     local job = bot:getMainJob()

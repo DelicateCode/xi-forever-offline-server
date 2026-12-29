@@ -62,6 +62,10 @@ local function entity(id, job, x, z)
     function e:getSubLvl() return 0 end
     function e:getPos() return { x = self.x, y = 0, z = self.z, rot = self.rot } end
     function e:getTarget() return self.target end
+    function e:getWorldAngle(o)
+        local raw = -math.atan2(o.z - self.z, o.x - self.x) * 128 / math.pi
+        return (raw < 0 and math.ceil(raw) or math.floor(raw)) % 256
+    end
     function e:getZoneID() return 1 end
     function e:isAlive() return true end
     function e:checkDistance(o) return math.sqrt((self.x - o.x) ^ 2 + (self.z - o.z) ^ 2) end
@@ -158,6 +162,34 @@ do
     thief.x = -2.7
     ask()
     check(thief.vars.SQUAD_SATA_READY == 76, 'ready after reaching the designated tank')
+    -- A tank changes direction but remains within two yalms of the thief.
+    -- battleutils::areInLine still rejects the old angle.
+    pld.z, moving = 0.65, true
+    local previousMove, gaps = BotCombatMoveTo, {}
+    BotCombatMoveTo = function(id, x, y, z, partner, gap)
+        gaps[#gaps + 1] = gap or 0
+        if gap then return false end
+        return previousMove(id, x, y, z, partner)
+    end
+    moved, spot = ask()
+    BotCombatMoveTo = previousMove
+    check(thief.vars.SQUAD_SATA_READY == 0 and thief.vars.SQUAD_SATA_REQ == 76, 'moving out of line suspends readiness without cancelling')
+    check(moved and spot and spot.z > 0.65, 'a small tank shift replans the path before arrival')
+    check(gaps[1] == 0.5 and gaps[2] == 0, 'tries the smaller combat gap first and keeps the fallback if obstructed')
+    thief.x, thief.z, moving = -2.66, 0.8645, false
+    ask()
+    check(thief.vars.SQUAD_SATA_READY == 76, 'ready when realigned with the moved tank')
+    local bearing = crab.getWorldAngle
+    function crab:getWorldAngle(who) return who == thief and 253 or 5 end
+    ask()
+    check(thief.vars.SQUAD_SATA_READY == 76, 'eight units across zero is in line')
+    function crab:getWorldAngle(who) return who == thief and 253 or 6 end
+    ask()
+    check(thief.vars.SQUAD_SATA_READY == 0, 'nine units across zero is out of line')
+    crab.getWorldAngle = bearing
+    pld.x, pld.z, thief.x, thief.z = -3.5, 0, -2.7, 0
+    moved, spot = ask()
+    check(spot and spot.x < -3.5 and spot.x >= -4, 'a tank at maximum distance leaves the thief inside the four-yalm readiness check')
     pld.x = -5
     moved, spot = ask()
     check(moved and spot and spot.x > 2, 'out of reach, use the current front line')
@@ -182,6 +214,24 @@ do
     function thief:hasRecast(_, id) return id == 64 end
     moved, spot = turn()
     check(moved and spot and spot.x < -2, 'without a rule the same tank is used')
+    local used, previousAbility = 0, BotAbility
+    BotAbility = function() used = used + 1 end
+    pld.x, thief.x, thief.z = -1, -1.7, 0.55
+    moved, spot = turn()
+    check(used == 0 and moved and spot and spot.z == 0, 'near the spot but off line: no automatic Trick Attack either')
+    thief.z = 0
+    turn()
+    check(used == 1, 'automatic Trick Attack once on line')
+    pld.x, thief.x = -3.5, -4.05
+    moved, spot = turn()
+    check(moved and spot and spot.x >= -3.85 and used == 1, 'just outside reach, keep closing with room for the movement tolerance')
+    thief.x = -4
+    turn()
+    check(used == 2, 'automatic Trick Attack accepts the same four-yalm endpoint as the rule')
+    thief.x = -3.4
+    moved, spot = turn()
+    check(moved and spot and spot.x < -3.5 and used == 2, 'on the near side of the tank, line up before acting')
+    BotAbility = previousAbility
     thief.getPartyWithTrusts = nil
 end
 
