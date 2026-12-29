@@ -52,10 +52,10 @@ local function request(player, action)
                     if action ~= 'sync' then
                         if bag == xi.inv.RECYCLE_BIN then
                             player:printToPlayer('Recover your Stinkshell pearl from the Recycle Bin.', NOTICE)
-                        elseif bag ~= xi.inv.INVENTORY then
-                            player:printToPlayer('Your Stinkshell pearl is in storage. Move it back to your inventory to equip it.', NOTICE)
                         elseif action == 'pearl' then
-                            player:printToPlayer('You already have a Stinkshell pearl. Equip it in Linkshell 1 or 2.', NOTICE)
+                            -- As with any linkpearl: no word at login about the bag it lies in, and it can be worn from other bags.
+                            local where = bag == xi.inv.INVENTORY and '' or ' in another bag'
+                            player:printToPlayer(string.format('You already have a Stinkshell pearl%s. Equip it in Linkshell 1 or 2.', where), NOTICE)
                         end
                     end
 

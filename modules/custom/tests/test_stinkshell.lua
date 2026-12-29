@@ -182,10 +182,19 @@ check(a:run('pearl', two .. '|5'):find('already equipped') and a.attempts == 2, 
 a.slots[17], pearl.bag = nil, 0
 a.slots[16] = nil
 check(a:run('sync', bag) == '', 'unequipped ID remains available')
-for _, container in ipairs({ xi.inv.MOG_CASE, xi.inv.RECYCLE_BIN }) do
+-- in any other bag: no second pearl; quiet at login like any linkpearl, except in the Recycle Bin; worn from there it counts
+for container = xi.inv.INVENTORY + 1, xi.inv.RECYCLE_BIN do
+    local inBin = container == xi.inv.RECYCLE_BIN
     a.bags[0], a.bags[container], pearl.bag = {}, { pearl }, container
-    check(#a:run('login', bag) > 0 and a.attempts == 2, 'storage and recycle bin')
-    check(a:run('sync', bag) == '', 'quiet storage sync')
+    check((a:run('login', bag):find('Recycle Bin') ~= nil) == inBin and (inBin or #a.messages == 0), 'login, pearl in bag ' .. container)
+    check(a:run('pearl', bag):find(inBin and 'Recover' or 'in another bag') and a.attempts == 2, 'asked, pearl in bag ' .. container)
+    check(a:run('sync', bag) == '', 'quiet sync, pearl in bag ' .. container)
+    if not inBin then
+        a.slots[16] = pearl
+        check(a:run('login', one .. '|' .. container) == '', 'worn from bag ' .. container)
+        a.slots[16] = nil
+    end
+
     a.bags[container] = nil
 end
 a.free = 1
