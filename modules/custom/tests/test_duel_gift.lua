@@ -69,4 +69,17 @@ login(s4, false, false); ok(#sent == before + 1, 'once')
 local s5 = Ps('Trove', 2, false); s5.trove = { 8112 }; login(s5, false, false); ok(#sent == before + 1 and s5.vars[K] == 2, 'one in the trove counts as had')
 local s6 = P('Newborn'); create(s6); ok(s6.vars[K] == 2 and s6.vars[OLD] == nil, 'a new character earns it from Bluffnix; the old Folk marker is no longer set')
 for _, p in ipairs({ s1, s2, s3, s4 }) do for _, l in ipairs(p.said) do ok(#l <= 150, 'line fits') end end
+-- (2026-12-29) Pom Pop: only for a character that had finished Gobbiebag Part VI
+xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VI = 56
+local PM = '[CB]PomPopGift'
+local function P6(name, done) local p = Pv(name, false); p.vars[H] = 2
+  function p:hasCompletedQuest(log, id) return done and log == 3 and id == 56 end; return p end
+before = #sent; local v1 = P6('DidVI', true); login(v1, false, false)
+ok(#sent == before + 1 and sent[#sent][2] == 8114 and v1.vars[PM] == 1 and v1.said[1]:find('Courier Recollection'), 'finished Part VI before: Pom Pop sent, marked 1')
+for _, l in ipairs(v1.said) do ok(#l <= 150, 'line fits') end
+login(v1, false, false); ok(#sent == before + 1, 'only once')
+local v2 = P6('NotVI', false); login(v2, false, false); ok(#sent == before + 1 and v2.vars[PM] == 2, 'Part VI not finished: nothing sent, marked 2')
+v2.hasCompletedQuest = function() return true end; login(v2, false, false); ok(#sent == before + 1, 'and finishing it later sends nothing')
+local v3 = P6('StoredVI', true); v3.trove = { 8114 }; login(v3, false, false); ok(#sent == before + 1 and v3.vars[PM] == 2, 'one in the trove: only marked')
+local v4 = P('FreshVI'); create(v4); ok(v4.vars[PM] == 2, 'a new character is marked 2 for Pom Pop too')
 print(string.format('crystal boy gifts: %d checks, %d failed', n, fails)); if fails > 0 then os.exit(1) end

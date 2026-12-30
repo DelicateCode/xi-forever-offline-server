@@ -16,9 +16,10 @@
 --               "replace foreverfolk with this one". The same tablet as the Folk Recollection, renamed; Forever Folk
 --               no longer ships. See SEASONS below.)
 --   Part V   -> Spire Recollection  (8113, plays Hex Pop! / Shantotto's Spire; 2026-12-15, see HEXPOP below)
+--   Part VI  -> Courier Recollection (8114, plays Pom Pop! Moogle Mail; 2026-12-29, see POMPOP below)
 -- (2026-12-14, Hurami: "keep Forever XI Duel, take out the rest; part 1 is Forever Duel, part 2 is Flappy Moogle, part 3
 -- is Forever Folk"; his parts count the games, so they are Gobbiebag Parts II-IV.) Legend of Jueno and Dragonland no
--- longer ship: Parts V and VI went back to the game's own bag quests, and the Jueno and Dragonland bonuses a character
+-- longer ship: Parts V and VI went back to the game's own bag quests (until Hex Pop and Pom Pop took them), and the Jueno and Dragonland bonuses a character
 -- already earned stay. (2026-12-14, Hurami: "the player will get their reward automatically on play, they don't have to
 -- turn it in") a finished game pays at the next log in (deliverFinished, below): gil at once, the page and ring in the
 -- delivery box. Every character that exists also gets the new tablets once (duel_recollection_gift.lua).
@@ -198,11 +199,26 @@ RECOLLECTIONS[HEXPOP] =
     story   = 'All twelve rooms, right up to the Behemoth on the roof? Shantotto will be furious... Bluffnix loves it!',
 }
 
+-- (2026-12-29, Hurami: "we got a new crystalboy game, lets put it in the next open gobbiebag quest spot") Pom Pop!
+-- Moogle Mail is Part VI's reward, handled like Hex Pop: whoever had finished Part VI as a plain bag quest gets one by
+-- delivery box (duel_recollection_gift.lua); nobody else is sent one.
+local POMPOP = 8114
+RECOLLECTIONS[POMPOP] =
+{
+    titles  = { 'POM POP!' },
+    game    = 'Pom Pop',
+    memory  = nil,
+    items   = { 4198, 15793 },
+    gil     = 30000,
+    var     = '[CB]Done8114',
+    story   = 'All sixty letters, and not one lost in the snow? Bluffnix never gets any mail... maybe tomorrow, hehe.',
+}
+
 -- the tablets every character got once by delivery box (duel_recollection_gift.lua), by marker
 -- (2026-12-17) 8112 was sent as the Folk Recollection first ([CB]FolkGift) and, to whoever had none, as the Seasons
 -- Recollection ([CB]SeasonsGift): either one sent means the character has the tablet.
 local GIFT_MARKER = { [DUEL] = { '[CB]DuelGift' }, [FLAPPY] = { '[CB]FlappyGift' }, [SEASONS] = { '[CB]FolkGift', '[CB]SeasonsGift' },
-                      [HEXPOP] = { '[CB]HexPopGift' } }
+                      [HEXPOP] = { '[CB]HexPopGift' }, [POMPOP] = { '[CB]PomPopGift' } }
 
 -- (2026-12-15, Hurami: "make it so the crystalboy and its games can go in and out of the trove") XITrove stores them
 -- (they have no script and no item data, so nothing in xitrove.cpp refuses them), but the game's own hasItem cannot see
@@ -263,8 +279,8 @@ local parts =
       items = { 'CERMET_CHUNK', 'DARKSTEEL_INGOT', 'SQUARE_OF_SILK_CLOTH', 'GOSHENITE' }, recollection = SEASONS },
     { file = 'The_Gobbiebag_Part_V',    quest = 'THE_GOBBIEBAG_PART_V',    prev = 'THE_GOBBIEBAG_PART_IV',   size = 50, fame = 6, reward = HEXPOP,
       items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' }, recollection = HEXPOP },
-    { file = 'The_Gobbiebag_Part_VI',   quest = 'THE_GOBBIEBAG_PART_VI',   prev = 'THE_GOBBIEBAG_PART_V',    size = 55, fame = 6, reward = nil,
-      items = { 'SHAKUDO_INGOT', 'SQUARE_OF_BALLON_CLOTH', 'IOLITE', 'HIGH_QUALITY_EFT_SKIN' } },
+    { file = 'The_Gobbiebag_Part_VI',   quest = 'THE_GOBBIEBAG_PART_VI',   prev = 'THE_GOBBIEBAG_PART_V',    size = 55, fame = 6, reward = POMPOP,
+      items = { 'SHAKUDO_INGOT', 'SQUARE_OF_BALLON_CLOTH', 'IOLITE', 'HIGH_QUALITY_EFT_SKIN' }, recollection = POMPOP },
     { file = 'The_Gobbiebag_Part_VII',  quest = 'THE_GOBBIEBAG_PART_VII',  prev = 'THE_GOBBIEBAG_PART_VI',   size = 60, fame = 7, reward = nil,
       items = { 'SQUARE_OF_LYNX_LEATHER', 'ADAMAN_INGOT', 'SQUARE_OF_RAINBOW_CLOTH', 'DEATHSTONE' } },
     { file = 'The_Gobbiebag_Part_VIII', quest = 'THE_GOBBIEBAG_PART_VIII', prev = 'THE_GOBBIEBAG_PART_VII',  size = 65, fame = 7, reward = nil,
@@ -402,6 +418,24 @@ talk.story =
         have =
         {
             'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Spire for you... but you carry one already!',
+            'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
+        },
+    },
+    [POMPOP] =
+    {
+        found =
+        {
+            'Crystal Boy friend! Bluffnix found a tablet at the bottom of a lost mail bag. It still smells of stamps.',
+            'A Recollection of a moogle courier in a red headband: sixty deliveries, and bubbles in the way of every one.',
+        },
+        mended =
+        {
+            'There! Mended and shining. Bluffnix even put a stamp on it.',
+            'This is the Recollection of the Courier. Use it with your Crystal Boy and get that mail through!',
+        },
+        have =
+        {
+            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Courier for you... but you carry one already!',
             'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
         },
     },
@@ -1109,7 +1143,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         if g.kind == 'exp' and member:getCharVar(g.var) == 1 then percent = percent + 1 end
     end
 
-    for _, id in ipairs({ DUEL, FLAPPY, SEASONS, HEXPOP }) do -- (no key items: see DUEL)
+    for _, id in ipairs({ DUEL, FLAPPY, SEASONS, HEXPOP, POMPOP }) do -- (no key items: see DUEL)
         if member:getCharVar(RECOLLECTIONS[id].var) == 1 then percent = percent + 1 end
     end
 
@@ -1148,7 +1182,7 @@ end
 xi.module.registerCommand('cbfame', fameCommand)
 
 -- GM helper: count a Recollection as finished without playing it (to test Bluffnix's rewards).
--- !cbfinish [8110-8113] counts that Recollection as finished (paid at the next log in);  !cbfinish [id] reset undoes it
+-- !cbfinish [8110-8114] counts that Recollection as finished (paid at the next log in);  !cbfinish [id] reset undoes it
 local finishCommand = {}
 
 finishCommand.cmdprops =
@@ -1165,7 +1199,7 @@ finishCommand.onTrigger = function(player, arg)
 
     local r = RECOLLECTIONS[id]
     if not r then
-        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Seasons of Vana\'diel, 8113 Hex Pop] [reset]')
+        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Seasons of Vana\'diel, 8113 Hex Pop, 8114 Pom Pop] [reset]')
         return
     end
 
