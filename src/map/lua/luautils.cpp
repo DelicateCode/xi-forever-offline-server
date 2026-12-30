@@ -6477,6 +6477,25 @@ void HandleCustomMenu(CCharEntity* PChar, const std::string& selection)
 
     const auto context = customMenuContext[PChar->id];
 
+    const std::string resultJp = "\x3A\x8C\x8B\x89\xCA\x28";
+    const std::string resultNa = "\x3A\x20\x52\x65\x73\x75\x6C\x74\x20\x28";
+
+    // The client may answer a previous prompt after a new one has replaced
+    // it. Opt in for menus with plain ASCII titles echoed in the response.
+    // An old reply must neither trigger nor consume the active callback.
+    if (context["matchQuestion"].get_or(false))
+    {
+        const auto split = std::min(selection.find(resultJp), selection.find(resultNa));
+        if (split != std::string::npos)
+        {
+            const auto question = fmt::format("({})", context["title"].get<std::string>());
+            if (!std::string_view(selection).substr(0, split).ends_with(question))
+            {
+                return;
+            }
+        }
+    }
+
     if (wasCancelled || wasCancelledEvent)
     {
         auto onCancelled = context["onCancelled"];
@@ -6487,9 +6506,6 @@ void HandleCustomMenu(CCharEntity* PChar, const std::string& selection)
     }
     else
     {
-        const std::string resultJp = "\x3A\x8C\x8B\x89\xCA\x28";
-        const std::string resultNa = "\x3A\x20\x52\x65\x73\x75\x6C\x74\x20\x28";
-
         std::string result = selection.find(resultJp) != selection.npos ? selection.substr(selection.find(resultJp) + resultJp.size()) : "";
         if (result.empty())
         {

@@ -60,7 +60,12 @@ local function selectSet(player, ui, mate, choice, oldId, oldJob)
     end
 end
 
-local function ruleMenu(player, ui, mate, back)
+local function ruleMenu(player, ui, mate, back, page)
+    -- Keep the identity that was shown even if the roster table is reused.
+    if mate then
+        mate = { slot = mate.slot, id = mate.id, mjob = mate.mjob }
+    end
+
     local rules = require('modules/custom/lua/squad_rulesets')
     local job = mate and mate.mjob or player:getMainJob()
     local jobName = rules.jobName(job)
@@ -88,8 +93,24 @@ local function ruleMenu(player, ui, mate, back)
         ui.say(player, 'No saved sets for this job. You can edit rules in the companion app.')
     end
 
+    -- The app can edit or retire a set while this prompt is open.
+    local function refresh(p, nextPage)
+        local current
+        if mate then
+            current = squad.find(p, ui, tostring(mate.slot), mate.id)
+            if not current then
+                return
+            end
+        elseif not ui.command('gambits') then
+            ui.say(p, 'Personal gambits are unavailable on this world.')
+            return
+        end
+
+        ruleMenu(p, ui, current, back, nextPage)
+    end
+
     table.insert(options, { 'Back', back })
-    ui.menu(player, string.format('%s rule sets', jobName), options)
+    ui.menu(player, string.format('%s rule sets', jobName), options, page, nil, refresh)
 end
 
 function gambits.member(player, ui, slot, id, back)

@@ -104,7 +104,7 @@ local function order(ui, action, argument, mateId)
     end
 end
 
-function squadMenu.members(player, ui, back, gambitsOnly, selectedId)
+function squadMenu.members(player, ui, back, gambitsOnly, selectedId, page)
     if not available(player, ui) then
         return
     end
@@ -129,9 +129,23 @@ function squadMenu.members(player, ui, back, gambitsOnly, selectedId)
         end
 
         local slot = tostring(mate.slot)
-        local name = tostring(mate.name):gsub('[^A-Za-z]', ''):sub(1, 15)
+        local originalName = mate.name
+        local name = tostring(originalName):gsub('[^A-Za-z]', ''):sub(1, 15)
         local label = string.format('%s %s', slot, name)
         local function member(p)
+            -- Never show actions under a stale name or silently drop a
+            -- Gambits selection if the slot changed while the list was open.
+            local current = squadMenu.find(p, ui, slot, id)
+            if not current or current.name ~= originalName then
+                members(p)
+                return
+            end
+
+            if gambitsOnly then
+                ui.gambits.member(p, ui, slot, id, members)
+                return
+            end
+
             local function gambits(target)
                 ui.gambits.member(target, ui, slot, id, member)
             end
@@ -147,17 +161,15 @@ function squadMenu.members(player, ui, back, gambitsOnly, selectedId)
             })
         end
 
-        if gambitsOnly then
-            table.insert(options, { label, function(p)
-                ui.gambits.member(p, ui, slot, id, members)
-            end })
-        else
-            table.insert(options, { label, member })
-        end
+        table.insert(options, { label, member })
+    end
+
+    local function refresh(p, nextPage)
+        squadMenu.members(p, ui, back, gambitsOnly, nil, nextPage)
     end
 
     table.insert(options, { 'Back', back })
-    ui.menu(player, 'Squad members', options, nil, selected)
+    ui.menu(player, 'Squad members', options, page, selected, refresh)
 end
 
 function squadMenu.open(player, ui)
