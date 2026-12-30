@@ -3903,7 +3903,10 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // Either counts only when one of the owner's weapon skills (the one the rule names, if it names one) closes it: any
                 // other would replace it with a new opening, and the Magic Burst window of a formed one would be lost to the mages.
                 auto*      PSCEffect = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
-                const bool open      = PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() <= 2 &&
+                // (2026-12-30, the owner: Sneak Attack, Trick Attack, then the close) the paired Sneak / Trick Attack rows see an opening
+                // from the moment it lands: they are used before the window opens (gambits_sata.h AbilitySeesOpening, CloserSaStep)
+                const bool early     = PSCEffect && sata::AbilitySeesOpening(IsPairedSataRule(gambit), PSCEffect->GetTier());
+                const bool open      = PSCEffect && (early || PSCEffect->GetStartTime() + 3s < timer::now()) && PSCEffect->GetTier() <= 2 &&
                                        ClosesWith(resonanceOf(PSCEffect), triggerTarget, ruleWeaponSkill(gambit));
                 predicateResults.push_back(open);
                 continue;
@@ -5704,6 +5707,20 @@ auto CGambitsContainer::TpRuleReady(const timer::time_point tick) -> bool
     return false;
 }
 
+// XI: Forever Offline (2026-12-30, gambits_sata.h AbilitySeesOpening): a Sneak / Trick Attack row of a set that pairs them with the
+// weapon skill
+auto CGambitsContainer::IsPairedSataRule(const Gambit_t& gambit) const -> bool
+{
+    if (gambit.actions.empty() || POwner->health.tp < 1000 || POwner->GetLocalVar("SQUAD_SATA_MANAGED") == 0 || POwner->GetLocalVar("SQUAD_SATA_WSHOLD") == 0)
+    {
+        return false;
+    }
+
+    const auto& action = gambit.actions.front();
+    return action.reaction == G_REACTION::JA && action.select == G_SELECT::SPECIFIC &&
+           (action.select_arg == std::to_underlying(xi::JobAbility::SneakAttack) || action.select_arg == std::to_underlying(xi::JobAbility::TrickAttack));
+}
+
 // XI: Forever Offline (2026-11-23, option B, gambits_sata.h): an opening on the target that this mate is set to close -
 // its weapon skill settings close (Close, Open + Close, the engine's CLOSER / CLOSER_UNTIL_TP) and one of its weapon skills
 // forms a skillchain with the opening, the test the real closing choice makes. Returns the milliseconds since the opening
@@ -5811,7 +5828,23 @@ auto CGambitsContainer::SataClosePassDue(const bool busy) -> bool
 
     const auto* target = POwner->GetBattleTarget();
     const auto  start  = SataOpeningStart(target);
-    if (!start.has_value() || *start == m_sataPassOpening || *start + 3s >= now)
+    if (!start.has_value())
+    {
+        return false;
+    }
+
+    // (2026-12-30) and once as soon as the opening is there, so Sneak and Trick Attack are asked for in time for both
+    if (*start != m_sataEarlyPassOpening && *start + 3s >= now)
+    {
+        const auto opening = CloserOpening(target);
+        if (opening.has_value() && sata::RuleEarlyPassDue(true, false, static_cast<uint16>(POwner->health.tp), opening->first))
+        {
+            m_sataEarlyPassOpening = *start;
+            return true;
+        }
+    }
+
+    if (*start == m_sataPassOpening || *start + 3s >= now)
     {
         return false;
     }
@@ -6404,7 +6437,10 @@ auto CGambitsContainer::HoldWeaponSkill(CBattleEntity* target) -> bool
     }
 
     auto* PSCEffect = target->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
-    if (PSCEffect != nullptr && PSCEffect->GetTier() == 0 && PSCEffect->GetStartTime() + 3s < timer::now())
+    // (2026-12-30) by rules: an opening the weapon skill that goes now does not close is no reason to hurry. It went without the
+    // abilities then, with both ready; now it waits for them as without an opening (gambits_sata.h WindowNeedsHurry)
+    if (PSCEffect != nullptr && PSCEffect->GetTier() == 0 && PSCEffect->GetStartTime() + 3s < timer::now() &&
+        sata::WindowNeedsHurry(WeaponSkillsByRules(), CloserOpening(target).has_value()))
     {
         // a window to close: the weapon skill (if it closes) is worth more than the position. (2026-11-23, option B) One
         // exception: the thief already stands in position for its ability (READY) and the close still lands with the safety
@@ -6540,7 +6576,7 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
     m_sataUsedAbility   = ability;
     m_sataUsedAt        = timer::now();
     m_sataReqAbility    = 0;
-    m_sataStackTried    = true; // (a closer's opening: one ability at most, the close comes first)
+    m_sataStackTried    = false; // (2026-12-30: the other one may follow; TryStackSata leaves it out when the close would be late)
     PauseAttacksForSata(tick);
     return true;
 }

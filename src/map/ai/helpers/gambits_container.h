@@ -751,6 +751,7 @@ private:
     auto AbilityRuleHolds(uint16 abilityId) -> bool;
     auto TpRuleReady(timer::time_point tick) -> bool;                           // XI: Forever Offline (2026-12-04, squad_tp_rule.h)
     auto WeaponSkillWouldFire() -> bool;                                        // XI: Forever Offline: squad SA/TA pairing
+    auto IsPairedSataRule(const Gambit_t& gambit) const -> bool; // (2026-12-30, gambits_sata.h AbilitySeesOpening)
     auto CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto RuleCloses(const std::list<xi::SkillchainType>& resonance, bool windowOpen) -> bool;  // (2026-12-14) by the rules
     auto SataClosePassDue(bool busy) -> bool;                                                  // (2026-12-14)
@@ -824,6 +825,7 @@ private:
     timer::time_point m_sataHeldOpening{};
     // (2026-12-14) weapon skills by rules: the opening that had its pass at once, and the next pass while the close waits
     timer::time_point m_sataPassOpening{};
+    timer::time_point m_sataEarlyPassOpening{}; // (2026-12-30) the opening the rules had their early look for
     timer::time_point m_sataHeldPassAt{};
     // (final batch) the request the rule's gate made: its ability, the opening (start) it was made for, and whether it was the
     // first action-taking rule of that pass (no earlier rule acted). I-B completes only such a request, for that opening.

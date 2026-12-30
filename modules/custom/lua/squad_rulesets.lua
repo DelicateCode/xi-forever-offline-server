@@ -309,7 +309,8 @@ end
 -- with the rule's own conditions. Every other rule is the same table; without a sata rule so is the list. An ability the mate
 -- does not have (no Thief, its level) is left out later, like any rule; the weapon skill goes without it. Trick Attack stands
 -- first because the LAST one asked for is prepared first (one request at a time): so Sneak Attack goes first and Trick Attack
--- follows. Trick Attack is left out while a skillchain is on the enemy: there is time for one of the two before the close.
+-- follows. (2026-12-30, the owner: "it had plenty of time") Trick Attack also goes while a skillchain is on the enemy: xi_map
+-- leaves it out itself when the weapon skill would no longer close in time after it (gambits_sata.h StackLeavesClose).
 function R.expandRules(rules)
     local any = false
     for _, rule in ipairs(type(rules) == 'table' and rules or {}) do
@@ -357,7 +358,7 @@ function R.expandRules(rules)
                 out[#out + 1] = copy
             end
 
-            row({ 'ja', 'TRICK_ATTACK' }, { { 'TP_GTE', 1000 }, { 'NOT_STATUS', 'TRICK_ATTACK' }, { 'NOT_SC_AVAILABLE', of = 'ENEMY' } })
+            row({ 'ja', 'TRICK_ATTACK' }, { { 'TP_GTE', 1000 }, { 'NOT_STATUS', 'TRICK_ATTACK' } })
             row({ 'ja', 'SNEAK_ATTACK' }, { { 'TP_GTE', 1000 }, { 'NOT_STATUS', 'SNEAK_ATTACK' } })
             row({ 'ws', rule.action[2] }, {})
         end
