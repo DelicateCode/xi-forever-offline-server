@@ -27,6 +27,7 @@
 -- Part V -> sent (or marked, if one is had already); not finished -> marked 2, and Bluffnix gives it with Part V.
 -- (2026-12-15) "had already" counts the trove too (XITrove): a tablet stored there must not bring a second Rare copy.
 -- (2026-12-29) Pom Pop (8114, the Courier Recollection) the same way, for whoever had finished Gobbiebag Part VI.
+-- Moogle Tennis (8115, the Rally Recollection) follows the same rule for Gobbiebag Part VII.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -48,6 +49,11 @@ local GIFTS =
     { item = 8114, marker = '[CB]PomPopGift', text = 'the Courier Recollection: Pom Pop! for your Crystal Boy (Gobbiebag Part VI).',
       only = function(player) -- finished Part VI already
           local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VI
+          return id ~= nil and player:hasCompletedQuest(xi.questLog.JEUNO, id)
+      end },
+    { item = 8115, marker = '[CB]TennisGift', text = 'the Rally Recollection: Moogle Tennis (Gobbiebag Part VII).',
+      only = function(player)
+          local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VII
           return id ~= nil and player:hasCompletedQuest(xi.questLog.JEUNO, id)
       end },
 }

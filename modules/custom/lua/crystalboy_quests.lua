@@ -17,6 +17,7 @@
 --               no longer ships. See SEASONS below.)
 --   Part V   -> Spire Recollection  (8113, plays Hex Pop! / Shantotto's Spire; 2026-12-15, see HEXPOP below)
 --   Part VI  -> Courier Recollection (8114, plays Pom Pop! Moogle Mail; 2026-12-29, see POMPOP below)
+--   Part VII -> Rally Recollection   (8115, plays Moogle Tennis, see TENNIS below)
 -- (2026-12-14, Hurami: "keep Forever XI Duel, take out the rest; part 1 is Forever Duel, part 2 is Flappy Moogle, part 3
 -- is Forever Folk"; his parts count the games, so they are Gobbiebag Parts II-IV.) Legend of Jueno and Dragonland no
 -- longer ship: Parts V and VI went back to the game's own bag quests (until Hex Pop and Pom Pop took them), and the Jueno and Dragonland bonuses a character
@@ -214,11 +215,24 @@ RECOLLECTIONS[POMPOP] =
     story   = 'All sixty letters, and not one lost in the snow? Bluffnix never gets any mail... maybe tomorrow, hehe.',
 }
 
--- the tablets every character got once by delivery box (duel_recollection_gift.lua), by marker
+-- Moogle Tennis follows Pom Pop. Only characters who finished Part VII before this change get a delivery.
+local TENNIS = 8115
+RECOLLECTIONS[TENNIS] =
+{
+    titles  = { 'MOOGLE TENNIS' },
+    game    = 'Moogle Tennis',
+    memory  = nil,
+    items   = { 4198, 15793 },
+    gil     = 35000,
+    var     = '[CB]Done8115',
+    story   = 'Hear the crowd in Ru\'Lude Gardens? Bluffnix was the one shouting "One more game!"',
+}
+
+-- Tablets sent once by delivery box (duel_recollection_gift.lua), by marker.
 -- (2026-12-17) 8112 was sent as the Folk Recollection first ([CB]FolkGift) and, to whoever had none, as the Seasons
 -- Recollection ([CB]SeasonsGift): either one sent means the character has the tablet.
 local GIFT_MARKER = { [DUEL] = { '[CB]DuelGift' }, [FLAPPY] = { '[CB]FlappyGift' }, [SEASONS] = { '[CB]FolkGift', '[CB]SeasonsGift' },
-                      [HEXPOP] = { '[CB]HexPopGift' }, [POMPOP] = { '[CB]PomPopGift' } }
+                      [HEXPOP] = { '[CB]HexPopGift' }, [POMPOP] = { '[CB]PomPopGift' }, [TENNIS] = { '[CB]TennisGift' } }
 
 -- (2026-12-15, Hurami: "make it so the crystalboy and its games can go in and out of the trove") XITrove stores them
 -- (they have no script and no item data, so nothing in xitrove.cpp refuses them), but the game's own hasItem cannot see
@@ -281,8 +295,8 @@ local parts =
       items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' }, recollection = HEXPOP },
     { file = 'The_Gobbiebag_Part_VI',   quest = 'THE_GOBBIEBAG_PART_VI',   prev = 'THE_GOBBIEBAG_PART_V',    size = 55, fame = 6, reward = POMPOP,
       items = { 'SHAKUDO_INGOT', 'SQUARE_OF_BALLON_CLOTH', 'IOLITE', 'HIGH_QUALITY_EFT_SKIN' }, recollection = POMPOP },
-    { file = 'The_Gobbiebag_Part_VII',  quest = 'THE_GOBBIEBAG_PART_VII',  prev = 'THE_GOBBIEBAG_PART_VI',   size = 60, fame = 7, reward = nil,
-      items = { 'SQUARE_OF_LYNX_LEATHER', 'ADAMAN_INGOT', 'SQUARE_OF_RAINBOW_CLOTH', 'DEATHSTONE' } },
+    { file = 'The_Gobbiebag_Part_VII',  quest = 'THE_GOBBIEBAG_PART_VII',  prev = 'THE_GOBBIEBAG_PART_VI',   size = 60, fame = 7, reward = TENNIS,
+      items = { 'SQUARE_OF_LYNX_LEATHER', 'ADAMAN_INGOT', 'SQUARE_OF_RAINBOW_CLOTH', 'DEATHSTONE' }, recollection = TENNIS },
     { file = 'The_Gobbiebag_Part_VIII', quest = 'THE_GOBBIEBAG_PART_VIII', prev = 'THE_GOBBIEBAG_PART_VII',  size = 65, fame = 7, reward = nil,
       items = { 'SQUARE_OF_SMILODON_LEATHER', 'ELECTRUM_INGOT', 'SQUARE_OF_CILICE', 'ANGELSTONE' } },
     { file = 'The_Gobbiebag_Part_IX',   quest = 'THE_GOBBIEBAG_PART_IX',   prev = 'THE_GOBBIEBAG_PART_VIII', size = 70, fame = 8, reward = nil,
@@ -363,7 +377,7 @@ local function chunks(line, max)
     return out
 end
 
--- (2026-12-12) Parts II-VI: what Bluffnix says is put together from two things, because the tablet a part gives changed
+-- (2026-12-12) Parts II-VII: what Bluffnix says is put together from two things, because the tablet a part gives changed
 -- (the Duel came first and the Jueno tablets moved up a part): the tablet's own story, and the part's materials.
 talk.story =
 {
@@ -439,6 +453,24 @@ talk.story =
             'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
         },
     },
+    [TENNIS] =
+    {
+        found =
+        {
+            'Crystal Boy friend! A little yellow ball bounced off Bluffnix\'s helmet in Ru\'Lude Gardens.',
+            'A moogle shouted "Out!" and handed Bluffnix this tablet. Eight moogles, three courts, one shiny cup!',
+        },
+        mended =
+        {
+            'Hear that pop? Ball on racket! Bluffnix ducked that time.',
+            'This is the Recollection of the Rally. Use it with your Crystal Boy to play Moogle Tennis. Your serve!',
+        },
+        have =
+        {
+            'Crystal Boy friend! You carry a Recollection of the Rally already!',
+            'Bluffnix will keep this one. Been working on a wicked serve, hehe.',
+        },
+    },
     [SEASONS] =
     {
         found =
@@ -497,6 +529,12 @@ talk.needs =
         ask    = 'Its edges are worn smooth and the memory slips. Bluffnix needs a shakudo ingot, a square of ballon cloth, an iolite and a high-quality eft skin to dress it again.',
         stew   = '...Or Goblin Stew. Bluffnix never changes his mind about stew.',
         remind = 'The tablet is still worn! A shakudo ingot, ballon cloth, an iolite and a high-quality eft skin. Or Goblin Stew, hehe.',
+    },
+    [7] =
+    {
+        ask    = 'The frame is bent. Bring a square of lynx leather, an adaman ingot, a square of rainbow cloth and a deathstone.',
+        stew   = '...Or Goblin Stew. Hard to play a long rally on an empty stomach!',
+        remind = 'The frame is still bent! Lynx leather, an adaman ingot, rainbow cloth and a deathstone. Or Goblin Stew, hehe.',
     },
 }
 
@@ -1038,7 +1076,7 @@ m:addOverride('xi.server.onServerStart', function()
                 quest.sections = buildSections(quest, p, partNo)
             end)
         else
-            -- (2026-11-29, Trinity: Part IX, bag at 70, one of each item, Bluffnix only repeats himself) parts VI-X stay
+            -- (2026-11-29, Trinity: Part IX, bag at 70, one of each item, Bluffnix only repeats himself) parts VIII-X stay
             -- the game's own bag quests and answer whoever earns their bags: classic bags, and Steel and Silver, which
             -- never get full bags even when the server has them on. Before, full bags on the server replaced these parts
             -- with sections that never answer, so an earning character could not finish them. A character with full bags
@@ -1143,7 +1181,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         if g.kind == 'exp' and member:getCharVar(g.var) == 1 then percent = percent + 1 end
     end
 
-    for _, id in ipairs({ DUEL, FLAPPY, SEASONS, HEXPOP, POMPOP }) do -- (no key items: see DUEL)
+    for _, id in ipairs({ DUEL, FLAPPY, SEASONS, HEXPOP, POMPOP, TENNIS }) do -- (no key items: see DUEL)
         if member:getCharVar(RECOLLECTIONS[id].var) == 1 then percent = percent + 1 end
     end
 
@@ -1182,7 +1220,7 @@ end
 xi.module.registerCommand('cbfame', fameCommand)
 
 -- GM helper: count a Recollection as finished without playing it (to test Bluffnix's rewards).
--- !cbfinish [8110-8114] counts that Recollection as finished (paid at the next log in);  !cbfinish [id] reset undoes it
+-- !cbfinish [8110-8115] counts that Recollection as finished (paid at the next log in);  !cbfinish [id] reset undoes it
 local finishCommand = {}
 
 finishCommand.cmdprops =
@@ -1199,7 +1237,7 @@ finishCommand.onTrigger = function(player, arg)
 
     local r = RECOLLECTIONS[id]
     if not r then
-        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Seasons of Vana\'diel, 8113 Hex Pop, 8114 Pom Pop] [reset]')
+        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Seasons of Vana\'diel, 8113 Hex Pop, 8114 Pom Pop, 8115 Moogle Tennis] [reset]')
         return
     end
 

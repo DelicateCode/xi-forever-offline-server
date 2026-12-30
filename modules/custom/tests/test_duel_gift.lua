@@ -82,4 +82,55 @@ local v2 = P6('NotVI', false); login(v2, false, false); ok(#sent == before + 1 a
 v2.hasCompletedQuest = function() return true end; login(v2, false, false); ok(#sent == before + 1, 'and finishing it later sends nothing')
 local v3 = P6('StoredVI', true); v3.trove = { 8114 }; login(v3, false, false); ok(#sent == before + 1 and v3.vars[PM] == 2, 'one in the trove: only marked')
 local v4 = P('FreshVI'); create(v4); ok(v4.vars[PM] == 2, 'a new character is marked 2 for Pom Pop too')
+
+-- Moogle Tennis is mailed only to characters who finished Part VII before it gave the Rally Recollection.
+xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VII = 57
+local rally, tennisGift = 8115, '[CB]TennisGift'
+local function partSeven(name, done)
+  local p = P6(name, false)
+  p.vars[PM] = 2
+  function p:hasCompletedQuest(log, id)
+    return done and log == xi.questLog.JEUNO and id == xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VII
+  end
+  return p
+end
+before = #sent
+local prior = partSeven('Veteran', true)
+login(prior, false, true)
+ok(#sent == before and prior.vars[tennisGift] == nil, 'zoning does not decide the Part VII gift')
+login(prior, false, false)
+local mail = sent[before + 1]
+ok(#sent == before + 1 and mail[1] == 'Veteran' and mail[2] == rally and mail[3] == 1 and prior.vars[tennisGift] == 1,
+   'previous Part VII winner receives one Rally Recollection and marker 1')
+ok(prior.said[1]:find('Rally Recollection') and prior.said[1]:find('Moogle Tennis') and #prior.said[1] <= 150, 'Part VII notification fits')
+login(prior, false, false)
+ok(#sent == before + 1, 'no duplicate while the tablet is still in the delivery box')
+
+before = #sent
+local later = partSeven('InProgress', false)
+login(later, false, false)
+ok(#sent == before and later.vars[tennisGift] == 2, 'unfinished Part VII stays with Bluffnix')
+later.hasCompletedQuest = function() return true end
+login(later, false, false)
+ok(#sent == before, 'finishing Part VII after the update never mails an extra tablet')
+local owned = partSeven('Owner', true)
+owned.bag[rally] = true
+local stored = partSeven('Stored', true)
+stored.trove = { 4096, rally }
+login(owned, false, false)
+login(stored, false, false)
+ok(#sent == before and owned.vars[tennisGift] == 2 and stored.vars[tennisGift] == 2, 'no duplicate in inventory or XITrove')
+ok(v4.vars[tennisGift] == 2 and v1.vars[tennisGift] == 2, 'new characters and Part VI winners must earn the Rally Recollection')
+
+local retry = partSeven('Retry', true)
+known = false
+login(retry, false, false)
+ok(#sent == before and retry.vars[tennisGift] == nil, 'wait for the Rally Recollection SQL before mailing')
+known, code = true, 3
+login(retry, false, false)
+ok(#sent == before + 1 and retry.vars[tennisGift] == 0 and #retry.said == 0, 'failed Part VII delivery leaves the gift pending')
+code = 0
+login(retry, false, false)
+login(retry, false, false)
+ok(#sent == before + 2 and retry.vars[tennisGift] == 1, 'one successful retry finishes delivery')
 print(string.format('crystal boy gifts: %d checks, %d failed', n, fails)); if fails > 0 then os.exit(1) end
