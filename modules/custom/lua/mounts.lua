@@ -196,6 +196,13 @@ local function hardcoreMode(player)
     return 0, H
 end
 
+-- (2026-12-29) Era and Era+ are modes, but not hardcore ones: Era+ earns the classic mounts like anyone, and the
+-- out-of-era ones stay with Iron, Steel, Silver and Randomized
+local function rareMounts(player)
+    local mode, H = hardcoreMode(player)
+    return mode ~= 0 and H ~= nil and mode ~= H.ERA
+end
+
 local function isRandomized(player)
     local mode, H = hardcoreMode(player)
     return mode ~= 0 and H ~= nil and mode == H.RANDOM
@@ -492,8 +499,8 @@ m:addOverride('xi.player.onPlayerLevelUp', function(player)
     super(player)
 
     local ok, err = pcall(function()
-        local mode, H = hardcoreMode(player)
-        if not M.enabled() or mode == 0 or H == nil or isBot(player) then
+        local _, H = hardcoreMode(player)
+        if not M.enabled() or not rareMounts(player) or isBot(player) then
             return
         end
 
@@ -661,8 +668,7 @@ cmd.onTrigger = function(player)
         say(player, line)
     end
 
-    local mode = hardcoreMode(player)
-    if mode ~= 0 then
+    if rareMounts(player) then
         say(player, 'Hardcore: every 10 levels on a job also gives a random rare mount.')
     end
 end
