@@ -115,10 +115,19 @@ function gambits.member(player, ui, slot, id, back)
         end
     end
 
+    local job = mate.mjob
     local function apply(p)
-        if squad.find(p, ui, slot, id) then
-            xi.squad.command(p, 'reapply', slot)
+        local current = squad.find(p, ui, slot, id)
+        if not current then
+            return
         end
+
+        if current.mjob ~= job then
+            ui.say(p, 'The job changed. Reopen the gambits menu.')
+            return
+        end
+
+        xi.squad.command(p, 'reapply', slot)
     end
 
     local function confirm(p)

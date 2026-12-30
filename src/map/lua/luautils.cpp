@@ -750,6 +750,8 @@ void cleanup()
 {
     tombstone::setExtraSection(nullptr, nullptr); // (the Lua state is being torn down)
     luaCache.clear();
+    // Unanswered menu callbacks still hold references to this Lua state.
+    customMenuContext.clear();
 
     moduleutils::CleanupLuaModules();
 }

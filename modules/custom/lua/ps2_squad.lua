@@ -104,7 +104,7 @@ local function order(ui, action, argument, mateId)
     end
 end
 
-function squadMenu.members(player, ui, back, gambitsOnly)
+function squadMenu.members(player, ui, back, gambitsOnly, selectedId)
     if not available(player, ui) then
         return
     end
@@ -116,13 +116,18 @@ function squadMenu.members(player, ui, back, gambitsOnly)
         return
     end
 
-    local function members(p)
-        squadMenu.members(p, ui, back, gambitsOnly)
-    end
-
     local options = {}
-    for _, mate in ipairs(roster) do
+    local selected
+    for index, mate in ipairs(roster) do
         local id = mate.id
+        if id == selectedId then
+            selected = index
+        end
+
+        local function members(p)
+            squadMenu.members(p, ui, back, gambitsOnly, id)
+        end
+
         local slot = tostring(mate.slot)
         local name = tostring(mate.name):gsub('[^A-Za-z]', ''):sub(1, 15)
         local label = string.format('%s %s', slot, name)
@@ -152,7 +157,7 @@ function squadMenu.members(player, ui, back, gambitsOnly)
     end
 
     table.insert(options, { 'Back', back })
-    ui.menu(player, 'Squad members', options)
+    ui.menu(player, 'Squad members', options, nil, selected)
 end
 
 function squadMenu.open(player, ui)

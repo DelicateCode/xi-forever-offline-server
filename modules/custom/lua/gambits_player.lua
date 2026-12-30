@@ -88,9 +88,10 @@ end)
 
 local function status(player)
     local job = player:getMainJob()
-    local num = R and tonumber(player:getCharVar(R.varName(GM.memberId(player, player), job))) or 0
-    local set = (R and num > 0) and R.load().byNum[num] or nil
-    local rules = set and string.format('Rule Set %d (%s)', num, tostring(set.name)) or 'your job\'s squad rules'
+    -- Follow the selected ID across renumbering. A reused number alone
+    -- must not show an unrelated set as the player's current choice.
+    local set = R and R.resolve(player, GM.memberId(player, player), job, nil, true)
+    local rules = set and string.format('Rule Set %d (%s)', set.num, tostring(set.name)) or 'your job\'s squad rules'
     local state = player:getCharVar(ON_VAR) == 1 and 'on' or 'off'
     player:printToPlayer(string.format('[Gambits] Your gambits are %s: %s. (!gambits on / off / set <number> / set off / trace on|off)', state, rules),
         xi.msg.channel.SYSTEM_3)

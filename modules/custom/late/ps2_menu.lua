@@ -48,14 +48,16 @@ local function button(label, action, expected)
     return { label, function(player)
         if player:getLocalVar(generation) == expected then
             cancel(player)
-            dispatch(player, action)
+            if not player:isInEvent() then
+                dispatch(player, action)
+            end
         end
     end }
 end
 
 -- Legacy prompts must fit in 150 bytes, including quotes. Four entries
 -- of at most 22 bytes leave room for the title and three navigation buttons.
-function ui.menu(player, title, options, page)
+function ui.menu(player, title, options, page, selected)
     if player:isInEvent() then
         ui.say(player, 'Finish your event before opening the menu.')
         return
@@ -73,7 +75,8 @@ function ui.menu(player, title, options, page)
     local zone = player:getZoneID()
     local choices = {}
     local perPage = (#options > 6 or size > 140) and 4 or 6
-    page = page or 1
+    -- Returning from a member uses its current position in the fresh roster.
+    page = selected and math.ceil(selected / perPage) or page or 1
     local first = 1 + (page - 1) * perPage
     for index = first, math.min(#options, first + perPage - 1) do
         local entry = options[index]
@@ -261,6 +264,9 @@ local function command(short)
     {
         cmdprops = { permission = 0, parameters = 's' },
         onTrigger = function(player, line)
+            -- A typed shortcut supersedes a confirmation or delayed prompt, even
+            -- when it does not open a replacement menu.
+            cancel(player)
             dispatch(player, handle, line, short)
         end,
     }
