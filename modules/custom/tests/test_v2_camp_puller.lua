@@ -1167,6 +1167,24 @@ end
 
 section('a far monster is still incoming when the puller reaches camp')
 do
+    -- A return can stall just short of camp. The puller must defend itself without
+    -- ordering a chase beyond the same leash used after an exhausted drag.
+    for _, case in ipairs({ { 20, 45, false }, { 20, 40, true }, { 25, 45, true } }) do
+        local p, c, war, _, st = out()
+        c.fight, war.x, pullable.x, pullable.target = case[1], 7, case[2], war
+        check(campPullTurn(war, st, p, c) and st.pull.phase == 'back', 'returning seven yalms from camp')
+        st.pull.backAt = os.time() - 9
+        check(not campPullTurn(war, st, p, c) and st.pullHere, 'stuck puller goes on defense')
+        check(campTarget(p, c, st, war) == pullable, 'the stuck puller can defend itself')
+        check((c.focusEnt == pullable) == case[3], string.format('stalled handoff, fight radius %d, enemy %d', case[1], case[2]))
+        if not case[3] then
+            check(p:getLocalVar('SQUAD_ATTACK_TARGET') == 0, 'no group attack order beyond the leash')
+            check(not campTarget(p, c, {}, character(WHMB, 'Whm', WHM)), 'a party member stays at camp')
+        end
+    end
+end
+
+do
     -- The route can pass directly above camp before reaching its floor.
     local p, c, war, _, st = out()
     local pos = pullable.getPos

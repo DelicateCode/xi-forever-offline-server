@@ -3446,6 +3446,12 @@ xi.bots.pullAgain = function(bot, leader, mob, p)
     return true
 end
 
+-- Apply the camp leash to a stalled return as well as a failed drag.
+-- The puller can defend itself farther out without ordering the camp to follow.
+xi.bots.campHandoffInRange = function(c, mob)
+    return nearCamp(c, mob, math.max(35, (c.fight or CAMP_FIGHT) * CAMP_LEASH))
+end
+
 -- the bot puller, once a second; true while it is busy with a pull
 local function campPullTurn(bot, st, leader, c)
     local id = bot:getID()
@@ -3679,9 +3685,7 @@ local function campPullTurn(bot, st, leader, c)
             at.x, at.y, at.z, math.sqrt((at.x - c.x) ^ 2 + (at.z - c.z) ^ 2), mob:getName()))
         chat(bot, 4, 'stuck, fighting it here')
         st.pullMob, st.pullHere, st.pull = p.mob, p.mob, nil
-        -- A stuck puller still defends itself, but does not send the camp
-        -- after an enemy on a different floor.
-        campPullOver(leader, campFloor(c, mob:getPos()) and mob or nil, 5)
+        campPullOver(leader, xi.bots.campHandoffInRange(c, mob) and mob or nil, 5)
         return false
     end
 
@@ -3710,7 +3714,7 @@ local function campPullTurn(bot, st, leader, c)
         -- A failed or exhausted drag used to promote even a distant monster to the camp focus.
         -- Keep the same reach as SQUAD_CAMPX.leashFoes. A caster preventing another pull must
         -- remain eligible for handoff. Give a straggler one home grace period before releasing it.
-        if not nearCamp(c, mob, math.max(35, (c.fight or CAMP_FIGHT) * CAMP_LEASH)) then
+        if not xi.bots.campHandoffInRange(c, mob) then
             if p.waitHome == nil or p.waitTry ~= p.again then
                 p.waitHome, p.waitTry = t, p.again -- (a new wait each time it went out for it again)
             end
@@ -7767,6 +7771,11 @@ local function abilityRequest(player, read)
 
     if #bots == 0 then
         return false
+    end
+
+    if read.id == 124 then -- Quick Draw has no action of its own.
+        answer(named or bots[1], 4, 'Quick Draw is a menu. Ask for a shot by name, like Fire Shot or Light Shot.')
+        return true
     end
 
     local oneHour = read.key == '2HR'

@@ -1492,7 +1492,7 @@ local CAMP_WANT_ABOVE   = 25        -- a kind of monster you picked: pulled up t
 local CAMP_LIST_MAX     = 80        -- kinds of monster listed in the menu
 
 -- the kinds of monster around the camp (within the pull range), for the menu: { name, lo, hi, count, fits }
-local function campKinds(player, c)
+function xi.squad.campKinds(player, c)
     local zone = player:getZone()
     if zone == nil or c == nil then
         return {}
@@ -1526,6 +1526,11 @@ local function campKinds(player, c)
             end
 
             local name, ml = mob:getName(), mob:getMainLvl()
+            -- Uninitialized spawns have no level. Keep known levels during respawn.
+            if ml <= 0 then
+                return
+            end
+
             local k = byName[name]
             if k == nil then
                 k = { name = name, lo = ml, hi = ml, count = 0 }
@@ -2892,6 +2897,10 @@ local function campPick(player, c)
 
             -- the kinds you picked in the menu (any level up to a little above yours), or the usual level window
             local ml = mob:getMainLvl()
+            if ml <= 0 then
+                return false
+            end
+
             if #wants > 0 then
                 if ml > lvl + CAMP_WANT_ABOVE then
                     return false
@@ -5649,7 +5658,7 @@ function squadAutoEquip(player, mate, sync)
 
             if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info, c.id)) then
                 use(c.id)
-                return c.id, c.info
+                return c.id, c.info, c.score
             end
         end
 
@@ -5770,7 +5779,7 @@ function squadAutoEquip(player, mate, sync)
         end
         return info.subskill or 0
     end
-    local rangeId, rangeInfo
+    local rangeId, rangeInfo, rangeScore
     if locked(2) then
         rangeId = saved[2]
         rangeInfo = infoOf(rangeId)
@@ -5793,7 +5802,7 @@ function squadAutoEquip(player, mate, sync)
             rangeId, rangeInfo = best(2, function(i) return (i.skill or 0) == ammoSkill end)
             pick[2] = rangeId
         else
-            rangeId, rangeInfo = best(2)
+            rangeId, rangeInfo, rangeScore = best(2)
             pick[2] = rangeId
         end
 
@@ -5811,9 +5820,40 @@ function squadAutoEquip(player, mate, sync)
             -- EquipArmor removes the ranged weapon if a bullet goes on beside a crossbow
             -- or a bolt beside a gun. Only bows share arrows across weapon subtypes.
             local kind = ammoType(rangeInfo, rangeId)
-            pick[3] = best(3, function(i, id)
+            local projectile, _, ammoScore = best(3, function(i, id)
                 return (i.skill or 0) == rs and (rs == 25 or ammoType(i, id) == kind)
-            end) or 0
+            end)
+            pick[3] = projectile or 0
+
+            -- Every job can use Light Crossbow to pull. Choosing Ranged first
+            -- used to shut out even a higher-rated piece in Ammo. Compare the
+            -- complete pair only when both slots are free and rated.
+            if
+                scored and rangeScore and not sync and xi.item and rangeId == xi.item.LIGHT_CROSSBOW and
+                job ~= xi.job.RNG and job ~= xi.job.COR and
+                player:getCharVar(string.format('SQUAD_AUTOATK_%d', mate.id)) ~= 4 and
+                player:getCharVar(string.format('SQUAD_PULLOPEN_%d', mate.id)) ~= SQUAD_CAMPX.OPENERS.ranged
+            then
+                local camp = camps[player:getID()]
+                if not camp or SQUAD_CAMPX.pullerId(camp, player) ~= mate.id then
+                    local pairScore = rangeScore + (ammoScore or 0)
+                    for _, c in ipairs(cand) do
+                        if c.score <= pairScore then
+                            break
+                        end
+
+                        -- The level tie-breaker alone does not make pet food or a jug useful.
+                        if
+                            hasBit(c.info.slot, xi.slot.AMMO) and (c.info.skill or 0) == 0 and
+                            c.score > (c.info.level or 0) * 0.005 + 0.0001 and not used[c.id]
+                        then
+                            pick[2], pick[3] = 0, c.id
+                            use(c.id)
+                            break
+                        end
+                    end
+                end
+            end
         elseif pick[2] ~= nil then
             -- (2026-12-06, R19) Ranged changed to something that shoots nothing (a throwing weapon): arrows or bolts left
             -- in Ammo would have no bow to go with, so they come off
@@ -9324,7 +9364,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'squadpanel:campwant|' .. (c.want or '-'))
             -- (2026-12-16, servermenu: pull priority) campprio|<priority 1/0>|<page 1/0>; the picks' order is campwant's
             pcall(function() say(player, require('modules/custom/lua/squad_camp_prio').panelLine(player)) end)
-            for _, k in ipairs(campKinds(player, c)) do
+            for _, k in ipairs(xi.squad.campKinds(player, c)) do
                 say(player, string.format('squadpanel:campmob|%s|%d|%d|%d|%d', k.name, k.lo, k.hi, k.count, k.fits and 1 or 0))
             end
         end

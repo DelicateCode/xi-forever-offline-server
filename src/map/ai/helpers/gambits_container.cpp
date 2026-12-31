@@ -43,6 +43,7 @@
 #include "ability.h"
 #include "ai/states/ability_state.h"
 #include "ai/states/inactive_state.h"
+#include "ai/states/item_state.h"
 #include "ai/states/magic_state.h"
 #include "ai/states/mobskill_state.h"
 #include "ai/states/petskill_state.h"
@@ -877,6 +878,25 @@ auto RuleScopeWide(const Gambit_t& gambit) -> bool
     }
 
     return false;
+}
+
+// One shared wait per enemy, party or alliance, and item. Multi-action
+// rules keep their existing role turn. The mob clears its locals on spawn.
+auto EnemyItemTurnKey(const Gambit_t& gambit, const CBattleEntity* owner, const CBattleEntity* target) -> std::string
+{
+    if (!gambit.in_turn || target == nullptr || target->objtype != TYPE_MOB || owner->objtype != TYPE_PC || owner->PParty == nullptr ||
+        gambit.actions.size() != 1 || gambit.actions.front().reaction != G_REACTION::ITEM)
+    {
+        return {};
+    }
+
+    const auto itemId = gambit.actions.front().select_arg;
+    if (const auto* alliance = owner->PParty->m_PAlliance; alliance != nullptr && squad::alliance::SwitchedOn())
+    {
+        return fmt::format("SQUAD_ITEM_A_{}_{}", alliance->m_AllianceID, itemId);
+    }
+
+    return fmt::format("SQUAD_ITEM_P_{}_{}", owner->PParty->GetPartyID(), itemId);
 }
 
 // which list decides the order of an "in turn" rule: a two-hour by the 2hr role, a hate row by the tanks, a Raise by the
@@ -2176,7 +2196,32 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         // XI: Forever Offline (alliances, 2026-12-13, design 6.5) an "in turn" rule: one member takes each event, by the
         // role's turn order; the others step back (MyTurn)
-        if (gambit.in_turn && !MyTurn(gambit, target, tick))
+        const auto itemTurnKey = EnemyItemTurnKey(gambit, POwner, target);
+        if (!itemTurnKey.empty())
+        {
+            // Use the simulation clock, including across the 32-bit ms wrap.
+            const auto& turns = target->GetLocalVars();
+            const auto  it    = turns.find(itemTurnKey);
+            bool        busy  = it != turns.end() && static_cast<int32>(it->second - static_cast<uint32>(nowMs)) > 0;
+            if (!busy)
+            {
+                ForOwnAlliance([&](CBattleEntity* PMember)
+                               {
+                                   if (!busy && PMember && PMember->PAI && PMember->loc.zone == target->loc.zone)
+                                   {
+                                       const auto* PState = dynamic_cast<const CItemState*>(PMember->PAI->GetCurrentState());
+                                       busy               = PState && PState->HoldsGambitTurn(itemTurnKey, target);
+                                   }
+                               });
+            }
+
+            if (busy)
+            {
+                gambit.Note(note::Reason::OthersTurn, tick);
+                continue;
+            }
+        }
+        else if (gambit.in_turn && !MyTurn(gambit, target, tick))
         {
             gambit.Note(note::Reason::OthersTurn, tick);
             continue;
@@ -3001,9 +3046,27 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 // (1 = used: the item is gone and the mate's turn with it; 0 = it has none, or nothing to use it for)
                 const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
                 POwner->SetLocalVar("SQUAD_ITEM_USED", 0);
+                if (!itemTurnKey.empty() && POwner->PAI->IsCurrentState<CItemState>())
+                {
+                    continue;
+                }
+
                 // (2026-12-12) the rule's target last: a Trust's listener reads (mate, itemId) and never sees it
                 POwner->PAI->EventHandler.triggerListener("SQUAD_ITEM_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex, target != nullptr ? target : POwner);
-                executedAnyAction = POwner->GetLocalVar("SQUAD_ITEM_USED") != 0 || executedAnyAction;
+                bool used = POwner->GetLocalVar("SQUAD_ITEM_USED") != 0;
+                if (used && !itemTurnKey.empty())
+                {
+                    auto*  PState = dynamic_cast<CItemState*>(POwner->PAI->GetCurrentState());
+                    uint16 wait   = gambit.retry_delay;
+                    if (wait == 0)
+                    {
+                        wait = al::ClaimSeconds(al::Turn::Stun);
+                    }
+
+                    used = PState && PState->ReserveGambitTurn(itemTurnKey, target, action.select_arg, wait);
+                }
+
+                executedAnyAction = used || executedAnyAction;
             }
             else if (action.reaction == G_REACTION::PET)
             {
@@ -3095,7 +3158,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         }
 
         // (alliances) an "in turn" rule acted: the other members leave this event to the owner for a moment
-        if (executedAnyAction && gambit.in_turn)
+        if (executedAnyAction && gambit.in_turn && itemTurnKey.empty())
         {
             ClaimTurn(gambit, target);
         }
@@ -7802,6 +7865,11 @@ auto CGambitsContainer::TurnReady(const squad::alliance::Turn turn, const CBattl
         if (!RowCanTake(gambit, PEvent, ally))
         {
             continue;
+        }
+
+        if (!EnemyItemTurnKey(gambit, POwner, PEvent).empty())
+        {
+            continue; // A pending enemy item cannot take a Stun turn.
         }
 
         const auto& action = gambit.actions.front();
