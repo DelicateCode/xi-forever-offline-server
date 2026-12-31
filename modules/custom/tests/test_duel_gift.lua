@@ -69,4 +69,95 @@ login(s4, false, false); ok(#sent == before + 1, 'once')
 local s5 = Ps('Trove', 2, false); s5.trove = { 8112 }; login(s5, false, false); ok(#sent == before + 1 and s5.vars[K] == 2, 'one in the trove counts as had')
 local s6 = P('Newborn'); create(s6); ok(s6.vars[K] == 2 and s6.vars[OLD] == nil, 'a new character earns it from Bluffnix; the old Folk marker is no longer set')
 for _, p in ipairs({ s1, s2, s3, s4 }) do for _, l in ipairs(p.said) do ok(#l <= 150, 'line fits') end end
+-- (2026-12-29) Pom Pop: only for a character that had finished Gobbiebag Part VI
+xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VI = 56
+local PM = '[CB]PomPopGift'
+local function P6(name, done) local p = Pv(name, false); p.vars[H] = 2
+  function p:hasCompletedQuest(log, id) return done and log == 3 and id == 56 end; return p end
+before = #sent; local v1 = P6('DidVI', true); login(v1, false, false)
+ok(#sent == before + 1 and sent[#sent][2] == 8114 and v1.vars[PM] == 1 and v1.said[1]:find('Courier Recollection'), 'finished Part VI before: Pom Pop sent, marked 1')
+for _, l in ipairs(v1.said) do ok(#l <= 150, 'line fits') end
+login(v1, false, false); ok(#sent == before + 1, 'only once')
+local v2 = P6('NotVI', false); login(v2, false, false); ok(#sent == before + 1 and v2.vars[PM] == 2, 'Part VI not finished: nothing sent, marked 2')
+v2.hasCompletedQuest = function() return true end; login(v2, false, false); ok(#sent == before + 1, 'and finishing it later sends nothing')
+local v3 = P6('StoredVI', true); v3.trove = { 8114 }; login(v3, false, false); ok(#sent == before + 1 and v3.vars[PM] == 2, 'one in the trove: only marked')
+local v4 = P('FreshVI'); create(v4); ok(v4.vars[PM] == 2, 'a new character is marked 2 for Pom Pop too')
+
+-- Moogle Tennis is mailed only to characters who finished Part VII before it gave the Rally Recollection.
+xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VII = 57
+local rally, tennisGift = 8115, '[CB]TennisGift'
+local function partSeven(name, done)
+  local p = P6(name, false)
+  p.vars[PM] = 2
+  function p:hasCompletedQuest(log, id)
+    return done and log == xi.questLog.JEUNO and id == xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VII
+  end
+  return p
+end
+before = #sent
+local prior = partSeven('Veteran', true)
+login(prior, false, true)
+ok(#sent == before and prior.vars[tennisGift] == nil, 'zoning does not decide the Part VII gift')
+login(prior, false, false)
+local mail = sent[before + 1]
+ok(#sent == before + 1 and mail[1] == 'Veteran' and mail[2] == rally and mail[3] == 1 and prior.vars[tennisGift] == 1,
+   'previous Part VII winner receives one Rally Recollection and marker 1')
+ok(prior.said[1]:find('Rally Recollection') and prior.said[1]:find('Moogle Tennis') and #prior.said[1] <= 150, 'Part VII notification fits')
+login(prior, false, false)
+ok(#sent == before + 1, 'no duplicate while the tablet is still in the delivery box')
+
+before = #sent
+local later = partSeven('InProgress', false)
+login(later, false, false)
+ok(#sent == before and later.vars[tennisGift] == 2, 'unfinished Part VII stays with Bluffnix')
+later.hasCompletedQuest = function() return true end
+login(later, false, false)
+ok(#sent == before, 'finishing Part VII after the update never mails an extra tablet')
+local owned = partSeven('Owner', true)
+owned.bag[rally] = true
+local stored = partSeven('Stored', true)
+stored.trove = { 4096, rally }
+login(owned, false, false)
+login(stored, false, false)
+ok(#sent == before and owned.vars[tennisGift] == 2 and stored.vars[tennisGift] == 2, 'no duplicate in inventory or XITrove')
+ok(v4.vars[tennisGift] == 2 and v1.vars[tennisGift] == 2, 'new characters and Part VI winners must earn the Rally Recollection')
+
+local retry = partSeven('Retry', true)
+known = false
+login(retry, false, false)
+ok(#sent == before and retry.vars[tennisGift] == nil, 'wait for the Rally Recollection SQL before mailing')
+known, code = true, 3
+login(retry, false, false)
+ok(#sent == before + 1 and retry.vars[tennisGift] == 0 and #retry.said == 0, 'failed Part VII delivery leaves the gift pending')
+code = 0
+login(retry, false, false)
+login(retry, false, false)
+ok(#sent == before + 2 and retry.vars[tennisGift] == 1, 'one successful retry finishes delivery')
+
+-- (2026-12-30) Blitzball: only whoever had finished Part VIII before it gave the Blitz Recollection.
+xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VIII = 58
+local blitz, blitzGift = 8116, '[CB]BlitzGift'
+local function partEight(name, done)
+  local p = partSeven(name, false)
+  p.vars[tennisGift] = 2
+  function p:hasCompletedQuest(log, id)
+    return done and log == xi.questLog.JEUNO and id == xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VIII
+  end
+  return p
+end
+before = #sent
+local b1 = partEight('Captain', true)
+login(b1, false, false); login(b1, false, false)
+ok(#sent == before + 1 and sent[before + 1][1] == 'Captain' and sent[before + 1][2] == blitz and b1.vars[blitzGift] == 1, 'a Part VIII winner is sent one Blitz Recollection')
+ok(b1.said[1]:find('Blitz Recollection') and #b1.said[1] <= 150, 'Part VIII notification fits')
+local b2 = partEight('Rookie', false)
+login(b2, false, false)
+b2.hasCompletedQuest = function() return true end
+login(b2, false, false)
+ok(#sent == before + 1 and b2.vars[blitzGift] == 2, 'unfinished Part VIII: Bluffnix gives it, nothing is sent later')
+local b3, b4 = partEight('Holder', true), partEight('Troved', true)
+b3.bag[blitz] = true; b4.trove = { 4096, blitz }
+login(b3, false, false); login(b4, false, false)
+ok(#sent == before + 1 and b3.vars[blitzGift] == 2 and b4.vars[blitzGift] == 2, 'no second Blitz Recollection for bag or trove')
+ok(v4.vars[blitzGift] == 2 and prior.vars[blitzGift] == 2, 'new characters and Part VII winners earn it from Bluffnix')
 print(string.format('crystal boy gifts: %d checks, %d failed', n, fails)); if fails > 0 then os.exit(1) end

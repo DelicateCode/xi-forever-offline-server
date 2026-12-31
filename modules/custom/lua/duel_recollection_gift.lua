@@ -26,6 +26,9 @@
 -- Part V before Part V gave it (then a plain bag quest). Decided once, at the first log in after this update: finished
 -- Part V -> sent (or marked, if one is had already); not finished -> marked 2, and Bluffnix gives it with Part V.
 -- (2026-12-15) "had already" counts the trove too (XITrove): a tablet stored there must not bring a second Rare copy.
+-- (2026-12-29) Pom Pop (8114, the Courier Recollection) the same way, for whoever had finished Gobbiebag Part VI.
+-- Moogle Tennis (8115, the Rally Recollection) follows the same rule for Gobbiebag Part VII.
+-- (2026-12-30) Blitzball (8116, the Blitz Recollection) too, for Gobbiebag Part VIII.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -42,6 +45,21 @@ local GIFTS =
     { item = 8113, marker = '[CB]HexPopGift', text = 'the Spire Recollection: Hex Pop! for your Crystal Boy, for the Gobbiebag Part V you finished!',
       only = function(player) -- finished Part V already
           local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_V
+          return id ~= nil and player:hasCompletedQuest(xi.questLog.JEUNO, id)
+      end },
+    { item = 8114, marker = '[CB]PomPopGift', text = 'the Courier Recollection: Pom Pop! for your Crystal Boy (Gobbiebag Part VI).',
+      only = function(player) -- finished Part VI already
+          local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VI
+          return id ~= nil and player:hasCompletedQuest(xi.questLog.JEUNO, id)
+      end },
+    { item = 8115, marker = '[CB]TennisGift', text = 'the Rally Recollection: Moogle Tennis (Gobbiebag Part VII).',
+      only = function(player)
+          local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VII
+          return id ~= nil and player:hasCompletedQuest(xi.questLog.JEUNO, id)
+      end },
+    { item = 8116, marker = '[CB]BlitzGift', text = 'the Blitz Recollection: Blitzball (Gobbiebag Part VIII).',
+      only = function(player)
+          local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VIII
           return id ~= nil and player:hasCompletedQuest(xi.questLog.JEUNO, id)
       end },
 }

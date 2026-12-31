@@ -1,4 +1,4 @@
--- Bluffnix's tablets after 2026-12-14: Duel (Part II), Flappy Moogle (Part III), Part IV (2026-12-17: Seasons of Vana'diel, in Forever Folk's place); 2026-12-15 Hex Pop (Part V), XITrove. Run: MOD=<crystalboy_quests.lua> luajit test_duel_quests.lua
+-- Bluffnix's tablets through Blitzball (Part VIII). Run: MOD=<crystalboy_quests.lua> luajit test_duel_quests.lua
 local fails, n = 0, 0
 local function ok(c, m) n = n + 1; if not c then fails = fails + 1; print('FAIL ' .. m) end end
 local overrides, entries, commands = {}, {}, {}
@@ -67,8 +67,10 @@ for _, q in pairs(entries) do
   q.begin = function(_, p) p.qs[q.qid] = 1 end
   q.complete = function(_, p) p.qs[q.qid] = 2; return true end
 end
-local PARTS = { 'The_Gobbiebag_Part_I', 'The_Gobbiebag_Part_II', 'The_Gobbiebag_Part_III', 'The_Gobbiebag_Part_IV', 'The_Gobbiebag_Part_V' }
-local ALL = { 'The_Gobbiebag_Part_VI' }
+local PARTS = { 'The_Gobbiebag_Part_I', 'The_Gobbiebag_Part_II', 'The_Gobbiebag_Part_III', 'The_Gobbiebag_Part_IV', 'The_Gobbiebag_Part_V', 'The_Gobbiebag_Part_VI', 'The_Gobbiebag_Part_VII', 'The_Gobbiebag_Part_VIII' }
+local ALL = { 'The_Gobbiebag_Part_IX', 'The_Gobbiebag_Part_X' }
+local rally, tennisGift, tennisDone = 8115, '[CB]TennisGift', '[CB]Done8115'
+local blitz, blitzGift, blitzDone = 8116, '[CB]BlitzGift', '[CB]Done8116'
 local Q = {}; for k, f in ipairs(PARTS) do Q[k] = entries[f].qid end
 local function active(p)
   local hits = {}
@@ -88,7 +90,7 @@ local function said(p, pat) for _, l in ipairs(p.said) do if l[1]:find(pat, 1, t
 local function fits(p) for _, l in ipairs(p.said) do ok(#l[1] <= 150, 'chat line fits: ' .. l[1]:sub(1, 30)) end end
 
 
-for k = 1, 5 do ok(entries[PARTS[k]].sections and #entries[PARTS[k]].sections > 0, 'Part ' .. k .. ' is one of Bluffnix\'s own') end
+for k = 1, #PARTS do ok(entries[PARTS[k]].sections and #entries[PARTS[k]].sections > 0, 'Part ' .. k .. ' is one of Bluffnix\'s own') end
 for _, f in ipairs(ALL) do ok(entries[f] and entries[f].sections == nil, f .. ': the game\'s own bag quest again (no tablet)') end
 
 -- 1. a new character: Crystal Boy, the Duel, Flappy Moogle, then Seasons of Vana'diel (Part IV)
@@ -105,7 +107,52 @@ trade(A); ok(given[#given] == 8112 and A.qs[Q[4]] == 2 and said(A, 'Recollection
 talkTo(A); ok(said(A, 'does not know you'), 'Part V needs fame 6')
 A.fame = 6; ok(talkTo(A) == 5 and said(A, 'Heavens Tower') and said(A, 'rhodonite'), 'Part V: Hex Pop\'s story, Part V\'s materials'); fits(A)
 trade(A); ok(given[#given] == 8113 and A.qs[Q[5]] == 2 and said(A, 'Recollection of the Spire'), 'Part V gives the Spire Recollection (Hex Pop)'); fits(A)
+ok(talkTo(A) == 6 and said(A, 'red headband') and said(A, 'shakudo ingot') and said(A, 'Goblin Stew'), 'Part VI: Pom Pop\'s story, Part VI\'s own materials')
+talkTo(A); ok(said(A, 'still worn'), 'Part VI reminder')
+trade(A); ok(given[#given] == 8114 and A.qs[Q[6]] == 2 and said(A, 'Recollection of the Courier'), 'Part VI gives the Courier Recollection (Pom Pop)'); fits(A)
+talkTo(A); ok(said(A, 'does not know you') and not A.qs[Q[7]], 'Part VII needs Jeuno fame 7')
+A.fame, A.vars[tennisGift] = 7, 2
+ok(talkTo(A) == 7 and said(A, 'Eight moogles') and said(A, 'lynx leather') and said(A, 'adaman ingot') and
+    said(A, 'rainbow cloth') and said(A, 'deathstone') and said(A, 'Goblin Stew'), 'Part VII names the materials and stew option')
+fits(A)
+talkTo(A); ok(said(A, 'still bent'), 'Part VII reminder')
+local trades = confirmed
+A.full = true
+trade(A)
+ok(A.qs[Q[7]] == 1 and not A.bag[rally] and confirmed == trades, 'a full bag keeps the trade and Part VII open')
+A.full = false
+trade(A)
+ok(A.qs[Q[7]] == 2 and A.bag[rally] and confirmed == trades + 1 and said(A, 'Recollection of the Rally') and
+    said(A, 'Moogle Tennis'), 'Part VII gives the Rally Recollection')
+ok(A:getContainerSize(xi.inv.INVENTORY) == 80 and A:getCharVar(tennisDone) == 0, 'full-size inventory stays at 80 and receiving the tablet pays no game reward')
+fits(A)
+ok(talkTo(A) == 8 and said(A, 'under water') and said(A, 'smilodon leather') and said(A, 'electrum ingot') and
+    said(A, 'cilice') and said(A, 'angelstone') and said(A, 'Goblin Stew'), 'Part VIII (fame 7): Blitzball\'s story, Part VIII\'s own materials')
+fits(A)
+talkTo(A); ok(said(A, 'still leaks'), 'Part VIII reminder'); fits(A)
+trades = confirmed
+A.full = true; trade(A)
+ok(A.qs[Q[8]] == 1 and not A.bag[blitz] and confirmed == trades, 'a full bag keeps the trade and Part VIII open')
+A.full = false; trade(A)
+ok(A.qs[Q[8]] == 2 and A.bag[blitz] and confirmed == trades + 1 and said(A, 'Recollection of the Blitz') and
+    said(A, 'Blitzball'), 'Part VIII gives the Blitz Recollection')
+ok(A:getContainerSize(xi.inv.INVENTORY) == 80 and A:getCharVar(blitzDone) == 0, 'bags stay at 80, and the tablet alone pays nothing')
+fits(A)
 talkTo(A); ok(said(A, 'Not to the end yet'), 'then the hint about the first unfinished game')
+
+-- A character who accepted Part VII before the update can finish it and goes on to Part VIII.
+local classic = P('Classic', 7)
+for k = 1, 6 do classic.qs[Q[k]] = 2 end
+classic.qs[Q[7]], classic.bag[8100], classic.vars['[HC]Mode'] = 1, true, 2
+classic.sizes = { [xi.inv.INVENTORY] = 60, [xi.inv.MOG_SATCHEL] = 60 }
+trade(classic)
+ok(classic.bag[rally] and classic.qs[Q[7]] == 2 and classic:getContainerSize(xi.inv.INVENTORY) == 65 and
+    classic:getContainerSize(xi.inv.MOG_SATCHEL) == 65, 'Part VII grows classic bags to 65')
+ok(talkTo(classic) == 8 and said(classic, 'under water'), 'Part VIII follows once the bag reaches 65')
+trade(classic)
+ok(classic.bag[blitz] and classic.qs[Q[8]] == 2 and classic:getContainerSize(xi.inv.INVENTORY) == 70 and
+    classic:getContainerSize(xi.inv.MOG_SATCHEL) == 70, 'Part VIII grows classic bags to 70')
+ok(#active(classic) == 0, 'Part IX, the game\'s own bag quest, takes precedence over Crystal Boy reminders at 70')
 
 -- 2. a character from before, with both thank-you copies still in the delivery box: no trades for tablets they have
 local B = P('Gifted', 5); B.vars['[CB]DuelGift'], B.vars['[CB]FlappyGift'] = 1, 1
@@ -117,6 +164,9 @@ ok(talkTo(B) == 3 and said(B, 'carry one already') and B.qs[Q[3]] == 2 and #give
 -- 3. an older character: Parts I-III done the old way (Crystal Boy, Duel, Jueno I), Flappy still in the delivery box
 local C = P('Old', 9); C.vars['[CB]DuelGift'], C.vars['[CB]FlappyGift'] = 1, 1
 C.qs['THE_GOBBIEBAG_PART_V'], C.vars['[CB]HexPopGift'] = 2, 1   -- (Part V done as a bag quest; Hex Pop sent afterwards)
+C.qs['THE_GOBBIEBAG_PART_VI'], C.vars['[CB]PomPopGift'] = 2, 1   -- (2026-12-29: and Part VI, Pom Pop)
+C.qs[Q[7]], C.vars[tennisGift] = 2, 1
+C.qs[Q[8]], C.vars[blitzGift] = 2, 1
 C.qs[Q[1]], C.qs[Q[2]], C.qs[Q[3]] = 2, 2, 2; C.bag[8100], C.bag[8101], C.bag[8110] = true, true, true
 C.vars['[CB]Done8110'] = 1
 ok(talkTo(C) == 4 and said(C, 'every season'), 'Part IV (Seasons of Vana\'diel) is the next one to mend'); trade(C); ok(given[#given] == 8112, 'Seasons Recollection')
@@ -139,6 +189,13 @@ ok(said1 == 2, 'told about each')
 login(E, false, false); ok(E.gil == 25000 and #boxed == b0 + 4, 'never paid twice')
 fc.onTrigger(E, '8112'); login(E, false, false); ok(E:getCharVar('[CB]Done8112') == 1 and E.gil == 45000, 'Part IV (Seasons of Vana\'diel) pays 20,000 gil')
 fc.onTrigger(E, '8113'); login(E, false, false); ok(E:getCharVar('[CB]Done8113') == 1 and E.gil == 70000, 'Hex Pop pays 25,000 gil')
+fc.onTrigger(E, '8114'); login(E, false, false); ok(E:getCharVar('[CB]Done8114') == 1 and E.gil == 100000, 'Pom Pop pays 30,000 gil')
+login(E, false, false); ok(E.gil == 100000, 'once')
+fc.onTrigger(E, '8115'); login(E, false, false)
+ok(E:getCharVar(tennisDone) == 1 and E.gil == 135000, 'Moogle Tennis pays 35,000 gil')
+fc.onTrigger(E, '8116'); login(E, false, false)
+ok(E:getCharVar(blitzDone) == 1 and E.gil == 175000, 'Blitzball pays 40,000 gil')
+login(E, false, false); ok(E.gil == 175000, 'Blitzball: once')
 local Z = P('Zoner', 5); Z.id = 9
 login(Z, false, false); fc.onTrigger(Z, '8111'); login(Z, false, true)
 ok(Z:getCharVar('[CB]Done8111') == 0, 'zoning right after a check: not read again yet')
@@ -149,25 +206,38 @@ ok(talkTo(E) == nil or true, 'talking to Bluffnix after: fine')
 local calc = overrides['xi.experiencePoints.calculate']
 super = function() return { exp = 1000 } end
 ok(calc(E, nil, {}).exp == 1000, 'needs Signet'); E.signet = true
-ok(calc(E, nil, {}).exp == 1040, 'Duel + Flappy + Seasons + Hex Pop: +4%')
-E.kis[1634] = true; E.vars['[CB]DL1'] = 1; ok(calc(E, nil, {}).exp == 1060, 'a Jueno memory and Dragonland I still count')
+ok(calc(E, nil, {}).exp == 1070, 'seven finished games including Blitzball grant +7%')
+E.kis[1634] = true; E.vars['[CB]DL1'] = 1; ok(calc(E, nil, {}).exp == 1090, 'a Jueno memory and Dragonland I still count')
 super = function() end
+fc.onTrigger(E, '8115 reset'); ok(E:getCharVar(tennisDone) == 0 and E:getCharVar('[CB]Done8115GM') == 0, '!cbfinish 8115 reset clears both flags')
 fc.onTrigger(E, '8111 reset'); ok(E.vars['[CB]Done8111'] == 0, '!cbfinish 8111 reset')
-E.said = {}; fc.onTrigger(E, '8101'); ok(said(E, '8111') and said(E, '8112 Seasons of Vana') and not said(E, 'Forever Folk') and said(E, '8113 Hex Pop'), 'usage names the new tablets')
+E.said = {}; fc.onTrigger(E, '8101'); ok(said(E, '8111') and said(E, '8112 Seasons of Vana') and not said(E, 'Forever Folk') and said(E, '8113 Hex Pop') and said(E, '8114 Pom Pop'), 'usage names the new tablets')
+ok(said(E, '8115 Moogle Tennis'), 'usage includes the Rally Recollection')
+ok(said(E, '8116 Blitzball'), 'usage includes the Blitz Recollection')
 
 -- 6. a lost Moogle Recollection after Part III: Bluffnix has a copy
-local G = P('Loser', 9); for k = 1, 5 do G.qs[Q[k]] = 2 end
-G.bag[8100], G.bag[8110], G.bag[8112], G.bag[8113] = true, true, true, true
-G.vars['[CB]Done8110'], G.vars['[CB]Done8112'], G.vars['[CB]Done8113'] = 1, 1, 1
+local G = P('Loser', 9); for k = 1, #PARTS do G.qs[Q[k]] = 2 end
+G.bag[rally], G.vars[tennisDone] = true, 1
+G.bag[blitz], G.vars[blitzDone] = true, 1
+G.bag[8100], G.bag[8110], G.bag[8112], G.bag[8113], G.bag[8114] = true, true, true, true, true
+G.vars['[CB]Done8110'], G.vars['[CB]Done8112'], G.vars['[CB]Done8113'], G.vars['[CB]Done8114'] = 1, 1, 1, 1
 talkTo(G); ok(given[#given] == 8111 and said(G, 'Recollection is gone'), 'a Moogle Recollection that is nowhere is handed out again')
 
 -- 7. (2026-12-15) XITrove: a Crystal Boy or tablet stored there is not lost, so no second Rare copy
-local T = P('Trover', 9); for k = 1, 5 do T.qs[Q[k]] = 2 end
+local T = P('Trover', 9); for k = 1, #PARTS do T.qs[Q[k]] = 2 end
+T.vars[tennisDone], T.vars[blitzDone] = 1, 1
+T.vars['[CB]Done8114'] = 1
 T.vars['[CB]Done8110'], T.vars['[CB]Done8111'], T.vars['[CB]Done8112'], T.vars['[CB]Done8113'] = 1, 1, 1, 1
 T.trove = {}; for i = 1, 120 do T.trove[i] = 4096 end   -- (two and a half pages of other things first)
-T.trove[121], T.trove[122], T.trove[123], T.trove[124], T.trove[125], T.trove[126] = 8100, 8110, 8111, 8112, 8113, 4096
+T.trove[121], T.trove[122], T.trove[123], T.trove[124], T.trove[125], T.trove[126] = 8100, 8110, 8111, 8112, 8113, 8114
+T.trove[127], T.trove[128] = rally, blitz
 local g1 = #given
 talkTo(T); ok(#given == g1 and not said(T, 'Recollection is gone'), 'everything in the trove (third page): nothing handed out again')
+T.vars[tennisDone] = 0
+talkTo(T); ok(#given == g1 and said(T, 'Bring it in your bag'), 'no duplicate Rally Recollection when stored in XITrove')
+T.vars[tennisDone], T.vars[blitzDone] = 1, 0
+talkTo(T); ok(#given == g1 and said(T, 'Bring it in your bag'), 'no duplicate Blitz Recollection when stored in XITrove')
+T.vars[blitzDone] = 1
 T.vars['[CB]Done8113'] = 0
 talkTo(T); ok(#given == g1 and said(T, 'Bring it in your bag'), 'an unfinished Hex Pop in the trove: asked to bring it, no second copy')
 T.bag[8113] = true; talkTo(T); ok(said(T, 'Not to the end yet'), 'taken out into the bag: keep playing')
@@ -195,7 +265,53 @@ local O = P('Oldgame', 5); O.id = 22; O.qs[Q[1]] = 2; O.bag[8100], O.bag[8112] =
 claim('Oldgame', 'FOREVERFOLKN GB'); login(O, false, false)
 ok(O:getCharVar('[CB]Done8112') == 1 and O.gil == 20000, 'a Forever Folk finish from before the swap is still paid')
 claim('Oldgame', 'VANA SEASONS'); login(O, false, false); ok(O.gil == 20000, 'and the new game does not pay the same part again')
+-- (2026-12-29) Pom Pop: the claim the addon writes under the ROM's own title, "!" included
+local PP = P('Courier', 6); PP.id = 23; PP.qs[Q[1]] = 2; PP.bag[8100], PP.bag[8114] = true, true
+claim('Courier', 'POM POP!'); login(PP, false, false); ok(PP:getCharVar('[CB]Done8114') == 1 and PP.gil == 30000, 'Pom Pop finished: Part VI\'s reward')
+login(PP, false, false); ok(PP.gil == 30000, 'once')
+
+-- Use the ROM title from the addon's real claims format, without the GM flag.
+local MT = P('Rally', 7)
+MT.id, MT.qs[Q[1]], MT.bag[8100], MT.bag[rally] = 24, 2, true, true
+local mail = #boxed
+claim('Rally', 'Moogle Tennis')
+login(MT, false, false)
+ok(MT.gil == 0 and #boxed == mail, 'display text alone is not a Moogle Tennis claim')
+claim('Rally', 'MOOGLE TENNIS')
+login(MT, false, false)
+ok(MT.gil == 35000 and MT:getCharVar(tennisDone) == 1 and said(MT, 'Moogle Tennis finished!'), 'the ROM claim pays 35,000 gil and sets the game marker')
+ok(#boxed == mail + 2 and boxed[mail + 1][2] == 4198 and boxed[mail + 2][2] == 15793, 'the reward mails a page and an Anniversary Ring')
+for i = mail + 1, #boxed do
+  ok(boxed[i][1] == 'Rally' and boxed[i][3] == 1 and boxed[i][4] == 'Bluffnix', 'one of each reward, from Bluffnix')
+end
+login(MT, false, false)
+ok(MT.gil == 35000 and #boxed == mail + 2, 'the same claim never pays twice')
+super = function() return { exp = 1000 } end
+ok(calc(MT, nil, {}).exp == 1000, 'Moogle Tennis needs Signet')
+MT.signet = true
+ok(calc(MT, nil, {}).exp == 1010, 'Moogle Tennis alone adds 1% with Signet')
+super = function() end
+local BZ = P('Swimmer', 7)
+BZ.id, BZ.qs[Q[1]], BZ.bag[8100], BZ.bag[blitz] = 25, 2, true, true
+mail = #boxed
+claim('Swimmer', 'BLITZBALL'); login(BZ, false, false)
+ok(BZ.gil == 40000 and BZ:getCharVar(blitzDone) == 1 and said(BZ, 'Blitzball finished!'), 'the ROM claim pays 40,000 gil')
+ok(#boxed == mail + 2 and boxed[mail + 1][2] == 4198 and boxed[mail + 2][2] == 15793, 'with a page and an Anniversary Ring')
+login(BZ, false, false); ok(BZ.gil == 40000 and #boxed == mail + 2, 'the same Blitzball claim never pays twice')
 io.open = realOpen
+-- finished Part VI as a bag quest and was sent the tablet: not asked for again, and a lost-looking one is not doubled
+local PQ = P('BagSix', 9); for k = 1, 6 do PQ.qs[Q[k]] = 2 end; for i = 8110, 8113 do PQ.bag[i] = true; PQ.vars['[CB]Done' .. i] = 1 end
+PQ.bag[8100] = true; PQ.vars['[CB]PomPopGift'] = 1; local gq = #given
+PQ.qs[Q[7]], PQ.vars[tennisGift] = 2, 1
+PQ.qs[Q[8]], PQ.vars[blitzGift], PQ.vars[blitzDone] = 2, 1, 1
+talkTo(PQ); ok(#given == gq and said(PQ, 'Bring it in your bag'), 'Courier Recollection still in the delivery box: no second copy')
+PQ.vars['[CB]Done8114'] = 1
+ok(talkTo(PQ) == 7 and #given == gq and said(PQ, 'Bring it in your bag'), 'Rally Recollection still in the delivery box: no second copy')
+PQ.vars[tennisGift] = 2
+talkTo(PQ)
+ok(#given == gq + 1 and PQ.bag[rally] and said(PQ, 'Recollection is gone'), 'marker 2 permits replacing a genuinely lost tablet')
+PQ.qs[Q[7]] = 0
+ok(talkTo(PQ) == 7 and said(PQ, 'already') and PQ.qs[Q[7]] == 2 and #given == gq + 1, 'already owned: skip the Part VII trade without duplicating the tablet')
 local W = P('Boxed', 9); for k = 1, 3 do W.qs[Q[k]] = 2 end; W.bag[8100], W.bag[8110], W.bag[8111] = true, true, true
 W.vars['[CB]Done8110'], W.vars['[CB]Done8111'], W.vars['[CB]FolkGift'], W.vars['[CB]SeasonsGift'] = 1, 1, 1, 2
 local g8 = #given; ok(talkTo(W) == 4 and said(W, 'carry one already') and #given == g8, 'sent as the Folk Recollection: Part IV is not asked for again')

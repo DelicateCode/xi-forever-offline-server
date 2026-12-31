@@ -48,14 +48,16 @@ local function button(label, action, expected)
     return { label, function(player)
         if player:getLocalVar(generation) == expected then
             cancel(player)
-            dispatch(player, action)
+            if not player:isInEvent() then
+                dispatch(player, action)
+            end
         end
     end }
 end
 
 -- Legacy prompts must fit in 150 bytes, including quotes. Four entries
 -- of at most 22 bytes leave room for the title and three navigation buttons.
-function ui.menu(player, title, options, page)
+function ui.menu(player, title, options, page, selected, refresh)
     if player:isInEvent() then
         ui.say(player, 'Finish your event before opening the menu.')
         return
@@ -73,7 +75,18 @@ function ui.menu(player, title, options, page)
     local zone = player:getZoneID()
     local choices = {}
     local perPage = (#options > 6 or size > 140) and 4 or 6
-    page = page or 1
+    -- Returning from a member uses its current position in the fresh roster.
+    page = selected and math.ceil(selected / perPage) or page or 1
+    -- A dynamic list can shrink or switch between four and six per page.
+    page = math.min(page, math.max(1, math.ceil(#options / perPage)))
+    local function turn(p, nextPage)
+        if refresh then
+            refresh(p, nextPage)
+        else
+            ui.menu(p, title, options, nextPage)
+        end
+    end
+
     local first = 1 + (page - 1) * perPage
     for index = first, math.min(#options, first + perPage - 1) do
         local entry = options[index]
@@ -82,13 +95,13 @@ function ui.menu(player, title, options, page)
 
     if page > 1 then
         table.insert(choices, button('Prev', function(p)
-            ui.menu(p, title, options, page - 1)
+            turn(p, page - 1)
         end, expected))
     end
 
     if first + perPage <= #options then
         table.insert(choices, button('Next', function(p)
-            ui.menu(p, title, options, page + 1)
+            turn(p, page + 1)
         end, expected))
     end
 
@@ -102,7 +115,7 @@ function ui.menu(player, title, options, page)
             not p:isJailed() and
             not p:isInEvent()
         then
-            p:customMenu({ title = title, options = choices })
+            p:customMenu({ title = title, options = choices, matchQuestion = true })
         end
     end)
 end
@@ -261,6 +274,9 @@ local function command(short)
     {
         cmdprops = { permission = 0, parameters = 's' },
         onTrigger = function(player, line)
+            -- A typed shortcut supersedes a confirmation or delayed prompt, even
+            -- when it does not open a replacement menu.
+            cancel(player)
             dispatch(player, handle, line, short)
         end,
     }

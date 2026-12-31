@@ -50,8 +50,12 @@ describe('XI Forever console menus', function()
         return draw(expected)
     end
 
-    local function pick(label, expected)
+    local function pick(label, expected, japanese)
         local text = string.format('GMTELL(_CUSTOM_MENU): Question(%s): Result (%s)', title, label)
+        if japanese then
+            text = string.format('GMTELL(_CUSTOM_MENU):\142\191\150\226(%s):\140\139\137\202(%s)', title, label)
+        end
+
         local size = math.ceil((21 + #text + 1) / 4) * 4
         local reply = ffi.new('uint8_t[?]', size)
         reply[4] = 3
@@ -394,5 +398,250 @@ describe('XI Forever console menus', function()
         open('sl', 'leave')
         assert(sent[2] == 'Two Words' and sent[3] == 'leave' and sent[4] == 'who')
         assert(#sent == 4 and state == 'available')
+    end)
+
+    it('keeps a later personal stop command ahead of a pending enable', function()
+        fakeControls()
+        player:setCharVar('GAMBITS_ON', 0)
+        open('ps2', 'gambits', 'Gambits')
+        pick('Enable mine', 'Enable my gambits?')
+        local pending = title
+        say('!ps2 gambits off')
+        title = pending
+        pick('Enable')
+        assert(table.concat(personal, ',') == 'off', 'old confirmation reversed a newer stop')
+    end)
+
+    it('keeps chat disconnected after an explicit leave and a delayed join reply', function()
+        state = 'available'
+        open('ps2', 'join', 'Join StinkShell?')
+        local pending = title
+        say('!sl leave')
+        title = pending
+        pick('Join public chat')
+        assert(state == 'available', 'old join confirmation undid leave')
+    end)
+
+    it('drops a pending dismissal when an event starts before the reply', function()
+        open('ps2', 'squad', 'Squad')
+        pick('Dismiss all', 'Dismiss all mates?')
+        player:startEvent(1)
+        assert(player:isInEvent())
+        pick('Confirm')
+        player.events:finish()
+        assert(#orders == 0, 'dismissed the squad during an event')
+    end)
+
+    it('does not apply a different job after the confirmation is displayed', function()
+        open('ps2', 'gambits', 'Gambits')
+        pick('Squad mates', 'Squad members')
+        pick('2 Mira', 'Mate gambits')
+        pick('Apply now', 'Reapply gambits?')
+        roster[1].mjob = xi.job.WAR
+        pick('Apply now')
+        assert(#orders == 0, 'applied the replacement job')
+    end)
+
+    it('allows reapply for the same member and job', function()
+        open('ps2', 'gambits', 'Gambits')
+        pick('Squad mates', 'Squad members')
+        pick('2 Mira', 'Mate gambits')
+        pick('Apply now', 'Reapply gambits?')
+        pick('Apply now')
+        assert(#orders == 1 and orders[1] == 'reapply 2')
+    end)
+
+    for _, changed in ipairs({ 'renumbered', 'replaced', 'wrong job', 'unchanged' }) do
+        it(string.format('reports the actual personal set after its number is %s', changed), function()
+            local list = fakeControls()
+            xi.commands.gambits = originalGambits
+            local member = require('modules/custom/lua/gambits_member')
+            local job = player:getMainJob()
+            local id = member.memberId(player, player)
+            rules.select(player, id, job, list[3])
+            local expected = 'Rule Set 3 (Focus)'
+            if changed == 'renumbered' then
+                list[5] = list[3]
+                list[5].num = 5
+                list[3] = { num = 3, id = 'new', name = 'Replacement', job = rules.jobName(job) }
+                expected = 'Rule Set 5 (Focus)'
+            elseif changed == 'replaced' then
+                list[3] = { num = 3, id = 'new', name = 'Replacement', job = rules.jobName(job) }
+                expected = "your job's squad rules"
+            elseif changed == 'wrong job' then
+                list[3].job = 'OTHER'
+                expected = "your job's squad rules"
+            end
+
+            open('ps2', 'gambits status')
+            local found
+            for _, packet in ipairs(player.packets:getIncoming()) do
+                if packet.type == 0x017 then
+                    local text = reader.readString(packet.data, 23, packet.size - 23)
+                    if text:find('[Gambits]', 1, true) then
+                        found = text
+                    end
+                end
+            end
+
+            rules.select(player, id, job, nil)
+            assert(found and found:find(expected, 1, true), found or 'no Gambits status received')
+        end)
+    end
+
+    for _, fromGambits in ipairs({ false, true }) do
+        it(string.format('returns to the selected roster page from Gambits = %s', tostring(fromGambits)), function()
+            for index = 1, 18 do
+                roster[index] = { id = 1000 + index, slot = index, name = 'Abcdefghijklmno', mjob = xi.job.WHM }
+            end
+
+            if fromGambits then
+                open('ps2', 'gambits', 'Gambits')
+                pick('Squad mates', 'Squad members')
+            else
+                open('ps2', 'squad', 'Squad')
+                pick('Members', 'Squad members')
+            end
+
+            for _ = 1, 4 do
+                pick('Next', 'Squad members')
+            end
+
+            pick('18 Abcdefghijklmno', fromGambits and 'Mate gambits' or '18 Abcdefghijklmno')
+            local menu = pick('Back', 'Squad members')
+            pick('Exit')
+            assert(menu:find('"18 Abcdefghijklmno"', 1, true), menu)
+            assert(menu:find('"Prev"', 1, true) and not menu:find('"Next"', 1, true))
+        end)
+    end
+
+    for _, japanese in ipairs({ false, true }) do
+        it(string.format('ignores superseded member replies with JP format = %s', tostring(japanese)), function()
+            open('ps2', 'squad', 'Squad')
+            pick('Members', 'Squad members')
+            pick('2 Mira', '2 Mira')
+            local old = title
+            roster[2] = { id = 1002, slot = 3, name = 'Lio', mjob = xi.job.SAM }
+            open('ps2', 'squad', 'Squad')
+            pick('Members', 'Squad members')
+            pick('3 Lio', '3 Lio')
+            local current = title
+            title = old
+            pick('Dismiss', nil, japanese)
+            assert(#orders == 0, 'old reply dismissed the new target')
+            title = current
+            pick('Levels', nil, japanese)
+            assert(#orders == 1 and orders[1] == 'levels 3')
+        end)
+    end
+
+    for _, reply in ipairs({ 'Send publicly', 'Canceled.' }) do
+        it(string.format('keeps only the intended public confirmation after a stale %s reply', reply), function()
+            state = 'joined'
+            open('ps2', 'chat', 'StinkShell')
+            pick('Quick messages', 'Quick messages')
+            pick('Hello!', 'Hello!')
+            local old = title
+            open('ps2', 'chat', 'StinkShell')
+            pick('Quick messages', 'Quick messages')
+            pick('See you later!', 'See you later!')
+            local current = title
+            title = old
+            pick(reply)
+            assert(#sent == 0, 'old reply sent the new text')
+            title = current
+            pick('Send publicly')
+            assert(#sent == 1 and sent[1] == 'See you later!', 'current confirmation was lost')
+        end)
+    end
+
+    for _, menu in ipairs({ 'squad', 'gambits' }) do
+        it(string.format('refreshes a replaced slot before opening %s controls', menu), function()
+            if menu == 'squad' then
+                open('ps2', 'squad', 'Squad')
+                pick('Members', 'Squad members')
+            else
+                open('ps2', 'gambits', 'Gambits')
+                pick('Squad mates', 'Squad members')
+            end
+
+            roster[1] = { id = 1002, slot = 2, name = 'Lio', mjob = xi.job.SAM }
+            local line = pick('2 Mira', 'Squad members')
+            assert(line:find('"2 Lio"', 1, true) and not line:find('Mira', 1, true))
+            pick('2 Lio', menu == 'squad' and '2 Lio' or 'Mate gambits')
+            pick('Exit')
+            assert(#orders == 0)
+        end)
+    end
+
+    it('refreshes a renamed member before showing actions', function()
+        open('ps2', 'squad', 'Squad')
+        pick('Members', 'Squad members')
+        roster[1].name = 'Lio'
+        pick('2 Mira', 'Squad members')
+        pick('2 Lio', '2 Lio')
+        pick('Levels')
+        assert(#orders == 1 and orders[1] == 'levels 2')
+    end)
+
+    it('clamps the roster page after a large roster shrinks', function()
+        for index = 1, 10 do
+            roster[index] = { id = 1000 + index, slot = index, name = 'Mira', mjob = xi.job.WHM }
+        end
+
+        open('ps2', 'squad', 'Squad')
+        pick('Members', 'Squad members')
+        roster = { roster[1] }
+        local menu = pick('Next', 'Squad members')
+        assert(menu:find('"1 Mira"', 1, true) and not menu:find('"Next"', 1, true), menu)
+        assert(menu:find('"Back"', 1, true) and not menu:find('"Prev"', 1, true))
+        pick('1 Mira', '1 Mira')
+        pick('Levels')
+        assert(orders[1] == 'levels 1')
+    end)
+
+    local function manyRules()
+        local list = fakeControls()
+        local job = rules.jobName(player:getMainJob())
+        for index = 5, 11 do
+            list[index] = { num = index, id = string.format('set%d', index), job = job, name = 'Reserved' }
+        end
+
+        return list, string.format('%s rule sets', job)
+    end
+
+    it('checks visibility on both Next and Prev in changing rule lists', function()
+        local list, prompt = manyRules()
+        open('ps2', 'gambits', 'Gambits')
+        pick('My rule set', prompt)
+        list[6].owner = player:getID() + 1
+        local nextPage = pick('Next', prompt)
+        assert(not nextPage:find('"6 Reserved"', 1, true), nextPage)
+        assert(nextPage:find('"7 Reserved"', 1, true))
+        list[3].owner = player:getID() + 1
+        local prev = pick('Prev', prompt)
+        assert(not prev:find('Focus', 1, true), prev)
+        pick('1 Stock')
+        assert(#personal == 1 and personal[1] == 'set 1')
+    end)
+
+    it('stops paging personal sets after access is withdrawn', function()
+        local _, prompt = manyRules()
+        open('ps2', 'gambits', 'Gambits')
+        pick('My rule set', prompt)
+        xi.commands.gambits.cmdprops.permission = 1
+        pick('Next')
+        assert(#personal == 0)
+    end)
+
+    it('stops paging mate rules after a slot changes hands', function()
+        local _, prompt = manyRules()
+        open('ps2', 'gambits', 'Gambits')
+        pick('Squad mates', 'Squad members')
+        pick('2 Mira', 'Mate gambits')
+        pick('Choose rule set', prompt)
+        roster[1].id = 1003
+        pick('Next')
+        assert(#orders == 0)
     end)
 end)
