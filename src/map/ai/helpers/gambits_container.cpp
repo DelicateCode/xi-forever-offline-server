@@ -306,20 +306,10 @@ auto IsOutOfCombatGambit(const Gambit_t& gambit) -> bool
     return false;
 }
 
-// XI: Forever Offline (2026-12-13): a Raise rule (gambits_support.h IsFallenRule)
-auto IsFallenGambit(const Gambit_t& gambit) -> bool
-{
-    const auto magic = std::ranges::count_if(gambit.actions, [](const Action_t& action)
-                                             {
-                                                 return action.reaction == G_REACTION::MA;
-                                             });
-    return support::IsFallenRule(static_cast<uint16_t>(gambit.target_selector), static_cast<int>(gambit.actions.size()), static_cast<int>(magic));
-}
-
 // XI: Forever Offline (2026-12-17, the owner: "a rule that fires wins") the one switch: does a spell rule on a party member set off by
-// low HP run for this member also while it sits, or stands without fighting itself (gambits_support.h IsHpCondition)? For a
-// member of a player who uses plans (bots.lua xi.bots.restRules sets SQUAD_REST_RULES on those alone). Everybody else as in the
-// release: its HP cures wait until it fights. "return true" here makes it the same for all
+// low HP run for this member also while it stands without fighting itself (gambits_support.h IsHpCondition)? For a member of a
+// player who uses plans (bots.lua xi.bots.restRules sets SQUAD_REST_RULES on those alone). Everybody else: once its MP is full
+// (HpRulesNow), else its HP cures wait until it fights. "return true" here makes it the same for all
 auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool
 {
     return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;
@@ -1538,8 +1528,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     namespace al         = squad::alliance;
     const AllyState ally = ReadAlly();
 
-    const bool restRules = wakeOnly && POwner->GetLocalVar("SQUAD_REST_RULES") != 0;
-    const bool hpRules   = HpRulesAreSupport(POwner); // (2026-12-17) its HP cures are support rules
+    const bool hpRules = HpRulesNow || HpRulesAreSupport(POwner); // (2026-12-17) its HP cures are support rules
 
     // (2026-12-21, Discord Jaymz "/ra gambit steps on ws gambit") a paired Sneak / Trick Attack waits for its weapon skill: only the
     // weapon skill rows and the support rules may act (sata::OtherRulesWait). Read again for every rule: the rules go on after one
@@ -1588,12 +1577,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             continue;
         }
 
-        // (B3b) out of combat: the support rules only, in their written order. (F18) resting in a fight: the "Wake to act"
-        // rules only, whatever kind they are
-        // (2026-12-13) a Raise rule too: a resting mate gets up for a fallen member (it stays seated when the spell cannot start)
-        // (2026-12-17) with a plan's rest rows its cures, status cures and buffs too (SQUAD_REST_RULES: bots.lua xi.bots.restRules)
-        const bool seated = wakeOnly && !IsWakeGambit(gambit) && !IsFallenGambit(gambit) && !(restRules && IsSupportGambit(gambit, hpRules));
-        if (seated || (supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)))
+        // (B3b) out of combat: the support rules only, in their written order. (F18) resting: the "Wake to act" rules only,
+        // whatever kind they are, as the box in the Gambits editor says (no exception for a Raise or a cure)
+        const bool seated = wakeOnly && !IsWakeGambit(gambit);
+        if (seated || (supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules) && !(MarkedToo && IsWakeGambit(gambit))))
         {
             gambit.Note(wakeOnly ? note::Reason::Resting : note::Reason::OnlyFight, tick);
             continue;
