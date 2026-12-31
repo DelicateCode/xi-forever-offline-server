@@ -553,6 +553,7 @@ local function usage(player)
     say(player, '!squad lockstyle <slot> <item> [equip slot] | set | off [equip slot]   - how a mate looks, whatever it wears')
     say(player, '!squad give <Cipher> saves it to your collection and uses the item. V2 squadmates cannot wear Cipher looks.')
     say(player, '!squad gear <slot>   (gear is saved per job; equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back)')
+    say(player, '!squad gearset <slot | all> wear <name>   - put on the saved gear set of that name (each mate its own job\'s)   |   !squad gearset <slot | all> wear off')
     say(player, '!squad rename <slot> <name>   |   !squad delete <slot>')
     say(player, '!squad call [slot or all]   |   !squad dismiss [slot]   |   !squad food   (what they have eaten)')
     say(player, '!squad ls   |   !squad ls <slot | all> on | off   - put squad mates on your linkshell: they talk there, out with you or not')
@@ -11043,6 +11044,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
+    -- (2026-12-29) !squad gearset all wear <name | off>: every mate that is out wears its job's gear set of that name
+    if action == 'gearset' and string.lower(arg1 or '') == 'all' then
+        require('modules/custom/lua/squad_gearset_ui').wear(player, squad, true,
+            string.lower(arg2 or '') == 'wear' and { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 } or {}, xi.squad.gearSave)
+        return
+    end
+
     local mate = findMate(squad, tonumber(arg1) or 0)
     -- (unified gambits, 2026-12-05) a bot player of your party that the gambit engine runs takes these settings by its name, as a
     -- squad mate does (stored under its character id; its rules are built again by itself: bots_party.lua)
@@ -11502,7 +11510,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     elseif action == 'gearset' then
         -- (2026-12-14, gear swaps stage 4) the Gear sets tab: the player's named gear sets of the mate's job
         -- (squad_gearset_ui.lua; servermenu 1.81, capability gearsets1)
-        require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave)
+        require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave, squad)
         return
     elseif action == 'gear' then
         local worn = mate.equip[mate.mjob] or {}
