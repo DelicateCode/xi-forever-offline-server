@@ -1668,7 +1668,7 @@ end
 -- A global: this file is at Lua's limit for locals.
 function squadCampWaitsFor(player, member)
     local hp = percentOf(member, 'getHP', 'getMaxHP')
-    local mp = member:getMaxMP() > 0 and percentOf(member, 'getMP', 'getMaxMP') or 100
+    local mp = SQUAD_CAMPX.usesMP(member) and percentOf(member, 'getMP', 'getMaxMP') or 100
     local resting = member:getAnimation() == xi.animation.HEALING
     local needHp = SQUAD_CAMPX.readyHp(player)
     if BotIsBot and BotIsBot(member:getID()) then
@@ -1863,6 +1863,23 @@ function SQUAD_CAMPX.healers(player, trusts)
     return out
 end
 
+-- (2026-12-28, Discord Jaymz: the camp waited for the MP of a Thief / Ninja, all of it +25 from its legs) Does the camp count this
+-- member's MP? A healer's, and anyone's whose main or support job casts (bots_hunt_fight.lua H.usesMP, as bots rest by).
+function SQUAD_CAMPX.usesMP(member, healerSet)
+    if member:getMaxMP() <= 0 then
+        return false
+    elseif healerSet ~= nil and healerSet[member:getID()] then
+        return true
+    end
+
+    local ok, hunt = pcall(require, 'modules/custom/lua/bots_hunt')
+    if not ok or type(hunt) ~= 'table' or hunt.usesMP == nil then
+        return true
+    end
+
+    return hunt.usesMP(member)
+end
+
 -- F6: the MP (%) a mate needs before the next pull. Unset (0): Others MP for everyone, as before. Set: the healers need
 -- that much instead (higher or lower), everyone else keeps Others MP (SQUAD_CAMPX.othersMp, 30 unless set).
 function SQUAD_CAMPX.mpNeed(player, trust, healerSet)
@@ -1987,7 +2004,7 @@ function SQUAD_CAMPX.notReady(player, trusts)
         local need = SQUAD_CAMPX.mpNeed(player, trust, healers)
         local needHp = SQUAD_CAMPX.readyHp(player)
         if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
-            (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < need) then
+            (SQUAD_CAMPX.usesMP(trust, healers) and percentOf(trust, 'getMP', 'getMaxMP') < need) then
             return string.format('%s HP %d%% MP %d%% (needs %d%% HP, %d%% MP)', SQUAD_CAMPX.nameOf(trust), percentOf(trust, 'getHP', 'getMaxHP'),
                 percentOf(trust, 'getMP', 'getMaxMP'), needHp, need)
         end
@@ -3301,7 +3318,7 @@ function SQUAD_CAMPX.ready(player, c, puller, trusts, now)
     c.waitIds = {}
     for _, member in ipairs(mates) do
         if percentOf(member, 'getHP', 'getMaxHP') < SQUAD_CAMPX.readyHp(player) or
-            (member:getMaxMP() > 0 and percentOf(member, 'getMP', 'getMaxMP') < SQUAD_CAMPX.mpNeed(player, member, healerSet)) then
+            (SQUAD_CAMPX.usesMP(member, healerSet) and percentOf(member, 'getMP', 'getMaxMP') < SQUAD_CAMPX.mpNeed(player, member, healerSet)) then
             c.waitIds[member:getID()] = true
         end
     end
@@ -3352,7 +3369,7 @@ function SQUAD_CAMPX.ready(player, c, puller, trusts, now)
         local needMp = SQUAD_CAMPX.mpNeed(player, trust, healerSet)
         local needHp = SQUAD_CAMPX.readyHp(player)
         if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
-            (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < needMp) then
+            (SQUAD_CAMPX.usesMP(trust, healerSet) and percentOf(trust, 'getMP', 'getMaxMP') < needMp) then
             local name = SQUAD_CAMPX.nameOf(trust)
             local text
             if not trust:isAlive() then
@@ -14613,7 +14630,7 @@ function SQUAD_CAMPX.pullOrder(player)
         local hp, mp = percentOf(member, 'getHP', 'getMaxHP'), percentOf(member, 'getMP', 'getMaxMP')
         if short == nil and hp < SQUAD_CAMPX.readyHp(player) then
             short = string.format('%s is at %d%% HP', SQUAD_CAMPX.nameOf(member), hp)
-        elseif short == nil and member:getMaxMP() > 0 and mp < SQUAD_CAMPX.mpNeed(player, member, healerSet) then
+        elseif short == nil and SQUAD_CAMPX.usesMP(member, healerSet) and mp < SQUAD_CAMPX.mpNeed(player, member, healerSet) then
             short = string.format('%s is at %d%% MP', SQUAD_CAMPX.nameOf(member), mp)
         end
     end
