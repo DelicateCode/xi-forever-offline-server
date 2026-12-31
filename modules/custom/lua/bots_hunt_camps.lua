@@ -86,6 +86,10 @@ local LEVEL_CAP = { [6] = 6, [5] = 5, [4] = 4, [3] = 2 }
 H.GUARD_CAP = { [6] = 3, [5] = 2, [4] = 1, [3] = 0 } -- (fields: the main chunk is at 200 locals)
 H.LOW_CAP   = { [6] = 5, [5] = 4, [4] = 3, [3] = 2 }
 local function levelRange(lvl, party, pl)
+    if party == 2 then
+        party = nil -- (2026-12-27: two hunt by H.pairFit, the monsters under their level)
+    end
+
     if party then
         local n = math.max(3, math.min(6, type(party) == 'number' and party or 3))
         if pl then
@@ -112,7 +116,7 @@ H.LINK_CHANCE, H.LINK_EVERY, H.LINK_SIZE, H.LINK_HP, H.LINK_MP = 0.15, 600, 5, 8
 H.LINK_EVERY_EASY = 120
 H.NEW_CAMP_WAIT, H.RISKY_WATCH = 300, 300
 function H.takesChance(bot, h, party, link, t, fits)
-    if #party < H.LINK_SIZE or not fits(link) then
+    if #party < H.LINK_SIZE or H.isNM(link) or not fits(link) then
         return false
     end
 
@@ -167,7 +171,67 @@ function H.soloCheckCap(bot)
     return weak and H.SOLO_CHECK_WEAK or H.SOLO_CHECK
 end
 
+-- (2026-12-27, that day's sessions: 68 of 107 hunts by two, all of them quest groups, never got a kill, 2 of 95 by three)
+-- two got a party's camp (monsters about their level) and pulled by the rule of a bot alone (easy prey at most from Lv15),
+-- so they stood by monsters they would not pull. Two have one rule for both: "decent challenge" at most by the /check
+-- of the lower one (two mages: easy prey), and exp in it for the higher one. (Their pulls from 2 levels under the
+-- lower one to its level that day: 27, no death; all their pulls 0.5 deaths per 10, three 0.5.)
+H.PAIR_MAGES = { [3] = true, [4] = true, [5] = true, [10] = true, [15] = true } -- WHM, BLM, RDM, BRD, SMN
+
+-- the two of them, the lower level first: H.pairPicked while their first camp is chosen (they are no party yet), else
+-- the bot's party. nil: not two, or one is down or in another area (the one left hunts as a bot alone)
+function H.pairOf(bot)
+    local two = H.pairPicked
+    if not two then
+        local ok, party = pcall(function()
+            return P.partyBots(bot)
+        end)
+        two = ok and party or nil
+    end
+
+    if not two or #two ~= 2 then
+        return nil
+    end
+
+    local a, b = two[1], two[2]
+    if a:getID() ~= bot:getID() and b:getID() ~= bot:getID() then
+        return nil
+    end
+
+    if not a:isAlive() or not b:isAlive() or (not H.pairPicked and a:getZoneID() ~= b:getZoneID()) then
+        return nil
+    end
+
+    if b:getMainLvl() < a:getMainLvl() then
+        a, b = b, a
+    end
+
+    return a, b
+end
+
+function H.pairFit(low, high, mob)
+    local ok, c, ch = pcall(function()
+        return low:checkDifficulty(mob), high:checkDifficulty(mob)
+    end)
+    if not ok or type(c) ~= 'number' or type(ch) ~= 'number' then
+        return nil
+    end
+
+    local mages = low:getMainLvl() >= 5 and H.PAIR_MAGES[low:getMainJob()] and H.PAIR_MAGES[high:getMainJob()]
+    local cap = mages and H.SOLO_CHECK_WEAK or H.SOLO_CHECK
+    if c < 1 or ch < 1 or c > cap then
+        return nil
+    end
+
+    return cap - c
+end
+
 function H.soloFit(bot, mob)
+    local low, high = H.pairOf(bot)
+    if low then
+        return H.pairFit(low, high, mob)
+    end
+
     local ok, c = pcall(function()
         return bot:checkDifficulty(mob)
     end)
@@ -379,6 +443,10 @@ end
 -- how well a monster fits a party of `size` (`lvl`: its lowest member's level): nil too tough or too easy, else its
 -- levels over the weakest member (lower first: the lowest monsters are taken first)
 local function partyFit(probe, mob, size, lvl, levels)
+    if size == 2 then
+        return H.soloFit(probe, mob) -- (2026-12-27: two, H.pairFit)
+    end
+
     local n = math.max(3, math.min(6, size))
     local okL, pl = pcall(function()
         return probe:getMainLvl()
@@ -448,7 +516,7 @@ function H.campWait(h, party, probe, lvl, t)
     end
 
     local levels = H.partyLevels(party, h)
-    local reach = (CAMP_RADIUS + 10) ^ 2
+    local reach = (math.max(CAMP_RADIUS, h.reach or 0) + 10) ^ 2 -- (2026-12-19: its own reach, H.campReach)
     local shortest, soonest, n = nil, nil, 0
     for _, m in ipairs(mobsOf(zone)) do
         local ok, dead, sp = pcall(function()
@@ -541,6 +609,59 @@ local function partiesIn(zoneId)
     return n
 end
 
+-- (2026-12-19, the 14:56 session: Beadeaux and Oztroja held room for Lv14 parties but no camp for them, so the band never
+-- counted as full; the parties tried them, found nothing and went to the least crowded full zone - Valkurm 17 and Buburimu
+-- 18 parties for 10, the small zones 7-8 for 4) a zone where the camp finder found no camp for a party of this level is
+-- left out of the draws and of H.bandFull for NO_CAMP_FOR s
+H.NO_CAMP_FOR = 600
+H.noCampAt = H.noCampAt or {}
+function H.markNoCamp(zoneId, lvl, t)
+    if H.quietMax or H.pickQuest then
+        return -- (no quiet camp there: it may have another, H.quietFirst; and what a small group finds says nothing about a full party)
+    end
+
+    H.noCampAt[zoneId .. ':' .. lvl] = (t or now()) + H.NO_CAMP_FOR
+    if H.roomCache then
+        H.roomCache[lvl] = nil
+    end
+end
+
+function H.noCamp(zoneId, lvl, t)
+    local u = H.noCampAt[zoneId .. ':' .. lvl]
+    return u ~= nil and (t or now()) < u
+end
+
+-- (2026-12-19) how many parties a zone holds for a party of `lvl` (its lowest member's level): bots_zone_caps_data.lua,
+-- made from our spawn data by modules/custom/tools/gen_bots_zone_caps.py (the monsters of its levels there, their spots
+-- and their respawns; 0: no camp for that level there, its row left out). A zone that file does not hold: as before,
+-- ZONE_FULL_BIG when a row of its band (or the bands next to it) gives it 25+, else ZONE_FULL_SMALL
+function H.zoneCaps()
+    if H.zoneCapsData == nil then
+        local ok, t = pcall(require, 'modules/custom/lua/bots_zone_caps_data')
+        H.zoneCapsData = ok and type(t) == 'table' and t or false
+    end
+
+    return H.zoneCapsData or {}
+end
+
+local function zoneCap(zoneId, lvl)
+    local byLvl = H.zoneCaps()[zoneId]
+    if byLvl then
+        return byLvl[math.max(1, math.min(#byLvl, lvl - 9))] or 0
+    end
+
+    local cap = ZONE_FULL_SMALL
+    for _, a in ipairs(PARTY_AREAS) do
+        if a[3] == zoneId and a[4] >= 25 and lvl >= a[1] - H.SPREAD_NEAR and lvl <= a[2] + H.SPREAD_NEAR then
+            cap = ZONE_FULL_BIG
+        end
+    end
+
+    return cap
+end
+
+H.zoneCap = zoneCap
+
 -- the band's usual camp (its heaviest row): where a party goes when the drawn zone has no camp for it
 local function mainArea(lvl)
     local best
@@ -559,20 +680,24 @@ H.mainArea = mainArea
 -- (2026-12-06: "if Valkurm had max parties ... they go to another zone in the list from their leveling range
 -- zones") a full zone is left out while the band has one with room (all full: the least crowded ones, see below);
 -- `skip`: zones already tried ([zone id] = true) - nil when every zone of the band was tried
-local function partyArea(lvl, crowd, skip)
+local function areaRows(lvl, crowd, skip)
     crowd = crowd or partiesIn
     local rows, seen = {}, {}
     -- (2026-12-11) a zone's share goes down to nothing as it fills (it went down to half: a full Valkurm kept half its
     -- 50 against a 6 of an empty La Theine)
     local function add(a, scale)
-        local full = a[4] >= 25 and ZONE_FULL_BIG or ZONE_FULL_SMALL
+        local full = H.zoneCap(a[3], lvl) -- (2026-12-19: from the spawn data; 0: no camp for this level there)
+        if full <= 0 then
+            return
+        end
+
         local n = crowd(a[3])
         rows[#rows + 1] = { a[3], n >= full and 0 or a[4] * scale * (1 - n / full), n, n >= full, n / full, a[4] }
         seen[a[3]] = true
     end
 
     for _, a in ipairs(PARTY_AREAS) do
-        if lvl >= a[1] and lvl <= a[2] and not (skip and skip[a[3]]) and not seen[a[3]] then
+        if lvl >= a[1] and lvl <= a[2] and not (skip and skip[a[3]]) and not seen[a[3]] and not H.noCamp(a[3], lvl) then
             add(a, 1)
         end
     end
@@ -591,53 +716,421 @@ local function partyArea(lvl, crowd, skip)
     -- the party's; the camp finder still picks monsters for the party's own levels there), at half their weight
     if not roomy() then
         for _, a in ipairs(PARTY_AREAS) do
-            if lvl >= a[1] - H.SPREAD_NEAR and lvl <= a[2] + H.SPREAD_NEAR and not (skip and skip[a[3]]) and not seen[a[3]] then
+            if lvl >= a[1] - H.SPREAD_NEAR and lvl <= a[2] + H.SPREAD_NEAR and not (skip and skip[a[3]]) and not seen[a[3]] and
+                not H.noCamp(a[3], lvl) then
                 add(a, 0.5)
             end
         end
     end
 
     if skip and #rows == 0 then
+        return rows
+    end
+
+    -- (2026-12-06, 16:05) every zone full, the bands next to it too: the least crowded ones were drawn - (2026-12-19) no
+    -- more: that sent the parties into full zones (Valkurm 17, Buburimu 18 for 10). Every full zone weighs 0: no zone, no
+    -- party (formParty, H.bandFull); a party moving camp stays in its zone or ends.
+    return rows
+end
+
+local function partyArea(lvl, crowd, skip)
+    local rows = areaRows(lvl, crowd, skip)
+    if skip and #rows == 0 then
         return nil, 0
     end
 
-    -- (2026-12-06, 16:05: every zone of the 10-14 band full, the draw kept its weights: Valkurm and Buburimu went to
-    -- 15-16 parties each for 10, their camps emptied, about 50 camp moves in 10 minutes) every zone full, the bands
-    -- next to it too: only the zones with the most room left (the fewest parties for what they hold), by their weights
-    if not roomy() then
-        local least
-        for _, row in ipairs(rows) do
-            least = math.min(least or row[5], row[5])
-        end
-
-        for _, row in ipairs(rows) do
-            row[2] = (least and row[5] <= least + 1e-9) and row[6] or 0
-        end
-    end
-
-    local total = 0
-    for _, row in ipairs(rows) do
-        total = total + row[2]
+    -- (2026-12-19) the party's own leanings (H.prefer: home nation, taste, close by, its last hunts there)
+    local total, ws = 0, {}
+    for i, row in ipairs(rows) do
+        ws[i] = H.prefer(row[1], row[2], lvl)
+        total = total + ws[i]
     end
 
     if total <= 0 then
-        return 103, 0
+        -- (2026-12-31: with every zone full no quest group found a camp, and its members went out one by one, the healer too) a
+        -- quest group is out for a short while: it takes the least crowded one, up to QUEST_OVER times what the zone holds (with it), and only
+        -- a spot well clear of the other camps there (H.clearOnly)
+        local least
+        for _, row in ipairs(H.pickQuest and rows or {}) do
+            if (row[3] + 1) / H.zoneCap(row[1], lvl) <= H.QUEST_OVER and (not least or row[5] < least[5]) then
+                least = row
+            end
+        end
+
+        if least then
+            return least[1], 1, least[3]
+        end
+
+        return nil, 0
     end
 
     local r = math.random() * total
-    for _, row in ipairs(rows) do
-        r = r - row[2]
-        if r <= 0 and row[2] > 0 then
-            return row[1], row[2] / total, row[3]
+    for i, row in ipairs(rows) do
+        r = r - ws[i]
+        if r <= 0 and ws[i] > 0 then
+            return row[1], ws[i] / total, row[3]
         end
     end
 
-    local last = rows[#rows]
-    return last[1], last[2] / total, last[3]
+    local last = #rows
+    return rows[last][1], ws[last] / total, rows[last][3]
 end
 
 H.SPREAD_NEAR = 2 -- levels (partyArea)
+H.QUEST_OVER = 1.5 -- (partyArea: a quest group, every zone full)
 H.partyArea = partyArea
+
+-- (2026-12-19, the 13:41 session: the camp table drew its spots from every zone at once, so the zones with the most
+-- spots filled up - Jugner 25 parties, Buburimu 21, Valkurm 20 for 10 each - and the Lv20+ zones stayed empty)
+-- each zone's share for a party of `lvl`, as partyArea draws it: [zone id] = weight (0: full or left out),
+-- `avoid` left out. A zone the camp table holds but no row of this level names: OTHER_W, cut down as it fills
+-- (its cap, H.zoneCap), and only while the zones of its band have room.
+H.OTHER_W = 3
+function H.zoneWeights(lvl, avoid)
+    local w, roomy = {}, false
+    for _, row in ipairs(areaRows(lvl, nil, avoid and { [avoid] = true } or nil)) do
+        w[row[1]] = row[2]
+        roomy = roomy or not row[4]
+    end
+
+    local function other(zoneId)
+        if w[zoneId] ~= nil then
+            return w[zoneId]
+        end
+
+        if zoneId == avoid or not roomy then
+            return 0
+        end
+
+        local n, cap = partiesIn(zoneId), H.zoneCap(zoneId, lvl)
+        return n >= cap and 0 or H.OTHER_W * (1 - n / cap)
+    end
+
+    return function(zoneId)
+        return H.prefer(zoneId, other(zoneId), lvl) -- (2026-12-19: the party's own leanings)
+    end
+end
+
+-- (2026-12-19: "we also want to add randomness and natural in it too. I don't want all bots at x level to just go to
+-- that place because it hasn't reach the cap yet ... (of course the higher weight of a zone weighs bigger)"; "in the
+-- beginning, bots are likely to party around their home nation, which dissipates the higher level they become because
+-- at some point it won't matter when you reach Jeuno") the zone draw leans by who picks it (H.pickFor, set by
+-- H.partyCampFor around a party's zone choice): each zone's weight to PREF_POW (the big camps still lead, the small
+-- ones come up more often), times
+--  * its home nation's fields and dungeons: up to x(1 + HOME_BONUS) at HOME_FULL and under, nothing from HOME_GONE;
+--  * its own taste for the zone: TASTE_LO to TASTE_HI, the same every time for the same bot (from its name);
+--  * HERE_BONUS for the zone it stands in;
+--  * its last hunts there (H.rememberHunt): MEM_GOOD after good exp, MEM_BAD after a poor or deadly one, for a while.
+-- Full zones stay at 0 and the caps hold: this only changes which of the zones with room it likes.
+H.PREF_POW, H.HOME_BONUS, H.HOME_FULL, H.HOME_GONE = 0.75, 1.0, 12, 30
+H.TASTE_LO, H.TASTE_HI, H.HERE_BONUS = 0.7, 1.4, 1.3
+H.NATION_ZONES = {
+    -- San d'Oria: the Ronfaures, La Theine, Jugner, Batallia, Carpenters' Landing, Ghelsba's Yughott Grotto, Davoi,
+    -- King Ranperre's Tomb, Ordelle's Caves
+    [0] = { [100] = true, [101] = true, [102] = true, [104] = true, [105] = true, [2] = true, [142] = true, [149] = true,
+            [190] = true, [193] = true },
+    -- Bastok: the Gustabergs, Konschtat, Pashhow, Rolanberry, Palborough, Beadeaux, Dangruf, Korroloka, Gusgen
+    [1] = { [106] = true, [107] = true, [108] = true, [109] = true, [110] = true, [143] = true, [147] = true, [191] = true,
+            [173] = true, [196] = true },
+    -- Windurst: the Sarutabarutas, Tahrongi, Buburimu, Meriphataud, Sauromugue, Giddeus, Castle Oztroja, the Horutoto
+    -- ruins, the Maze of Shakhrami
+    [2] = { [115] = true, [116] = true, [117] = true, [118] = true, [119] = true, [120] = true, [145] = true, [151] = true,
+            [192] = true, [194] = true, [198] = true },
+}
+
+function H.taste(name, zoneId)
+    local h = (zoneId * 2654435761) % 4294967296
+    for i = 1, #name do
+        h = (h * 31 + name:byte(i)) % 4294967296
+    end
+
+    return H.TASTE_LO + (h % 1000) / 999 * (H.TASTE_HI - H.TASTE_LO)
+end
+
+-- who picks: its name, nation, the zone it stands in and its memory of zones
+function H.pickerOf(bot)
+    local st = state and state[bot:getID()]
+    return { name = bot:getName(), nation = bot:getNation(), here = bot:getZoneID(), mem = st and st.zoneMem or nil }
+end
+
+-- how much `p` likes zoneId for a party of `lvl`: the factor, and why (a list of words for the log)
+function H.zonePref(p, zoneId, lvl, t)
+    local f, why = 1, {}
+    local home = H.NATION_ZONES[p.nation]
+    local fade = math.max(0, math.min(1, (H.HOME_GONE - lvl) / (H.HOME_GONE - H.HOME_FULL)))
+    if home and home[zoneId] and fade > 0 then
+        f = f * (1 + H.HOME_BONUS * fade)
+        why[#why + 1] = 'home nation'
+    end
+
+    local taste = H.taste(p.name or '?', zoneId)
+    f = f * taste
+    if taste >= 1.25 then
+        why[#why + 1] = 'likes it'
+    elseif taste <= 0.8 then
+        why[#why + 1] = 'not its favorite'
+    end
+
+    if p.here == zoneId then
+        f = f * H.HERE_BONUS
+        why[#why + 1] = 'close by'
+    end
+
+    local m = p.mem and p.mem[zoneId]
+    if m and (t or now()) < m.untilT then
+        f = f * m.f
+        why[#why + 1] = m.f > 1 and 'good exp there last time' or 'a poor hunt there last time'
+    end
+
+    return f, why
+end
+
+function H.prefer(zoneId, w, lvl)
+    local p = H.pickFor
+    if not p or w <= 0 then
+        return w
+    end
+
+    return (w ^ H.PREF_POW) * (H.zonePref(p, zoneId, lvl))
+end
+
+-- H.partyCamp with `bot`'s leanings on its zone draw
+function H.partyCampFor(bot, ...)
+    local okP, p = pcall(H.pickerOf, bot)
+    H.pickFor = okP and p or nil
+    local st = state and state[bot:getID()]
+    H.pickQuest = (st and (st.questPick or (st.hunt and st.hunt.questGroup))) and true or false
+    local function finish(ok, ...)
+        H.pickFor, H.pickQuest, H.clearOnly = nil, false, nil
+        if not ok then
+            error((...), 0)
+        end
+
+        return ...
+    end
+
+    local huntLvl, size = ...
+    if H.pickQuest and H.quietSize(size) then
+        return finish(H.quietFirst(H.partyCamp, ...))
+    end
+
+    return finish(pcall(H.partyCamp, ...))
+end
+
+-- (2026-12-30, seven sessions of 29 and 30 Dec, 1,478 camps of quest groups of 2 to 4) their deaths at camp follow how many
+-- aggressive monsters QUIET_OVER+ levels over the lowest of them spawn within QUIET_NEAR yalms: none 0.5 in 100 kills, one 1.7,
+-- two or three 2.7, four and more 6 to 8 (the Maze of Shakhrami: 1.3 with fewer than two, 25 with more). They walk in, or link,
+-- on top of a fight; a full party copes (0.5 to 0.8 everywhere). So a quest group that small looks for a camp with fewer than
+-- QUIET[1] of them first (in any zone, or in its own when it moves camp), then QUIET[2], then as before. QUIET = false: off.
+H.QUIET, H.QUIET_OVER, H.QUIET_NEAR, H.QUIET_HIGH, H.QUIET_SIZE = { 2, 4 }, 2, 60, 12, 4
+-- A quiet spot must be clear of the other parties' camps too, and a group that asks for another camp in its zone
+-- again within QUIET_AGAIN s gets one as before (it must get away from where it is: deaths there, no way, nothing to pull).
+-- Two alone: only when they set out (moving camp they count as bots alone).
+H.QUIET_AGAIN = 60
+H.quietAsked = {} -- [leader's id] = when it last asked for one inside its zone
+H.quietMax = nil -- (the limit the camp looked for now keeps to; nil: none)
+
+function H.quietSize(size)
+    return H.QUIET and type(size) == 'number' and size >= 2 and size <= H.QUIET_SIZE
+end
+
+-- pcall(fn, ...) with each limit in turn until it finds something, then without one
+function H.quietFirst(fn, ...)
+    for _, max in ipairs(H.QUIET) do
+        H.quietMax = max
+        local r = { pcall(fn, ...) }
+        H.quietMax = nil
+        if not r[1] or r[2] then
+            return unpack(r, 1, 5)
+        end
+    end
+
+    return pcall(fn, ...)
+end
+
+-- is `probe` (a party member) in a quest group this small? (the camp moves inside a zone ask findCamp themselves)
+function H.quietGroup(probe, size)
+    if not H.quietSize(size) or type(probe) ~= 'userdata' and type(probe) ~= 'table' then
+        return false
+    end
+
+    local ok, yes = pcall(function()
+        local id = (probe:getPartyLeader() or probe):getID()
+        local st = state[id]
+        if not (st and st.hunt and st.hunt.questGroup) then
+            return false
+        end
+
+        local last = H.quietAsked[id]
+        H.quietAsked[id] = now()
+        return not last or now() - last >= H.QUIET_AGAIN
+    end)
+    return ok and yes == true
+end
+
+-- the monsters that count for it in a zone ({ where it spawns, where it is }); kept a few seconds: one search asks often
+H.loudKept = {}
+function H.loudOnes(zoneId, mobs, lvl, probe)
+    local key = zoneId .. ':' .. lvl
+    local kept = H.loudKept[key]
+    if kept and now() - kept.at < 5 then
+        return kept.out
+    end
+
+    local out = {}
+    for _, m in ipairs(mobs) do
+        local ok, yes = pcall(function()
+            return m:getMainLvl() >= lvl + H.QUIET_OVER and isEnemy(m) and m:isAlive() and senses.aggroesOn(m, probe or lvl)
+        end)
+        if ok and yes then
+            out[#out + 1] = { H.spawnOf(m), m:getPos() }
+        end
+    end
+
+    H.loudKept[key] = { at = now(), out = out }
+    return out
+end
+
+function H.loudAt(spot, loud)
+    local n, r2 = 0, H.QUIET_NEAR * H.QUIET_NEAR
+    for _, l in ipairs(loud) do
+        for _, p in ipairs(l) do
+            if d2(p, spot) <= r2 and math.abs(p.y - spot.y) < H.QUIET_HIGH then
+                n = n + 1
+                break
+            end
+        end
+    end
+
+    return n
+end
+
+-- the words for the log: why `bot` leaned to zoneId ('' when nothing special)
+function H.prefWhy(bot, zoneId, lvl)
+    local ok, p = pcall(H.pickerOf, bot)
+    if not ok then
+        return ''
+    end
+
+    local _, why = H.zonePref(p, zoneId, lvl)
+    return #why > 0 and ('; ' .. table.concat(why, ', ')) or ''
+end
+
+-- (2026-12-19: "we don't want 'high kills per hour'. At level 60, the monster kill takes a much longer time than a
+-- level 20 party ... the value that is more important is the experience points per hour") a party's exp, from the
+-- server's own reckoning: xi.experiencePoints.calculate is wrapped (H.hookExp) and each bot's share of every kill is
+-- added to its party leader's hunt (expSum); the exp a bot loses when it falls (the server keeps it in its "expLost"
+-- char var, from map.EXP_LOSS_LEVEL) comes off (expLoss). The era amount: before the server's EXP_RATE.
+function H.onExp(member, res)
+    local exp = type(res) == 'table' and tonumber(res.exp) or nil
+    local st = exp and exp > 0 and state and state[member:getID()]
+    local h = st and st.hunt
+    if not h then
+        return
+    end
+
+    local lh = h
+    if not h.leaderOf then
+        local L = member:getPartyLeader()
+        local lst = L and state[L:getID()]
+        lh = lst and lst.hunt or h
+    end
+
+    lh.expSum = (lh.expSum or 0) + exp
+end
+
+function H.hookExp()
+    local XP = xi and xi.experiencePoints
+    if type(XP) ~= 'table' or type(XP.calculate) ~= 'function' or XP.calculate == H.expWrap then
+        return
+    end
+
+    local orig = XP.calculate
+    H.expWrap = function(member, mob, data)
+        local res = orig(member, mob, data)
+        pcall(H.onExp, member, res)
+        return res
+    end
+    XP.calculate = H.expWrap
+end
+
+pcall(H.hookExp)
+
+function H.noteExpLoss(bot, st)
+    local lossLvl = tonumber(xi and xi.settings and xi.settings.map and xi.settings.map.EXP_LOSS_LEVEL) or 31
+    if bot:getMainLvl() < lossLvl then
+        return
+    end
+
+    local lost = tonumber(bot:getCharVar('expLost')) or 0
+    local h = st.hunt
+    if lost <= 0 or not h then
+        return
+    end
+
+    local lh = h
+    if not h.leaderOf then
+        local L = bot:getPartyLeader()
+        local lst = L and state[L:getID()]
+        lh = lst and lst.hunt or h
+    end
+
+    lh.expLoss = (lh.expLoss or 0) + lost
+end
+
+-- a party's net exp an hour for each member (nil: too short to tell)
+function H.expRate(h, members, t)
+    local secs = t - (h.startedAt or t)
+    if secs < 300 or members < 1 then
+        return nil
+    end
+
+    return ((h.expSum or 0) - (h.expLoss or 0)) / members * 3600 / secs
+end
+
+-- (2026-12-19) at a party's end every member remembers the zone: MEM_GOOD for MEM_GOOD_FOR s after exp an hour
+-- MEM_GOOD_AT+ times the usual for its level (H.expUsual, learned from the parties' ends), MEM_BAD for MEM_BAD_FOR s
+-- after MEM_BAD_AT or less. Hunts under MEM_MIN_MIN minutes, and quest and mission groups, teach nothing.
+H.MEM_GOOD, H.MEM_GOOD_AT, H.MEM_GOOD_FOR = 1.4, 1.25, 6 * 3600
+H.MEM_BAD, H.MEM_BAD_AT, H.MEM_BAD_FOR = 0.5, 0.6, 3 * 3600
+H.MEM_MIN_MIN, H.USUAL_MIN, H.USUAL_KEEP = 20, 3, 0.8
+H.expUsual = H.expUsual or {} -- [lowest level] = { rate, samples }
+function H.rememberHunt(h, party, t, lvl)
+    if h.questGroup or h.mission or t - (h.startedAt or t) < H.MEM_MIN_MIN * 60 then
+        return nil
+    end
+
+    local rate = H.expRate(h, #party, t)
+    if not rate then
+        return nil
+    end
+
+    local u = H.expUsual[lvl]
+    local ratio = (u and u[2] >= H.USUAL_MIN and u[1] > 0) and rate / u[1] or nil
+    H.expUsual[lvl] = u and { u[1] * H.USUAL_KEEP + rate * (1 - H.USUAL_KEEP), u[2] + 1 } or { rate, 1 }
+    if not ratio then
+        return rate, nil
+    end
+
+    local f, for_ = nil, nil
+    if ratio >= H.MEM_GOOD_AT then
+        f, for_ = H.MEM_GOOD, H.MEM_GOOD_FOR
+    elseif ratio <= H.MEM_BAD_AT then
+        f, for_ = H.MEM_BAD, H.MEM_BAD_FOR
+    end
+
+    if f then
+        for _, m in ipairs(party) do
+            local mst = state and state[m:getID()]
+            if mst then
+                mst.zoneMem = mst.zoneMem or {}
+                mst.zoneMem[h.zone] = { f = f, untilT = t + for_ }
+            end
+        end
+    end
+
+    return rate, ratio
+end
 
 -- (2026-12-17) the 16:11 session had 25 parties in Jugner (it holds 4) and 18-20
 -- in La Theine, Konschtat, Buburimu and Valkurm: with every zone full partyArea still sends a party to the least full.
@@ -656,16 +1149,19 @@ function H.bandFull(lvl, t)
     local caps = {}
     for _, a in ipairs(PARTY_AREAS) do
         if lvl >= a[1] - H.SPREAD_NEAR and lvl <= a[2] + H.SPREAD_NEAR then
-            local cap = a[4] >= 25 and ZONE_FULL_BIG or ZONE_FULL_SMALL
-            caps[a[3]] = math.max(caps[a[3]] or 0, cap)
+            local cap = H.zoneCap(a[3], lvl) -- (2026-12-19: from the spawn data; 0: no room for this level there)
+            if cap > 0 then
+                caps[a[3]] = cap
+            end
         end
     end
 
+    -- (2026-12-19) a zone with no camp for this level (H.noCamp) is no room for it
     local full, n, zones = true, 0, 0
     for zoneId, cap in pairs(caps) do
         local p = partiesIn(zoneId)
         n, zones = n + p, zones + 1
-        if p < cap then
+        if p < cap and not H.noCamp(zoneId, lvl, t) then
             full = false
         end
     end
@@ -688,8 +1184,99 @@ function H.partyEndSay(bot, h, party, t, why)
     local okZ, zName = pcall(function()
         return GetZone(h.zone):getName()
     end)
-    print(string.format("[bots] %s's party ends after %d min in %s (%d members, %s): everyone goes back to town",
-        bot:getName(), math.floor((t - (h.startedAt or t)) / 60 + 0.5), okZ and zName or ('zone ' .. tostring(h.zone)), #party, why))
+    -- (2026-12-19) its exp an hour each, and what the members remember of the zone (H.rememberHunt)
+    local lvl = bot:getMainLvl()
+    for _, m in ipairs(party) do
+        local ok, lv = pcall(function()
+            return m:getMainLvl()
+        end)
+        if ok and type(lv) == 'number' then
+            lvl = math.min(lvl, lv)
+        end
+    end
+
+    local okR, rate, ratio = pcall(H.rememberHunt, h, party, t, lvl)
+    local expText = ''
+    if okR and rate then
+        expText = string.format(', %d exp an hour each%s', math.floor(rate + 0.5),
+            ratio and string.format(' (%d pct of the usual at Lv%d)', math.floor(ratio * 100 + 0.5), lvl) or '')
+    end
+
+    print(string.format("[bots] %s's party ends after %d min in %s (%d members, %s%s): everyone goes back to town",
+        bot:getName(), math.floor((t - (h.startedAt or t)) / 60 + 0.5), okZ and zName or ('zone ' .. tostring(h.zone)), #party, why,
+        expText))
+end
+
+-- (2026-12-27, a player: "Bots should avoid NM and HNM because they can't handle it") bots never pulled one (freeMob), but
+-- one walked into their camps (Panzer Percival in Jugner twice, Trickster Kinetix in Qufim, one day's logs). An aggressive
+-- NM counts as far too strong whatever its level: no camp near one that is up, the camp moves off when one comes close,
+-- no far pulls and no chance taken on a link with one about. One that attacks anyway is fought back.
+function H.isNM(mob)
+    local ok, yes = pcall(function()
+        return mob:isNM()
+    end)
+    return ok and yes == true
+end
+
+-- (2026-12-27, a player: "keep quest groups out of zones that are too strong for them") a quest group (2-3 bots, often no
+-- healer) takes no zone where STRONG_SHARE or more of the aggressive monsters are STRONG_OVER+ levels over its lowest member
+-- (of those that would notice it: down to STRONG_UNDER levels below it; no NM). From 171 quest groups in our logs (three
+-- sessions, 20 and 27 Dec 2026): 0.48 deaths a group in such zones (31 groups), 0.21 in the others (140).
+H.STRONG_SHARE, H.STRONG_OVER, H.STRONG_UNDER, H.STRONG_KEEP, H.STRONG_SIZE = 0.75, 4, 4, 3600, 6
+H.aggroLevels = {} -- [zone id] = { at = time, [level] = aggressive monsters }
+function H.strongShare(zoneId, lvl)
+    local c = H.aggroLevels[zoneId]
+    if not c or now() - c.at >= H.STRONG_KEEP then
+        local ok, zone = pcall(GetZone, zoneId)
+        if not ok or not zone or not senses then
+            return 0
+        end
+
+        c = { at = now(), n = {} }
+        for _, m in ipairs(mobsOf(zone)) do
+            local okM, ml = pcall(function()
+                return isEnemy(m) and not H.isNM(m) and senses.noticeRange(senses.info(m)) > 0 and m:getMainLvl() or 0
+            end)
+            if okM and type(ml) == 'number' and ml > 0 then
+                c.n[ml] = (c.n[ml] or 0) + 1
+            end
+        end
+
+        H.aggroLevels[zoneId] = c
+    end
+
+    local all, over = 0, 0
+    for ml, n in pairs(c.n) do
+        if ml >= lvl - H.STRONG_UNDER then
+            all = all + n
+            over = over + (ml >= lvl + H.STRONG_OVER and n or 0)
+        end
+    end
+
+    return all > 0 and over / all or 0
+end
+
+-- true: this zone is too strong for the quest group a camp is looked for now (H.pickQuest, set by partyCampFor)
+function H.tooStrongFor(zoneId, lvl, size)
+    if not H.pickQuest or (type(size) == 'number' and size >= H.STRONG_SIZE) then
+        return false
+    end
+
+    local share = H.strongShare(zoneId, lvl)
+    if share < H.STRONG_SHARE then
+        return false
+    end
+
+    if H.quietMax and H.quietMax ~= H.QUIET[1] then
+        return true -- (said the first time round)
+    end
+
+    local okZ, name = pcall(function()
+        return GetZone(zoneId):getName()
+    end)
+    print(string.format('[bots] a quest group of %s at Lv%d leaves %s out: %d pct of its aggressive monsters are Lv%d or more',
+        tostring(size), lvl, okZ and name or tostring(zoneId), math.floor(share * 100 + 0.5), lvl + H.STRONG_OVER))
+    return true
 end
 
 -- (2026-12-06) a zone and a camp for a party: the drawn zone; no camp there (none safe from strong roamers, no
@@ -708,18 +1295,27 @@ function H.partyCamp(huntLvl, size, probe, avoid, levels)
         end
 
         tried[zoneId] = true
-        local camp = H.findCamp(zoneId, huntLvl, size, probe, nil, nil, levels)
-        if camp then
-            return zoneId, camp, chance, there
+        if not H.tooStrongFor(zoneId, huntLvl, size) then
+            H.clearOnly = H.pickQuest and partiesIn(zoneId) >= H.zoneCap(zoneId, huntLvl) or nil
+            local camp = H.findCamp(zoneId, huntLvl, size, probe, nil, nil, levels)
+            H.clearOnly = nil
+            if camp then
+                return zoneId, camp, chance, there
+            end
+
+            H.markNoCamp(zoneId, huntLvl)
         end
     end
 
+    -- its usual zone, only while it has room (2026-12-19)
     local main = mainArea(huntLvl)
-    if not tried[main] then
+    if not tried[main] and partiesIn(main) < zoneCap(main, huntLvl) and not H.noCamp(main, huntLvl) and not H.tooStrongFor(main, huntLvl, size) then
         local camp = H.findCamp(main, huntLvl, size, probe, nil, nil, levels)
         if camp then
             return main, camp, nil, nil
         end
+
+        H.markNoCamp(main, huntLvl)
     end
 
     return nil, nil
@@ -795,6 +1391,11 @@ function H.farCamps(bot, h, party)
         return nil -- (it looks as usual meanwhile)
     end
 
+    return H.otherCamps(bot, h)
+end
+
+-- the other parties' camps in the bot's zone
+function H.otherCamps(bot, h)
     local others = {}
     for _, c in ipairs(campsIn(bot:getZoneID())) do
         if c ~= h.camp then
@@ -843,7 +1444,7 @@ function H.farDanger(bot, h, party, t)
     local r = H.PULL_FAR + H.FAR_SAFE_MARGIN
     for _, m in ipairs(mobsOf(zone)) do
         local ok, hit = pcall(function()
-            return m:isAlive() and isEnemy(m) and m:getMainLvl() >= guard + H.FAR_SAFE_OVER and
+            return m:isAlive() and isEnemy(m) and (m:getMainLvl() >= guard + H.FAR_SAFE_OVER or H.isNM(m)) and
                 d2(m:getPos(), h.camp) <= r * r and (not senses or senses.aggroesOn(m, low))
         end)
         if ok and hit then
@@ -868,7 +1469,7 @@ function H.noteKiller(bot, st)
             return k:getID(), k:getMainLvl()
         end)
         if ok and id and lv then
-            st.killer = { id = id, lvl = lv }
+            st.killer = { id = id, lvl = lv, nm = H.isNM(k) }
         end
     end
 end
@@ -876,7 +1477,7 @@ end
 -- the killer still at the camp (in its zone): the monster, else nil
 function H.killerAtCamp(bot, st, zoneId, camp)
     local k = st.killer
-    if not k or not camp or k.lvl < bot:getMainLvl() + H.BACK_OVER then
+    if not k or not camp or (k.lvl < bot:getMainLvl() + H.BACK_OVER and not k.nm) then
         return nil
     end
 
@@ -888,15 +1489,84 @@ function H.killerAtCamp(bot, st, zoneId, camp)
 end
 
 -- a monster at mp (dc: its squared distance to our camp) inside another party's hunting circle and nearer to that camp
+-- (2026-12-19: that party's own reach, H.campReach)
 function H.inOtherCamp(mp, dc, others)
     for _, c in ipairs(others) do
         local d = d2(mp, c)
-        if d <= CAMP_RADIUS * CAMP_RADIUS and d < dc then
+        local r = (H.reachOf and H.reachOf[c]) or CAMP_RADIUS
+        if d <= r * r and d < dc then
             return true
         end
     end
 
     return false
+end
+
+-- (2026-12-19: "I'm at Valkurm and there's a bot party ... mostly all level 20 ish ... killing crabs there but only 4
+-- crabs spawn there and killing the crabs too fast") a party's hunting reach at its camp: the shortest, from CAMP_RADIUS
+-- to PULL_FAR, REACH_STEP at a time, that holds REACH_NEED monsters it would pull (where they spawn, up or down: about
+-- 40 kills an hour at a 5 minute respawn), none of them nearer another party's camp within that one's reach. Monsters
+-- are sparse in the big fields (La Theine: Valkurm's number on 4 times its ground): the era's pullers ran out farther
+-- there. CAMP_RADIUS while an aggressive monster FAR_SAFE_OVER+ levels over its guard roams near (H.farDanger); every
+-- pull still passes the link / add / way checks. Looked at again every REACH_EVERY s (the other parties come and go).
+H.REACH_NEED, H.REACH_STEP, H.REACH_EVERY = 5, 15, 120
+H.reachOf = H.reachOf or setmetatable({}, { __mode = 'k' }) -- [camp table] = its party's reach
+function H.campReach(bot, h, party, probe, lvl, levels, t)
+    if not h.camp or #party < 3 or not probe then
+        return CAMP_RADIUS
+    end
+
+    if h.reachCamp == h.camp and t < (h.reachAt or 0) then
+        return h.reach or CAMP_RADIUS
+    end
+
+    h.reachCamp, h.reachAt = h.camp, t + H.REACH_EVERY
+    local old, r, near, why = h.reach, CAMP_RADIUS, 0, nil
+    local foe = H.farDanger(bot, h, party, t)
+    if foe then
+        why = string.format('%s Lv%d roams near', foe:getName(), foe:getMainLvl())
+    else
+        local okZ, zone = pcall(function()
+            return bot:getZone()
+        end)
+        local others = H.otherCamps(bot, h)
+        local dists = {}
+        for _, m in ipairs(okZ and zone and mobsOf(zone) or {}) do
+            local ok, sp = pcall(function()
+                return isEnemy(m) and m:getSpawnPos()
+            end)
+            if ok and type(sp) == 'table' and sp.x then
+                local dc = d2(sp, h.camp)
+                if dc <= H.PULL_FAR * H.PULL_FAR and not H.inOtherCamp(sp, dc, others) then
+                    local okF, fit = pcall(partyFit, probe, m, #party, lvl, levels)
+                    if okF and fit then
+                        dists[#dists + 1] = dc
+                        if dc <= CAMP_RADIUS * CAMP_RADIUS then
+                            near = near + 1
+                        end
+                    end
+                end
+            end
+        end
+
+        table.sort(dists)
+        local need = dists[H.REACH_NEED]
+        local d = need and math.sqrt(need) or H.PULL_FAR
+        while r < d and r < H.PULL_FAR do
+            r = r + H.REACH_STEP
+        end
+
+        r = math.min(r, H.PULL_FAR)
+    end
+
+    h.reach = r
+    H.reachOf[h.camp] = r
+    if r ~= (old or CAMP_RADIUS) then
+        print(string.format("[bots] %s's party hunts out to %d yalms from its camp (%s)", bot:getName(), r,
+            why or string.format('%d of its monsters spawn within %d yalms', near, CAMP_RADIUS)))
+    end
+
+    return r
 end
 
 -- (2026-12-05, 14:34: a party of bots "all standing there doing nothing": its camp moved 8
@@ -907,6 +1577,18 @@ local NEAR_CAMP = 120 -- (2026-12-05: was 200; a party walked across half of Val
 -- (2026-12-10, camp step 4) `only`: a camp table spot (bots_camps.lua): only its monsters ([mob id] = true, .name);
 -- without it a party's camp comes from the camp table first (H.tableCamp), this finder when the table has none
 local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, only)
+    -- (2026-12-30) a small quest group that moves its camp: a quiet one first (H.quietFirst)
+    if not only and not H.quietMax and not H.pickQuest and H.quietGroup(probe, partyLvl) then
+        H.pickQuest = true
+        local ok, camp = H.quietFirst(H.findCamp, zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
+        H.pickQuest = false
+        if not ok then
+            error(camp, 0)
+        end
+
+        return camp
+    end
+
     if partyLvl and not only and H.tableCamp then
         local okT, tableCamp = pcall(H.tableCamp, zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
         if okT and tableCamp then
@@ -1017,7 +1699,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         local over = ({ [6] = 7, [5] = 6 })[type(partyLvl) == 'number' and partyLvl or 0] or 5
         for _, m in ipairs(mobs) do
             local okS, yes = pcall(function()
-                return isEnemy(m) and m:isAlive() and m:getMainLvl() >= lvl + over and senses.aggroesOn(m, probe or lvl)
+                return isEnemy(m) and m:isAlive() and (m:getMainLvl() >= lvl + over or H.isNM(m)) and senses.aggroesOn(m, probe or lvl)
             end)
             if okS and yes then
                 local r = senses.noticeRange(senses.info(m)) + 50
@@ -1049,6 +1731,19 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
         return false
     end
 
+    -- (2026-12-30) only by monsters with few strong aggressive ones around (a small quest group: H.quietFirst)
+    local loud = H.quietMax and senses and H.loudOnes(zoneId, mobs, lvl, probe) or nil
+    if loud then
+        local quiet = {}
+        for _, m in ipairs(candidates) do
+            if H.loudAt(H.spawnOf(m), loud) < H.quietMax then
+                quiet[#quiet + 1] = m
+            end
+        end
+
+        candidates = quiet
+    end
+
     local weights = H.roomWeights(candidates, room)
     local best, bestScore
     -- (2026-12-05: 24 tries, was 12 - with half the monsters by another party's camp, all 12 picks fell there about once
@@ -1067,17 +1762,18 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near, levels, 
             local spot = { x = mp.x + r * math.cos(a), y = mp.y, z = mp.z + r * math.sin(a) }
             local camp = zone:isNavigablePoint(spot) and not nearStrong(spot) and grounded(zone, spot)
             -- The monster may have roamed away from its spawn. Even a fallback camp must leave players room.
-            if camp and not nearPlayer(camp) then
+            if camp and not nearPlayer(camp) and not (loud and H.loudAt(camp, loud) >= H.quietMax) then
                 local gap = room(camp)
                 local risk = senses and #senses.campRisk(camp, mobs, probe or lvl) or 0
-                if risk == 0 and gap >= space then
+                if risk == 0 and gap >= space and not (loud and H.campBlocked and H.campBlocked(zoneId, camp)) then
                     H.noteCamp(zoneId, camp, why, anchor, gap, risk, space, true)
                     return camp
                 end
 
                 -- (spaced first, then the fewest aggressive ones near, then the most room)
+                local fine = not (loud or H.clearOnly) or (gap >= space and not (H.campBlocked and H.campBlocked(zoneId, camp)))
                 local score = (gap >= space and 0 or 1000) + risk * 100 - math.min(gap, space)
-                if not best or score < bestScore then
+                if fine and (not best or score < bestScore) then
                     best, bestScore = camp, score
                     why.bestAnchor, why.bestGap, why.bestRisk = anchor, gap, risk
                 end

@@ -266,9 +266,46 @@ function C.inZone(H, zoneId, lvl, partyLvl, probe, otherCamps, near, levels)
     return nil
 end
 
+-- (2026-12-19, the 13:41 session: drawn from every zone's spots at once, the zones with the most spots filled up -
+-- Jugner 25 parties, Buburimu 21, Valkurm 20 for 10 each - and the Lv20+ zones stayed empty) the zone first, by its
+-- share for this level (H.zoneWeights: the zone list's weights, a full zone left out), then a spot in it by the spot
+-- weights: each zone's spots share its weight. Without H.zoneWeights: the spot weights as they are.
+function C.byZone(H, list, lvl, avoid)
+    if not H.zoneWeights then
+        return list
+    end
+
+    local share = H.zoneWeights(lvl, avoid)
+    local sum, zw = {}, {}
+    for _, e in ipairs(list) do
+        local z = e.camp.zone
+        sum[z] = (sum[z] or 0) + e.w
+        if zw[z] == nil then
+            zw[z] = share(z) or 0
+        end
+    end
+
+    local out = {}
+    for _, e in ipairs(list) do
+        local z = e.camp.zone
+        if zw[z] > 0 and sum[z] > 0 then
+            e.w = e.w / sum[z] * zw[z]
+            out[#out + 1] = e
+        end
+    end
+
+    return out
+end
+
 -- the wrapped H.partyCamp: a zone and a camp from the table first (any zone with a free spot that fits)
 function C.anyZone(H, huntLvl, size, probe, avoid, levels)
-    local list, total = C.choices(H, nil, huntLvl, size, levels, nil, avoid)
+    local list = C.choices(H, nil, huntLvl, size, levels, nil, avoid)
+    list = C.byZone(H, list, huntLvl, avoid)
+    local total = 0
+    for _, e in ipairs(list) do
+        total = total + e.w
+    end
+
     local all = total
     for _ = 1, C.TRIES do
         if #list == 0 then

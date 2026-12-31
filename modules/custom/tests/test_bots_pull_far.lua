@@ -32,7 +32,7 @@ check(hunt:find('h.empty, h.waitSaid = 3, nil -- (3 more looks, PULL_FAR out)', 
 -- the helpers
 local a = assert(hunt:find('\n-- (2026-12-16) the far look before a party gives its camp up', 1, true))
 local _, b = assert(hunt:find('\nfunction H%.inOtherCamp%(.-\nend\n', a))
-local H, said = {}, {}
+local H, said = { isNM = function() return false end }, {}
 local camps = {}
 local function d2(p, q)
     local dx, dz = p.x - q.x, p.z - q.z

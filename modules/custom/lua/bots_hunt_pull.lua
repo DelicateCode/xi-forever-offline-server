@@ -104,6 +104,7 @@ local function handOff(bot, st, h, heir, why)
                  errandDone = hst.hunt and hst.hunt.errandDone or nil,
                  -- (2026-12-19: "ends after 0 min" in the party's end line; a quest or mission group became a plain party)
                  startedAt = h.startedAt, questGroup = h.questGroup, mission = h.mission,
+                 expSum = h.expSum, expLoss = h.expLoss, -- (2026-12-19: its exp so far, H.onExp)
                  -- (a lent lead stays lent when it passes on: the fallen leader still gets it back)
                  tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil }
     st.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, errandDone = h.errandDone }
@@ -586,7 +587,7 @@ function H.noWayEscape(bot, st, h, why)
         return nil
     end
 
-    local zoneId, newCamp = H.partyCamp(lvl, #party, probe, bot:getZoneID(), H.partyLevels(party, h))
+    local zoneId, newCamp = H.partyCampFor(bot, lvl, #party, probe, bot:getZoneID(), H.partyLevels(party, h))
     if not zoneId then
         -- (no other zone of its band has a camp for it: a camp anywhere here, and the count starts over)
         camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h))

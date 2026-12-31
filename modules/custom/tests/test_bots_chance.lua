@@ -20,7 +20,7 @@ check(hunt:find("party takes a chance: %s Lv%d may bring %s Lv%d along", 1, true
 
 local a = assert(hunt:find('\nH.LINK_CHANCE, H.LINK_EVERY', 1, true))
 local _, b = assert(hunt:find('\nfunction H%.takesChance%(.-\nend\n', a))
-local H = {}
+local H = { isNM = function() return false end }
 local HEAL_JOBS = { WHM = 1, RDM = 2 }
 local chunk = assert((loadstring or load)('local H, HEAL_JOBS, jobOf = ...\n' .. hunt:sub(a, b), '=chance'))
 chunk(H, HEAL_JOBS, function(m) return m.job end)

@@ -274,7 +274,7 @@ function H.moveAway(bot, st, h, party)
 
     local zoneId, newCamp
     if not H.bandFull(lvl) then
-        zoneId, newCamp = H.partyCamp(lvl, #party, probe, bot:getZoneID(), levels)
+        zoneId, newCamp = H.partyCampFor(bot, lvl, #party, probe, bot:getZoneID(), levels)
     end
 
     if not zoneId or zoneId == bot:getZoneID() then
@@ -383,6 +383,10 @@ function H.fightStall(bot, st, h, party, target, t)
 end
 
 function H.think(bot, st)
+    if xi and xi.experiencePoints and xi.experiencePoints.calculate ~= H.expWrap then
+        pcall(H.hookExp) -- (2026-12-19: again after a reload of experience_points.lua)
+    end
+
     local h = st.hunt
     local id = bot:getID()
     local t = now()
@@ -397,6 +401,7 @@ function H.think(bot, st)
 
         if not h.deadAt then
             H.noteKiller(bot, st)
+            pcall(H.noteExpLoss, bot, st) -- (2026-12-19: the exp it lost comes off its party's)
         end
 
         h.deadAt = h.deadAt or t
@@ -1143,6 +1148,14 @@ function H.think(bot, st)
         reach = H.PULL_FAR
     end
 
+    -- (2026-12-19) a party's own reach at this camp, wider where its monsters are sparse (H.campReach); a monster
+    -- nearer another party's camp stays theirs
+    local wide = sizeProbe and H.campReach(bot, h, party, sizeProbe, lvl, levels, t) or CAMP_RADIUS
+    if wide > reach then
+        reach = wide
+        others = others or H.otherCamps(bot, h)
+    end
+
     for _, mob in ipairs(mobs) do
         local ml = mob:getMainLvl()
         if ml >= lo and ml <= hi then
@@ -1158,13 +1171,17 @@ function H.think(bot, st)
                 end
 
                 if fit then
-                    free[#free + 1] = { mob = mob, d = d2(mp, bot:getPos()), fit = fit }
+                    free[#free + 1] = { mob = mob, d = d2(mp, bot:getPos()), fit = fit, far = dc > CAMP_RADIUS * CAMP_RADIUS }
                 end
             end
         end
     end
 
     table.sort(free, function(a, b)
+        if a.far ~= b.far then
+            return not a.far -- (2026-12-19: within CAMP_RADIUS first, then the wider reach)
+        end
+
         if a.fit ~= b.fit then
             return a.fit < b.fit
         end

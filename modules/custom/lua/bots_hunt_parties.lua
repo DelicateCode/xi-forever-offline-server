@@ -477,7 +477,7 @@ formParty = function(leader, free, t)
         return false
     end
 
-    local zoneId, camp, chance, there = H.partyCamp(huntLvl, #members + 1, lowest, nil, not sync and H.partyLevels(all) or nil)
+    local zoneId, camp, chance, there = H.partyCampFor(leader, huntLvl, #members + 1, lowest, nil, not sync and H.partyLevels(all) or nil)
 
     if not camp then
         return false
@@ -487,7 +487,8 @@ formParty = function(leader, free, t)
         return GetZone(zoneId):getName()
     end)
     print(string.format('[bots] a Lv%d party heads for %s%s', huntLvl, okZ and zName or ('zone ' .. zoneId),
-        chance and string.format(' (a %d in 100 draw, %d parties there)', math.floor(chance * 100 + 0.5), there or 0) or ' (its usual camp)'))
+        chance and string.format(' (a %d in 100 draw, %d parties there%s)', math.floor(chance * 100 + 0.5), there or 0,
+            H.prefWhy(leader, zoneId, huntLvl)) or ' (its usual camp)'))
     -- (2026-12-05: no percent sign in a printed line: the server's log reads the line as a printf format, and "22% draw" was
     -- a placeholder with no value, so the line was dropped with "Encountered logging exception")
 
@@ -683,7 +684,7 @@ function H.missionParty(leader, minutes, what, need, mates, wide)
         huntLvl = math.min(huntLvl, m:getMainLvl())
     end
 
-    local zoneId, camp = H.partyCamp(huntLvl, #members + 1, leader)
+    local zoneId, camp = H.partyCampFor(leader, huntLvl, #members + 1, leader)
 
     if not camp then
         return false, 'no camp for the party'
@@ -865,7 +866,14 @@ function H.questParty(leader, members, minutes, what)
         huntLvl = math.min(huntLvl, m:getMainLvl())
     end
 
-    local zoneId, camp = H.partyCamp(huntLvl, #members + 1, leader)
+    state[id].questPick = true -- (no zone too strong for a quest group: H.tooStrongFor)
+    H.pairPicked = #members == 1 and { leader, members[1] } or nil -- (2026-12-27: two, a camp for what they pull)
+    local okC, zoneId, camp = pcall(H.partyCampFor, leader, huntLvl, #members + 1, leader)
+    state[id].questPick, H.pairPicked = nil, nil
+    if not okC then
+        error(zoneId, 0)
+    end
+
     if not camp then
         print(string.format('[bots] %s\'s quest group for %s finds no camp for %d at Lv%d', leader:getName(), what or '?', #members + 1, huntLvl))
         return false

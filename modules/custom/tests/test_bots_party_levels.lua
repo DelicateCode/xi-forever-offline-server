@@ -68,6 +68,8 @@ local p1 = { bot('THF', 11), bot('WAR', 14), bot('WHM', 14), bot('BLM', 14), bot
 local L1 = H.partyLevels(p1)
 check(L1 and L1.low == 11 and L1.high == 14 and L1.guard == 14, '1. its levels: lowest 11, highest 14, guard 14', L1 and (L1.low .. ' ' .. L1.high .. ' ' .. L1.guard))
 check(L1 and L1.cap == 16, '1. at most Lv16 (weakest 11 + 5; tank 14 + 3 = 17)', L1 and L1.cap)
+local lo2, hi2 = levelRange(20, 2)
+check(lo2 == 15 and hi2 == 20, 'two (2026-12-27): the levels under theirs, not a party of three\'s', lo2 .. '-' .. hi2)
 local lo, hi = levelRange(11, 6, L1)
 check(hi == 16, '1. the level window goes up to 16', hi)
 check(not fits(p1, L1, 10), '1. a Lv10 monster: easy prey to its Lv14s (little or no exp)')

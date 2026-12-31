@@ -130,7 +130,7 @@ Q.quiet = true
 function E:setCharVar() end
 function E:getRank() return 1 end
 function E:setRank() end
-H.partyCamp = function() return 100, { x = 50, y = 0, z = 50 } end
+H.partyCampFor = function() return 100, { x = 50, y = 0, z = 50 } end
 JOB.PLD, JOB.NIN = 7, 13
 math.randomseed(1)
 local finished = {}
@@ -321,12 +321,12 @@ end
 -- 6. no camp: nobody loses its own hunt for it
 do
     fresh()
-    local real = H.partyCamp
-    H.partyCamp = function() return nil end
+    local real = H.partyCampFor
+    H.partyCampFor = function() return nil end
     local a, w, m = waiter('A', 'MNK', 14), seeker('W', 'WAR', 14), seeker('H', 'WHM', 15)
     run(200)
     check(state[w.id].hunt and state[w.id].seek and state[m.id].seek and not goes(a), 'no camp: they hunt on alone')
-    H.partyCamp = real
+    H.partyCampFor = real
 end
 
 io.write(string.format('test_bots_mission_help: %d passed, %d failed\n', passed, failed))
