@@ -1889,6 +1889,15 @@ function H.start(bot, st, minutes)
         end
     end
 
+    -- (2026-12-28) not where it just found nothing to fight (H.leaveEmpty), when its level has another zone
+    for _ = 1, 8 do
+        if zoneId ~= st.emptyZone or now() >= (st.emptyUntil or 0) then
+            break
+        end
+
+        zoneId = areaFor(lvl, nationOf(bot))
+    end
+
     local camp = findCamp(zoneId, lvl, nil, bot)
     -- ... and not a camp next to where it died within the hour
     if camp and extras and extras.campOk then

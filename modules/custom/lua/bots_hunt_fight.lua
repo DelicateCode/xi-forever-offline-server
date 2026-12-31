@@ -589,7 +589,7 @@ function H.stepAside(bot, h, threat, probe, plvl, over)
                 local okW, near = pcall(senses.watchers, q, mobs, probe, nil, DANGER_MARGIN)
                 local quiet = okW
                 for _, m in ipairs(okW and near or {}) do
-                    if m:getMainLvl() >= plvl + (over or 5) then
+                    if m:getMainLvl() >= plvl + (over or 5) or H.isNM(m) then
                         quiet = false
                         break
                     end
@@ -654,7 +654,7 @@ local function campDanger(bot, h, party, t)
 
     local threat
     for _, m in ipairs(near or {}) do
-        if m:getMainLvl() >= plvl + (DANGER_LEVELS[#party] or 5) and (not threat or m:getMainLvl() > threat:getMainLvl()) then
+        if (m:getMainLvl() >= plvl + (DANGER_LEVELS[#party] or 5) or H.isNM(m)) and (not threat or m:getMainLvl() > threat:getMainLvl()) then
             threat = m
         end
     end
@@ -693,7 +693,7 @@ end
 -- of the fought one's link group roaming within its link range: the party steps its camp away from it (H.stepAside),
 -- and the member the monster is on walks it there (dragTo), out of that one's link range. Twice a fight at most.
 function H.chainWatch(bot, h, party, target, t)
-    if not senses or not target or t < (h.chainAt or 0) then
+    if not senses or not target or t < (h.chainAt or 0) or H.neverMoves(target) then -- (a worm cannot be dragged off)
         return false
     end
 
@@ -710,7 +710,7 @@ function H.chainWatch(bot, h, party, target, t)
     local function strong(list)
         local best
         for _, m in ipairs(list or {}) do
-            if m:getMainLvl() >= plvl + (DANGER_LEVELS[#party] or 5) and (not best or m:getMainLvl() > best:getMainLvl()) then
+            if (m:getMainLvl() >= plvl + (DANGER_LEVELS[#party] or 5) or H.isNM(m)) and (not best or m:getMainLvl() > best:getMainLvl()) then
                 best = m
             end
         end
@@ -747,6 +747,88 @@ end
 -- (back from its Home Point while the party moved camp twice; it only followed the leader 4 yalms, and rested
 -- wherever it stood whenever the leader rested): it walks to the leader's camp. No nearer by 5 yalms in CATCH_STUCK
 -- seconds (no way on the walking map): it is put at the camp, as a boxed-in party is.
+-- (2026-12-28: a group in Qufim rested 320 yalms from its camp, the members that fell behind walked to that camp,
+-- or were put there, alone among monsters of Lv28-29: 3 deaths) where the party is: its camp, or its leader when that one is
+-- PARTY_AWAY yalms or more from the camp and not out pulling (as far as a bot alone walks to its camp first, H.SOLO_FAR).
+-- Returns the place, and true when it is not the camp.
+H.PARTY_AWAY = 60
+function H.partyPlace(leader, lh)
+    local camp = lh and lh.camp
+    if not camp or not leader or lh.pullPhase or not leader:isAlive() or (lh.zone and leader:getZoneID() ~= lh.zone) then
+        return camp, false
+    end
+
+    local p = leader:getPos()
+    if d2(p, camp) < H.PARTY_AWAY * H.PARTY_AWAY then
+        return camp, false
+    end
+
+    return { x = p.x, y = p.y, z = p.z }, true
+end
+
+-- does it leave its camp for a party that is away from it? When most of the party is there: a Black Mage resting alone at the
+-- camp, one back from its Home Point. Not when most of it is here (its leader comes back, after a fight far out).
+function H.leavesCamp(bot, leader, camp)
+    local here, there = 0, 0
+    for _, m in ipairs(partyBots(bot)) do
+        if m:isAlive() and m:getZoneID() == bot:getZoneID() then
+            here = here + (d2(m:getPos(), camp) <= 20 * 20 and 1 or 0)
+            there = there + (d2(m:getPos(), leader:getPos()) <= 20 * 20 and 1 or 0)
+        end
+    end
+
+    return there > here
+end
+
+-- a fight of its party this far off is not one it runs to through the area's other monsters: it walks to its party first.
+-- (30 yalms over HELP_FAR: the leader, who decides at HELP_FAR, and the members beside it go together or not at all)
+-- Never too far for the leader: it takes only what is within HELP_FAR of it, and the fight may be met on the camp's other side
+function H.farFight(bot, target)
+    local leader = bot:getPartyLeader()
+    if leader and leader:getID() == bot:getID() then
+        return false
+    end
+
+    -- (2026-12-29: a leader fighting 145 to 155 yalms off split the members at the camp, each measured from
+    -- where it stood) those at the camp measure from the camp: they go together or stay together
+    local lh = leader and state and state[leader:getID()] and state[leader:getID()].hunt
+    local from = lh and lh.camp and d2(bot:getPos(), lh.camp) <= 20 * 20 and lh.camp or bot:getPos()
+    local reach = H.HELP_FAR + 30
+    return d2(from, target:getPos()) > reach * reach
+end
+
+-- (2026-12-29) its leader walks back to the camp (h.goesHome: its own turn, bots_hunt_think.lua) and this one is at the camp
+-- already: it waits there. It used to follow its leader, so it ran out to it and came back with it. A leader farther off than
+-- HELP_FAR or blocked on its way (h.goesHome is empty then) is still gone to. One that sits stays seated.
+H.AT_CAMP = 25 -- yalms from the camp
+function H.waitsAtCamp(bot, h, leader, lh, t)
+    local camp, p, lp = lh.camp, bot:getPos(), leader:getPos()
+    local mine, its = d2(p, camp), d2(lp, camp)
+    if
+        not lh.goesHome or t - lh.goesHome > 3 or not leader:isAlive() or
+        mine > H.AT_CAMP * H.AT_CAMP or mine >= its or its > H.HELP_FAR * H.HELP_FAR
+    then
+        h.atCamp = nil
+        return false
+    end
+
+    local id = bot:getID()
+    if not h.atCamp then
+        h.atCamp = true
+        h.catchFrom, h.catchBest, h.catchTo, h.safeWalk = nil, nil, nil, nil
+        BotStop(id) -- (it was following)
+    end
+
+    local a = (id % 8) * math.pi / 4
+    local slot = { x = camp.x + 2.5 * math.cos(a), y = camp.y, z = camp.z + 2.5 * math.sin(a) }
+    if d2(p, slot) > 6 * 6 then
+        BotHeal(id, false)
+        walkSafe(bot, h, slot)
+    end
+
+    return true
+end
+
 function H.memberCatchUp(bot, h, leader, lh, t)
     local CATCH_FAR, CATCH_STUCK = 20, 45 -- (in here: the main chunk is at Lua's 200-local limit)
     local camp = lh and lh.camp
@@ -754,12 +836,33 @@ function H.memberCatchUp(bot, h, leader, lh, t)
         return false
     end
 
+    if H.waitsAtCamp(bot, h, leader, lh, t) then
+        return true
+    end
+
     local id, p = bot:getID(), bot:getPos()
-    if d2(p, camp) <= CATCH_FAR * CATCH_FAR or d2(p, leader:getPos()) <= CATCH_FAR * CATCH_FAR then
-        h.catchFrom, h.catchBest = nil, nil
+    local place, away = H.partyPlace(leader, lh)
+    if away and d2(p, camp) < d2(p, leader:getPos()) and not H.leavesCamp(bot, leader, camp) then
+        place, away = camp, false -- (nearer the camp, and most of the party is there)
+    end
+
+    if d2(p, leader:getPos()) <= CATCH_FAR * CATCH_FAR or (d2(p, camp) <= CATCH_FAR * CATCH_FAR and not away) then
+        h.catchFrom, h.catchBest, h.catchTo = nil, nil, nil
         return false
     end
 
+    -- (one goal until the party is 12 yalms from it: a new way is planned only then. Its place there is 2.5 yalms beside the
+    -- goal, so it is never left standing more than CATCH_FAR from its party. The time without getting nearer goes on)
+    if not h.catchTo or d2(h.catchTo, place) > (away and 12 * 12 or 1) then
+        if h.catchTo then
+            BotStop(id)
+            h.safeWalk, h.catchBest = nil, math.sqrt(d2(p, place))
+        end
+
+        h.catchTo = place
+    end
+
+    camp = h.catchTo
     local d = math.sqrt(d2(p, camp))
     if not h.catchFrom or d < h.catchBest - 5 then
         h.catchFrom, h.catchBest, h.catchNudged = t, d, nil
@@ -771,8 +874,14 @@ function H.memberCatchUp(bot, h, leader, lh, t)
     local a = (id % 8) * math.pi / 4
     local slot = { x = camp.x + 2.5 * math.cos(a), y = camp.y, z = camp.z + 2.5 * math.sin(a) }
     if t - h.catchFrom >= CATCH_STUCK then
-        h.catchFrom, h.catchBest = nil, nil
-        print(string.format("[bots] %s cannot get to its party's camp (%d yalms off): it is put back with it", bot:getName(), d))
+        h.catchFrom, h.catchBest, h.catchTo = nil, nil, nil
+        print(string.format(away and '[bots] %s cannot get to its party, away from its camp (%d yalms off): it is put back with it'
+            or "[bots] %s cannot get to its party's camp (%d yalms off): it is put back with it", bot:getName(), d))
+        if away then
+            camp = place -- (where the leader is now, not where the walk went)
+            slot = { x = camp.x + 2.5 * math.cos(a), y = camp.y, z = camp.z + 2.5 * math.sin(a) }
+        end
+
         local g = grounded(bot:getZone(), slot)
         if xi.navguard then xi.navguard.setPos(bot, g.x, g.y, g.z, 0, bot:getZoneID(), camp) else bot:setPos(g.x, g.y, g.z, 0, bot:getZoneID()) end
         return true
@@ -780,7 +889,8 @@ function H.memberCatchUp(bot, h, leader, lh, t)
 
     if not h.catchSaid then
         h.catchSaid = true
-        print(string.format("[bots] %s walks to its party's camp (%d yalms off)", bot:getName(), d))
+        print(string.format(away and '[bots] %s walks to its party, away from its camp (%d yalms off)'
+            or "[bots] %s walks to its party's camp (%d yalms off)", bot:getName(), d))
     end
 
     BotHeal(id, false)
@@ -938,6 +1048,147 @@ end
 local CAST_REACH = 19 -- yalms: a little inside the game's 20.4 for spells
 local LEASH      = 25 -- yalms from the camp a member follows a monster that is on someone else
 
+-- (2026-12-29: Black Mages in caves stood through whole fights at full MP and cast nothing, 9 to 18 yalms from the
+-- monster) where a zone has los_player_block (most caves and dungeons) the server refuses a spell through a wall
+-- (magic_state.cpp), without a word to the bot. The same test as the server's: invisible walls let spells through (canSee without a flag).
+function H.blind(bot, target)
+    local ok, walls = pcall(function()
+        return bot:canUseMisc(xi.zoneMisc.LOS_PLAYER_BLOCK)
+    end)
+    if not ok or walls ~= true then
+        return false
+    end
+
+    local okS, seen = pcall(function()
+        return bot:canSee(target)
+    end)
+    return okS and seen == false
+end
+
+-- a mage at the back that cannot see the party's monster: it walks toward it, around the wall, and stops at the first spot
+-- it sees it from. SIGHT_AFTER s unseen first (a monster on its way in comes round the corner by itself). The way round may be
+-- long, past other monsters: it ends after SIGHT_WALK s, SIGHT_FAR yalms from the monster or LEASH from its camp (a party
+-- at its camp), it goes back to where it stood, and looks again SIGHT_WAIT s later (the second time in vain: a minute). A White Mage that sees who the monster is on can cure: it stays.
+-- H.SIGHT_STEP = false: as before. True: it walks.
+H.SIGHT_STEP = H.SIGHT_STEP ~= false
+H.SIGHT_AFTER, H.SIGHT_WALK, H.SIGHT_WAIT, H.SIGHT_FAR = 2, 8, 15, CAST_REACH + 4
+local function lookFailed(id, s, t)
+    s.walkAt, s.tries = nil, (s.tries or 0) + 1
+    s.waitTill = t + (s.tries >= 2 and 60 or H.SIGHT_WAIT)
+    if BotIsMoving(id) then
+        BotStop(id)
+    end
+
+    if s.from and H.moveTo(id, s.from.x, s.from.y, s.from.z) then
+        s.backTill = t + H.SIGHT_WALK + 4
+        return true
+    end
+
+    s.holdTill = t + H.SIGHT_WAIT -- (no way back: it stands, rather than the long way round again)
+    return true
+end
+
+function H.toSight(bot, h, target, d)
+    local id, t = bot:getID(), now()
+    if not H.SIGHT_STEP then
+        return false
+    end
+
+    local s = h.sight
+    if not s or s.mob ~= target:getID() then
+        if s and (s.walkAt or s.backTill) and BotIsMoving(id) then
+            BotStop(id) -- (its walk was to another monster)
+        end
+
+        s = { mob = target:getID() }
+        h.sight = s
+    elseif t - (s.turnAt or t) > 5 then -- (an older fight with it, or a rest between: nothing of that walk counts now)
+        s = { mob = s.mob, tries = t < (s.waitTill or 0) and s.tries or nil, waitTill = s.waitTill }
+        h.sight = s
+    end
+
+    s.turnAt = t
+
+    local blind = H.blind(bot, target)
+    if blind and bot:getMainJob() == xi.job.WHM then
+        local okV, who = pcall(function()
+            return target:getTarget()
+        end)
+        blind = not okV or not who or H.blind(bot, who)
+    end
+
+    if s.backTill then -- on its way back
+        local p = bot:getPos()
+        if xi.bots.isCasting and xi.bots.isCasting(bot) then
+            s.backTill = t + H.SIGHT_WALK + 4 -- (it stands while it casts: no walking time)
+        end
+
+        if t < s.backTill and BotIsMoving(id) and d2(p, s.from) > 1 and (blind or d > CAST_REACH) then
+            return true
+        end
+
+        s.backTill = nil
+        s.holdTill = d > CAST_REACH and t + H.SIGHT_WAIT or nil -- (it did not get back)
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+    end
+
+    if not blind then
+        s.since, s.waitTill, s.holdTill = nil, nil, nil
+        if s.walkAt and d <= CAST_REACH then
+            s.walkAt = nil
+            if BotIsMoving(id) then
+                BotStop(id)
+            end
+        end
+
+        if s.walkAt and d > H.SIGHT_FAR then
+            s.walkAt = nil -- (in plain view, far off: the walk in below, as before)
+        end
+
+        return s.walkAt ~= nil and BotIsMoving(id) -- (seen from a little too far: it goes on)
+    end
+
+    if s.holdTill and t < s.holdTill and d > CAST_REACH then
+        return true
+    end
+
+    s.since = s.since or t
+    if t - s.since < H.SIGHT_AFTER or t < (s.waitTill or 0) then
+        return false
+    end
+
+    if s.walkAt then
+        local out = h.camp and s.atCamp and d2(bot:getPos(), h.camp) > LEASH * LEASH
+        if out or d > H.SIGHT_FAR or t - s.walkAt >= H.SIGHT_WALK then
+            return lookFailed(id, s, t)
+        end
+    end
+
+    if xi.bots.isCasting and xi.bots.isCasting(bot) then
+        s.walkAt = s.walkAt and t -- (a cure on someone it does see: no walking time)
+        return true
+    end
+
+    if not BotIsMoving(id) then
+        local p = target:getPos()
+        if d <= MELEE_STOP + 1 or not H.moveTo(id, p.x, p.y, p.z) then
+            s.walkAt, s.waitTill = nil, t + H.SIGHT_WAIT
+            return false
+        end
+    end
+
+    if not s.walkAt then
+        local p = bot:getPos()
+        s.walkAt, s.from = t, { x = p.x, y = p.y, z = p.z }
+        s.atCamp = h.camp ~= nil and d2(p, h.camp) <= LEASH * LEASH and not H.neverMoves(target) and not H.goHelp(bot, h.camp, target)
+    end
+
+    h.walkIn = nil
+    return true
+end
+
 local function backLineTurn(bot, h, target)
     local id = bot:getID()
     local onMe = false
@@ -951,6 +1202,19 @@ local function backLineTurn(bot, h, target)
     end
 
     local d = math.sqrt(d2(target:getPos(), bot:getPos()))
+    -- (2026-12-28) the melee members' leash is the mages' too: one at the camp does not walk out to a monster LEASH yalms
+    -- or more from it, on someone else (a Red Mage went 72 yalms out to its puller alone, and fell there)
+    local leashed = not onMe and bot:getPartySize() > 1 and h.camp and not h.pullPhase and not H.neverMoves(target)
+        and d2(target:getPos(), h.camp) > LEASH * LEASH and d2(bot:getPos(), h.camp) <= LEASH * LEASH
+        and not H.goHelp(bot, h.camp, target)
+    if not onMe and not leashed and (d <= CAST_REACH or (h.sight and (h.sight.walkAt or h.sight.backTill or h.sight.holdTill))) and H.toSight(bot, h, target, d) then
+        return
+    end
+
+    if h.sight then
+        h.sight.walkAt, h.sight.backTill, h.sight.holdTill = nil, nil, nil -- (on it, held at the camp, or done)
+    end
+
     if onMe or d <= CAST_REACH then
         if BotIsMoving(id) and (onMe or not h.walkIn or d <= BACK_LINE + 1) then
             BotStop(id) -- (also ends a follow of the monster left from before)
@@ -960,6 +1224,15 @@ local function backLineTurn(bot, h, target)
             h.walkIn = nil
         end
 
+        return
+    end
+
+    if leashed then
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        h.walkIn = nil
         return
     end
 
@@ -974,6 +1247,288 @@ local function backLineTurn(bot, h, target)
 end
 
 H.backLineTurn = function(...) return backLineTurn(...) end
+
+-- (2026-12-27, the 13:15 session: a Land Worm 43 yalms from the camp took 9 minutes, the Monk, Warrior and Thief stood at
+-- the camp all along) a monster that never moves (base speed 0 in data/ecosystems.yaml: worms, mimics) cannot be brought to
+-- the camp, and nobody runs after it: the leash is not for it. The base speed, not the speed of now: a bound monster has 0 too
+function H.neverMoves(target)
+    local ok, speed = pcall(function()
+        return target:getBaseSpeed()
+    end)
+    return ok and speed == 0
+end
+
+-- (2026-12-28, the 14:38 session: a Black Mage did nothing at all in 1 party fight of 10, 103 of the 112 times with 40 to
+-- 59 pct of its MP) it nukes down to a floor (bots_gambit_library.lua L.NUKE_MIN_MPP) and the party rests only when someone is
+-- under 40: between the two it stood there, fight after fight. Now it sits down and gets its MP back, in the fight and
+-- between two, until H.MAGE_REST_UNTIL. Not its party's leader; not with a monster on it, in a fight that goes badly, or
+-- away from its party. Resting, the engine still runs its "wake to act" rules (magic burst, emergency Cure): it stands up for
+-- those. A character cannot rest while engaged: it lets go of the monster first.
+H.MAGE_REST_UNTIL, H.MAGE_REST_NEAR = 75, 20
+function H.mageRest(bot, h, leader, lh)
+    if bot:getMainJob() ~= 4 or bot:getPartySize() < 2 or not bot:getGambitsEnabled() then
+        h.mpRest = nil
+        return false
+    end
+
+    local okL, lib = pcall(require, 'modules/custom/lua/bots_gambit_library')
+    local floor = okL and type(lib) == 'table' and lib.ENABLED and tonumber(lib.NUKE_MIN_MPP) or nil
+    local mpp = bot:getMPP()
+    if not floor or mpp >= H.MAGE_REST_UNTIL then
+        h.mpRest = nil
+    elseif mpp < floor then
+        h.mpRest = true
+    end
+
+    if not h.mpRest or (lh and lh.bad) then
+        return false
+    end
+
+    local p, near = bot:getPos(), H.MAGE_REST_NEAR * H.MAGE_REST_NEAR
+    if d2(p, leader:getPos()) > near and not (lh and lh.camp and d2(p, lh.camp) <= near) then
+        return false
+    end
+
+    local okF, n = pcall(function()
+        return BotFoesOn(bot:getID())
+    end)
+    return not (okF and type(n) == 'number' and n > 0)
+end
+
+function H.mageRestTurn(bot, h)
+    local id = bot:getID()
+    if xi.bots.isCasting and xi.bots.isCasting(bot) then
+        return
+    end
+
+    h.attacking, h.sight = nil, nil
+    if BotIsMoving(id) then
+        BotStop(id)
+    end
+
+    if bot:isEngaged() then
+        BotAttackOff(id) -- (it sits down on the next turn)
+    else
+        BotHeal(id, true)
+    end
+end
+
+-- (2026-12-28, Alder in Qufim: its puller fell 98 yalms from the camp, the monster turned on it, and it fought alone for 3
+-- minutes, 72 yalms out, while its party rested: the party sees a monster on a member up to 50 yalms from its camp) a
+-- member (not the leader) with a monster on it, far from the camp the others are at: it runs there with the monster, and
+-- the party, on its way out to it (H.goHelp), takes it. FALL_STUCK s on one spot: it fights where it stands. True: it is on its way.
+H.FALL_STUCK, H.FALL_HOME = 8, 8 -- seconds on one spot; yalms from the camp where it turns and fights
+H.RUN_MAX = 90 -- seconds: no run home (H.fallBack, a puller's) is longer
+
+-- (2026-12-28, a player: "a bot that is getting attacked, the party goes and helps, which is what would happen with real
+-- players") the party leaves its camp for a member attacked out there. A puller on its way home is met only when its pull
+-- goes badly: under HELP_HP, two monsters on it, or HELP_LATE s on the way (else the fight stays at the camp).
+H.HELP_FAR, H.HELP_HP, H.HELP_LATE, H.HELP_OVER = 120, 60, 20, 6 -- yalms from the camp; %; seconds; levels over the weakest
+function H.tooStrong(bot, mob)
+    local weakest = senses and senses.probe(partyBots(bot)) or bot
+    return mob:getMainLvl() > weakest:getMainLvl() + H.HELP_OVER
+end
+
+-- a puller with its monster on it needs its party out there: hurt, two monsters on it, or HELP_LATE s on its way home
+function H.pullGoesBadly(puller, h)
+    return puller:getHPP() < H.HELP_HP or BotFoesOn(puller:getID()) > 1 or
+        (h.pullPhase == 'back' and now() - (h.homeFrom or now()) >= H.HELP_LATE)
+end
+
+-- does the party go out to `target` (a monster on one of its members, far from the camp)?
+function H.goHelp(bot, camp, target)
+    local ok, yes = pcall(function()
+        local v = target:getTarget()
+        if not v or not camp or v:getID() == bot:getID() or not v:isAlive() or v:getZoneID() ~= bot:getZoneID() then
+            return false
+        end
+
+        local mine = false
+        for _, m in ipairs(partyBots(bot)) do
+            mine = mine or m:getID() == v:getID()
+        end
+
+        -- (a party away from its camp helps around its leader; there, one beside it needs help too: no camp to hold)
+        local leader = bot:getPartyLeader()
+        local _, away = H.partyPlace(leader, leader and state and state[leader:getID()] and state[leader:getID()].hunt)
+        local far = d2(v:getPos(), camp)
+        local reach = H.HELP_FAR * H.HELP_FAR
+        if not mine or (far <= LEASH * LEASH and not away) or H.farFight(bot, target) or H.tooStrong(bot, target) then
+            return false
+        end
+
+        -- (from the camp or from the leader, as the leader's own look for attackers does: partyThreat)
+        if far > reach and not (leader and leader:isAlive() and d2(v:getPos(), leader:getPos()) <= reach) then
+            return false
+        end
+
+        local vh = state and state[v:getID()] and state[v:getID()].hunt
+        if vh and vh.pullPhase then
+            return H.pullGoesBadly(v, vh)
+        end
+
+        return true
+    end)
+    return ok and yes == true
+end
+
+-- the others came out to it (two of them, or all there are): it stops running and they fight there
+function H.helpMet(bot, camp)
+    if d2(bot:getPos(), camp) <= LEASH * LEASH then
+        return false
+    end
+
+    local near, all = 0, 0
+    for _, m in ipairs(partyBots(bot)) do
+        if m:getID() ~= bot:getID() and m:isAlive() and m:getZoneID() == bot:getZoneID() then
+            all = all + 1
+            near = near + (d2(m:getPos(), bot:getPos()) <= 12 * 12 and 1 or 0)
+        end
+    end
+
+    return all > 0 and near >= math.min(2, all)
+end
+
+-- a run home is over: help came, FALL_STUCK s on one spot (no way), or RUN_MAX s in all. Not by the distance to the camp:
+-- the way around a cliff leads away from it first.
+function H.runEnds(bot, h, camp, t)
+    local p = bot:getPos()
+    if not h.homeAt or d2(p, h.homeAt) >= 2 * 2 then
+        h.homeAt, h.homeMoved = { x = p.x, y = p.y, z = p.z }, t
+    end
+
+    -- (2026-12-28, the 17:33 session: half the pulls were fought where they landed, 1 in 11 before) the members trail their
+    -- puller on its way out: near it is not "they came to help" while its pull goes well, it brings the monster home
+    if (not h.pullPhase or H.pullGoesBadly(bot, h)) and H.helpMet(bot, camp) then
+        return 'met'
+    end
+
+    return (t - h.homeMoved >= H.FALL_STUCK or t - h.homeFrom >= H.RUN_MAX) and 'stuck' or nil
+end
+
+-- (2026-12-29: a Thief Lv12 on its way to its new party ran 390 yalms from a goblin Lv10, a Red Mage 587 from one Lv19) too far
+-- off for its party to come (HELP_FAR), it fights what it would fight alone: one monster, no notorious one, within its own
+-- /check (H.soloCheckCap), while it goes well: HELP_HP pct or more, more of its HP left than the monster has, or (a
+-- fight half won was dropped for a run of 390 yalms, the worst of both) on its way to win at the pace so far. The monster lost
+-- nothing for ALONE_STALL s: they cannot get at each other (a ledge, water), it runs
+H.ALONE_STALL = 25
+function H.fightsAlone(bot, h, target, d, t)
+    if d <= H.HELP_FAR or BotFoesOn(bot:getID()) > 1 then
+        h.alone = nil
+        return false
+    end
+
+    local ok, yes = pcall(function()
+        return not H.isNM(target) and bot:checkDifficulty(target) <= H.soloCheckCap(bot)
+    end)
+    if not ok or yes ~= true then
+        return false
+    end
+
+    local mine, its = bot:getHPP(), target:getHPP()
+    local a = h.alone
+    if not a or a.id ~= target:getID() or t - a.seen > 10 then
+        a = { id = target:getID(), mine = mine, its = its, low = its, lowAt = t }
+        h.alone = a
+    end
+
+    a.seen = t
+    if its < a.low then
+        a.lowAt = t
+    elseif t - a.lowAt >= H.ALONE_STALL then
+        return false
+    end
+
+    a.low = its -- (what it had at the last look: one that heals itself still loses HP after that)
+
+    return mine >= H.HELP_HP or mine > its or mine * (a.its - its) > its * (a.mine - mine)
+end
+
+function H.fallBack(bot, h, target)
+    local id, t = bot:getID(), now()
+    local leader = bot:getPartySize() > 1 and bot:getPartyLeader() or nil
+    local lst = leader and leader:getID() ~= id and state and state[leader:getID()] or nil
+    local camp = lst and lst.hunt and H.partyPlace(leader, lst.hunt) or nil -- (its camp, or its leader when away from it)
+    local okT, onMe = pcall(function()
+        local tg = target:getTarget()
+        return tg ~= nil and tg:getID() == id
+    end)
+    local d = camp and math.sqrt(d2(bot:getPos(), camp)) or 0
+    if
+        not camp or bot:getZoneID() ~= lst.hunt.zone or not (okT and onMe) or H.neverMoves(target) or
+        d <= (h.fallFrom and H.FALL_HOME or LEASH) or H.holdsAlone(bot, lst.hunt.camp, target)
+    then
+        if h.fallFrom then
+            h.fallFrom = nil
+            BotStop(id)
+        end
+
+        return false
+    end
+
+    if h.fallNoWay == target:getID() then
+        return false
+    end
+
+    -- (at its camp it stays and fights: its puller, out there with the party, comes back to it. Not when the party is too far
+    -- off to come: then it runs to it, as from anywhere else)
+    if not h.fallFrom and d <= H.HELP_FAR and d2(bot:getPos(), lst.hunt.camp) <= LEASH * LEASH then
+        return false
+    end
+
+    if not h.fallFrom then
+        -- the others are at the camp, not out here with it (a party on its way, all of it in this fight: it stays)
+        local home, here = 0, 0
+        for _, m in ipairs(partyBots(bot)) do
+            if m:getID() ~= id and m:isAlive() and m:getZoneID() == bot:getZoneID() then
+                if d2(m:getPos(), camp) <= LEASH * LEASH then
+                    home = home + 1
+                elseif d2(m:getPos(), bot:getPos()) <= 20 * 20 then
+                    here = here + 1
+                end
+            end
+        end
+
+        if home == 0 or home < here or H.tooStrong(bot, target) or H.fightsAlone(bot, h, target, d, t) then -- (one it cannot beat is not brought to the party)
+            return false
+        end
+
+        h.fallFrom, h.homeFrom, h.homeAt, h.fallTo = t, t, nil, camp
+        print(string.format("[bots] %s runs back to its party's camp with %s on it (%d yalms off)", bot:getName(), target:getName(), d))
+        BotStop(id)
+    end
+
+    local ends = H.runEnds(bot, h, camp, t)
+    if ends then
+        h.fallFrom, h.fallNoWay = nil, target:getID()
+        print(string.format(ends == 'met' and "[bots] %s is met by its party %d yalms from its camp: they fight there"
+            or "[bots] %s cannot get back to its party's camp (%d yalms off): it fights where it stands", bot:getName(), d))
+        BotStop(id)
+        return false
+    end
+
+    if xi.bots.isCasting and xi.bots.isCasting(bot) then
+        return true -- (a cure on its way: it lands first)
+    end
+
+    BotHeal(id, false)
+    if bot:isEngaged() then
+        BotAttackOff(id) -- (engaged, the gambit engine goes on casting at the monster)
+    end
+
+    h.attacking = nil
+    if not h.fallTo or d2(h.fallTo, camp) > 12 * 12 then
+        h.fallTo = camp -- (the party moved, or is back at its camp: it runs there now)
+        BotStop(id)
+    end
+
+    if not BotIsMoving(id) then
+        local a = (id % 8) * math.pi / 4
+        H.moveTo(id, camp.x + 2.5 * math.cos(a), camp.y, camp.z + 2.5 * math.sin(a))
+    end
+
+    return true
+end
 
 -- Between camps the leader checks for attackers around itself. A follower
 -- already beside it can assist there without pulling anyone away from camp.
@@ -998,6 +1553,10 @@ end
 
 local function fightTurn(bot, h, target)
     local id = bot:getID()
+    if H.fallBack(bot, h, target) then
+        return
+    end
+
     -- (2026-12-05) H.chainWatch: the monster is on it, a linking one close: it walks it to the new spot first
     if h.dragTo then
         local okT, onMe = pcall(function()
@@ -1047,12 +1606,13 @@ local function fightTurn(bot, h, target)
         -- move at all and stay within their camp") a monster LEASH yalms or more from the camp, on someone else: the
         -- member holds the camp instead of running after it (no chase through the other monsters). On it: it fights.
         local leashed = false
-        if inParty and h.camp and not h.pullPhase and d2(target:getPos(), h.camp) > LEASH * LEASH then
+        if inParty and h.camp and not h.pullPhase and d2(target:getPos(), h.camp) > LEASH * LEASH and not H.neverMoves(target) then
             local okT, onMe = pcall(function()
                 local t = target:getTarget()
                 return t ~= nil and t:getID() == id
             end)
-            leashed = not (okT and onMe) and not besideAttackedLeader(bot, h, target)
+            -- (a member out there gets help; between camps, one beside its attacked leader too)
+            leashed = not (okT and onMe) and not H.goHelp(bot, h.camp, target) and not besideAttackedLeader(bot, h, target)
         end
 
         if leashed then
@@ -1164,6 +1724,97 @@ local function passBy(leader, lh, mob)
 end
 
 H.passBy = passBy
+
+-- (2026-12-30) on the road a monster no party of theirs can beat (12 of 13 such fights with one 8+ levels over the
+-- strongest, or 6+ for three or fewer, left them all dead) takes one of them, not all: whoever it is on fights it, the leader
+-- too, the others get LEAVE_FAR yalms away from it and wait there. The fallen one comes back from its Home Point as before.
+-- Bot parties only, more than LEAVE_CAMP yalms from their camp. LEAVE_FAR = false: off (they fight beside their leader).
+if H.LEAVE_FAR == nil then
+    H.LEAVE_FAR = 45
+end
+
+H.LEAVE_OVER, H.LEAVE_SMALL, H.LEAVE_CAMP, H.LEAVE_STEP = 8, 6, 50, 20
+H.LEAVE_MAX = 120 -- s: no longer than this away from one monster
+function H.hopeless(bot, foe)
+    local party = partyBots(bot)
+    local top, n = 0, 0
+    for _, m in ipairs(party) do
+        top, n = math.max(top, m:getMainLvl()), n + 1
+    end
+
+    return n > 1 and foe:getMainLvl() >= top + (n <= 3 and H.LEAVE_SMALL or H.LEAVE_OVER) and H.allBots(bot)
+end
+
+-- the one such a monster is on, on the road: it does not run to the others with it
+function H.holdsAlone(bot, camp, foe)
+    return H.LEAVE_FAR and camp and d2(bot:getPos(), camp) > H.LEAVE_CAMP * H.LEAVE_CAMP and H.hopeless(bot, foe) or false
+end
+
+-- true: `foe` is such a monster, on another of the party; this one keeps away from it (its whole turn). No foe seen: the one
+-- it keeps away from already (it is out of the leader's sight at LEAVE_FAR yalms, and still there)
+function H.leaveIt(bot, h, camp, foe, t)
+    foe = foe or (h.leftIt and GetMobByID(h.leftIt)) or nil
+    if not foe then
+        return false
+    end
+
+    local id, on = bot:getID(), foe:getTarget()
+    if
+        not H.LEAVE_FAR or not foe:isAlive() or foe:getZoneID() ~= bot:getZoneID() or not on or on:getID() == id or
+        not camp or (d2(bot:getPos(), camp) <= H.LEAVE_CAMP * H.LEAVE_CAMP and
+            -- (2026-12-31: keeping away took it over that line, back it went, and away again: 148 times in 100 s. Once it keeps away it
+            -- does so at the camp too, unless the monster itself is there)
+            (h.leftIt ~= foe:getID() or d2(foe:getPos(), camp) <= H.LEAVE_CAMP * H.LEAVE_CAMP)) or
+        not H.oursFight(partyBots(bot), foe) or not H.hopeless(bot, foe)
+    then
+        h.leftIt = nil
+        return false
+    end
+
+    if h.leftIt ~= foe:getID() then
+        h.leftIt, h.leftAt = foe:getID(), t
+        print(string.format('[bots] %s keeps away from %s Lv%d: %s holds it, the party cannot beat it', bot:getName(), foe:getName(),
+            foe:getMainLvl(), on:getName()))
+        BotStop(id)
+        if partyPlay and partyPlay.engineStop then
+            pcall(partyPlay.engineStop, bot) -- (no cures from its rules: they would turn the monster on it; on again in its next fight)
+        end
+    end
+
+    if t - h.leftAt > H.LEAVE_MAX then
+        return false
+    end
+
+    if bot:isEngaged() then
+        BotAttackOff(id)
+    end
+
+    h.attacking = nil
+    BotHeal(id, false)
+    local pos, fp = bot:getPos(), foe:getPos()
+    local gap = math.sqrt(d2(pos, fp))
+    if gap >= H.LEAVE_FAR or BotIsMoving(id) then
+        return true
+    end
+
+    -- straight away from it, else more and more to a side
+    local zone, mobs = bot:getZone(), mobsOf(bot:getZone())
+    local base = gap > 0.1 and math.atan2(pos.z - fp.z, pos.x - fp.x) or 0
+    for _, turn in ipairs({ 0, 0.6, -0.6, 1.2, -1.2 }) do
+        local p = grounded(zone, { x = pos.x + H.LEAVE_STEP * math.cos(base + turn), y = pos.y, z = pos.z + H.LEAVE_STEP * math.sin(base + turn) })
+        local okN, there = pcall(function()
+            return zone:isNavigablePoint(p) and zone:canReach(pos, p)
+        end)
+        local okW, others = pcall(senses.watchers, p, mobs, bot)
+        if okN and there and not (okW and #others > 0) then
+            H.moveTo(id, p.x, p.y, p.z)
+            return true
+        end
+    end
+
+    return true
+end
+
 local function partyThreat(bot, h, t, anchor)
     local THREAT_REACH = 50 -- yalms around the camp: as far as a puller goes out (CAMP_RADIUS) and a bit (in here: the
                             -- main chunk is at Lua's 200-local limit)
@@ -1201,12 +1852,48 @@ local function partyThreat(bot, h, t, anchor)
         end
     end
 
+    -- (2026-12-28) nothing near the camp: a member attacked farther off (up to HELP_FAR), the party goes there (H.goHelp)
+    if not mob and type(BotFoesOn) == 'function' then
+        for _, m in ipairs(partyBots(bot)) do
+            local ok, n = pcall(BotFoesOn, m:getID())
+            if ok and n and n > 0 and m:isAlive() and m:getZoneID() == bot:getZoneID() and d2(m:getPos(), a) <= H.HELP_FAR * H.HELP_FAR then
+                local foe = attacker(m, bot:getZone())
+                if foe and not H.tooStrong(bot, foe) then
+                    mob = foe
+                    break
+                end
+            end
+        end
+    end
+
     if mob and mob:isAlive() then
         h.threatId = mob:getID()
         return mob
     end
 
     return nil
+end
+
+-- (2026-12-29: one attacked at the camp while the leader rested more than 120 yalms off, and those beside it
+-- stood by: only the leader looks for what attacks the party) a member at the camp, too far from its leader for that look, looks
+-- itself, as often as the leader does. Only at the camp: on the road it walks on to its party (there it would stand on its leash
+-- beside the fight, or take one far too strong)
+function H.lookAround(bot, h, leader, t)
+    local lh = state and state[leader:getID()] and state[leader:getID()].hunt
+    local p = bot:getPos()
+    if not lh or not lh.camp or d2(p, leader:getPos()) <= H.HELP_FAR * H.HELP_FAR then
+        return nil
+    end
+
+    -- (one that set out from the camp to help goes on: it would turn round at 20 yalms, see the fight again, and so on)
+    local going = h.helpAt and t - h.helpAt <= 3
+    if d2(p, lh.camp) > 20 * 20 and not going then
+        return nil
+    end
+
+    local mob = partyThreat(bot, h, t, lh.camp)
+    h.helpAt = mob and t or nil
+    return mob
 end
 
 -- a monster on this bot itself. BotFoesOn (bots.cpp) counts them cheaply; the pass over the area's monsters that finds
@@ -1220,6 +1907,35 @@ local function foeOn(bot, zone)
     end
 
     return attacker(bot, zone)
+end
+
+-- (2026-12-31: those that kept away from a monster nobody can beat stood by while another one fell upon a member beside them, the
+-- Black Mage fell every time) while the party keeps away: a monster it can fight on one of those near this bot, or nil. Not one
+-- close to the monster they keep away from. bad: that monster, when this bot does not keep away from it yet
+H.ADD_HELP, H.ADD_CLEAR = 40, 20
+function H.addOnOthers(bot, h, bad)
+    bad = h.leftIt and GetMobByID(h.leftIt) or bad
+    if not H.LEAVE_FAR or not bad or not bad:isAlive() or (not h.leftIt and not H.hopeless(bot, bad)) then
+        return nil
+    end
+
+    local p, zone, holder = bot:getPos(), bot:getZone(), bad:getTarget()
+    for _, m in ipairs(partyBots(bot)) do
+        if
+            m:getID() ~= bot:getID() and m:isAlive() and m:getZoneID() == bot:getZoneID() and
+            not (holder and holder:getID() == m:getID()) and d2(m:getPos(), p) <= H.ADD_HELP * H.ADD_HELP
+        then
+            local foe = foeOn(m, zone)
+            if
+                foe and foe:isAlive() and foe:getID() ~= bad:getID() and not H.hopeless(bot, foe) and
+                d2(foe:getPos(), bad:getPos()) > H.ADD_CLEAR * H.ADD_CLEAR
+            then
+                return foe
+            end
+        end
+    end
+
+    return nil
 end
 
 -- MP counts for resting only when the main or support job casts (and with some MP to speak of). A Monk/Thief with

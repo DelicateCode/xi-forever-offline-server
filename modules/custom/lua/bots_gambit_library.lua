@@ -36,6 +36,10 @@ L.FIRST = { UTSUSEMI_ICHI = true, UTSUSEMI_NI = true } -- (sub rows put at the t
 -- written.)
 L.SWAP_CONDS = {}
 
+-- a Black Mage of a bot party nukes down to this much of its MP: a nuke row that would go lower stops here (the data's own rows stop
+-- at 60). Under it the mage sits down and rests (bots_hunt_fight.lua H.mageRest). nil: as the library wrote it, no such rest.
+L.NUKE_MIN_MPP = 60
+
 -- (2026-12-27) a bot party's adds are slept by bots_sleep.lua,
 -- which counts the casts; the library's own rows for an add (Sleep, Sleepga, Lullaby on ENEMY_ADD) went past that count: 7 of
 -- 79 Sleep casts, one Wight slept 4 times. Those rows are left out. true: they come back, as the library wrote them.
@@ -123,6 +127,23 @@ function L.swapConds(rule)
     end
 
     return n
+end
+
+-- a nuke row's "my MP at least N%" raised to L.NUKE_MIN_MPP (in place, on a copy): true when it was
+function L.raiseNukeFloor(rule)
+    if not L.NUKE_MIN_MPP or type(rule.action) ~= 'table' or rule.action[1] ~= 'nuke' then
+        return false
+    end
+
+    local raised = false
+    for _, c in ipairs(rule.conds or { rule.cond, rule.cond2 }) do
+        if type(c) == 'table' and c[1] == 'MPP_GTE' and c.of == 'SELF' and (tonumber(c[2]) or 0) < L.NUKE_MIN_MPP then
+            c[2] = L.NUKE_MIN_MPP
+            raised = true
+        end
+    end
+
+    return raised
 end
 
 local function actionName(rule)
@@ -252,9 +273,10 @@ function L.setFor(member, jobId, R, stockSet)
         end
     end
 
-    local swapped = 0
+    local swapped, floored = 0, 0
     for _, rule in ipairs(rules) do
         swapped = swapped + L.swapConds(rule)
+        floored = floored + (L.raiseNukeFloor(rule) and 1 or 0)
     end
 
     -- what this map server can run (as R.stockSet does)
@@ -272,10 +294,11 @@ function L.setFor(member, jobId, R, stockSet)
         end
     end
 
-    local words = string.format('library %s (%s)%s%s%s%s%s', p.key, tostring(L.data().source),
+    local words = string.format('library %s (%s)%s%s%s%s%s%s', p.key, tostring(L.data().source),
         added > 0 and string.format(', +%d %s rows', added, subName) or '',
         tankRows > 0 and string.format(', +%d tank rows', tankRows) or '',
         swapped > 0 and string.format(', %d hate checks read as not on me', swapped) or '',
+        floored > 0 and string.format(', nukes down to %d pct MP', L.NUKE_MIN_MPP) or '',
         sleeps > 0 and string.format(', %d add-sleep rows left to bots_sleep', sleeps) or '',
         left > 0 and string.format(', %d rows this server cannot run', left) or '')
     return set, words

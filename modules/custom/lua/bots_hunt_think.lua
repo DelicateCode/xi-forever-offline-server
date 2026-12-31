@@ -27,8 +27,6 @@ local SHOOT_RANGE = P.SHOOT_RANGE
 local STUCK_PLACE = P.STUCK_PLACE
 local campDanger = P.campDanger
 local canCarryOn = P.canCarryOn
-local canProvoke = P.canProvoke
-local canShoot = P.canShoot
 local claimed = P.claimed
 local d2 = P.d2
 local deathLoopTurn = P.deathLoopTurn
@@ -57,7 +55,6 @@ local partyThreat = P.partyThreat
 local passBy = P.passBy
 local pets = P.pets
 local pick = P.pick
-local pullSpell = P.pullSpell
 local rangedPullTurn = P.rangedPullTurn
 local realPlayersIn = P.realPlayersIn
 local rested = P.rested
@@ -287,16 +284,7 @@ function H.moveAway(bot, st, h, party)
     print(string.format('[bots] %s moves away, as %s asked: no other camp here, it leaves for %s', who, by,
         okZ and zName or ('zone ' .. zoneId)))
     h.zone, h.camp, h.noWayMoves, h.skip, h.risky, h.riskyWhy = zoneId, newCamp, 0, {}, nil, nil
-    for _, m in ipairs(party) do
-        local mst = m:getID() ~= bot:getID() and state[m:getID()]
-        if mst and mst.hunt then
-            mst.hunt.zone, mst.hunt.camp = zoneId, newCamp
-        end
-    end
-
-    BotStop(bot:getID())
-    local g = grounded(GetZone(zoneId), newCamp)
-    bot:setPos(g.x, g.y, g.z, 0, zoneId)
+    H.takeAlong(bot, party, zoneId, newCamp) -- (2026-12-19: the whole party at once, bots_hunt_pull.lua)
     return 'zoning'
 end
 
@@ -347,11 +335,35 @@ function H.leaderFight(lh)
 end
 
 H.FIGHT_STALL = 120 -- s
+-- (2026-12-19, the 18:16 session: 181 give-ups, 95 of them seconds after a fresh pull of a monster pulled before, "no
+-- HP in 192 s" 13 s into the fight; each sent the party to another zone) the wait is this fight's own: it starts over
+-- with every pull or attack (h.fightAt), and not while the monster sleeps (an add the party holds asleep, as one party's
+-- Orcish Cursemaker in Yughott Grotto, is not a fight it cannot win)
+H.SLEEPS = { 'SLEEP_I', 'SLEEP_II', 'LULLABY' }
+function H.asleep(mob)
+    local eff = xi and xi.effect
+    if not eff then
+        return false
+    end
+
+    for _, name in ipairs(H.SLEEPS) do
+        local okS, has = pcall(function()
+            return eff[name] and mob:hasStatusEffect(eff[name])
+        end)
+        if okS and has then
+            return true
+        end
+    end
+
+    return false
+end
+
 function H.fightStall(bot, st, h, party, target, t)
     local tid = target:getID()
     local hpp = target:getHPP()
-    if h.stallId ~= tid or hpp < (h.stallHPP or 101) then
-        h.stallId, h.stallHPP, h.stallAt = tid, hpp, t -- (a new fight, or it lost HP: the wait starts over)
+    if h.stallId ~= tid or h.stallFight ~= h.fightAt or hpp < (h.stallHPP or 101) or H.asleep(target) then
+        -- (a new fight, it lost HP, or it sleeps: the wait starts over)
+        h.stallId, h.stallFight, h.stallHPP, h.stallAt = tid, h.fightAt, hpp, t
         return false
     end
 
@@ -374,11 +386,276 @@ function H.fightStall(bot, st, h, party, target, t)
     end
 
     h.target, h.attacking, h.fightAt, h.pullPhase, h.pullRanged = nil, nil, nil, nil, nil
-    h.stallId, h.stallHPP, h.stallAt = nil, nil, nil
+    h.stallId, h.stallFight, h.stallHPP, h.stallAt = nil, nil, nil, nil
     h.bad, h.holdSince = nil, nil
     h.phase = 'find'
     h.noWayMoves = 2 -- (straight to the last step: another zone)
     H.noWayEscape(bot, st, h, string.format('a fight with %s it could not win', target:getName()))
+    return true
+end
+
+-- a bot alone gives up a place with nothing to fight (H.think): home; its next hunt (H.start) is in another zone when its level
+-- has one. 5 minutes: the monsters out there come back after 5 (every one that was down is up again by then)
+H.SOLO_EMPTY, H.EMPTY_KEEP = 300, 30 * 60
+function H.leaveEmpty(bot, st, h, t)
+    st.emptyZone, st.emptyUntil = h.zone, t + H.EMPTY_KEEP
+    print(string.format('[bots] %s found nothing to fight for %d min around its camp: it ends this hunt and tries elsewhere', bot:getName(),
+        math.floor((t - h.emptySince) / 60)))
+    return stopHunt(bot, st, true)
+end
+
+-- (2026-12-28, tealeah_'s log bundles and the 14:38 session: a bot alone, its new camp 923 yalms off, looked for a pull there at
+-- once, from where it stood: every step of that walk against every monster of the zone, 0.5 s and more of the server's time, and
+-- the pull refused for what stood on the way; again every RISKY_KEEP s) a bot alone farther than SOLO_FAR from its camp walks
+-- to it before it looks for a pull, as a party does. SOLO_FAR: 1272 of the 1275 fights of bots alone in that session were
+-- nearer, so a hunt around the camp goes on as it did. No nearer for SOLO_STUCK s: it camps where it stands; the
+-- STUCK_PLACE-th time in a row it ends this hunt. Returns true while it walks (and what H.think returns).
+-- (2026-12-28, the 16:14 session: about 38 of 780 such walks ended below or above the camp, on another floor of the hills (a camp
+-- 40 up a cliff in Gustaberg), and the bot stood there 40 s) before it sets off it asks the server's path finder; no way:
+-- another camp at once, one a second, SOLO_CAMPS of them at most, then it camps where it stands.
+-- (2026-12-28, the 17:33 session: the path finder gives up on a long way that is there: "no way" for 40 of 43 camps 900 yalms
+-- off and more; 36 bots camped where they stood) it asks once it is within SOLO_ASK yalms, not before
+-- (2026-12-29, 137 real walks of over 200 yalms replayed on the walking maps: with 40 s and 200 yalms 121 arrived, with 90 s
+-- and 100 yalms 135: a good way can lead away from the camp for more than 40 s) SOLO_STUCK s without coming nearer while it
+-- walks, SOLO_STILL s on one spot
+H.SOLO_FAR, H.SOLO_NEAR, H.SOLO_STUCK, H.SOLO_CAMPS = CAMP_RADIUS + 15, 15, 90, 5
+H.SOLO_ASK, H.SOLO_STILL = 100, 40
+-- (2026-12-31: a far too strong monster that stays in the only passage held a bot alone for its whole hunt, 90 minutes) no nearer to
+-- any camp for SOLO_HELD s, waiting included: this hunt ends, the next one is in another zone
+H.SOLO_HELD = 300
+function H.walkToCamp(bot, st, h, t)
+    local dc = math.sqrt(d2(bot:getPos(), h.camp))
+    local w = h.campWalk
+    local nearAt = w and w.nearAt + (t - w.seen > 5 and t - w.seen or 0) or nil -- (a fight or a rest since: left out)
+    if w and w.camp ~= h.camp then
+        w = nil -- (another camp: another walk)
+    end
+
+    if dc <= (w and H.SOLO_NEAR or H.SOLO_FAR) then
+        h.noWayCamps = nil
+        if w then
+            h.stuckTries = nil
+            if h.emptySince then
+                h.emptySince = math.min(t, h.emptySince + t - w.from) -- (the walk is not time without a monster, H.SOLO_EMPTY)
+            end
+        end
+
+        h.campWalk = nil
+        return false
+    end
+
+    local noWay = false
+    if dc <= H.SOLO_ASK and not (w and w.asked) then
+        local zone = bot:getZone()
+        local ok, way = pcall(function()
+            return zone:canReach(bot:getPos(), h.camp)
+        end)
+        noWay = ok and way == false
+        if noWay and (h.noWayCamps or 0) < H.SOLO_CAMPS then
+            h.noWayCamps = (h.noWayCamps or 0) + 1
+            if h.noWayCamps == 1 then
+                print(string.format('[bots] %s has no way to its camp (%.0f yalms off): it looks for another one', bot:getName(), dc))
+            end
+
+            if w and h.emptySince then
+                h.emptySince = math.min(t, h.emptySince + t - w.from) -- (the walk so far is not time without a monster)
+            end
+
+            BotStop(bot:getID())
+            h.campWalk, h.safeWalk, h.safeWalkAt = nil, nil, 0
+            h.camp = findCamp(bot:getZoneID(), math.min(bot:getMainLvl(), h.huntLvl or 99), nil, bot, nil, bot:getPos()) or h.camp
+            return true
+        end
+
+        h.noWayCamps = nil
+        if w then
+            w.asked = true
+        end
+    end
+
+    if not w then
+        w = { camp = h.camp, from = t, best = dc, at = t, seen = t, asked = dc <= H.SOLO_ASK, nearAt = nearAt or t }
+        h.campWalk = w
+    elseif t - w.seen > 5 then
+        w.nearAt = w.nearAt + t - w.seen -- (a fight or a rest on the way: that time is left out)
+    end
+
+    if t - w.nearAt >= H.SOLO_HELD then
+        st.emptyZone, st.emptyUntil = h.zone, t + H.EMPTY_KEEP
+        print(string.format('[bots] %s comes no nearer to its camp for %d min (%.0f yalms off): it ends this hunt and tries elsewhere',
+            bot:getName(), math.floor((t - w.nearAt) / 60), dc))
+        return true, stopHunt(bot, st, true)
+    end
+
+    if dc < w.best - 2 then
+        w.best, w.at, w.nearAt = dc, t, t
+    elseif h.lookWaitUntil or t - w.seen > 5 then
+        w.at, w.movedAt = t, t -- (it waits for a monster in its way, or it fought or rested on the way: not stuck)
+    end
+
+    local p = bot:getPos()
+    if not w.spot or d2(p, w.spot) >= 2 * 2 then
+        w.spot, w.movedAt = { x = p.x, y = p.y, z = p.z }, t
+    end
+
+    w.seen = t
+    if noWay or t - w.at >= H.SOLO_STUCK or t - w.movedAt >= H.SOLO_STILL then
+        if h.emptySince then
+            h.emptySince = math.min(t, h.emptySince + t - w.from) -- (nor is a walk that ends here time without a monster)
+        end
+
+        h.campWalk = nil
+        h.stuckTries = (h.stuckTries or 0) + 1
+        if h.stuckTries >= STUCK_PLACE then
+            print(string.format('[bots] %s cannot get to its camp (%.0f yalms off, %d tries): it ends this hunt', bot:getName(), dc, h.stuckTries))
+            return true, stopHunt(bot, st, true)
+        end
+
+        local here = grounded(bot:getZone(), bot:getPos())
+        print(string.format('[bots] %s cannot get to its camp (%.0f yalms off): it camps where it stands', bot:getName(), dc))
+        h.camp, h.safeWalk, h.safeWalkAt = { x = here.x, y = here.y, z = here.z }, nil, 0
+        BotStop(bot:getID())
+        return true
+    end
+
+    walkSafe(bot, h, h.camp)
+    return true
+end
+
+-- (2026-12-29, the 11:24 session: 49 parties gave up a camp they could walk to; at least 21 of them had just fought or rested
+-- on the way) a party leader's walk to its camp: is there no way? The 40 s without coming nearer went on through every fight and
+-- every rest on the road, and from one camp to the next. Only the walking counts now, for this camp, with the times of a bot
+-- alone (H.walkToCamp: a good way can lead away from the camp for more than 40 s). The nearest it came stays, also after a fight
+-- that drew it back: a party boxed in and attacked every 30 s came "nearer" after each one, for ever.
+function H.toCampStuck(bot, h, dc, t)
+    local p, w = bot:getPos(), h.toCamp
+    if not w or w.camp ~= h.camp then
+        w = { camp = h.camp, best = dc, at = t, movedAt = t, seen = t, spot = { x = p.x, y = p.y, z = p.z } }
+        h.toCamp = w
+    end
+
+    local away = t - w.seen
+    w.seen = t
+    if away > 5 then -- (it fought or rested: that time is left out)
+        w.at, w.movedAt = w.at + away, w.movedAt + away
+    end
+
+    if h.lookWaitUntil then
+        w.at, w.movedAt = t, t -- (2026-12-27: it waits for a monster in its way (H.lookAhead), it is not stuck)
+    end
+
+    if dc < w.best - 2 then
+        w.best, w.at = dc, t
+    end
+
+    if d2(p, w.spot) >= 2 * 2 then
+        w.spot, w.movedAt = { x = p.x, y = p.y, z = p.z }, t
+    end
+
+    return t - w.at >= H.SOLO_STUCK or t - w.movedAt >= H.SOLO_STILL
+end
+
+-- a turn of that walk: true when there is no way. h.goesHome tells its members at the camp to wait for it there (H.waitsAtCamp):
+-- not while it stands, blocked or waiting for a monster to move on. They come out to it then, nobody waits alone for a leader held up.
+-- Within 15 yalms it is there (held up by a member missing or down): no count, or the next fight far off ends in "no way".
+function H.goHome(bot, h, t)
+    if d2(bot:getPos(), h.camp) <= 15 * 15 then
+        h.toCamp, h.goesHome = nil, not h.lookWaitUntil and t or nil
+        return false
+    end
+
+    local stuck = H.toCampStuck(bot, h, math.sqrt(d2(bot:getPos(), h.camp)), t)
+    h.goesHome = not h.lookWaitUntil and t - h.toCamp.movedAt < 8 and t or nil
+    return stuck
+end
+
+-- (2026-12-29, the 15:26 and 18:50 sessions: 19 parties stood 15 to 40 minutes without a fight. Each wait of theirs
+-- could end in nothing and begin again, without a line in the log: no camp near for one that gave its own up, a far too strong
+-- monster on the only road, no way to the camp. A bot alone had its limit (H.SOLO_EMPTY), a party none.) A party leader's count
+-- of the time without a fight: while it looks for a monster, or is on its way to its camp and comes no nearer (dc: yalms from
+-- it). Resting and holding the camp for a fallen member are left out (no call here for a while: that time does not count).
+-- PARTY_EMPTY s: the whole party leaves for another zone (H.noWayEscape's last step), PARTY_HOPS times in a hunt at most; then,
+-- or when no other zone has a camp for it: another camp here, and it asks again PARTY_AGAIN s later. Not in the last PARTY_LAST s
+-- of its hunt, and never with a real player in the party: nobody walks out on you.
+-- H.PARTY_EMPTY = false: as before. Returns true when it left or took another camp, and what H.think returns.
+if H.PARTY_EMPTY == nil then
+    H.PARTY_EMPTY = 480
+end
+H.PARTY_AGAIN, H.PARTY_LAST, H.PARTY_HOPS, H.PARTY_TRIES = 240, 300, 3, 3
+function H.allBots(bot)
+    for _, m in pairs(bot:getParty() or {}) do
+        if m:getObjType() == xi.objType.PC and not BotIsBot(m:getID()) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- the monster is on someone of the party: a fight of theirs (not one somebody else took meanwhile)
+function H.oursFight(party, target)
+    local on = target:getTarget()
+    local master = on and on:getMaster() -- (its pet or avatar holds the monster)
+    for _, m in ipairs(party) do
+        if on and (m:getID() == on:getID() or (master and m:getID() == master:getID())) then
+            return true
+        end
+    end
+
+    return false
+end
+
+function H.partyEmpty(bot, st, h, t, party, dc)
+    local w = h.noFight
+    if not w or w.zone ~= h.zone then
+        w = { s = 0, seen = t, zone = h.zone, hops = w and w.hops or 0 }
+        h.noFight = w
+    end
+
+    local gap = t - w.seen
+    w.seen = t
+    if not dc then
+        w.camp = nil
+    elseif w.camp ~= h.camp or dc < w.dc - 2 then
+        -- (it sets off, or came nearer: a walk like any other, the time since the last step nearer does not count)
+        w.s = w.camp == h.camp and w.mark or w.s
+        w.camp, w.dc, w.mark, gap = h.camp, dc, w.s, 0
+    end
+
+    if gap <= 10 then
+        w.s = w.s + gap
+    end
+
+    if not H.PARTY_EMPTY or w.s < H.PARTY_EMPTY or (h.untilT or 0) - t < H.PARTY_LAST or not H.allBots(bot) then
+        return false
+    end
+
+    w.s = math.max(0, H.PARTY_EMPTY - H.PARTY_AGAIN)
+    h.lookWaitUntil, h.lookSkipUntil, h.lookStrongAt, h.toCamp, h.stuckTries, h.safeWalk, h.directTo = nil, nil, nil, nil, nil, nil, nil
+    h.empty, h.risky, h.riskyWhy, h.waitSaid = 0, nil, nil, nil
+    local why = 'no fight for ' .. math.floor(H.PARTY_EMPTY / 60) .. ' min'
+    if w.hops < H.PARTY_HOPS then
+        local from = h.zone
+        h.noWayMoves = 2 -- (straight to the last step: another zone)
+        local ret = H.noWayEscape(bot, st, h, why)
+        if h.zone ~= from then
+            h.noFight = { s = 0, seen = t, zone = h.zone, hops = w.hops + 1 }
+        elseif st.hunt == h then
+            -- (2026-12-31) no other zone has a camp for it: PARTY_TRIES camps here without a fight, then the party goes home
+            w.tries = (w.tries or 0) + 1
+            if w.tries >= H.PARTY_TRIES then
+                print(string.format("[bots] %s's party: no fight at %d camps in a row and no other zone for it: it calls it a day", bot:getName(), w.tries))
+                h.untilT = t
+            end
+        end
+
+        return true, ret
+    end
+
+    local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
+    local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, senses and senses.probe(party), nil, nil, H.partyLevels(party, h))
+    h.camp = camp or h.camp
+    print(string.format("[bots] %s's party: %s, %d zones tried: %s", bot:getName(), why, w.hops, camp and 'a camp elsewhere in the zone' or 'it stays'))
     return true
 end
 
@@ -484,7 +761,8 @@ function H.think(bot, st)
 
         local lead = bot:getPartyLeader()
         local lh = lead and lead:getID() ~= id and state[lead:getID()] and state[lead:getID()].hunt or nil
-        local zoneId, camp = (lh and lh.zone) or h.zone, (lh and lh.camp) or h.camp
+        -- (where its party is: not at a camp the party is away from)
+        local zoneId, camp = (lh and lh.zone) or h.zone, (lh and H.partyPlace(lead, lh)) or h.camp
         local foe = H.killerAtCamp(bot, st, zoneId, camp)
         h.backSince = h.backSince or t
         if foe and t - h.backSince < H.BACK_WAIT_MAX then
@@ -552,13 +830,17 @@ function H.think(bot, st)
             local campZone0, camp0 = (lhunt and lhunt.zone) or h.zone, (lhunt and lhunt.camp) or h.camp
             local mob = foeOn(bot, zone) or partyThreat(bot, h, t,
                 (bot:getZoneID() == campZone0 and camp0 and d2(bot:getPos(), camp0) <= 30 * 30) and camp0 or nil)
+            if H.leaveIt(bot, h, camp0, mob, t) then
+                return
+            end
+
             if mob and mob:isAlive() then
                 BotHeal(id, false)
                 fightTurn(bot, h, mob)
                 return
             end
 
-            h.attacking = nil
+            h.attacking, h.fallFrom = nil, nil
             if healTurn(bot, h) then
                 return
             end
@@ -598,7 +880,24 @@ function H.think(bot, st)
             mob = nil
         end
 
+        if mob then
+            h.leftIt = nil -- (it fights now: keeping away starts anew after it, its gambits off again)
+        end
+
         local partyFoe = not mob and lh and lh.threatId and GetMobByID(lh.threatId) or nil
+        local add = not mob and lh and H.addOnOthers(bot, h, H.leaderFight(lh) or partyFoe) or nil
+        if add and not heldAdd(lh, add, t) then
+            h.leftIt = nil -- (2026-12-31: another monster on one beside it, one they can fight: that first)
+            h.camp = lh.camp or h.camp
+            BotHeal(id, false)
+            fightTurn(bot, h, add)
+            return
+        end
+
+        if not mob and lh and H.leaveIt(bot, h, lh.camp or h.camp, H.leaderFight(lh) or partyFoe, t) then
+            return -- (2026-12-30: whoever it is on fights it alone)
+        end
+
         if partyFoe and (not partyFoe:isAlive() or passBy(leader, lh, partyFoe)) then
             partyFoe = nil -- (2026-12-05: too strong on the way to camp: the party walks on)
         end
@@ -610,11 +909,25 @@ function H.think(bot, st)
         end
 
         local camp = (lh and lh.camp) or h.camp
-        if target then
+        local mageRest = not mob and H.mageRest(bot, h, leader, lh) -- (2026-12-28: a Black Mage under its nukes' MP)
+        local farOff = target and not mob and H.farFight(bot, target)
+        if not mob and (farOff or not target or not target:isAlive()) then
+            local near = H.lookAround(bot, h, leader, t)
+            if near and near:isAlive() and not heldAdd(lh, near, t) then
+                target, farOff = near, false -- (one of its party, attacked near it: the leader is too far off to see it)
+            end
+        end
+
+        if target and target:isAlive() and not farOff then
+            h.catchFrom = nil -- (a fight on its way to its party is not "no way there")
+            if mageRest then
+                return H.mageRestTurn(bot, h)
+            end
+
             BotHeal(id, false)
             -- the leader is out pulling: the party holds the camp (each at its own place around it) and takes the
             -- monster when it is brought in. (Everyone used to run out with the leader and fight wherever it was.)
-            if not mob and lh and lh.pullPhase and camp and d2(target:getPos(), camp) > PULL_IN * PULL_IN then
+            if not mob and lh and lh.pullPhase and camp and d2(target:getPos(), camp) > PULL_IN * PULL_IN and not H.goHelp(bot, camp, target) then
                 h.attacking = nil
                 local a = (id % 8) * math.pi / 4
                 local px, pz = camp.x + 2.5 * math.cos(a), camp.z + 2.5 * math.sin(a)
@@ -630,7 +943,7 @@ function H.think(bot, st)
             return
         end
 
-        h.attacking = nil
+        h.attacking, h.fallFrom, h.fallNoWay = nil, nil, nil
         if healTurn(bot, h) then
             return
         end
@@ -642,6 +955,11 @@ function H.think(bot, st)
             return
         end
 
+        if farOff then
+            BotStop(id) -- (at its camp, most of its party with it: it does not follow its leader into that fight)
+            return
+        end
+
         h.catchSaid = nil
         -- resting when the leader rests
         if leader:getAnimation() == 33 then
@@ -650,6 +968,8 @@ function H.think(bot, st)
             end
 
             BotHeal(id, true)
+        elseif mageRest and lh and lh.camp and d2(leader:getPos(), lh.camp) <= 15 * 15 then
+            H.mageRestTurn(bot, h) -- (at its camp, between two pulls; the party on its way: it follows)
         else
             BotHeal(id, false)
             BotFollow(id, leader, 4)
@@ -672,6 +992,9 @@ function H.think(bot, st)
 
         if t >= h.waitUntil then
             st.hunt = nil
+            if bot:getPartySize() > 1 then
+                BotLeaveParty(id) -- (2026-12-19: out of the hunt, out of the party too: not a member that follows nobody)
+            end
         end
 
         return
@@ -757,13 +1080,33 @@ function H.think(bot, st)
     -- hitting the leader was nobody's fight; the party rested, the leader sat, stood to defend itself, sat ... each
     -- second) away from its camp, the party looks around itself
     local campHere = bot:getZoneID() == h.zone and h.camp and d2(bot:getPos(), h.camp) <= 30 * 30 and h.camp or nil
-    if h.phase ~= 'fight' and (hp < (h.lastHP or 100) or t >= (h.threatAt or 0)) then
+    -- (2026-12-30) keeping away from a monster one of its party holds: every turn, not only when it looks for attackers
+    local add = h.leftIt and h.phase ~= 'fight' and #party > 1 and not foeOn(bot, zone) and H.addOnOthers(bot, h) or nil
+    if add then
+        h.leftIt = nil -- (2026-12-31: another monster on one beside it, one they can fight: that first)
+    elseif h.leftIt and h.phase ~= 'fight' and #party > 1 and not foeOn(bot, zone) and H.leaveIt(bot, h, h.camp, nil, t) then
+        h.lastHP = hp
+        return
+    end
+
+    if h.phase ~= 'fight' and (add or hp < (h.lastHP or 100) or t >= (h.threatAt or 0)) then
         if hp < (h.lastHP or 100) then
             h.threatAt = 0 -- (hurt: look now)
         end
 
-        local mob = partyThreat(bot, h, t, campHere)
-        if mob and #party > 1 and passBy(bot, h, mob) then
+        local mob = add or partyThreat(bot, h, t, campHere)
+        local own = #party > 1 and foeOn(bot, zone) or nil
+        if own then
+            h.leftIt = nil
+            if mob and mob:getID() ~= own:getID() and passBy(bot, h, mob) then
+                mob = own -- (something on itself comes before the one it keeps away from)
+            end
+        elseif not add and #party > 1 and H.leaveIt(bot, h, h.camp, mob, t) then
+            h.lastHP = hp
+            return
+        end
+
+        if mob and not add and #party > 1 and passBy(bot, h, mob) then
             h.passed = h.passed or {}
             if not h.passed[mob:getID()] then
                 h.passed[mob:getID()] = true
@@ -806,10 +1149,21 @@ function H.think(bot, st)
 
     if h.phase == 'fight' then
         local target = h.target and GetMobByID(h.target)
+        -- (2026-12-30) far too strong and it turned from this one to another: that one holds it now
+        if target and #party > 1 and H.leaveIt(bot, h, h.camp, target, t) then
+            claimed[h.target] = nil
+            h.target, h.fightAt, h.pullPhase, h.phase = nil, nil, nil, 'find'
+            return
+        end
+
         if target and target:isAlive() then
             h.fightAt = h.fightAt or t
             sleepTurn(bot, h, party, target, t) -- (2026-12-05, stage 3: an add is put to sleep)
             local untouched = target:getHPP() >= 100 and target:getTarget() == nil
+            if h.noFight and H.oursFight(party, target) then
+                h.noFight.s, h.noFight.camp, h.noFight.mark, h.noFight.tries = 0, nil, nil, nil
+            end
+
             -- (2026-12-11) the pull landed, but nobody takes HP off it: a fight this party cannot win (H.fightStall)
             if not untouched and H.fightStall(bot, st, h, party, target, t) then
                 return
@@ -895,6 +1249,20 @@ function H.think(bot, st)
                 end
             end
 
+            -- (2026-12-29) a bot alone, on its way to shoot: something else is on it already. That one first, no pull
+            if h.soloPull and untouched and BotFoesOn(id) > 0 then
+                local foe = partyThreat(bot, h, t, nil)
+                if foe and foe:getID() ~= h.target then
+                    claimed[h.target] = nil
+                    BotStop(id)
+                    h.target, target = foe:getID(), foe
+                    claimed[h.target] = id
+                    h.fightAt, h.pullRanged, h.soloPull, h.shots, h.shotAt = t, nil, nil, nil, nil
+                    h.route = nil
+                    untouched = false
+                end
+            end
+
             -- (2026-12-05, stage 2) out to the monster around the aggressive ones on the way, until it is in pull range
             if h.pullPhase ~= 'back' and untouched and h.route then
                 local reach = h.pullRanged and SHOOT_RANGE or 0
@@ -908,22 +1276,31 @@ function H.think(bot, st)
             end
 
             -- (2026-12-04) a puller with a ranged weapon shoots it from a distance instead of walking up to it
-            if h.pullPhase == 'out' and untouched and h.pullRanged and rangedPullTurn(bot, h, target, t) then
+            -- (2026-12-29: a bot alone too, H.opensFromRange; it lets the monster come to it, H.soloMeets)
+            if untouched and h.pullRanged and (h.pullPhase == 'out' or h.soloPull) and rangedPullTurn(bot, h, target, t) then
+                return
+            end
+
+            if h.soloPull and not untouched and H.soloMeets(bot, h, target, t) then
                 return
             end
 
             -- a party leader pulls: out to the monster, and once it is on someone it runs back so the fight is at camp
             if h.pullPhase == 'out' and not untouched then
                 h.noWay, h.pullBest, h.pullBestAt, h.stuckTries, h.noWayMoves = 0, nil, nil, nil, nil -- (it got there: a pull landed)
-                if d2(target:getPos(), h.camp) > PULL_IN * PULL_IN then
-                    h.pullPhase, h.pullUntil = 'back', t + 25 + 6 * #(h.routeBack or {})
+                -- (2026-12-27) one that never moves (a worm) does not follow it home: it stays and fights there, and the
+                -- party, no longer holding the camp for the pull, comes to it
+                if d2(target:getPos(), h.camp) > PULL_IN * PULL_IN and not H.neverMoves(target) then
+                    h.pullPhase, h.homeFrom, h.homeAt = 'back', t, nil
                 else
                     h.pullPhase = nil
                 end
             end
 
             if h.pullPhase == 'back' then
-                if d2(bot:getPos(), h.camp) <= 4 * 4 or t >= (h.pullUntil or 0) or bot:getHPP() < 45 then
+                -- (2026-12-28) hurt, it runs on: it used to turn and fight alone where it was at 45% HP
+                -- or after 25 s, 98 yalms from its party. The party comes out to meet it (H.goHelp)
+                if d2(bot:getPos(), h.camp) <= 4 * 4 or H.runEnds(bot, h, h.camp, t) then
                     h.pullPhase, h.routeBack = nil, nil
                 elseif h.routeBack and walkRoute(bot, h.routeBack) then
                     return -- (back the way it came, around the aggressive ones)
@@ -947,6 +1324,8 @@ function H.think(bot, st)
         h.fightAt, h.pullPhase, h.pullRanged = nil, nil, nil
         h.threatAt = 0 -- (a link or an add still on the party: the next turn takes it, before resting)
         h.bad, h.holdSince = nil, nil -- (stage 4: the next fight is looked at afresh)
+        h.emptySince = nil -- (a fight: this place is not empty)
+        h.stuckTries = #party > 1 and h.stuckTries or nil -- (alone, it hunts here: the next walk that fails is a first one)
         h.phase, h.restSince = needsRest(bot, party) and 'rest' or 'find', nil
         if h.phase == 'rest' then
             BotStop(id)
@@ -1014,6 +1393,7 @@ function H.think(bot, st)
         end
 
         if d2(bot:getPos(), h.camp) > 3 * 3 then
+            H.goHome(bot, h, t)
             BotHeal(id, false)
             walkSafe(bot, h, h.camp)
         elseif not BotIsMoving(id) then
@@ -1036,6 +1416,7 @@ function H.think(bot, st)
         h.waitSince = missing and (h.waitSince or t) or nil
         if missing and t - h.waitSince < 90 then
             if d2(bot:getPos(), h.camp) > 3 * 3 then
+                H.goHome(bot, h, t) -- (no way: said below, once it waits for nobody)
                 walkSafe(bot, h, h.camp)
             end
 
@@ -1046,17 +1427,15 @@ function H.think(bot, st)
     -- (2026-12-05, a party: a pull 608 yalms off, from a camp it had not reached) a party leader pulls from its camp:
     -- away from it, it walks there first
     if #party > 1 and d2(bot:getPos(), h.camp) > 15 * 15 then
-        -- (no nearer for 30 s: no way there; a camp near where it stands)
+        -- (no nearer for a while (H.toCampStuck): no way there; a camp near where it stands)
         local dc = math.sqrt(d2(bot:getPos(), h.camp))
-        if not h.toCampBest or dc < h.toCampBest - 2 then
-            h.toCampBest, h.toCampAt = dc, t
-        elseif t - (h.toCampAt or t) >= 40 then
+        if H.goHome(bot, h, t) then
             -- (2026-12-05, 16:40, a party: three camps "nearby" in a row and it never moved: with a real player in
             -- the zone the server walks bots without the one-way drops of the walking map, so a hollow of the dunes it
             -- got into (pulled, chased) can have no way out at all) a camp the server's own path finder walks it to (a
             -- BotMoveTo that plans a way: it is on its way at once); none after STUCK_PLACE tries: it is boxed in, and
             -- the party is put at a new camp as when it formed (better than standing there for good)
-            h.toCampBest, h.toCampAt = nil, nil
+            h.toCamp = nil
             h.stuckTries = (h.stuckTries or 0) + 1
             local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
             local probe = senses and senses.probe(party)
@@ -1105,11 +1484,22 @@ function H.think(bot, st)
             return
         end
 
+        local gone, ret = H.partyEmpty(bot, st, h, t, party, dc)
+        if gone then
+            return ret
+        end
+
         walkSafe(bot, h, h.camp)
         return
     end
 
-    h.toCampBest, h.toCampAt = nil, nil
+    h.toCamp = nil
+    if #party <= 1 then
+        local walks, result = H.walkToCamp(bot, st, h, t)
+        if walks then
+            return result
+        end
+    end
 
     -- (2026-12-04) between two fights: someone else pulls better now (out of ammunition, taking turns ...)
     if maybePass(bot, st, h, party, t) then
@@ -1307,7 +1697,7 @@ function H.think(bot, st)
         h.pullMobAt, h.pullStartAt = best:getPos(), bot:getPos() -- (H.pullWandered)
         h.pullPhase = (#party >= 2) and 'out' or nil
         h.pulls = (h.pulls or 0) + (h.pullPhase and 1 or 0)
-        h.pullRanged = (h.pullPhase and (canShoot(bot) or canProvoke(bot, h) or pullSpell(bot) ~= nil)) or nil
+        h.pullRanged = H.opensFromRange(bot, h)
         h.shots, h.shotAt = nil, nil
         claimed[h.target] = id
         if not h.pullPhase then
@@ -1324,6 +1714,18 @@ function H.think(bot, st)
 
     -- nothing here: a new camp sometimes, or walk back to the camp
     h.empty = (h.empty or 0) + 1
+    -- (2026-12-28, the 14:38 session: 8 of 86 longer hunts of a bot alone had under a kill in 6 minutes; one stood 35 minutes on
+    -- one spot) alone, H.SOLO_EMPTY s without a fight since it first found nothing: this hunt ends, the next one is elsewhere
+    h.emptySince = h.emptySince or t
+    if #party <= 1 and t - h.emptySince >= H.SOLO_EMPTY then
+        return H.leaveEmpty(bot, st, h, t)
+    elseif #party > 1 then
+        local gone, ret = H.partyEmpty(bot, st, h, t, party)
+        if gone then
+            return ret
+        end
+    end
+
     -- (2026-12-06) a party that pulled here in the last 4 minutes waits for its monsters to come back (they respawn
     -- where they were) instead of walking off through other monsters to a camp it knows nothing about. Not when every
     -- monster here would link or bring adds: that camp is no good.
@@ -1375,6 +1777,8 @@ function H.think(bot, st)
         end
 
         local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos(), H.partyLevels(party, h))
+            or (#party > 1 and H.PARTY_EMPTY and H.allBots(bot) and findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h)))
+            or nil -- (2026-12-29: none it can take near here: anywhere in the zone)
         -- (2026-12-05, 18:00: two bots, each hunting alone, "standing in tunnel without doing anything":
         -- a new camp nearby every 24 s, the same corner, the same monsters that link) 3 camps in a row whose monsters
         -- would all link or bring adds: a party takes a camp anywhere in the zone; a bot alone ends this hunt (its next one may be elsewhere)

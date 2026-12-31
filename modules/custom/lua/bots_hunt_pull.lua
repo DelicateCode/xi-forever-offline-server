@@ -104,6 +104,7 @@ local function handOff(bot, st, h, heir, why)
                  errandDone = hst.hunt and hst.hunt.errandDone or nil,
                  -- (2026-12-19: "ends after 0 min" in the party's end line; a quest or mission group became a plain party)
                  startedAt = h.startedAt, questGroup = h.questGroup, mission = h.mission,
+                 noFight = h.noFight, -- (2026-12-29: the time without a fight is the party's, H.partyEmpty)
                  expSum = h.expSum, expLoss = h.expLoss, -- (2026-12-19: its exp so far, H.onExp)
                  -- (a lent lead stays lent when it passes on: the fallen leader still gets it back)
                  tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil }
@@ -182,7 +183,7 @@ H.maybePass = maybePass
 -- Returns false when it gives up (nothing lands: no line of sight, out of ammo or MP ...) and pulls by hand instead.
 local function rangedPullTurn(bot, h, target, t)
     local id = bot:getID()
-    local shoot = canShoot(bot)
+    local shoot = not h.noShot and canShoot(bot)
     local provoke = not shoot and canProvoke(bot, h)
     local range = (provoke and PROVOKE_RANGE) or SHOOT_RANGE
     if d2(target:getPos(), bot:getPos()) > range * range then
@@ -204,6 +205,11 @@ local function rangedPullTurn(bot, h, target, t)
     end
 
     BotStop(id)
+    -- (2026-12-29: the server refuses a shot at what it does not face. Only the walk turned it, so 2 of 3 pulls of a monster
+    -- within 15 yalms lost all their shots, 16 s, and it walked in)
+    pcall(function()
+        bot:lookAt(target:getPos())
+    end)
     h.shots, h.shotAt = (h.shots or 0) + 1, t + (spell and 6 or 4)
     if spell then
         BotCast(id, spell, target)
@@ -212,6 +218,64 @@ local function rangedPullTurn(bot, h, target, t)
         BotAbility(id, (xi.jobAbility and xi.jobAbility.PROVOKE) or 35, target)
     else
         BotShoot(id, target)
+    end
+
+    return true
+end
+
+-- (2026-12-29) does it open this fight from range? A party's puller as before: a shot,
+-- Provoke, its pull spell. A bot alone does too: in the 11:24 session 2 of 3 Warriors and Thieves had a bow and arrows on, and
+-- not one of their 890 fights alone began with a shot. It shoots while it has GR_AMMO_LOW rounds or more (under that it buys
+-- new ones in town, and the rest is for a party's pulls), else Provoke, else it walks up to the monster. Not SOLO_OWN_WAY:
+-- a Ranger or a Corsair (they shoot by their own rules), mages, Bards and Summoners (their own spells, fightTurn).
+H.SOLO_PULL = true -- (false: bots alone walk up to the monster, as before)
+H.SOLO_WAIT, H.SOLO_MET = 6, 5 -- s it waits for the monster to come to it; yalms: it is there
+H.SOLO_OWN_WAY = { [3] = true, [4] = true, [5] = true, [10] = true, [11] = true, [15] = true, [17] = true }
+function H.opensFromRange(bot, h)
+    h.noShot, h.soloPull, h.soloAt, h.soloHP = nil, nil, nil, nil
+    if h.pullPhase then
+        return canShoot(bot) or canProvoke(bot, h) or pullSpell(bot) ~= nil or nil
+    end
+
+    if not H.SOLO_PULL or H.SOLO_OWN_WAY[bot:getMainJob()] then
+        return nil
+    end
+
+    local shoot = canShoot(bot) and H.rounds(bot) >= GR_AMMO_LOW
+    if not shoot and not canProvoke(bot, h) then
+        return nil
+    end
+
+    h.noShot = not shoot or nil
+    h.soloPull = h.target
+    return true
+end
+
+-- its shot (or Provoke) landed: it stands and lets the monster come, away from the monster's own kind. Until it is SOLO_MET
+-- yalms off, SOLO_WAIT s at most; at once when it is hit (one that shoots or casts), with a second one on it, or when the
+-- monster does not come (a worm, or on someone else). True while it waits.
+function H.soloMeets(bot, h, target, t)
+    if not h.soloPull then
+        return false
+    end
+
+    local id = bot:getID()
+    local hp = bot:getHPP()
+    h.soloAt, h.soloHP = h.soloAt or t, h.soloHP or hp
+    local okT, onMe = pcall(function()
+        local tg = target:getTarget()
+        return tg ~= nil and tg:getID() == id
+    end)
+    if
+        h.soloPull ~= target:getID() or not (okT and onMe) or hp < h.soloHP or t - h.soloAt >= H.SOLO_WAIT or
+        BotFoesOn(id) > 1 or H.neverMoves(target) or d2(target:getPos(), bot:getPos()) <= H.SOLO_MET * H.SOLO_MET
+    then
+        h.soloPull = nil
+        return false
+    end
+
+    if BotIsMoving(id) then
+        BotStop(id)
     end
 
     return true
@@ -269,10 +333,121 @@ H.LOOK_AHEAD = 40
 H.LOOK_PAST  = 15
 H.LOOK_WAIT  = 30
 H.LOOK_STEP  = 5
+-- (2026-12-27, the 19:36 session: three parties of Lv10-14 stopped for a Tremor Ram Lv22 and a Rampaging Ram, waited their
+-- 30 s, walked on into it and fell, 15 bots; that day 47 of 309 deaths followed such a stop) a monster far too strong
+-- (ROAD_OVER+ levels over the party's weakest, as passBy counts it, or an NM) is never walked into when the wait is up:
+-- the bot keeps looking for a way around, steps back when it comes within ROAD_NEAR yalms of noticing it, and after
+-- ROAD_GIVE_UP s its party takes a camp whose way does not pass it. (Of 44 stops for such a monster that day, a quarter
+-- found a way around within 30 s and near half met no more trouble; 13 were still blocked or attacked.)
+H.ROAD_OVER    = 7
+H.ROAD_GIVE_UP = 120
+H.ROAD_NEAR    = 12
+H.ROAD_BACK    = 15
+H.ROAD_CLEAR   = 60 -- (s without it in the way before the ROAD_GIVE_UP count starts over: it wanders in and out)
+-- (2026-12-30: 94 bots fell in parties in an hour, 65 of them on the road. In four sessions one in seven that "walks
+-- around" a monster 7+ levels up was attacked by it within 30 s, mostly 2 to 6 s later; of those that stopped for it, one in
+-- fifty) the way around left out a monster whose notice range the bot stood in already, so it led past its nose, and passed
+-- the others 5 yalms outside their range while they roam. Around a far too strong one: ROAD_BERTH yalms outside its range,
+-- never from nearer than that (it steps back first), and only where each leg is open ground (H.openWay: in a tunnel the walk
+-- between two points of the way bends, back past the monster). ROAD_BERTH = false: as before.
+if H.ROAD_BERTH == nil then
+    H.ROAD_BERTH = 10
+end
+
+-- (a small party falls to less: the levels the camp choice keeps away from, bots_hunt_camps.lua)
+H.ROAD_SMALL = { [2] = 5, [3] = 5, [4] = 5, [5] = 6 }
+
+-- a monster this bot's party must not walk into
+function H.roadStrong(bot, foe)
+    if H.isNM and H.isNM(foe) then
+        return true
+    end
+
+    local party = partyBots(bot)
+    local weakest = senses.probe(party) or bot
+    return foe:getMainLvl() >= weakest:getMainLvl() + (H.ROAD_BERTH and H.ROAD_SMALL[#party] or H.ROAD_OVER)
+end
+
+-- no wall between the points of a way: the walk from one to the next goes straight
+function H.openWay(zone, from, way)
+    local a = from
+    for _, p in ipairs(way) do
+        local b = grounded(zone, p)
+        local ok, open = pcall(function()
+            return zone:lineOfSight(a, b)
+        end)
+        if ok and open == false then
+            return false
+        end
+
+        a = b
+    end
+
+    return true
+end
+
+-- how near the straight way from a to b comes to p (yalms)
+function H.wayGap(a, b, p)
+    local dx, dz = b.x - a.x, b.z - a.z
+    local len2 = dx * dx + dz * dz
+    local f = len2 > 0 and ((p.x - a.x) * dx + (p.z - a.z) * dz) / len2 or 0
+    f = math.max(0, math.min(1, f))
+    return math.sqrt(d2({ x = a.x + dx * f, z = a.z + dz * f }, p))
+end
+
+-- the strong monster comes near while the bot waits: a few yalms straight away from it. true: it is on its way there
+function H.roadStepBack(bot, foe, range, mobs)
+    local pos, fp = bot:getPos(), foe:getPos()
+    local gap = math.sqrt(d2(pos, fp))
+    if gap > range + H.ROAD_NEAR or gap < 0.1 then
+        return false
+    end
+
+    local f = H.ROAD_BACK / gap
+    local zone = bot:getZone()
+    local p = grounded(zone, { x = pos.x + (pos.x - fp.x) * f, y = pos.y, z = pos.z + (pos.z - fp.z) * f })
+    local okN, there = pcall(function()
+        return zone:isNavigablePoint(p) and zone:canReach(pos, p)
+    end)
+    local okW, others = pcall(senses.watchers, p, mobs, bot)
+    if not (okN and there) or (okW and others and #others > 0) then
+        return false
+    end
+
+    return H.moveTo(bot:getID(), p.x, p.y, p.z) and true or false
+end
+
+-- waited ROAD_GIVE_UP s: the leader (or a bot alone) takes another camp, one whose way stays clear of the monster.
+-- true when it did
+function H.roadCamp(bot, h, foe, range)
+    local party = partyBots(bot)
+    local lead = #party > 1 and bot:getPartyLeader() or nil
+    if not h.camp or (lead and lead:getID() ~= bot:getID()) then
+        return false -- (a member on its way back: the camp is its leader's)
+    end
+
+    local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
+    local probe = senses.probe(party)
+    local pos, fp = bot:getPos(), foe:getPos()
+    -- (its way keeps clear of the monster; already nearer than that: it never comes nearer than now)
+    local clear = math.min(range + H.LOOK_PAST, math.sqrt(d2(pos, fp)) - 1)
+    for k = 1, 6 do
+        local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, k <= 3 and pos or nil, H.partyLevels(party, h))
+        if camp and d2(camp, h.camp) > 50 * 50 and H.wayGap(pos, camp, fp) > clear then
+            print(string.format('[bots] %s: %s Lv%d stays in its way: a new camp, away from it', bot:getName() .. (#party > 1 and "'s party" or ''),
+                foe:getName(), foe:getMainLvl()))
+            h.camp, h.safeWalk, h.safeWalkAt, h.directTo = camp, nil, nil, nil
+            h.lookWaitUntil, h.lookStrongAt = nil, nil
+            return true
+        end
+    end
+
+    return false
+end
 
 -- the first aggressive monster that would notice it on the next LOOK_AHEAD yalms from `pos` towards `toward`: mob, the
--- distance along the way to it
-function H.lookAheadFoe(bot, pos, toward, mobs)
+-- distance along the way to it. A far too strong one (H.roadStrong) before a weaker one; strongOnly: no other
+function H.lookAheadFoe(bot, pos, toward, mobs, strongOnly)
     local dx, dz = toward.x - pos.x, toward.z - pos.z
     local len = math.sqrt(dx * dx + dz * dz)
     if len < 1 then
@@ -296,16 +471,23 @@ function H.lookAheadFoe(bot, pos, toward, mobs)
     end
 
     mobs = near
+    local first, firstAt
     for k = 0, math.ceil(reach / H.LOOK_STEP) do
         local f = math.min(k * H.LOOK_STEP, reach) / len
         local p = { x = pos.x + dx * f, y = pos.y, z = pos.z + dz * f }
         local ok, list = pcall(senses.watchers, p, mobs, bot)
-        if ok and list and list[1] then
-            return list[1], f * len
+        for _, m in ipairs(ok and list or {}) do
+            if H.roadStrong(bot, m) then
+                return m, f * len, true
+            end
+        end
+
+        if ok and list and list[1] and not strongOnly and not first then
+            first, firstAt = list[1], f * len
         end
     end
 
-    return nil
+    return first, firstAt, false
 end
 
 -- true: it waits this turn (a monster in the way, no way around yet)
@@ -320,7 +502,9 @@ function H.lookAhead(bot, h, dest)
         return false
     end
 
-    if t < (h.lookAt or 0) or t < (h.lookSkipUntil or 0) then
+    -- (walking on past a monster it could fight, it still looks out for the far too strong ones)
+    local skipping = t < (h.lookSkipUntil or 0)
+    if t < (h.lookAt or 0) then
         return h.lookWaitUntil ~= nil
     end
 
@@ -334,7 +518,7 @@ function H.lookAhead(bot, h, dest)
     local pos = bot:getPos()
     local w = h.safeWalk
     local toward = (w and w.route and w.route[1]) or dest
-    local foe, along = H.lookAheadFoe(bot, pos, toward, mobs)
+    local foe, along, strong = H.lookAheadFoe(bot, pos, toward, mobs, skipping)
     if not foe then
         if h.lookWaitUntil then
             h.lookWaitUntil = nil -- (it moved on: the way is clear)
@@ -351,14 +535,30 @@ function H.lookAhead(bot, h, dest)
         r = senses.noticeRange(senses.info(foe))
     end)
     local past = math.min(len, along + r + H.LOOK_PAST)
-    local goal = len > 0 and { x = pos.x + dx * past / len, y = dest.y, z = pos.z + dz * past / len } or dest
+    local wide, gap = strong and H.ROAD_BERTH and r + H.ROAD_BERTH or nil, nil
+    if wide then
+        gap = math.sqrt(d2(pos, foe:getPos()))
+        past = math.min(len, along + 2 * wide + H.LOOK_PAST) -- (out of the wider circle on its far side)
+    end
+
+    local goal = len > 0 and { x = pos.x + dx * past / len, y = wide and pos.y + (dest.y - pos.y) * past / len or dest.y, z = pos.z + dz * past / len } or dest
     local nav = function(p)
         local okN, yes = pcall(function()
             return zone:isNavigablePoint(p)
         end)
         return okN and yes == true
     end
-    local ok, way = pcall(senses.route, pos, goal, mobs, bot, nil, nav)
+    local ok, way = false, nil
+    if not wide then
+        ok, way = pcall(senses.route, pos, goal, mobs, bot, nil, nav)
+    elseif gap > wide then
+        local fp = foe:getPos()
+        ok, way = pcall(senses.route, pos, goal, mobs, bot, nil, nav, { { x = fp.x, z = fp.z, r = wide } })
+        if ok and way and not H.openWay(zone, pos, way) then
+            way = nil
+        end
+    end
+
     local name = foe:getName()
     if ok and way and #way > 0 then
         h.directTo = nil
@@ -375,8 +575,28 @@ function H.lookAhead(bot, h, dest)
 
     if not h.lookWaitUntil then
         h.lookWaitUntil = t + H.LOOK_WAIT
-        print(string.format('[bots] %s stops: %s Lv%d is in its way and there is no way around; it waits for it to move on',
-            bot:getName(), name, foe:getMainLvl()))
+        print(string.format('[bots] %s stops: %s Lv%d is in its way and there is no way around; it waits for it to move on%s',
+            bot:getName(), name, foe:getMainLvl(), strong and ' (far too strong: it does not walk into it)' or ''))
+    end
+
+    if strong then
+        if not h.lookStrongAt or t - (h.lookStrongSeen or t) > H.ROAD_CLEAR then
+            h.lookStrongAt = t
+        end
+
+        h.lookStrongSeen = t
+        h.lookWaitUntil = t + H.LOOK_WAIT -- (never up while it stands there)
+        if t - h.lookStrongAt >= H.ROAD_GIVE_UP then
+            h.lookStrongAt = t -- (no such camp: it looks for one again after as long)
+            if H.roadCamp(bot, h, foe, r) then
+                BotStop(bot:getID())
+                return true
+            end
+        end
+
+        if H.roadStepBack(bot, foe, r, mobs) then
+            return true
+        end
     end
 
     BotStop(bot:getID())
@@ -596,7 +816,8 @@ function H.noWayEscape(bot, st, h, why)
         end
 
         h.noWayMoves = 0
-        print(string.format('[bots] %s: pulls it could not get to, camp after camp, and no other zone for it: a camp elsewhere in the zone', who))
+        print(string.format('[bots] %s: %s, and no other zone for it: %s', who, why or 'pulls it could not get to, camp after camp',
+            camp and 'a camp elsewhere in the zone' or 'it stays'))
         return nil
     end
 
@@ -605,17 +826,52 @@ function H.noWayEscape(bot, st, h, why)
     end)
     print(string.format('[bots] %s: %s: it leaves for %s', who, why or 'pulls it could not get to, camp after camp', okZ and zName or ('zone ' .. zoneId)))
     h.zone, h.camp, h.noWayMoves, h.skip, h.risky, h.riskyWhy = zoneId, newCamp, 0, {}, nil, nil
+    H.takeAlong(bot, party, zoneId, newCamp)
+    return 'zoning'
+end
+
+-- (2026-12-19, the 18:16 session: 13 bots in 8 parties fell in the zone their leader had just left, a monster still on
+-- them) a bot party that leaves for another zone leaves together: the leader and every member standing beside it in
+-- the zone go at once, each beside the new camp. A fallen member only gets the new zone and camp: it comes back there
+-- from its Home Point, as always. Used by H.noWayEscape and by a party asked to move (bots_hunt_think.lua).
+function H.takeAlong(bot, party, zoneId, camp)
+    local here = bot:getZoneID()
+    local zone = GetZone(zoneId)
+    local along = {}
     for _, m in ipairs(party) do
-        local mst = m:getID() ~= bot:getID() and state[m:getID()]
+        local mid = m:getID()
+        local mst = mid ~= bot:getID() and state[mid]
         if mst and mst.hunt then
-            mst.hunt.zone, mst.hunt.camp = zoneId, newCamp -- (the members follow their leader into the zone)
+            mst.hunt.zone, mst.hunt.camp, mst.hunt.waitUntil = zoneId, camp, nil -- (the members follow their leader into the zone)
+            if m:isAlive() and m:getZoneID() == here and not mst.hunt.backAt then
+                along[#along + 1] = m
+            end
         end
     end
 
+    for i, m in ipairs(along) do
+        if m:isEngaged() then
+            BotAttackOff(m:getID())
+        end
+
+        BotStop(m:getID())
+        local a = i * math.pi / 3
+        local g = grounded(zone, { x = camp.x + 2 * math.cos(a), y = camp.y, z = camp.z + 2 * math.sin(a) })
+        if xi.navguard then
+            xi.navguard.setPos(m, g.x, g.y, g.z, 0, zoneId, camp)
+        else
+            m:setPos(g.x, g.y, g.z, 0, zoneId)
+        end
+    end
+
+    if bot:isEngaged() then
+        BotAttackOff(bot:getID())
+    end
+
     BotStop(bot:getID())
-    local g = grounded(GetZone(zoneId), newCamp)
+    local g = grounded(zone, camp)
     bot:setPos(g.x, g.y, g.z, 0, zoneId)
-    return 'zoning'
+    return #along
 end
 
 -- for the parts after this one

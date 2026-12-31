@@ -67,6 +67,61 @@ local broken = { getMainJob = function() return WAR end, getMainLvl = function()
     checkDifficulty = function() error('no') end }
 check(H.soloFit(broken, {}) == 0, 'no /check: as before (its level window)')
 
+-- (2026-12-27) two: one rule for their camp and their pulls (H.pairFit)
+local MNK, RDM = 2, 5
+local function two(jobA, lvlA, jobB, lvlB, o)
+    o = o or {}
+    local function one(id, job, lvl, zone, up)
+        return {
+            getID = function() return id end, getMainJob = function() return job end, getMainLvl = function() return lvl end,
+            isAlive = function() return up ~= false end, getZoneID = function() return zone or 1 end,
+            checkDifficulty = function(_, m) -- (by level: what the 27th's log shows around Lv15-25)
+                local d = m.lvl - lvl
+                return d >= 1 and 5 or d == 0 and 4 or d >= -2 and 3 or d >= -5 and 2 or d >= -7 and 1 or 0
+            end,
+        }
+    end
+    H.pairPicked = { one(1, jobA, lvlA, 1), one(2, jobB, lvlB, o.zone, o.up) }
+    return H.pairPicked[1]
+end
+
+local function takes(b)
+    local out = {}
+    for l = 1, 40 do
+        if H.soloFit(b, { lvl = l }) ~= nil then
+            out[#out + 1] = l
+        end
+    end
+    return (out[1] or '-') .. '-' .. (out[#out] or '-')
+end
+
+check(takes(two(BLM, 24, MNK, 24)) == '17-23', 'BLM24 and MNK24: up to decent challenge (it stood by Lv21-24 for 19 min)', takes(two(BLM, 24, MNK, 24)))
+check(takes(two(BLM, 24, RDM, 24)) == '17-21', 'two mages: easy prey at most', takes(two(BLM, 24, RDM, 24)))
+check(takes(two(WAR, 24, WHM, 20)) == '17-19', 'WAR24 and WHM20: by the lower one, and exp for the higher', takes(two(WAR, 24, WHM, 20)))
+check(takes(two(WHM, 20, WAR, 24)) == '17-19', '... whoever leads')
+check(H.soloFit(two(WAR, 20, MNK, 20), { lvl = 19 }) < H.soloFit(two(WAR, 20, MNK, 20), { lvl = 16 }), 'the best exp first')
+check(takes(two(WAR, 20, MNK, 20, { up = false })) == '13-17', 'the other one down: as a bot alone, easy prey', takes(two(WAR, 20, MNK, 20, { up = false })))
+H.pairPicked = nil
+check(hunt:find('H.pairPicked = #members == 1 and { leader, members[1] } or nil', 1, true) ~= nil and
+    hunt:find('state[id].questPick, H.pairPicked = nil, nil', 1, true) ~= nil, 'their first camp is chosen by it, and only theirs')
+check(hunt:find('if size == 2 then\n        return H.soloFit(probe, mob)', 1, true) ~= nil, 'a camp for two fits what two pull')
+do
+    local pa, pb = two(WAR, 20, MNK, 20), H.pairPicked[2]
+    H.pairPicked = nil
+    local far = { getID = pb.getID, isAlive = pb.isAlive, getMainLvl = pb.getMainLvl, getZoneID = function() return 9 end }
+    local G = setmetatable({ P = { partyBots = function() return H.testParty end } }, { __index = _G })
+    local fn = assert((loadstring or load)('local H = ...\n' .. hunt:sub(a, b), '=solo2'))
+    setfenv(fn, G)
+    local H2 = {}
+    fn(H2)
+    H.testParty = { pa, pb }
+    check(H2.pairOf(pa) ~= nil and H2.soloFit(pa, { lvl = 19 }) == 0, 'at camp: the bot and its one companion')
+    H.testParty = { pa, far }
+    check(H2.pairOf(pa) == nil and H2.soloFit(pa, { lvl = 19 }) == nil, '... in another area: alone')
+    H.testParty = { pa, pb, pb }
+    check(H2.pairOf(pa) == nil, 'three: not two')
+end
+
 -- no hunting alone from Lv15 while it seeks a party
 check(H.soloBlocked(bot(WAR, 15, 3), { seek = { since = 0 } }) == true, 'Lv15 seeking: no solo hunt')
 check(H.soloBlocked(bot(WAR, 14, 3), { seek = { since = 0 } }) == false, 'Lv14 seeking: it may hunt alone meanwhile')

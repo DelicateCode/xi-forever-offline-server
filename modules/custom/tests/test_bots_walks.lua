@@ -49,7 +49,11 @@ end
 do
     local H = {}
     local mobs = {}
-    local stops = 0
+    local stops, finds, camps, moved = 0, 0, {}, nil
+    local party = {}
+    H.moveTo = function(_, x, y, z) moved = { x = x, y = y, z = z }; return true end
+    H.partyLevels = function() return nil end
+    H.isNM = function(m) return m.nm == true end
     local senses = {
         watchers = function(p, list, probe)
             local out = {}
@@ -59,6 +63,11 @@ do
             return out
         end,
         noticeRange = function() return 15 end, info = function() return {} end,
+        probe = function(party)
+            local low
+            for _, b in ipairs(party) do if not low or b:getMainLvl() < low:getMainLvl() then low = b end end
+            return low
+        end,
         route = function(a, b, list)
             if b.blocked then return nil end
             for _, m in ipairs(list) do
@@ -68,6 +77,8 @@ do
         end,
     }
     local env = setmetatable({ H = H, senses = senses, mobsOf = function() return mobs end, d2 = d2, now = now,
+        partyBots = function() return party end, findCamp = function() finds = finds + 1; return camps[finds] end,
+        grounded = function(_, p) return p end,
         BotStop = function() stops = stops + 1 end, print = say, math = math, pcall = pcall, ipairs = ipairs,
         string = string, type = type }, { __index = _G })
     local code = chunk(hunt, 'H.LOOK_EVERY = 2', '\nwalkSafe = function', 'lookAhead')
@@ -76,7 +87,10 @@ do
     fn()
     local pos = { x = 0, y = 0, z = 0 }
     local bot = { getID = function() return 1 end, getName = function() return 'Wally' end, getPos = function() return pos end,
-                  getZone = function() return { isNavigablePoint = function() return true end } end }
+                  getMainLvl = function() return 24 end, getZoneID = function() return 108 end,
+                  getPartyLeader = function() return party[1] end,
+                  getZone = function() return { isNavigablePoint = function() return true end, canReach = function() return true end } end }
+    party[1] = bot
     local dest = { x = 200, y = 0, z = 0 }
 
     mobs = { mob('Malboro', 27, 30, 0) }
@@ -108,6 +122,69 @@ do
     clock = clock + 31
     check(H.lookAhead(bot, h, dest) == false and h.lookSkipUntil ~= nil, 'after 30 s of waiting it goes on anyway')
 
+    -- (2026-12-27) a far too strong one (7+ over the weakest of the party, or an NM) is never walked into
+    local weak = { getID = function() return 2 end, getMainLvl = function() return 10 end }
+    party[2] = weak
+    local ram = mob('Tremor_Ram', 22, 30, 0)
+    ram.noWay = true
+    mobs = { ram }
+    pos = { x = 0, y = 0, z = 0 }
+    clock = clock + 100
+    h = { camp = { x = 200, y = 0, z = 0 } }
+    local t0 = clock
+    check(H.lookAhead(bot, h, dest) == true and printed[#printed]:find('far too strong', 1, true) ~= nil, 'a Lv22 ram, a Lv10 in the party: it stops, and says why')
+    local walked = false
+    while clock < t0 + 118 do
+        clock = clock + 1
+        walked = walked or H.lookAhead(bot, h, dest) == false
+    end
+    check(not walked and h.lookSkipUntil == nil, 'two minutes on it still waits: it never walks into it (it did after 30 s)')
+    check(moved == nil and finds == 0, '... on its spot, the same camp')
+    camps = { { x = 210, y = 0, z = 5 }, { x = 300, y = 0, z = 0 }, { x = -200, y = 0, z = 0 } }
+    clock = clock + 4
+    check(H.lookAhead(bot, h, dest) == true and h.camp.x == -200, 'then a new camp: not one near the old, not one past the ram')
+    check(printed[#printed]:find("Wally's party: Tremor_Ram Lv22 stays in its way: a new camp", 1, true) ~= nil and h.lookWaitUntil == nil, '... said, the wait over')
+
+    h, finds, camps = { camp = { x = 200, y = 0, z = 0 } }, 0, {}
+    clock = clock + 10
+    H.lookAhead(bot, h, dest)
+    for _ = 1, 125 do clock = clock + 1; H.lookAhead(bot, h, dest) end
+    check(finds == 6 and h.camp.x == 200 and h.lookWaitUntil ~= nil, 'no other camp: it goes on waiting (6 tries, not every turn)')
+    ram.x = 100
+    clock = clock + 2
+    check(H.lookAhead(bot, h, dest) == false and h.lookWaitUntil == nil, 'the ram left: it walks on')
+
+    ram.x = 25
+    clock = clock + 2
+    h.lookSkipUntil = clock + 30
+    check(H.lookAhead(bot, h, dest) == true, 'walking on past a weaker monster, it still stops for the ram')
+    check(moved and moved.x == -15, '... which is near (25 yalms, it notices from 15): 15 yalms straight back')
+    mobs = { mob('Goblin_Thug', 14, 25, 0) }
+    mobs[1].noWay = true
+    h, moved = { lookSkipUntil = clock + 30 }, nil
+    check(H.lookAhead(bot, h, dest) == false and moved == nil, 'a weaker one then: it walks on, as before')
+
+    party = { weak, bot }
+    mobs = { ram }
+    ram.x = 30
+    h, camps, finds = { camp = { x = 200, y = 0, z = 0 } }, { { x = -200, y = 0, z = 0 } }, 0
+    party = { bot, weak }
+    clock = clock + 100
+    for k = 0, 124, 2 do
+        ram.x = (k % 40 < 20) and 30 or 100 -- (20 s in the way, 20 s off, and again)
+        clock = clock + 2
+        H.lookAhead(bot, h, dest)
+    end
+    check(h.camp.x == -200, 'it wanders in and out of the way: the 2 minutes still count, a new camp')
+    party = { weak, bot }
+    camps, finds = { { x = -200, y = 0, z = 0 } }, 0
+    weak.getPartyLeader = function() return weak end
+    check(H.roadCamp(bot, { camp = { x = 200, y = 0, z = 0 } }, ram, 15) == false and finds == 0, 'a member walking back: the camp is its leader\'s to change')
+    party = { bot }
+    local nm = mob('Rampaging_Ram', 26, 30, 0)
+    nm.nm = true
+    check(H.roadStrong(bot, nm) and not H.roadStrong(bot, mob('Ochu', 30, 0, 0)) and H.roadStrong(bot, mob('Ochu', 31, 0, 0)), 'far too strong: an NM at any level, others from 7 levels over')
+
     h = {}
     mobs = { mob('Mandragora', 27, 30, 0, { aggro = false }) }
     clock = clock + 40
@@ -115,6 +192,13 @@ do
     mobs = { mob('Malboro', 27, 30, 300) }
     clock = clock + 3
     check(H.lookAhead(bot, h, dest) == false and h.safeWalk == nil, 'one far off the way: straight on')
+end
+
+do -- the walk to camp: waiting for a monster in its way is not being stuck (it would camp where it stands, beside it)
+    -- (2026-12-29: in H.toCampStuck; run for real in test_bots_camp_walk.lua)
+    local a = hunt:find('if h.lookWaitUntil then\n        w.at, w.movedAt = t, t', 1, true)
+    local b = hunt:find('return t - w.at >= H.SOLO_STUCK or t - w.movedAt >= H.SOLO_STILL', 1, true)
+    check(a and b and a < b, 'waiting for a monster in its way: no "it camps where it stands" after 40 s')
 end
 
 -----------------------------------
