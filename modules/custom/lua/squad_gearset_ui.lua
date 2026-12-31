@@ -54,10 +54,14 @@ end
 
 -- (2026-12-15, the owner) a set saved, renamed or deleted while mates are out: they look at their gear again at their
 -- next think (modules/custom/v2/gearswap.lua S.changed), not at their next call
-local function tellBodies(player, names)
+local function tellBodies(player, names, job)
     local S = swap()
     if S ~= nil and type(S.changed) == 'function' then
-        pcall(S.changed, player, nil, nil, names)
+        -- Two jobs can have sets with the same name. A rename belongs to one job.
+        local runs = job and function(_, activeJob)
+            return activeJob == job
+        end
+        pcall(S.changed, player, nil, runs, names)
     end
 end
 
@@ -339,7 +343,7 @@ function U.command(player, mate, args, deps, squad)
                         pcall(R.renameGearSet, player, job, set.name, done.name)
                     end
 
-                    tellBodies(player, { old = set.name, new = done.name })
+                    tellBodies(player, { old = set.name, new = done.name }, job)
                 end
             else
                 done, why = G.copy(player, job, set.name, words(args, 3))

@@ -116,7 +116,19 @@ run('save', rno, pieces({ { 5, 0 } }))
 check('"No change" on a slot takes the piece out of the set', G.find(player, WHM, 'Refresh').items[5] == nil and line('squadpanel:gsv|2|s|32|0|0|0') ~= nil, line('squadpanel:gsv|'))
 run('delete', rno)
 -- rename, copy, delete
+local renamedJobs = {}
+xi.v2.gearswap.changed = function(_, _, runs, names)
+    if names then
+        for _, job in ipairs({ WHM, 7 }) do
+            if not runs or runs(31, job) then
+                renamedJobs[job] = names.new
+            end
+        end
+    end
+end
 run('rename', '1', 'Big', 'Cure')
+check('only active mates of the renamed job follow', renamedJobs[WHM] == 'Big Cure' and not renamedJobs[7])
+xi.v2.gearswap.changed = nil
 check('rename: the set, and the Rule Sets of the job follow', G.find(player, WHM, 'Big Cure') ~= nil and G.find(player, WHM, 'Cure') == nil
     and RENAMED and RENAMED[1] == WHM and RENAMED[2] == 'Cure' and RENAMED[3] == 'Big Cure')
 RENAMED = nil
