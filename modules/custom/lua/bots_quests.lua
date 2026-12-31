@@ -18,15 +18,11 @@
 -- cutscene does not stall the bot.
 -----------------------------------
 local Q = {}
+local ranks = require('modules/custom/lua/bots_ranks') -- (2026-12-28) nation missions: levels, party sizes, who wants to
 
 local QUEST_LOGS = { [0] = 'sandoria', [1] = 'bastok', [2] = 'windurst', [3] = 'jeuno', [4] = 'otherAreas', [5] = 'outlands', [6] = 'ahtUrhgan' }
 local QUEST_MIN_LVL = { [0] = 1, [1] = 1, [2] = 1, [3] = 25, [4] = 10, [5] = 20, [6] = 50 }
 local NATION_FOLDER = { [0] = 'sandoria', [1] = 'bastok', [2] = 'windurst' }
--- nation missions: the level players do them at (tier-number)
-local MISSION_LVL = {
-    [1] = { 1, 8, 12 }, [2] = { 15, 20, 25 }, [3] = { 30, 35, 40 }, [4] = { 45 }, [5] = { 50, 60 },
-    [6] = { 60, 65 }, [7] = { 65, 70 }, [8] = { 70, 75 }, [9] = { 75, 75 },
-}
 -- the expansion storylines: folder, the nation rank they need, the level of mission i (or of CoP chapter i)
 local LINES = {
     { key = 'zilart', folder = 'rotz', label = 'ZM', rank = 6,
@@ -47,6 +43,7 @@ local QUEST_GAP   = 40 * 60      -- seconds before the same bot tries a quest it
 local HELP_MIN    = { 20, 45 }   -- minutes the party is out
 local HELP_EVERY  = 20           -- seconds between two looks for helpers at the questgiver
 local HELP_WAIT   = 5 * 60       -- seconds it looks before it leaves the mission for later
+local HELP_WIDE   = 2 * 60       -- seconds it looks before it also asks bots that look for an exp party
 -- (2026-12-11) before an errand a quest bot may want company: always for a hard one (from GROUP_HARD_LVL,
 -- where alone it takes easy prey at most, or a job that does not melee), now and then (GROUP_CASUAL) for an easy one. It
 -- waits at the questgiver (GROUP_WAIT) for bots on the same quest, who join it; then idle bots of its level tag along
@@ -143,6 +140,11 @@ local function load(file)
     return nil
 end
 
+-- a Trust quest's file (Trust_Sandoria.lua, Trust_Maat.lua, ...)
+function Q.isTrust(file)
+    return (file:match('([^/]+)$') or file):find('^Trust_') ~= nil
+end
+
 local function buildCatalog()
     catalog = { quests = {}, missions = { [0] = {}, [1] = {}, [2] = {} }, lines = {} }
     for _, line in ipairs(LINES) do
@@ -180,7 +182,8 @@ local function buildCatalog()
         local folder, area = file:match('scripts/(%a+)/([%a]+)/')
         if folder == 'quests' then
             for logId, name in pairs(QUEST_LOGS) do
-                if area == name and not file:find('/hiddenQuests/') then
+                -- (2026-12-27) Trusts are not of the level 75 era
+                if area == name and not file:find('/hiddenQuests/') and not Q.isTrust(file) then
                     local obj = load(file)
                     local giver = questgiver(file:find('%.lua$') and file or (file .. '.lua'))
                     if obj and obj.areaId == logId and obj.questId and giver and giver.zone then
@@ -199,11 +202,11 @@ local function buildCatalog()
                     local t, n, sub = file:match('/(%d)_(%d)_?(%d*)_')
                     t, n = tonumber(t), tonumber(n)
                     local obj = t and load(file)
-                    if obj and obj.missionId and MISSION_LVL[t] then
+                    if obj and obj.missionId and ranks.MISSIONS[t] then
                         local giver = questgiver(file:find('%.lua$') and file or (file .. '.lua'))
                         catalog.missions[nation][#catalog.missions[nation] + 1] = {
                             file = file, obj = obj, tier = t, num = n, sub = tonumber(sub) or 0, giver = giver, name = prettyName(file),
-                            minLvl = MISSION_LVL[t][n] or MISSION_LVL[t][#MISSION_LVL[t]],
+                            minLvl = ranks.level(t, n), need = ranks.party(t, n),
                             party = bossFight(file:find('%.lua$') and file or (file .. '.lua')),
                         }
                     end
@@ -295,6 +298,33 @@ local function missionDone(bot, m)
     return ok and done
 end
 
+-- (2026-12-28) is this mission a part of 2-3 it does not do now? (the parts have an order, and one route of the two
+-- is enough: bots_ranks.lua)
+local function otherPart(bot, list, m)
+    if m.tier ~= 2 or m.num ~= 3 then
+        return false
+    end
+
+    local parts = {}
+    for _, o in ipairs(list) do
+        if o.tier == 2 and o.num == 3 then
+            parts[o.sub] = o
+        end
+    end
+
+    return m.sub ~= ranks.threeNations(bot:getID(), function(sub)
+        return parts[sub] ~= nil and missionDone(bot, parts[sub]) == true
+    end)
+end
+
+-- a nation mission it accepted and has not finished
+local function accepted(bot, m)
+    local ok, current = pcall(function()
+        return bot:getCurrentMission(m.obj.areaId)
+    end)
+    return ok and current == m.obj.missionId
+end
+
 -- its next nation mission (the first one not done), if its level and rank are enough
 local function nationMission(bot)
     local list = Q.catalog().missions[nationOf(bot)] or {}
@@ -306,7 +336,7 @@ local function nationMission(bot)
     for _, m in ipairs(list) do
         if not seen[m.obj.missionId] then
             seen[m.obj.missionId] = true
-            if not missionDone(bot, m) then
+            if not missionDone(bot, m) and not otherPart(bot, list, m) then
                 if bot:getMainLvl() >= m.minLvl and rank >= m.tier and m.giver and (gaveUp[bot:getID() .. ':' .. m.file] or 0) + QUEST_GAP < now() then
                     return m
                 end
@@ -392,11 +422,61 @@ local function lineMission(bot, key)
     return nil
 end
 
+-- (2026-12-28) its nation calls: it goes for its next mission now (bots_ranks.lua: its own interest, more and more with
+-- each level it is behind). bots.lua and bots_growth.lua ask each time a bot chooses what to do. wantsRank: its goal is
+-- a nation rank
+local mood = {} -- [bot id] = true: just did a mission, and feels like the next one
+local reportAt = now() + ranks.REPORT
+
+local function reportRanks()
+    if now() < reportAt then
+        return
+    end
+
+    reportAt = now() + ranks.REPORT
+    local list = {}
+    for id in pairs(Q_state or {}) do
+        pcall(function()
+            local b = GetPlayerByID(id)
+            if b then
+                list[#list + 1] = { lvl = b:getMainLvl(), rank = b:getRank(nationOf(b)) }
+            end
+        end)
+    end
+
+    for _, line in ipairs(ranks.report(list)) do
+        note('nation ranks of the bots that are on, ' .. line)
+    end
+end
+
+function Q.nationCalls(bot, wantsRank)
+    pcall(reportRanks)
+    if not ranks.on() then
+        return false
+    end
+
+    local id = bot:getID()
+    local again = mood[id]
+    mood[id] = nil
+    local m = nationMission(bot)
+    if not m or (m.party and hunt and hunt.warmingUp and hunt.warmingUp()) then
+        return false -- (no party forms in the first minutes after the server came up)
+    end
+
+    local p = ranks.chance(bot, m, wantsRank, accepted(bot, m))
+    return p > 0 and (again == true or math.random() < p)
+end
+
 -- the missions it could do now: its nation's (preferred when it wants rank) and the storylines
 local function nextMission(bot, preferNation)
     local nation = nationMission(bot)
     if nation and preferNation then
         return nation
+    end
+
+    -- (a random pick of a mission: not one of its nation's before it feels like it)
+    if nation and ranks.on() and ranks.chance(bot, nation, false, accepted(bot, nation)) <= 0 then
+        nation = nil
     end
 
     local options = {}
@@ -460,6 +540,12 @@ function Q.start(bot, st, preferMission)
             if ok and current == o.missionId then
                 return
             end
+
+            -- (2026-12-28) a part of 2-3 while another part is its current one: that one is put away first, as the
+            -- scripts do at the consulates
+            if ok and o.areaId <= 2 and current ~= 65535 and bot.delMission then
+                bot:delMission(o.areaId, current)
+            end
         end
 
         job.item.obj:begin(bot) -- (addQuest / addMission, as accepting it from the questgiver does)
@@ -508,17 +594,25 @@ local function finish(bot, st)
         return
     end
 
+    if qs.kind == 'mission' and Q.outMinutes(bot, item) > 0 then
+        bot:setCharVar(Q.OUT_VAR, 0)
+    end
+
     -- the rank ups the scripts do in their cutscenes: after x-3 (San d'Oria 1-3 / 2-3, Bastok, Windurst alike)
     if item.line then
         bot:setCharVar('[Bot]ML_' .. item.line, math.max(lineDone(bot, item.line), item.idx))
     end
 
-    if qs.kind == 'mission' and not item.line and item.num == 3 then
+    if qs.kind == 'mission' and not item.line and item.num == 3 and (item.sub or 0) == 0 then
         pcall(function()
             if bot:getRank(nationOf(bot)) < item.tier + 1 then
                 bot:setRank(item.tier + 1)
             end
         end)
+    end
+
+    if qs.kind == 'mission' and not item.line and math.random() < ranks.MOOD then
+        mood[id] = true
     end
 
     bot:setCharVar('[Bot]Quests', bot:getCharVar('[Bot]Quests') + 1)
@@ -549,9 +643,33 @@ local function finish(bot, st)
     end
 end
 
+-- (2026-12-28) a nation mission with a boss fight needs its party here too: that many bots of its level that are on
+local function helpAround(bot, m)
+    if not m.party or not m.need or not ranks.on() then
+        return true
+    end
+
+    local n = 1
+    for id in pairs(Q_state or {}) do
+        local b = id ~= bot:getID() and GetPlayerByID(id) or nil
+        if b and b:getMainLvl() >= bot:getMainLvl() - 3 then
+            n = n + 1
+            if n >= m.need then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
 -- for bots_growth.lua: a quest or its next mission done while you were away (rewards as usual); its name or nil
 function Q.completeNow(bot, preferMission)
     local m = nextMission(bot, preferMission)
+    if m and not helpAround(bot, m) then
+        m = nil
+    end
+
     local q = (not m or (not preferMission and math.random() < 0.5)) and pickQuest(bot) or nil
     local item, kind = q or m, q and 'quest' or 'mission'
     if not item then
@@ -567,6 +685,10 @@ function Q.completeNow(bot, preferMission)
             local ok, current = pcall(function() return bot:getCurrentMission(o.areaId) end)
             if ok and current == o.missionId then
                 return
+            end
+
+            if ok and o.areaId <= 2 and current ~= 65535 and bot.delMission then
+                bot:delMission(o.areaId, current)
             end
         end
 
@@ -599,6 +721,115 @@ function Q.joined(leaderId)
     return out
 end
 
+-- (2026-12-30: "Save the Children" is 20 to 45 minutes out with a party, and the server is up about an hour at a time: 13
+-- of the 18 bots it stopped under on 2026-12-29 began again from nothing the next day, 6 of them for the third time) the
+-- minutes a bot was out with a party for its mission are kept (a char var, every OUT_SAVE s: the mission and the minutes in one
+-- number), and come off the next party's time for the same mission: OUT_LEAST minutes are always left. Done: forgotten.
+-- Q.OUT_SAVE = false: as before.
+Q.OUT_VAR, Q.OUT_LEAST = '[Bot]MissionOut', 15 -- (10 left no time for others to join, nor to find a fight)
+if Q.OUT_SAVE == nil then
+    Q.OUT_SAVE = 120
+end
+
+local function outKey(item)
+    local o = item and item.obj
+    local area, id = o and tonumber(o.areaId), o and tonumber(o.missionId)
+    return area and id and area >= 0 and area < 100 and id >= 0 and id < 10000 and (area * 10000 + id + 1) * 1000 or nil
+end
+
+-- the minutes it was out for this mission already (0: none, or another mission's)
+function Q.outMinutes(bot, item)
+    local key = Q.OUT_SAVE and outKey(item)
+    local v = key and tonumber(bot:getCharVar(Q.OUT_VAR)) or 0
+    return key and v >= key and v < key + 1000 and v - key or 0
+end
+
+-- once a turn while it is out (bots.lua)
+function Q.outTick(bot, st)
+    local qs, t = st.quest, now()
+    if not Q.OUT_SAVE or qs.phase ~= 'errand' or qs.kind ~= 'mission' or not qs.item.party then
+        return
+    end
+
+    local gap = t - (qs.outAt or t)
+    qs.outAt = t
+    if gap > 60 or bot:getPartySize() < 2 then
+        return -- (its brain slept, or it is out alone)
+    end
+
+    qs.outNew = (qs.outNew or 0) + gap
+    if qs.outNew >= Q.OUT_SAVE then
+        local key = outKey(qs.item)
+        if key then
+            bot:setCharVar(Q.OUT_VAR, key + math.min(999, Q.outMinutes(bot, qs.item) + math.floor(qs.outNew / 60)))
+        end
+
+        qs.outNew = qs.outNew % 60
+    end
+end
+
+-- the minutes its next party is out for it
+function Q.partyMinutes(bot, item)
+    local minutes, had = rnd(HELP_MIN[1], HELP_MIN[2]), Q.outMinutes(bot, item)
+    if had <= 0 then
+        return minutes, 0
+    end
+
+    return math.max(math.min(Q.OUT_LEAST, minutes), minutes - had), had
+end
+
+-- the hunt for it is over: it reports back. One that was to go with a party of its mission and was never in it (the invite did
+-- not come: its leader fell or left, the party was full) waits for help again
+local function cameBack(qs)
+    if qs.withParty and not qs.went then
+        qs.phase, qs.helpSince, qs.withParty = 'talk', nil, nil
+    else
+        qs.phase = 'back'
+    end
+end
+
+-- (2026-12-29) the others that wait for help with the same mission: their ids, the longest waiting first
+function Q.sameMission(bot, qs)
+    local out = {}
+    for id, ost in pairs(Q_state or {}) do
+        local oq = ost.quest
+        if id ~= bot:getID() and oq and oq.phase == 'talk' and oq.kind == 'mission' and oq.helpSince and oq.item.file == qs.item.file then
+            out[#out + 1] = { id = id, since = oq.helpSince }
+        end
+    end
+
+    table.sort(out, function(x, y)
+        if x.since ~= y.since then
+            return x.since < y.since
+        end
+
+        return x.id < y.id
+    end)
+    for i, e in ipairs(out) do
+        out[i] = e.id
+    end
+
+    return out
+end
+
+-- a party already out for the same mission with room for one more: it goes along (H.joinMission)
+function Q.joinsMission(bot, qs)
+    for id, ost in pairs(Q_state or {}) do
+        local oq = ost.quest
+        if id ~= bot:getID() and oq and oq.phase == 'errand' and ost.hunt and oq.kind == 'mission' and oq.item.file == qs.item.file then
+            local b = GetPlayerByID(id)
+            local ok, yes = pcall(function()
+                return b ~= nil and b:isAlive() and hunt.joinMission ~= nil and hunt.joinMission(bot, b)
+            end)
+            if ok and yes then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
 -- a bot waiting at the questgiver with a group for the same quest, room left, near its level
 function Q.groupToJoin(bot, qs)
     local lvl = bot:getMainLvl()
@@ -622,7 +853,13 @@ function Q.groupWish(bot)
         return 0, false -- (a Beastmaster has its pet)
     end
 
-    if lvl >= GROUP_HARD_LVL or (WEAK_JOBS[job] and lvl >= 5) then
+    -- (2026-12-27) pairs are rare: the higher the level, the harder it is to fight as two
+    -- from GROUP_HARD_LVL always two more (was: one or two); two go out only when just one is around
+    if lvl >= GROUP_HARD_LVL then
+        return 2, true
+    end
+
+    if WEAK_JOBS[job] and lvl >= 5 then
         return math.random() < 0.5 and 2 or 1, true
     end
 
@@ -654,7 +891,7 @@ local function thinkGroup(bot, st, t, minutes)
         return 'wait'
     end
 
-    local helpers = hunt.questHelpers and hunt.questHelpers(bot, g.want - #joined) or {}
+    local helpers = hunt.questHelpers and hunt.questHelpers(bot, g.want - #joined, joined) or {}
     local members = {}
     for _, m in ipairs(joined) do
         members[#members + 1] = m
@@ -665,7 +902,12 @@ local function thinkGroup(bot, st, t, minutes)
     end
 
     local r = false
-    if #members > 0 then
+    -- (2026-12-28) no healer or nobody to fight in front among them: no group, each does it alone (easy prey only)
+    local lacks = #members > 0 and hunt.questLacks and hunt.questLacks(bot, members) or {}
+    if #lacks > 0 then
+        note(string.format('%s waited %d s for company on "%s" and found no %s near Lv%d: each goes alone', bot:getName(), t - g.since, name,
+            table.concat(lacks, ' and no '), bot:getMainLvl()))
+    elseif #members > 0 then
         local okP, res = pcall(hunt.questParty, bot, members, minutes, '"' .. name .. '"')
         if not okP then
             note('quest group failed: ' .. tostring(res))
@@ -709,14 +951,15 @@ function Q.think(bot, st)
 
     if bot:getZoneID() ~= giver.zone then
         if qs.phase == 'errand' then
-            qs.phase = 'back' -- (the errand hunt ended without us: it died or was sent home)
+            cameBack(qs) -- (the errand hunt ended without us: it died or was sent home)
         end
 
         return goTo(bot, giver) == 'zoning' and 'zoning' or nil
     end
 
     if qs.phase == 'errand' and not st.hunt then
-        qs.phase, qs.at = 'back', t + rnd(TALK_TIME[1], TALK_TIME[2])
+        cameBack(qs)
+        qs.at = t + rnd(TALK_TIME[1], TALK_TIME[2])
     end
 
     if BotIsMoving(bot:getID()) or t < qs.at then
@@ -733,18 +976,37 @@ function Q.think(bot, st)
                                             'need help with a mission fight (' .. name .. '), any job welcome' }))
         end
 
-        local okP, r = pcall(hunt.missionParty, bot, rnd(HELP_MIN[1], HELP_MIN[2]), '"' .. name .. '"')
+        if Q.joinsMission(bot, qs) then
+            qs.phase, qs.withParty, qs.went = 'errand', true, nil
+            return
+        end
+
+        local mates = Q.sameMission(bot, qs)
+        local minutes, had = Q.partyMinutes(bot, qs.item)
+        local okP, r, why = pcall(hunt.missionParty, bot, minutes, '"' .. name .. '"', ranks.on() and qs.item.need or nil,
+            mates, t - qs.helpSince >= HELP_WIDE)
         if not okP then
             note('mission party failed: ' .. tostring(r))
         elseif r then
             qs.phase = 'errand'
+            if had > 0 then
+                note(string.format('%s goes on with the mission "%s": %d min of it were done before, %d more', bot:getName(), name, had, minutes))
+            end
+
+            for _, id in ipairs(mates) do -- (those that came along: it is their mission too, as in the era)
+                local ost = Q_state[id]
+                if ost and ost.quest and ost.hunt then
+                    ost.quest.phase, ost.quest.withParty, ost.quest.went = 'errand', true, nil
+                end
+            end
+
             return r == 'zoning' and 'zoning' or nil
         end
 
         if t - qs.helpSince >= HELP_WAIT then
             gaveUp[bot:getID() .. ':' .. qs.item.file] = t
             st.quest = nil
-            note(string.format('%s found no help for the mission "%s": later', bot:getName(), name))
+            note(string.format('%s found no help for the mission "%s": later%s', bot:getName(), name, why and (' (' .. tostring(why) .. ')') or ''))
             if math.random() < 0.5 then
                 BotChat(bot:getID(), 0, pick({ 'nobody around for ' .. name .. ', maybe later', 'no help today, ill try again later' }))
             end
@@ -837,7 +1099,7 @@ function Q.afterHunt(bot, st)
         return nil
     end
 
-    qs.phase = 'back'
+    cameBack(qs)
     qs.at = now() + rnd(TALK_TIME[1], TALK_TIME[2])
     return goTo(bot, qs.item.giver)
 end

@@ -102,6 +102,8 @@ local function handOff(bot, st, h, heir, why)
     hst.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, scanAt = t + 5, lastHP = 0, leaderOf = true,
                  huntLvl = h.huntLvl, size = h.size, passAt = t + PASS_CHECK * 3, turnPulls = rnd(TURN_PULLS[1], TURN_PULLS[2]),
                  errandDone = hst.hunt and hst.hunt.errandDone or nil,
+                 -- (2026-12-19: "ends after 0 min" in the party's end line; a quest or mission group became a plain party)
+                 startedAt = h.startedAt, questGroup = h.questGroup, mission = h.mission,
                  -- (a lent lead stays lent when it passes on: the fallen leader still gets it back)
                  tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil }
     st.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, errandDone = h.errandDone }

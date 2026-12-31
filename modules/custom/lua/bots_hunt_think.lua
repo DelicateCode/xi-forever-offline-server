@@ -522,6 +522,14 @@ function H.think(bot, st)
     -- in a bot party, not the leader: go where the leader is, help it
     local leader = bot:getPartyLeader()
     if leader and leader:getID() ~= id and isBot(leader) then
+        -- (2026-12-19, the 18:16 session) in its party now: the minute it waited for the invite is over. It was kept, and
+        -- the moment its leader changed zones (no leader to see for a second) the member below dropped its hunt at once:
+        -- three of one party stayed behind in Carpenters' Landing, out of the hunt, and fell there
+        h.waitUntil = nil
+        if st.quest then
+            st.quest.went = true -- (it did go with them: bots_quests.lua cameBack)
+        end
+
         -- (2026-12-04: "if a leader dies, they won't follow them forever") the leader is down, or on its run back
         -- from its Home Point: the party does not follow it. It holds the camp, fights what comes at it, raises the
         -- fallen and rests, until the leader is back (or the party's time is up).

@@ -5017,6 +5017,10 @@ think = function(bot, token)
             return -- a new brain starts in the battlefield's zone
         end
     elseif not leader and hunt and st.hunt then
+        if st.quest and quests and quests.outTick then
+            quests.outTick(bot, st) -- (2026-12-30) the time out for a mission is kept over a restart
+        end
+
         local r = hunt.think(bot, st)
         if r == 'zoning' then
             return -- a new brain starts in the new area
@@ -5134,12 +5138,20 @@ think = function(bot, token)
             if plan == 'busy' then
                 plan = 'town'
             end
-            -- (2026-12-30) a bag full or nearly: a market visit is not talked over by the next rule (once in a while,
+            -- (2026-12-30) a bag full or nearly: a market visit is not talked over by the next two rules (once in a while,
             -- bots_craft.lua C.sellsNow)
             local sells = plan == 'market' and craft.sellsNow ~= nil and craft.sellsNow(bot)
             -- (a subjob being levelled: mostly hunting)
             if not sells and jobs and bot:getCharVar('[Bot]Main') ~= 0 and math.random() < 0.7 then
                 plan = 'hunt'
+            end
+            -- (2026-12-28) its nation calls (bots_ranks.lua): its next mission, whatever its personality is
+            local called = false
+            if not sells and not st.quest and quests and quests.nationCalls then
+                local okC, c = pcall(quests.nationCalls, bot, craft and craft.goalName and craft.goalName(bot) == 'rank')
+                if okC and c then
+                    plan, called = 'quest', true
+                end
             end
             -- (2026-12-05) the first 5 minutes after the server came up: shops, crafting, gathering, fishing; no
             -- hunting yet (bots_hunt.lua warmingUp)
@@ -5212,7 +5224,7 @@ think = function(bot, token)
                     return -- it zones to its farming area
                 end
             elseif plan == 'quest' then
-                local r = quests and quests.start(bot, st, craft and craft.goalName(bot) == 'rank')
+                local r = quests and quests.start(bot, st, called or (craft and craft.goalName(bot) == 'rank'))
                 if r == 'zoning' then
                     return
                 end

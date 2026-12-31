@@ -150,7 +150,7 @@ do
     check(C.sellsFirst(f), '2 or fewer: every time, as before')
     local _, e = first(5, false)
     check(not C.sellsNow(e), 'nothing to sell: no such visit')
-    check(not C.sellsNow(f) and C.sellsNow(b), 'the subjob rule gives way to a visit once in half an hour')
+    check(not C.sellsNow(f) and C.sellsNow(b), 'the mission and subjob rules give way to a visit once in half an hour')
     C.BAG_LOW = false
     local _, o = first(5)
     check(not C.sellsFirst(o) and C.sellsFirst(f) and not C.sellsNow(b), 'switched off: 2 or fewer only')

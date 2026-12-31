@@ -42,11 +42,11 @@ check(Q.groupToJoin(bot(6, 1, 20), { item = item }) == nil, 'a leader no longer 
 local hardN, hardAll, easyN = 0, true, 0
 for _ = 1, 200 do
     local n, hard = Q.groupWish(bot(7, 1, 20))
-    hardAll = hardAll and hard and n >= 1 and n <= 2
+    hardAll = hardAll and hard and n == 2
     local m = Q.groupWish(bot(8, 1, 8))
     easyN = easyN + (m > 0 and 1 or 0)
 end
-check(hardAll, 'a Lv20 Warrior: a hard errand, always 1 or 2 more wanted')
+check(hardAll, 'a Lv20 Warrior: a hard errand, always 2 more wanted (two alone are rare from Lv15)')
 check(easyN > 30 and easyN < 120, 'a Lv8 Warrior: company now and then (' .. easyN .. ' of 200)')
 check(select(2, Q.groupWish(bot(9, 4, 8))) == true, 'a Lv8 Black Mage: a hard one (it does not melee)')
 check(Q.groupWish(bot(10, 9, 30)) == 0, 'a Beastmaster: its pet is its company')

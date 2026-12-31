@@ -298,7 +298,7 @@ spend = function(bot, hours, days, opts)
         end)
         local wantRank = craft and craft.goalName(bot) == 'rank'
         for _ = 1, n do
-            if quests.completeNow(bot, wantRank) then
+            if quests.completeNow(bot, wantRank or (quests.nationCalls and quests.nationCalls(bot, false))) then
                 done = done + 1
             end
         end

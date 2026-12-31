@@ -116,17 +116,26 @@ H.freeUp = freeUp
 
 -- (2026-12-04) the members for a party around its first bot: a tank, a healer and a damage dealer at least (the
 -- first bot fills its own role), then anyone up to target. pool: the others in its level window, best first.
--- Returns the members (without the first bot), or nil when a role cannot be filled or fewer than need would go.
+-- Returns the members (without the first bot), or nil when a role cannot be filled or fewer than need would go; then also why.
 local function roleOf(b)
     local j = jobOf(b)
     return TANK_JOBS[j] and 'tank' or (HEAL_JOBS[j] and 'healer' or 'damage')
 end
 
-local function chooseMembers(first, pool, need, target)
+-- turn (a mission's party, 2026-12-29): [id] = 1, 2 ...: a lower one fills a role before a better job or a higher level does.
+local function chooseMembers(first, pool, need, target, turn)
+    if #pool == 0 then
+        return nil, 'nobody else free near its level'
+    end
+
     local members, used = {}, { [first:getID()] = true }
     local function bestFor(role)
         local found, rank
         for _, b in ipairs(pool) do
+            if found and turn and turn[b:getID()] ~= turn[found:getID()] then
+                break -- (the pool comes in that order)
+            end
+
             if not used[b:getID()] then
                 local j = jobOf(b)
                 local r = (role == 'tank' and TANK_JOBS[j]) or (role == 'healer' and HEAL_JOBS[j]) or (role == 'damage' and roleOf(b) == 'damage' and 1)
@@ -149,16 +158,20 @@ local function chooseMembers(first, pool, need, target)
         return found
     end
 
-    local mine = roleOf(first)
+    local mine, missing = roleOf(first), {}
     for _, role in ipairs({ 'tank', 'healer', 'damage' }) do
         if role ~= mine then
             local b = bestFor(role)
-            if not b then
-                return nil
+            if b then
+                members[#members + 1], used[b:getID()] = b, true
+            else
+                missing[#missing + 1] = role
             end
-
-            members[#members + 1], used[b:getID()] = b, true
         end
+    end
+
+    if #missing > 0 then
+        return nil, 'no ' .. table.concat(missing, ' and no ') .. ' free near its level'
     end
 
     -- (2026-12-05, the evening's parties: three White Mages, four Thieves) the other places: different jobs first (two
@@ -192,7 +205,11 @@ local function chooseMembers(first, pool, need, target)
         end
     end
 
-    return #members + 1 >= need and members or nil
+    if #members + 1 < need then
+        return nil, 'every role there, waiting for more to fill it'
+    end
+
+    return members
 end
 
 H.chooseMembers = chooseMembers
@@ -219,7 +236,11 @@ local function topUp(free, t)
     for id, st in pairs(state) do
         local lh = st.hunt
         local leader = lh and lh.leaderOf and lh.phase ~= 'member' and GetPlayerByID(id) or nil
-        if leader and leader:isAlive() and (lh.untilT or 0) - t >= TOP_UP_LEFT then
+        -- (2026-12-20, the 15:26 session: quest groups of 2 or 3 filled up to 6 with whoever was free, no tank or healer
+        -- picked, and went home 8-25 min later: 23 parties with no WAR, PLD or NIN, 6 with no WHM or RDM) a quest group
+        -- keeps the company it asked for at the questgiver (bots_quests.lua Q.groupWish: 1-2 for a hard one). A
+        -- mission's party of six (H.missionParty, "gets help") was picked with its roles: it still takes in bots, below.
+        if leader and leader:isAlive() and not lh.questGroup and (lh.untilT or 0) - t >= TOP_UP_LEFT then
             local party = partyBots(leader)
             local size = #party + #(lh.invite or {})
             local full = lh.size or PARTY_FULL
@@ -241,10 +262,14 @@ local function topUp(free, t)
                 end
 
                 -- seekers first, the longest waiting first
+                -- (2026-12-19, the 13:41 session: quest and mission groups, out for 13 min or so, took in bots looking
+                -- for an exp party, and the six went home after those 13 min) a quest or mission group takes in no bot
+                -- that is looking for a party: those wait for a real one
+                local short = lh.questGroup or lh.mission
                 local pool = {}
                 for _, b in ipairs(free) do
                     local bl = b:getMainLvl()
-                    if not taken[b:getID()] and bl >= lo and bl <= hi then
+                    if not taken[b:getID()] and bl >= lo and bl <= hi and not (short and state[b:getID()].seek) then
                         pool[#pool + 1] = b
                     end
                 end
@@ -548,7 +573,8 @@ end
 
 -----------------------------------
 -- (2026-12-05) a mission with a boss fight in it (bots_quests.lua: its script has a battlefield) is not done
--- alone: the bot asks lonely bots for help. Lonely = nothing going on: no hunt, not looking for an exp party, no craft,
+-- alone: the bot asks lonely bots for help (and those on the same mission: H.missionParty). Lonely = nothing going on: no hunt,
+-- not looking for an exp party, no craft,
 -- gathering, fishing, quest, battlefield or market trip; alive, armed, in no party; from MISSION_HELP_UNDER levels
 -- under it up (the high levels who help a friend out). A tank, a healer and a damage dealer at least, up to 6. The
 -- mission bot leads (when the party's time is up its quest goes on: back to its questgiver, bots.lua Q.afterHunt);
@@ -575,35 +601,81 @@ local function lonely(id)
     return b
 end
 
-function H.missionParty(leader, minutes, what)
+-- a bot waiting at its questgiver for help with the same mission (bots_quests.lua Q.sameMission) and nothing else
+local function waitsForHelp(id)
+    local b, st = GetPlayerByID(id), state[id]
+    if
+        not b or not st or bringingPearl(id) or not b:isAlive() or b:getPartySize() > 1 or b:isEngaged() or
+        st.hunt or st.task or st.bf or st.errand or st.trip or not weaponOn(b)
+    then
+        return nil
+    end
+
+    return b
+end
+
+-- (2026-12-28) need: how many the mission takes at least, the leader counted (bots_ranks.lua; without it 3)
+-- (2026-12-29, the 11:24 session: 12 bots found no help, 11 of them for the same mission within 16 minutes. Up to 9 of them
+-- waited at the same time, each alone, and 20 to 32 bots of their level farmed alone "until a party wants it")
+-- mates: the ids of those that wait for help with the same mission. They come first; it is their mission too.
+-- wide: it has waited a while: when the others are not enough, bots looking for an exp party (freeForParty) within
+-- MISSION_HELP_UNDER levels of it fill the roles still missing, no more of them than it needs (topUp, 2026-12-19: they lose
+-- their place in the search). Not set out: false, and why.
+function H.missionParty(leader, minutes, what, need, mates, wide)
     if H.warmingUp() then
         return false
     end
 
     local t, id, lvl = now(), leader:getID(), leader:getMainLvl()
-    local pool = {}
+    local pool, turn = {}, {}
+    for _, bid in ipairs(mates or {}) do
+        local b = bid ~= id and waitsForHelp(bid)
+        if b and b:getMainLvl() >= lvl - MISSION_HELP_UNDER then
+            pool[#pool + 1], turn[bid] = b, 1
+        end
+    end
+
     for bid in pairs(state) do
         if bid ~= id then
             local b = lonely(bid)
             if b and b:getMainLvl() >= lvl - MISSION_HELP_UNDER then
-                pool[#pool + 1] = b
+                pool[#pool + 1], turn[bid] = b, 2
             end
         end
     end
 
-    -- the nearest to its level first
-    table.sort(pool, function(x, y)
+    -- those on the same mission first, then the idle ones, then those looking for a party; the nearest to its level first
+    local function byTurn(x, y)
+        local tx, ty = turn[x:getID()], turn[y:getID()]
+        if tx ~= ty then
+            return tx < ty
+        end
+
         local dx, dy = math.abs(x:getMainLvl() - lvl), math.abs(y:getMainLvl() - lvl)
         if dx ~= dy then
             return dx < dy
         end
 
         return x:getID() < y:getID()
-    end)
+    end
 
-    local members = chooseMembers(leader, pool, 3, PARTY_FULL)
+    table.sort(pool, byTurn)
+    local least = math.max(3, need or 3)
+    local members, why = chooseMembers(leader, pool, least, PARTY_FULL, turn)
+    if not members and wide then
+        for bid, bst in pairs(state) do
+            local b = bid ~= id and not turn[bid] and bst.seek and freeForParty(bid) or nil
+            if b and math.abs(b:getMainLvl() - lvl) <= MISSION_HELP_UNDER then
+                pool[#pool + 1], turn[bid] = b, 3
+            end
+        end
+
+        table.sort(pool, byTurn)
+        members, why = chooseMembers(leader, pool, least, least, turn)
+    end
+
     if not members then
-        return false
+        return false, why
     end
 
     local huntLvl = lvl
@@ -614,7 +686,11 @@ function H.missionParty(leader, minutes, what)
     local zoneId, camp = H.partyCamp(huntLvl, #members + 1, leader)
 
     if not camp then
-        return false
+        return false, 'no camp for the party'
+    end
+
+    for _, m in ipairs(members) do
+        freeUp(m, state[m:getID()]) -- (its hunt alone or its craft ends here, before its gear for the party)
     end
 
     local tankOf, tankRank
@@ -642,11 +718,10 @@ function H.missionParty(leader, minutes, what)
                  huntLvl = huntLvl, mission = true }
     for _, m in ipairs(members) do
         local mst = state[m:getID()]
-        freeUp(m, mst)
         mst.life, mst.seek = nil, nil
         mst.hunt = { zone = zoneId, camp = camp, phase = 'member', untilT = lst.hunt.untilT }
         lst.hunt.invite[#lst.hunt.invite + 1] = m:getID()
-        roles[#roles + 1] = jobOf(m) .. m:getMainLvl()
+        roles[#roles + 1] = jobOf(m) .. m:getMainLvl() .. (turn[m:getID()] == 1 and ' (same mission)' or '')
     end
 
     print(string.format('[bots] %s gets help for %s: a party of %d (%d min): %s', leader:getName(), what or 'its mission',
@@ -661,6 +736,40 @@ function H.missionParty(leader, minutes, what)
     return true
 end
 
+-- (2026-12-29) one that comes for the same mission when a party of it (`other` is in it) has left already: it goes along while
+-- there is room and TOP_UP_LEFT s are left. Not more than a level under what they hunt. True when it is in.
+function H.joinMission(bot, other)
+    local ost = state[other:getID()]
+    if not (ost and ost.hunt) or not waitsForHelp(bot:getID()) then
+        return false
+    end
+
+    local leader = other:getPartySize() > 1 and other:getPartyLeader() or other
+    local lh = leader and state[leader:getID()] and state[leader:getID()].hunt
+    if
+        not lh or not lh.mission or not lh.leaderOf or lh.backAt or not leader:isAlive() or (lh.untilT or 0) - now() < TOP_UP_LEFT or
+        bot:getMainLvl() < (lh.huntLvl or 1) - 1
+    then
+        return false
+    end
+
+    local party = partyBots(leader)
+    if #party + #(lh.invite or {}) >= PARTY_FULL or realPlayerIn(leader:getParty() or {}) then
+        return false
+    end
+
+    local st = state[bot:getID()]
+    prepare(bot)
+    BotHeal(bot:getID(), false)
+    st.life, st.seek = nil, nil
+    st.hunt = { zone = lh.zone, camp = lh.camp, phase = 'member', untilT = lh.untilT }
+    lh.invite = lh.invite or {}
+    lh.invite[#lh.invite + 1] = bot:getID()
+    print(string.format("[bots] %s's party takes in %s%d %s for the same mission (now %d)", leader:getName(), jobOf(bot), bot:getMainLvl(),
+        bot:getName(), #party + #lh.invite))
+    return true
+end
+
 -----------------------------------
 -- (2026-12-11) a quest group: the quest bot, the bots on the same quest that waited
 -- with it at the questgiver (bots_quests.lua), and up to `extra` idle bots of its level (QUEST_HELP_LEVELS) that tag
@@ -669,9 +778,40 @@ end
 -----------------------------------
 H.QUEST_HELP_LEVELS = 4
 
--- idle bots that could tag along (as lonely, but one looking for an exp party may come too), nearest level first
-function H.questHelpers(leader, n)
+-- (2026-12-28, the 14:38 session: quest groups fell 10.6 times in 100 kills, full parties 0.6; 23 of 65 went out with
+-- nobody to heal, 8 with nobody to stand in front - a Red Mage, White Mage and Black Mage all fell to Orcs under their level)
+-- a group needs one that heals (HEAL_JOBS) and one that fights in front: what `leader` and `members` lack, { } when nothing
+H.QUEST_BACK = { WHM = true, BLM = true, RDM = true, BRD = true, SMN = true, SCH = true, GEO = true, RNG = true, COR = true }
+function H.questLacks(leader, members)
+    local heal, front = false, false
+    local function see(b)
+        local j = jobOf(b)
+        heal, front = heal or HEAL_JOBS[j] ~= nil, front or not H.QUEST_BACK[j]
+    end
+
+    see(leader)
+    for _, b in ipairs(members or {}) do
+        see(b)
+    end
+
+    local out = {}
+    if not heal then
+        out[#out + 1] = 'healer'
+    end
+
+    if not front then
+        out[#out + 1] = 'fighter'
+    end
+
+    return out
+end
+
+-- idle bots that could tag along (as lonely), nearest level first; the healer or fighter that `leader` and `joined` (those
+-- already with it) lack before anyone else, over `n` when need be (two on the same quest and no healer: a third comes along)
+function H.questHelpers(leader, n, joined)
     local out, lvl, id = {}, leader:getMainLvl(), leader:getID()
+    local lacks = joined and H.questLacks(leader, joined) or {}
+    n = math.max(n, #lacks)
     if n <= 0 or H.warmingUp() then
         return out
     end
@@ -679,8 +819,9 @@ function H.questHelpers(leader, n)
     for bid, st in pairs(state) do
         if bid ~= id and not bringingPearl(bid) then
             local b = GetPlayerByID(bid)
+            -- (2026-12-19) not a bot looking for a party (st.seek): it waits for an exp party (a mission asks them last: H.missionParty)
             local ok = b and st and b:isAlive() and b:getPartySize() <= 1 and not b:isEngaged() and not (st.hunt or st.task or
-                st.quest or st.bf or st.errand or st.trip) and weaponOn(b) and math.abs(b:getMainLvl() - lvl) <= H.QUEST_HELP_LEVELS
+                st.quest or st.bf or st.errand or st.trip or st.seek) and weaponOn(b) and math.abs(b:getMainLvl() - lvl) <= H.QUEST_HELP_LEVELS
             if ok then
                 out[#out + 1] = b
             end
@@ -695,6 +836,16 @@ function H.questHelpers(leader, n)
 
         return x:getID() < y:getID()
     end)
+    for k = #lacks, 1, -1 do
+        for i, b in ipairs(out) do
+            local j = jobOf(b)
+            if (lacks[k] == 'healer' and HEAL_JOBS[j]) or (lacks[k] == 'fighter' and not H.QUEST_BACK[j]) then
+                table.insert(out, 1, table.remove(out, i)) -- (to the front: the nearest in level of those)
+                break
+            end
+        end
+    end
+
     while #out > n do
         table.remove(out)
     end

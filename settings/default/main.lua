@@ -137,6 +137,7 @@ xi.settings.main =
     BOT_PAY_RATE        = 1.000, -- XI: Forever Offline: how much over the usual price bot players accept (0.5-3).
     BOT_LIST_RATE       = 1.000, -- XI: Forever Offline: how many listings each bot player puts up (0-5; 0 = none).
     BOT_ASK_RATE        = 1.000, -- XI: Forever Offline: what bot players ask for their own listings (0.5-3).
+    BOT_MISSION_RATE    = 1.000, -- XI: Forever Offline: how often bot players do nation missions for their rank. 1 = normal, 0.5 = about half the chance each time they choose, 2 = about twice (no faster from about 2.2). 0 = only by chance among their other quests, as soon as the mission's level allows (modules/custom/lua/bots_ranks.lua).
     FAME_RATE           = 1.000, -- XI: Forever Offline: multiplies fame earned from quests and other rewards.
     BAYLD_RATE          = 1.000, -- Multiples bayld earned from quests.
     -- Note: EXP rates are also influenced by conf setting
